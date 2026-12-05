@@ -1,0 +1,131 @@
+{
+  "_comment": [
+    "The 20 images the Qwen4 / Qwen3.8-27B describer comparison describes (SW-F394 AT2, AT3).",
+    "Each image is a SceneWorks or SceneWorks/inference model output, a reference photo or a rendered score, with its provenance (path, commit and, for renders, the prompt) in `source`.",
+    "The inference images are copied here from SceneWorks/inference origin/main c254600cc6; mage-dog.jpg is MIT-licensed (mage-dog.LICENSE).",
+    "No image is downloaded. The comparison checks each file's sha256 before describing it."
+  ],
+  "schemaVersion": 1,
+  "images": [
+    {
+      "id": "sdxl-apple-resident",
+      "path": "config/sdxl-cuda-memory-endpoint-evidence/resident.png",
+      "sha256": "d6ebc54591cd4c0cccd60bcdd25d378cd1e88f52164cef4a019b0a59d749f1ba",
+      "source": "SDXL output of SceneWorks' own CUDA memory-endpoint run, recorded with its sha256 in config/sdxl-cuda-memory-endpoint-evidence/sdxl-cuda-endpoints.json (commit 3b7375b86e)"
+    },
+    {
+      "id": "flux2-dev-control",
+      "path": "docs/calibration/sc-15833/flux2_dev_control_candle.png",
+      "sha256": "926038aaa404b70e47c54991d77c831db5b88826bf52784d3bb40a0c2eeb7088",
+      "source": "FLUX.2 Dev control output of SceneWorks' flux2_dev_gpu_smoke (docs/calibration/sc-15833/capture.json, commit 0dee3feeaf)"
+    },
+    {
+      "id": "flux2-dev-edit",
+      "path": "docs/calibration/sc-15833/flux2_dev_edit_candle.png",
+      "sha256": "51500fa92ba68f72f366ab8f82e170164a12bf79336d858568f917e55138eb03",
+      "source": "FLUX.2 Dev edit output of SceneWorks' flux2_dev_gpu_smoke (docs/calibration/sc-15833/capture.json, commit 0dee3feeaf)"
+    },
+    {
+      "id": "pulid-face",
+      "path": "crates/sceneworks-memory-adapter/fixtures/pulid-reference.png",
+      "sha256": "3995f2e856346748588e76a5557516d0218f44f5663701c5a50139d50c86a7be",
+      "source": "FLUX.1-dev-generated face from SceneWorks/inference e11fd9f0 (crates/sceneworks-memory-adapter/fixtures/README.md)"
+    },
+    {
+      "id": "mage-dog",
+      "path": "tests/fixtures/describer-compare/mage-dog.jpg",
+      "sha256": "164d8dfe707fb854e288ad2eea65c2db87e90af11f689c85502860eeaf3f4794",
+      "source": "Microsoft Mage sample photo assets/dog.jpg (vendored tree 6b3e1ad4), MIT licence, notice in mage-dog.LICENSE; copied from SceneWorks/inference origin/main c254600cc6:tests/fixtures/iris/dog.jpg (added in 75db5d0c0)"
+    },
+    {
+      "id": "veda-ref-fox",
+      "path": "tests/fixtures/describer-compare/veda-ref-fox.png",
+      "sha256": "a88aa2c9b363cf09a2b058a8c95feb3f3cea1fd6b4b9026c7bd9a7606f8ac859",
+      "source": "Frame 62 of the MiniMax-H3 MLX T2VA turbo 8-step q4 1344x768 render, seed 17147 (sc-25777); prompt from scripts/ci/real-weights/mlx-veda/run-the-guarded-ab.sh; copied from SceneWorks/inference origin/main c254600cc6:tests/fixtures/veda_ab/ref_fox.png (added in cc2e198e1); prompt: \"A red fox trots through fresh snow in a sunlit pine forest, breath steaming, camera tracking alongside; soft crunch of footsteps and distant birdsong.\""
+    },
+    {
+      "id": "sheetsage2-score",
+      "path": "tests/fixtures/describer-compare/sheetsage2-score.png",
+      "sha256": "16f1b51f53454be0bb0a1e8975ed3767437b1d52746d1258a874a9d836b145d1",
+      "source": "Page 1 of the sheet-music score SheetSage2 transcribed in the sc-23003 CPU reference run (case real_full, case.json beside it); copied from SceneWorks/inference origin/main c254600cc6:scripts/reference/sheetsage2/artifacts/real_full/score_001.png (added in ac61b8942)"
+    },
+    {
+      "id": "kolors-teahouse",
+      "path": "tests/fixtures/describer-compare/kolors-teahouse.png",
+      "sha256": "564d30e6bfd1c4641977b028d17007040196b28938fb19be52f2cb6c954229de",
+      "source": "Kolors native Euler 1024x1024 render, seed 16954 (sc-16954 evidence; prompt from candle-gen-kolors/tests/preview_real_weights.rs); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-16954/kolors-native-euler-final.png (added in 47776b64f); prompt: \"A quiet teahouse courtyard at dusk with paper lanterns and a stone path, warm light, highly detailed photograph.\""
+    },
+    {
+      "id": "sdxl-lighthouse",
+      "path": "tests/fixtures/describer-compare/sdxl-lighthouse.png",
+      "sha256": "c3cf12ed975e7be6451e68f47db4d0e9cf98fcc471c9157c6cff3e5d6e641a3d",
+      "source": "SDXL curated DDIM 1024x1024 render, seed 16954 (sc-16954 evidence; prompt from candle-gen-sdxl/tests/preview_real_weights.rs); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-16954/sdxl-curated-ddim-final.png (added in 47776b64f); prompt: \"A weathered lighthouse on a rocky headland at golden hour, warm sunlight, dramatic clouds, highly detailed photograph.\""
+    },
+    {
+      "id": "pulid-flux-portrait",
+      "path": "tests/fixtures/describer-compare/pulid-flux-portrait.png",
+      "sha256": "7bce77e64899b7a1e34b4a2da089bebdd4b5a24f5fc97c0a3a8e9e2e3e9ee443",
+      "source": "PuLID-FLUX Euler 1024x1024 render with the pulid-reference face, seed 16956 (sc-16956 evidence; prompt from candle-gen-pulid/tests/preview_real_weights.rs); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-16956/pulid-flux-euler-final.png (added in 8ffbf85ff); prompt: \"portrait of a person, color photo, cinematic lighting, sharp focus, high detail\""
+    },
+    {
+      "id": "z-image-turbo-control",
+      "path": "tests/fixtures/describer-compare/z-image-turbo-control.png",
+      "sha256": "07b811f1b73e0cf47a17eb2c76cf522a4de5dabbe8d234f1c52473a36fc03d00",
+      "source": "Z-Image Turbo Fun-ControlNet render driven by sc-16957/pose-skeleton.png, seed 16957 (sc-16957 evidence; prompt from candle-gen-z-image/tests/preview_real_weights.rs); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-16957/z_image_turbo_control-resident-final.png (added in c00acba56); prompt: \"A weathered lighthouse on a rocky headland at golden hour, warm sunlight, dramatic clouds, highly detailed photograph.\""
+    },
+    {
+      "id": "sd35-large-astrolabe",
+      "path": "tests/fixtures/describer-compare/sd35-large-astrolabe.png",
+      "sha256": "d835f7685d4e2f583dd9e8e517d79406e5a9afe78c44842978db861bdb066ee4",
+      "source": "SD3.5 Large 1024x1024 12-step render, seed 16958 (sc-16958 evidence; prompt from candle-gen-sd3/tests/preview_real_weights.rs); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-16958/sd3_5_large_1024_s12_final.png (added in 5ffd7612e); prompt: \"A weathered brass astrolabe on a navigator's desk beside a cracked leather map, warm lamplight, deep shadows, photographic detail.\""
+    },
+    {
+      "id": "sana-astrolabe",
+      "path": "tests/fixtures/describer-compare/sana-astrolabe.png",
+      "sha256": "cf078e21d2bef7911bde33e2be3241e2884713815a1bda1bcc911b3c4cf39618",
+      "source": "Sana 1600M Heun 512x512 8-step render, seed 16959 (sc-16959 evidence; prompt from candle-gen-sana/tests/preview_real_weights.rs); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-16959/sana_1600m_heun_512_s8_final.png (added in 5ffd7612e); prompt: \"A weathered brass astrolabe on a navigator's desk beside a cracked leather map, warm lamplight, deep shadows, photographic detail.\""
+    },
+    {
+      "id": "boogu-sailboat",
+      "path": "tests/fixtures/describer-compare/boogu-sailboat.png",
+      "sha256": "fb79cdf9b302cbc6b601921724781b13c59764ad0af6dbf5b8491be7ab39502d",
+      "source": "Boogu Base q4 512x512 render, seed 17218 (sc-17218 evidence; prompt from candle-gen-boogu/tests/preview_real_weights.rs at 491c53b45); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-17218/boogu-base-default-final.png (added in 491c53b45); prompt: \"a small red sailboat crossing a deep blue mountain lake at golden hour, cinematic photograph\""
+    },
+    {
+      "id": "boogu-edit-winter",
+      "path": "tests/fixtures/describer-compare/boogu-edit-winter.png",
+      "sha256": "88e4712be8b80d71baaca784adc40c1f0640121330e7aded66b57d030e299810",
+      "source": "Boogu Edit q4 512x512 edit of the Boogu Turbo render, seed 17218 (sc-17218 evidence; prompt from candle-gen-boogu/tests/preview_real_weights.rs at 491c53b45); copied from SceneWorks/inference origin/main c254600cc6:docs/migration/evidence/sc-17218/boogu-edit-default-final.png (added in 491c53b45); prompt: \"turn the scene into a snowy winter morning while preserving the sailboat\""
+    },
+    {
+      "id": "h3-frames-contact-sheet",
+      "path": "docs/testing/sc-26691-campaign/results/output-frames-contact.jpg",
+      "sha256": "9068c4fba12dceb5f597f840c892c53de46b6afbbc2910b324d781c261266801",
+      "source": "Contact sheet of real MiniMax-H3 output frames from the sc-26691 terminal campaign at SceneWorks 1e23ef16e (runs 41379525090 MLX, 41379549283 CUDA): first/last keyframes and output frames per backend, and a talking head (docs/testing/sc-26691-campaign/results/README.md, commit b4e60b6404)"
+    },
+    {
+      "id": "style-3d-render",
+      "path": "apps/web/public/style-thumbs/3d-render.png",
+      "sha256": "123eafe5efa62d57f70fd57b5a28ffccd30e264068b4a2acd137546c2e5a03ac",
+      "source": "Style picker thumbnail (128x128) for the 3d-render style, rendered by apps/web/scripts/generate-style-thumbnails.mjs (sc-13135, commit a57ee6850a) from its subject in apps/web/src/data/styleThumbnailPrompts.json composed with the style text; subject: \"A plump donut topped with colorful sprinkles, one bite missing\". The commit does not record the model (the script defaults to z_image_turbo)"
+    },
+    {
+      "id": "style-8-bit-style",
+      "path": "apps/web/public/style-thumbs/8-bit-style.png",
+      "sha256": "3defbccc79e284f44181dada831bd9cc7347378b2c56c6d91020303b57ddb363",
+      "source": "Style picker thumbnail (128x128) for the 8-bit-style style, rendered by apps/web/scripts/generate-style-thumbnails.mjs (sc-13135, commit a57ee6850a) from its subject in apps/web/src/data/styleThumbnailPrompts.json composed with the style text; subject: \"A little hero leaping across a gap toward a spinning coin\". The commit does not record the model (the script defaults to z_image_turbo)"
+    },
+    {
+      "id": "style-claymation",
+      "path": "apps/web/public/style-thumbs/claymation.png",
+      "sha256": "9d9268da7c19d6617b83397f551ba23c3d31c1a8a77874d3fe5eaa17e969e487",
+      "source": "Style picker thumbnail (128x128) for the claymation style, rendered by apps/web/scripts/generate-style-thumbnails.mjs (sc-13135, commit a57ee6850a) from its subject in apps/web/src/data/styleThumbnailPrompts.json composed with the style text; subject: \"A plump, grinning dinosaur toy standing on stubby little legs\". The commit does not record the model (the script defaults to z_image_turbo)"
+    },
+    {
+      "id": "style-pop-art",
+      "path": "apps/web/public/style-thumbs/pop-art.png",
+      "sha256": "7228bf3a120df5edba68631943727291e907b3b08bb833ecb1d87669f090eff1",
+      "source": "Style picker thumbnail (128x128) for the pop-art style, rendered by apps/web/scripts/generate-style-thumbnails.mjs (sc-13135, commit a57ee6850a) from its subject in apps/web/src/data/styleThumbnailPrompts.json composed with the style text; subject: \"A bold soup can centered against a bright, solid background\". The commit does not record the model (the script defaults to z_image_turbo)"
+    }
+  ]
+}

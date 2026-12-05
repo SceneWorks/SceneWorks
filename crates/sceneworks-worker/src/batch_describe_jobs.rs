@@ -1234,7 +1234,7 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
     );
 }
 
-/// Add one generation on `model` to the job's decode tally (SW-7204).
+/// Add one generation on `model` to the job's decode tally (SW-7204), with its decode speed.
 #[cfg(native_lane)]
 fn note_decode(
     tally: &crate::block_draft::SharedDecodeTally,
@@ -1243,15 +1243,20 @@ fn note_decode(
     output: &gen_core::core_llm::TextLlmOutput,
     block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) {
-    tally
+    let mut tally = tally
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .note(
-            phase,
-            output.decode.as_ref(),
-            model.load_report().as_ref(),
-            block_draft,
-        );
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tally.note(
+        phase,
+        output.decode.as_ref(),
+        model.load_report().as_ref(),
+        block_draft,
+    );
+    tally.note_speed(
+        phase,
+        output.usage.generated_tokens,
+        output.timings.as_ref().map(|t| t.decode.as_secs_f64()),
+    );
 }
 
 /// The refine-cache load a Vision Captioner-class describer makes for `weights_dir` (naming a

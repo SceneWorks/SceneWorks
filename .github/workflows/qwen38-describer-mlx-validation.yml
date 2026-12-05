@@ -36,14 +36,27 @@ name: Qwen3.8 27B describer MLX validation
 # record must say why); `no_fit` caps the engine's load budget
 # so the draft cannot fit beside the target and requires the job to complete without it, its
 # record naming why. Only `on` / `no_fit` fetch the drafts (run.sh).
+#
+# `job: compare` (SW-F394 AT2, AT3) describes the 20 repository images of
+# tests/fixtures/describer-compare/images.json with Qwen4-35B-A3B and then Qwen3.8-27B at the
+# selected MLX tier and keeps comparison.md (both replies side by side) and comparison.json (per
+# reply JSON validity, decode tok/s and proposer; per model valid-JSON share and mean decode speed;
+# the AT2 and AT3 verdicts) in result/. run.sh downloads whatever of both tiers and both entries'
+# block drafts is missing into the hub. `dry_run: true` (compare only) lists both snapshots and
+# resolves the 20 images, downloading nothing and loading no model.
 on:
   workflow_call:
     inputs:
       job:
-        description: describer or expander
+        description: describer, expander or compare
         required: false
         type: string
         default: describer
+      dry_run:
+        description: compare only - list both snapshots and resolve the 20 images; no download, no model
+        required: false
+        type: boolean
+        default: false
       fresh_hub:
         description: expander only - a fresh run-scoped hub holding only the selected tier
         required: false
@@ -76,11 +89,16 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: describer (Qwen3.8 27B describer smoke) or expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only)
+        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only) or compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3)
         required: true
         type: choice
-        options: [describer, expander]
+        options: [describer, expander, compare]
         default: describer
+      dry_run:
+        description: compare only - list both snapshots and resolve the 20 images; download nothing, load no model
+        required: false
+        type: boolean
+        default: false
       fresh_hub:
         description: expander only - run against a fresh run-scoped hub holding only the selected tier (proves tier isolation; downloads the tier)
         required: false
@@ -123,7 +141,8 @@ permissions:
 jobs:
   qwen38-describer-mlx:
     runs-on: [self-hosted, macOS, ARM64, "${{ inputs.mac_runner == 'nax-macos' && 'rw-starvector' || 'rw-llm' }}"]
-    timeout-minutes: 120
+    # compare: two loads, 40 describes and, the first time, the download of both tiers.
+    timeout-minutes: ${{ inputs.job == 'compare' && 360 || 120 }}
     concurrency:
       group: qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
@@ -133,6 +152,7 @@ jobs:
     env:
       QWEN38_JOB: ${{ inputs.job }}
       QWEN38_FRESH_HUB: ${{ inputs.fresh_hub }}
+      QWEN38_DRY_RUN: ${{ inputs.dry_run }}
       QWEN38_EXPANDER_MODEL: ${{ inputs.expander_model || 'minimax' }}
       QWEN38_BLOCK_DRAFT: ${{ inputs.block_draft || 'record' }}
       QWEN38_TIER: ${{ inputs.tier }}
@@ -169,7 +189,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.job == 'compare' && format('describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.txt
             ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.log

@@ -126,6 +126,28 @@ pub(crate) fn auto_keeps_mtp(
     }
 }
 
+/// The engine's measured `auto` decisions for `describer` at `tier` on this build's backend, one
+/// per block-draft format: `{format, prefer, reason}`, or `{format, prefer: false, reason: null}`
+/// where the engine has no row (then `auto` keeps MTP). The evidence a comparison cites for the
+/// proposer each describer's `auto` runs.
+#[cfg(test)]
+pub(crate) fn auto_decision_rows(describer: &TieredDescriber, tier: &str) -> Vec<Value> {
+    let family = draft_family(describer).filter(|_| describer.block_draft_measured);
+    BlockDraftFormat::ALL
+        .into_iter()
+        .map(|format| {
+            let row = family
+                .and_then(|family| auto_block_draft_decision(DRAFT_BACKEND, family, format, tier));
+            json!({
+                "backend": format!("{DRAFT_BACKEND:?}"),
+                "format": format.label(),
+                "prefer": row.is_some_and(|row| row.prefer),
+                "reason": row.map(|row| row.reason),
+            })
+        })
+        .collect()
+}
+
 /// The engine's block-draft family of `describer`, or `None` for a family the engine has no rows
 /// for (`auto` then keeps MTP rather than borrow another model's decision).
 fn draft_family(describer: &TieredDescriber) -> Option<BlockDraftFamily> {
@@ -251,6 +273,14 @@ pub(crate) struct DecodeTally {
     demotions: u64,
     draft_fallback: Option<String>,
     fallbacks: Vec<String>,
+    /// Tokens the phase's timed generations produced, and the decode time they took (prefill
+    /// excluded): the phase's decode speed.
+    timed_tokens: u64,
+    decode_seconds: f64,
+    /// Generations the engine reported no timing for (a batched generate), and their tokens:
+    /// counted, but kept out of the speed.
+    untimed_generations: u64,
+    untimed_tokens: u64,
 }
 
 /// Which phase of a describe job a generation belongs to: the image describe, or the text-only
@@ -289,11 +319,25 @@ impl DescribeDecode {
         load: Option<&LoadReport>,
         draft: Option<&BlockDraftChoice>,
     ) {
+        self.phase(phase).note(decode, load, draft);
+    }
+
+    /// Add one generation's decode speed to `phase` ([`DecodeTally::note_speed`]).
+    pub(crate) fn note_speed(
+        &mut self,
+        phase: DecodePhase,
+        generated_tokens: u32,
+        decode_seconds: Option<f64>,
+    ) {
+        self.phase(phase)
+            .note_speed(generated_tokens, decode_seconds);
+    }
+
+    fn phase(&mut self, phase: DecodePhase) -> &mut DecodeTally {
         match phase {
             DecodePhase::Describe => &mut self.describe,
             DecodePhase::Condense => &mut self.condense,
         }
-        .note(decode, load, draft);
     }
 
     /// The job record's `decode` block: `{describe, condense}`, each a [`DecodeTally::record`].
@@ -366,11 +410,30 @@ impl DecodeTally {
         }
     }
 
+    /// Add one generation's decode speed: the tokens it produced and its decode time. A generation
+    /// whose engine reported no timing (both engines' batched generate) counts its tokens apart, so
+    /// they cannot dilute the speed and are not lost from the token count.
+    pub(crate) fn note_speed(&mut self, generated_tokens: u32, decode_seconds: Option<f64>) {
+        match decode_seconds.filter(|seconds| seconds.is_finite() && *seconds > 0.0) {
+            Some(seconds) => {
+                self.timed_tokens += u64::from(generated_tokens);
+                self.decode_seconds += seconds;
+            }
+            None => {
+                self.untimed_generations += 1;
+                self.untimed_tokens += u64::from(generated_tokens);
+            }
+        }
+    }
+
     /// The `decode` block: proposer, draft (repo, revision, format, precision), verify (`tree`,
     /// `linear`, or `mixed` when the phase's generations differ), target passes, rows checked and
-    /// tokens accepted (totals and per pass), demotions, the decode fallbacks, and why the draft
-    /// did not run when it did not. `proposer` is `mixed` when the generations ran different
-    /// proposers (all are in `proposers`).
+    /// tokens accepted (totals and per pass), demotions, the decode fallbacks, why the draft did
+    /// not run when it did not, and the decode speed: `decodeTokensPerSecond` is `timedTokens` over
+    /// `decodeSeconds`, both from the timed generations (`null` when none was timed);
+    /// `generatedTokens` counts every generation's tokens, and `untimedGenerations` says how many
+    /// had no timing. `proposer` is `mixed` when the generations
+    /// ran different proposers (all are in `proposers`).
     pub(crate) fn record(&self) -> Value {
         let per_pass =
             |count: u64| (self.target_passes > 0).then(|| count as f64 / self.target_passes as f64);
@@ -400,6 +463,12 @@ impl DecodeTally {
             "demotions": self.demotions,
             "draftFallback": self.draft_fallback,
             "fallbacks": self.fallbacks,
+            "generatedTokens": self.timed_tokens + self.untimed_tokens,
+            "timedTokens": self.timed_tokens,
+            "untimedGenerations": self.untimed_generations,
+            "decodeSeconds": self.decode_seconds,
+            "decodeTokensPerSecond": (self.decode_seconds > 0.0)
+                .then(|| self.timed_tokens as f64 / self.decode_seconds),
         })
     }
 }

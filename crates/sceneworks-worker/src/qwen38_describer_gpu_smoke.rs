@@ -819,3 +819,899 @@ async fn qwen38_prompt_from_image_on_cuda() {
         assert!(!text.contains("<think>"), "reasoning leaked: {text}");
     }
 }
+
+// ---- SW-F394 AT2 / AT3: Qwen4-35B-A3B against Qwen3.8-27B on the same 20 images ----------------
+//
+// `describer_comparison_on_cuda` / `describer_comparison_on_mlx` describe the 20 images
+// `tests/fixtures/describer-compare/images.json` names with each describer on the same tier
+// (`$SCENEWORKS_QWEN38_DESCRIBER_TIER`), one model after the other (the first is evicted before the
+// second loads). Each image gets the production dataset-describe request: the describer's default
+// editable instruction, the fixed JSON output contract, Fast mode (thinking off), no exclusions, and
+// `speculative: auto` with the block draft a job would name (the installed catalog draft where
+// `auto` prefers it: RadixArk's DFlash2 for Qwen4, Qwen3.8's own DFlash2/DSpine decision for
+// Qwen3.8). Images are described one request at a time, so the decode speed is the speculative
+// decode's, not the dataset job's 8-image batched decode. A warm-up describe of the synthetic scene
+// pays each model's load and first-call setup and is not counted.
+//
+// The evidence (`comparison.json` and `comparison.md` under `$MODEL_PROOF_OUTPUT_DIR`) holds, per
+// image, both replies side by side with JSON validity (the job's strict parse), decode speed and the
+// proposer that ran, and per model the valid-JSON share and the mean decode speed. AT2 passes when
+// Qwen4's valid share is no lower than Qwen3.8's; AT3 when Qwen4's mean decode speed is higher. The
+// run fails after writing the evidence when either does not pass. Each model's record also cites the
+// engine's measured `auto` decision rows for its backend and tier (why its proposer is its best
+// measured one) and, on CUDA, the card's memory before the load and its high-water over the run.
+//
+// `describer_comparison_plan` is the dispatch's metadata-only dry run: it resolves and decodes the 20
+// images and prints both describers' pinned tier snapshots, the files each catalog row names and the
+// block drafts, and whether each is installed under `$HF_HUB_CACHE`. It loads no model.
+
+use sceneworks_core::dataset_batch_describe::{
+    block_draft_rows, TieredDescriber, QWEN4_35B_A3B_DESCRIBER,
+};
+
+/// The image set, compiled in so the run and the dry run read the same list.
+const COMPARE_IMAGES: &str = include_str!("../../../tests/fixtures/describer-compare/images.json");
+
+/// The describers compared, in run order.
+const COMPARED: [&TieredDescriber; 2] = [&QWEN4_35B_A3B_DESCRIBER, &QWEN38_27B_DESCRIBER];
+
+/// One image of the comparison set.
+struct CompareImage {
+    id: String,
+    /// Repository-relative path.
+    path: String,
+    source: String,
+    absolute: PathBuf,
+}
+
+/// The 20 images, each checked against the sha256 the list records.
+fn compare_images() -> Vec<CompareImage> {
+    use sha2::Digest as _;
+    let doc: Value = serde_json::from_str(COMPARE_IMAGES).expect("the image list is JSON");
+    assert_eq!(doc["schemaVersion"], 1, "unknown image list schema");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    doc["images"]
+        .as_array()
+        .expect("the image list has an images array")
+        .iter()
+        .map(|row| {
+            let text = |key: &str| {
+                row[key]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("an image row has no {key}: {row}"))
+                    .to_owned()
+            };
+            let path = text("path");
+            let absolute = root.join(&path);
+            let bytes = std::fs::read(&absolute)
+                .unwrap_or_else(|error| panic!("{} reads: {error}", absolute.display()));
+            let digest = format!("{:x}", sha2::Sha256::digest(&bytes));
+            assert_eq!(
+                digest,
+                text("sha256"),
+                "{path} changed since the list was written"
+            );
+            CompareImage {
+                id: text("id"),
+                path,
+                source: text("source"),
+                absolute,
+            }
+        })
+        .collect()
+}
+
+/// `describer`'s pinned `tier` snapshot on this platform, as the catalog names it: repository,
+/// revision, the weights folder relative to the hub cache, the files the row names, and the block
+/// drafts the entry installs with every tier.
+fn compare_snapshot(describer: &TieredDescriber, tier: &str) -> Value {
+    let os = std::env::consts::OS;
+    let repo = describer.tier_repo(os, tier).unwrap_or_else(|| {
+        panic!(
+            "the catalog has no {os} {tier} row for {}",
+            describer.model_id
+        )
+    });
+    let revision = describer
+        .tier_revision(repo, tier)
+        .unwrap_or_else(|| panic!("the {repo} {tier} row pins no revision"));
+    let mut relative = PathBuf::from(format!("models--{}", repo.replace('/', "--")))
+        .join("snapshots")
+        .join(&revision);
+    if let Some(dir) = describer.tier_dir(repo, tier) {
+        relative.push(dir);
+    }
+    let drafts: Vec<Value> = block_draft_rows(describer.model_id)
+        .into_iter()
+        .map(|row| json!({ "repo": row.repo, "revision": row.revision, "files": row.files }))
+        .collect();
+    json!({
+        "model": describer.display_name(),
+        "modelId": describer.model_id,
+        "repo": repo,
+        "revision": revision,
+        "relativeDir": relative.to_string_lossy().replace('\\', "/"),
+        "files": describer.tier_files(repo, tier),
+        "blockDrafts": drafts,
+    })
+}
+
+/// The installed block draft a job of `describer` at `tier` would name, as the record shows it.
+fn draft_evidence(draft: Option<&crate::block_draft::BlockDraftChoice>) -> Value {
+    match draft {
+        None => Value::Null,
+        Some(draft) => json!({
+            "repo": draft.repo,
+            "revision": draft.revision,
+            "precision": draft.precision,
+            "decidedFor": draft.decided_for,
+            "autoRunsDraft": draft.auto_runs(),
+            "autoKeepsMtp": draft.auto_keeps_mtp,
+        }),
+    }
+}
+
+#[test]
+fn the_comparison_describes_twenty_distinct_repository_images() {
+    let images = compare_images();
+    assert_eq!(images.len(), 20, "AT2 describes 20 images");
+    let ids: std::collections::BTreeSet<&str> = images.iter().map(|i| i.id.as_str()).collect();
+    let paths: std::collections::BTreeSet<&str> = images.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(
+        (ids.len(), paths.len()),
+        (20, 20),
+        "ids and paths are distinct"
+    );
+    assert!(images.iter().all(|image| !image.source.trim().is_empty()));
+    // Both describers name a pinned tier on this platform for every tier the comparison takes.
+    for tier in ["q4", "q8", "bf16"] {
+        for describer in COMPARED {
+            let snapshot = compare_snapshot(describer, tier);
+            assert!(snapshot["files"].as_array().is_some_and(|f| !f.is_empty()));
+            assert!(snapshot["blockDrafts"]
+                .as_array()
+                .is_some_and(|d| !d.is_empty()));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "metadata-only dry run of the describer comparison dispatch; set SCENEWORKS_QWEN38_DESCRIBER_TIER (HF_HUB_CACHE optional)"]
+async fn describer_comparison_plan() {
+    let tier = requested_tier();
+    let images: Vec<Value> = compare_images()
+        .iter()
+        .map(|image| {
+            let decoded = crate::image_decode::decode_image_any(&image.absolute)
+                .unwrap_or_else(|error| panic!("{} decodes: {error}", image.path));
+            json!({
+                "id": image.id,
+                "path": image.path,
+                "width": decoded.width(),
+                "height": decoded.height(),
+            })
+        })
+        .collect();
+    let hub = std::env::var_os("HF_HUB_CACHE").map(PathBuf::from);
+    let temp = tempfile::tempdir().expect("plan tempdir creates");
+    let settings = Settings::for_test(temp.path().join("data"));
+    let models: Vec<Value> = COMPARED
+        .iter()
+        .map(|describer| {
+            let mut snapshot = compare_snapshot(describer, &tier);
+            if hub.is_some() {
+                let installed = tiered_describer_weights_dir(&settings, describer, &tier)
+                    .map_err(|e| e.to_string());
+                let draft = crate::block_draft::installed_block_draft(
+                    &settings.data_dir,
+                    describer.model_id,
+                    Some(&tier),
+                );
+                snapshot["installed"] = json!({
+                    "weightsDir": installed.as_ref().ok(),
+                    "missing": installed.as_ref().err(),
+                    "blockDraft": draft_evidence(draft.as_ref()),
+                });
+            }
+            snapshot
+        })
+        .collect();
+    let plan = json!({
+        "schemaVersion": 1,
+        "tier": tier,
+        "platform": std::env::consts::OS,
+        "hfHubCache": hub,
+        "images": images,
+        "models": models,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&plan).expect("the plan serializes")
+    );
+    if let Some(output_dir) = std::env::var_os("MODEL_PROOF_OUTPUT_DIR") {
+        let path = PathBuf::from(output_dir).join("comparison-plan.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&plan).expect("the plan serializes"),
+        )
+        .expect("write the comparison plan");
+    }
+    eprintln!(
+        "COMPARISON_PLAN_COMPLETED tier={tier} images={}",
+        images.len()
+    );
+}
+
+/// One reply of one model to one image.
+struct CompareReply {
+    raw: Option<String>,
+    error: Option<String>,
+    fields: Option<[String; DESCRIBE_FIELDS.len()]>,
+    decode: Value,
+    wall_seconds: f64,
+}
+
+impl CompareReply {
+    fn valid(&self) -> bool {
+        self.fields.is_some()
+    }
+
+    fn tokens_per_second(&self) -> Option<f64> {
+        self.decode["decodeTokensPerSecond"].as_f64()
+    }
+
+    fn evidence(&self) -> Value {
+        let fields = self.fields.as_ref().map(|fields| {
+            DESCRIBE_FIELDS
+                .iter()
+                .zip(fields)
+                .map(|(name, text)| ((*name).to_owned(), json!(text)))
+                .collect::<serde_json::Map<String, Value>>()
+        });
+        json!({
+            "validJson": self.valid(),
+            "error": self.error,
+            "fields": fields,
+            "raw": self.raw,
+            "decodeTokensPerSecond": self.tokens_per_second(),
+            "generatedTokens": self.decode["generatedTokens"],
+            "timedTokens": self.decode["timedTokens"],
+            "untimedGenerations": self.decode["untimedGenerations"],
+            "decodeSeconds": self.decode["decodeSeconds"],
+            "proposer": self.decode["proposer"],
+            "draft": self.decode["draft"],
+            "acceptedTokensPerPass": self.decode["acceptedTokensPerPass"],
+            "draftFallback": self.decode["draftFallback"],
+            "wallSeconds": self.wall_seconds,
+        })
+    }
+}
+
+/// One describer's run over the set.
+struct CompareRun {
+    snapshot: Value,
+    weights_dir: PathBuf,
+    draft: Value,
+    /// The engine's measured `auto` decisions for this describer, backend and tier
+    /// ([`crate::block_draft::auto_decision_rows`]): why its proposer is its best measured one.
+    decisions: Vec<Value>,
+    /// CUDA: the card's memory before the load and its high-water over the run (`null` on MLX,
+    /// where the guard records the process footprint).
+    gpu_memory: Value,
+    warmup_seconds: f64,
+    replies: Vec<CompareReply>,
+}
+
+impl CompareRun {
+    fn valid_share(&self) -> f64 {
+        self.replies.iter().filter(|reply| reply.valid()).count() as f64 / self.replies.len() as f64
+    }
+
+    /// Mean of the per-reply decode speeds of the replies the engine timed.
+    fn mean_tokens_per_second(&self) -> Option<f64> {
+        let speeds: Vec<f64> = self
+            .replies
+            .iter()
+            .filter_map(CompareReply::tokens_per_second)
+            .collect();
+        (!speeds.is_empty()).then(|| speeds.iter().sum::<f64>() / speeds.len() as f64)
+    }
+
+    fn summary(&self) -> Value {
+        let mut proposers: Vec<String> = self
+            .replies
+            .iter()
+            .filter_map(|reply| reply.decode["proposer"].as_str().map(str::to_owned))
+            .collect();
+        proposers.sort();
+        proposers.dedup();
+        let tokens: f64 = self
+            .replies
+            .iter()
+            .filter_map(|r| r.decode["timedTokens"].as_f64())
+            .sum();
+        let seconds: f64 = self
+            .replies
+            .iter()
+            .filter_map(|r| r.decode["decodeSeconds"].as_f64())
+            .sum();
+        json!({
+            "model": self.snapshot["model"],
+            "repo": self.snapshot["repo"],
+            "revision": self.snapshot["revision"],
+            "weightsDir": self.weights_dir,
+            "blockDraft": self.draft,
+            "autoDecisions": self.decisions,
+            "gpuMemory": self.gpu_memory,
+            "warmupSeconds": self.warmup_seconds,
+            "replies": self.replies.len(),
+            "validJson": self.replies.iter().filter(|reply| reply.valid()).count(),
+            "validJsonShare": self.valid_share(),
+            "timedReplies": self.replies.iter().filter(|r| r.tokens_per_second().is_some()).count(),
+            "meanDecodeTokensPerSecond": self.mean_tokens_per_second(),
+            "pooledDecodeTokensPerSecond": (seconds > 0.0).then(|| tokens / seconds),
+            "proposers": proposers,
+        })
+    }
+}
+
+/// Describe every image with `describer` at `tier`, as a dataset job would (see the section note).
+async fn describe_comparison_set(
+    describer: &'static TieredDescriber,
+    tier: &str,
+    settings: &Settings,
+    images: &[(CompareImage, image::DynamicImage)],
+) -> CompareRun {
+    let snapshot = compare_snapshot(describer, tier);
+    let weights_dir =
+        tiered_describer_weights_dir(settings, describer, tier).unwrap_or_else(|error| {
+            panic!(
+                "the {tier} tier of the {} resolves: {error}",
+                describer.display_name()
+            )
+        });
+    let relative = snapshot["relativeDir"]
+        .as_str()
+        .expect("a relative dir")
+        .to_owned();
+    assert!(
+        weights_dir.ends_with(&relative),
+        "the {tier} tier resolved to {} instead of the pinned snapshot {relative}",
+        weights_dir.display()
+    );
+    let draft = crate::block_draft::installed_block_draft(
+        &settings.data_dir,
+        describer.model_id,
+        Some(tier),
+    );
+    let draft_record = draft_evidence(draft.as_ref());
+    let decisions = crate::block_draft::auto_decision_rows(describer, tier);
+    let card = CardPeak::start();
+    let model = DescribeModel::Tiered(describer);
+    let mut vision = VisionCaptionerDescriber::new(
+        model,
+        weights_dir.clone(),
+        format!("sw-f394-compare-{}", describer.model_id),
+    )
+    .with_block_draft(draft);
+    let (prompt, _) = DescribePrompt::for_instruction(model, None);
+    let started = std::time::Instant::now();
+    vision
+        .describe(synthetic_scene(512, 384), &prompt, CancelFlag::new())
+        .await
+        .unwrap_or_else(|error| panic!("the {} loads: {error}", describer.display_name()))
+        .unwrap_or_else(|error| {
+            panic!(
+                "the {} warm-up generates: {error}",
+                describer.display_name()
+            )
+        });
+    let warmup_seconds = started.elapsed().as_secs_f64();
+    eprintln!(
+        "COMPARE warmup model={} tier={tier} wall_s={warmup_seconds:.1} draft={draft_record}",
+        describer.model_id
+    );
+    let mut replies = Vec::with_capacity(images.len());
+    for (image, decoded) in images {
+        // A fresh tally per image, so the record is this reply's alone.
+        vision.decode = crate::block_draft::DescribeDecode::shared(describer.no_block_draft);
+        let started = std::time::Instant::now();
+        let reply = vision
+            .describe(decoded.clone(), &prompt, CancelFlag::new())
+            .await
+            .unwrap_or_else(|error| {
+                panic!("the {} stays loaded: {error}", describer.display_name())
+            });
+        let wall_seconds = started.elapsed().as_secs_f64();
+        let decode = vision
+            .decode_record()
+            .expect("a tiered describer records its decode")["describe"]
+            .clone();
+        let (raw, error, fields) = match reply {
+            Ok(raw) => match vision.parse(&raw) {
+                Ok(parsed) => (Some(raw), None, Some(parsed.fields)),
+                Err(error) => (Some(raw), Some(format!("invalid JSON: {error}")), None),
+            },
+            Err(error) => (None, Some(error), None),
+        };
+        let reply = CompareReply {
+            raw,
+            error,
+            fields,
+            decode,
+            wall_seconds,
+        };
+        eprintln!(
+            "COMPARE model={} tier={tier} image={} valid_json={} tok_s={:?} proposer={} wall_s={wall_seconds:.1}",
+            describer.model_id,
+            image.id,
+            reply.valid(),
+            reply.tokens_per_second(),
+            reply.decode["proposer"],
+        );
+        replies.push(reply);
+    }
+    CompareRun {
+        snapshot,
+        weights_dir,
+        draft: draft_record,
+        decisions,
+        gpu_memory: card.finish(),
+        warmup_seconds,
+        replies,
+    }
+}
+
+/// CUDA: the job's card (`CUDA_VISIBLE_DEVICES`, a physical nvidia-smi index), its `memory.used`
+/// before a describer loads, and a sampler thread polling it every 100 ms for the high-water. The
+/// guard holds the card for this job alone, so the high-water is this run's (other non-CI
+/// processes may hold memory: the delta above the baseline is what this run added; a transient
+/// shorter than the poll can be missed). Does nothing on macOS.
+struct CardPeak {
+    #[cfg(not(target_os = "macos"))]
+    sampler: Option<(String, u64, Arc<AtomicBool>, std::thread::JoinHandle<u64>)>,
+}
+
+impl CardPeak {
+    fn start() -> Self {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let index = std::env::var("CUDA_VISIBLE_DEVICES")
+                .ok()
+                .and_then(|devices| devices.split(',').next().map(|d| d.trim().to_owned()))
+                .filter(|device| !device.is_empty())
+                .unwrap_or_else(|| "0".to_owned());
+            let sampler = crate::iris_gpu_smoke::nvidia_memory_used_mib(&index).map(|baseline| {
+                let stop = Arc::new(AtomicBool::new(false));
+                let handle = {
+                    let (stop, index) = (Arc::clone(&stop), index.clone());
+                    std::thread::spawn(move || {
+                        let mut peak = baseline;
+                        while !stop.load(Ordering::Relaxed) {
+                            if let Some(used) =
+                                crate::iris_gpu_smoke::nvidia_memory_used_mib(&index)
+                            {
+                                peak = peak.max(used);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        }
+                        peak
+                    })
+                };
+                (index, baseline, stop, handle)
+            });
+            Self { sampler }
+        }
+        #[cfg(target_os = "macos")]
+        Self {}
+    }
+
+    fn finish(self) -> Value {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let Some((index, baseline, stop, handle)) = self.sampler else {
+                return json!({ "error": "nvidia-smi memory.used did not read" });
+            };
+            stop.store(true, Ordering::Relaxed);
+            let peak = handle.join().expect("the card sampler joins");
+            json!({
+                "gpu": index,
+                "baselineMib": baseline,
+                "peakMib": peak,
+                "peakDeltaMib": peak.saturating_sub(baseline),
+                "method": "nvidia-smi memory.used on the job's card, polled every 100 ms from before the load to the last reply; card-wide high-water",
+            })
+        }
+        #[cfg(target_os = "macos")]
+        Value::Null
+    }
+}
+
+/// A markdown table cell: one line, pipes escaped.
+fn md_cell(text: &str) -> String {
+    text.trim()
+        .replace('|', "\\|")
+        .replace("\r\n", "<br>")
+        .replace('\n', "<br>")
+}
+
+/// The side-by-side file Michael reads: the verdicts, the per-model summary, then per image both
+/// replies field by field (a reply that did not parse shows its raw text instead).
+fn comparison_markdown(
+    backend: &str,
+    tier: &str,
+    images: &[CompareImage],
+    runs: &[CompareRun],
+    verdict: &Value,
+) -> String {
+    let [qwen4, qwen38] = runs else {
+        unreachable!("two describers")
+    };
+    let speed = |run: &CompareRun| {
+        run.mean_tokens_per_second()
+            .map_or_else(|| "n/a".to_owned(), |speed| format!("{speed:.1} tok/s"))
+    };
+    let mut md = format!(
+        "# Qwen4-35B-A3B vs Qwen3.8-27B describer, {backend} {tier} (SW-F394 AT2, AT3)\n\n\
+         Production dataset-describe request (default instruction, JSON output contract, Fast mode, \
+         `speculative: auto` with the installed block draft), one image at a time.\n\n\
+         - **AT2** (Qwen4 valid-JSON share >= Qwen3.8): **{}**\n\
+         - **AT3** (Qwen4 mean decode speed > Qwen3.8): **{}**\n\n",
+        verdict["at2"]["result"].as_str().unwrap_or_default(),
+        verdict["at3"]["result"].as_str().unwrap_or_default(),
+    );
+    md += &format!(
+        "## How each model ran\n\n\
+         Each model runs its production `auto` choice; nothing is tuned for this comparison. \
+         Qwen3.8-27B's baseline is therefore its production `auto` choice at {tier}, which the \
+         engine takes from its measured decision rows (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) for \
+         this backend and tier, listed below: `auto` runs a block draft only where its row prefers \
+         it, and otherwise keeps the model's MTP head because the draft measured slower. A row with \
+         no reason, or whose reason says the measurement is pending, is not a measurement: there \
+         `auto` keeps MTP until one is made, so that cell is the default, not a measured best.\n\n\
+         Requests run one image at a time. A production dataset job sends a tiered describer its \
+         images in batches of 8, and a batch decodes without a proposer (both engines' batched \
+         generate runs plain continuous decoding and reports no per-request timing), so these \
+         speeds are each model's single-request speculative decode, not a dataset job's \
+         throughput.\n\n"
+    );
+    for (name, run) in [("Qwen4-35B-A3B", qwen4), ("Qwen3.8-27B", qwen38)] {
+        for row in &run.decisions {
+            md += &format!(
+                "- {name}, {} {}: {} — {}\n",
+                row["backend"].as_str().unwrap_or_default(),
+                row["format"].as_str().unwrap_or_default(),
+                if row["prefer"] == true {
+                    "auto runs the draft"
+                } else {
+                    "auto keeps MTP"
+                },
+                row["reason"].as_str().unwrap_or("no measured decision"),
+            );
+        }
+    }
+    md += "\n| | Qwen4-35B-A3B | Qwen3.8-27B |\n|---|---|---|\n";
+    let row = |label: &str, a: String, b: String| {
+        format!("| {label} | {} | {} |\n", md_cell(&a), md_cell(&b))
+    };
+    md += &row(
+        "Snapshot",
+        format!(
+            "{}@{}",
+            qwen4.snapshot["repo"].as_str().unwrap_or_default(),
+            qwen4.snapshot["revision"].as_str().unwrap_or_default()
+        ),
+        format!(
+            "{}@{}",
+            qwen38.snapshot["repo"].as_str().unwrap_or_default(),
+            qwen38.snapshot["revision"].as_str().unwrap_or_default()
+        ),
+    );
+    md += &row(
+        "Valid JSON",
+        format!(
+            "{} of {}",
+            qwen4.summary()["validJson"],
+            qwen4.replies.len()
+        ),
+        format!(
+            "{} of {}",
+            qwen38.summary()["validJson"],
+            qwen38.replies.len()
+        ),
+    );
+    md += &row("Mean decode speed", speed(qwen4), speed(qwen38));
+    md += &row(
+        "Proposers",
+        qwen4.summary()["proposers"].to_string(),
+        qwen38.summary()["proposers"].to_string(),
+    );
+    md += &row(
+        "Block draft",
+        qwen4.draft.to_string(),
+        qwen38.draft.to_string(),
+    );
+    if !qwen4.gpu_memory.is_null() || !qwen38.gpu_memory.is_null() {
+        let peak = |run: &CompareRun| {
+            format!(
+                "{} MiB peak, {} MiB above the {} MiB before the load",
+                run.gpu_memory["peakMib"],
+                run.gpu_memory["peakDeltaMib"],
+                run.gpu_memory["baselineMib"]
+            )
+        };
+        md += &row("GPU memory", peak(qwen4), peak(qwen38));
+    }
+    for (index, image) in images.iter().enumerate() {
+        let (a, b) = (&qwen4.replies[index], &qwen38.replies[index]);
+        md += &format!(
+            "\n## {}. {}\n\n`{}` — {}\n\n| | Qwen4-35B-A3B | Qwen3.8-27B |\n|---|---|---|\n",
+            index + 1,
+            image.id,
+            image.path,
+            image.source
+        );
+        let decode = |reply: &CompareReply| {
+            format!(
+                "{} · {} · {} tokens",
+                reply
+                    .tokens_per_second()
+                    .map_or_else(|| "untimed".to_owned(), |s| format!("{s:.1} tok/s")),
+                reply.decode["proposer"].as_str().unwrap_or("no proposer"),
+                reply.decode["generatedTokens"],
+            )
+        };
+        md += &row("Valid JSON", a.valid().to_string(), b.valid().to_string());
+        md += &row("Decode", decode(a), decode(b));
+        for (slot, name) in DESCRIBE_FIELDS.iter().enumerate() {
+            let text = |reply: &CompareReply| match &reply.fields {
+                Some(fields) => fields[slot].clone(),
+                None if slot == 0 => format!(
+                    "{} — raw reply: {}",
+                    reply.error.as_deref().unwrap_or("no reply"),
+                    reply.raw.as_deref().unwrap_or("")
+                ),
+                None => String::new(),
+            };
+            md += &row(name, text(a), text(b));
+        }
+    }
+    md
+}
+
+/// AT2 (Qwen4's valid-JSON share is no lower than Qwen3.8's) and AT3 (Qwen4's mean decode speed is
+/// higher; a model with no timed reply fails it), and the record of both.
+fn comparison_verdict(qwen4: &CompareRun, qwen38: &CompareRun) -> (bool, bool, Value) {
+    let at2 = qwen4.valid_share() >= qwen38.valid_share();
+    let at3 = matches!(
+        (qwen4.mean_tokens_per_second(), qwen38.mean_tokens_per_second()),
+        (Some(a), Some(b)) if a > b
+    );
+    let label = |pass: bool| if pass { "pass" } else { "fail" };
+    let verdict = json!({
+        "at2": {
+            "result": label(at2),
+            "rule": "Qwen4 valid-JSON share >= Qwen3.8-27B valid-JSON share",
+            "qwen4": qwen4.valid_share(),
+            "qwen38": qwen38.valid_share(),
+        },
+        "at3": {
+            "result": label(at3),
+            "rule": "Qwen4 mean decode tok/s > Qwen3.8-27B mean decode tok/s",
+            "qwen4": qwen4.mean_tokens_per_second(),
+            "qwen38": qwen38.mean_tokens_per_second(),
+        },
+    });
+    (at2, at3, verdict)
+}
+
+/// The comparison body both backends run (see the section note).
+async fn run_describer_comparison(backend: &str) {
+    // The worker's stdout event sink, so each `describe_generation_stats` line lands in the log.
+    sceneworks_core::observability::init_logging();
+    let tier = requested_tier();
+    let images: Vec<(CompareImage, image::DynamicImage)> = compare_images()
+        .into_iter()
+        .map(|image| {
+            let decoded = crate::image_decode::decode_image_any(&image.absolute)
+                .unwrap_or_else(|error| panic!("{} decodes: {error}", image.path));
+            (image, decoded)
+        })
+        .collect();
+    let hf_hub_cache = PathBuf::from(
+        std::env::var("HF_HUB_CACHE").expect("set $HF_HUB_CACHE to the real-weights hub"),
+    );
+    assert!(
+        hf_hub_cache.is_dir(),
+        "HF_HUB_CACHE is not a directory: {}",
+        hf_hub_cache.display()
+    );
+    let temp = tempfile::tempdir().expect("comparison tempdir creates");
+    let settings = Settings::for_test(temp.path().join("data"));
+    let mut runs = Vec::with_capacity(COMPARED.len());
+    for describer in COMPARED {
+        runs.push(describe_comparison_set(describer, &tier, &settings, &images).await);
+        // The next describer loads alone, as the refine cache's evict-before-load would do anyway.
+        crate::refine_model_cache::evict_resident_refiner()
+            .await
+            .expect("the describer evicts");
+    }
+    let [qwen4, qwen38] = runs.as_slice() else {
+        unreachable!("two describers")
+    };
+    let (at2, at3, verdict) = comparison_verdict(qwen4, qwen38);
+    let image_rows: Vec<Value> = images
+        .iter()
+        .enumerate()
+        .map(|(index, (image, decoded))| {
+            json!({
+                "id": image.id,
+                "path": image.path,
+                "source": image.source,
+                "width": decoded.width(),
+                "height": decoded.height(),
+                "qwen4": qwen4.replies[index].evidence(),
+                "qwen38": qwen38.replies[index].evidence(),
+            })
+        })
+        .collect();
+    let test_fqn = std::thread::current()
+        .name()
+        .unwrap_or("describer_comparison")
+        .to_owned();
+    let evidence = json!({
+        "schemaVersion": 1,
+        "test_fqn": test_fqn,
+        "backend": backend,
+        "tier": tier,
+        "request": {
+            "instruction": "the describer's default (DescribePrompt::for_instruction(model, None))",
+            "reviewMode": "fast",
+            "exclusions": [],
+            "speculative": "auto, checked linearly, with the installed block draft auto prefers",
+            "batching": "one image per request",
+        },
+        "verdict": verdict,
+        "models": { "qwen4": qwen4.summary(), "qwen38": qwen38.summary() },
+        "images": image_rows,
+    });
+    eprintln!("COMPARE_VERDICT {verdict}");
+    if let Some(output_dir) = std::env::var_os("MODEL_PROOF_OUTPUT_DIR") {
+        let output_dir = PathBuf::from(output_dir);
+        assert!(output_dir.is_absolute() && output_dir.is_dir());
+        let write = |name: &str, bytes: &[u8]| {
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(output_dir.join(name))
+                .and_then(|mut file| file.write_all(bytes))
+                .unwrap_or_else(|error| panic!("write {name}: {error}"));
+        };
+        write(
+            "comparison.json",
+            &serde_json::to_vec_pretty(&evidence).expect("the evidence serializes"),
+        );
+        let originals: Vec<CompareImage> = images.into_iter().map(|(image, _)| image).collect();
+        write(
+            "comparison.md",
+            comparison_markdown(backend, &tier, &originals, &runs, &verdict).as_bytes(),
+        );
+    }
+    // The CUDA guard samples the card as soon as this process exits (see the smoke above).
+    if cfg!(not(target_os = "macos")) {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+    assert!(
+        at2 && at3,
+        "SW-F394 acceptance not met (evidence written): {verdict}"
+    );
+    eprintln!("MODEL_INFERENCE_BODY_COMPLETED {test_fqn}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real-weight describer comparison (SW-F394 AT2/AT3); needs both describers' pinned Candle tier under HF_HUB_CACHE and a CUDA device"]
+async fn describer_comparison_on_cuda() {
+    run_describer_comparison("candle-cuda").await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real-weight describer comparison (SW-F394 AT2/AT3); needs both describers' pinned MLX tier under HF_HUB_CACHE"]
+async fn describer_comparison_on_mlx() {
+    run_describer_comparison("mlx").await;
+}
+
+/// The verdicts and the side-by-side file, from replies made up here (no model): a parse failure
+/// shows its raw reply, speeds are per-reply means, and a model with no timed reply fails AT3.
+#[test]
+fn the_comparison_verdict_and_side_by_side_file_read_the_replies() {
+    let reply = |valid: bool, tok_s: Option<f64>, text: &str| CompareReply {
+        raw: Some(text.to_owned()),
+        error: (!valid).then(|| "invalid JSON: expected value".to_owned()),
+        fields: valid
+            .then(|| std::array::from_fn(|slot| format!("{text} {}", DESCRIBE_FIELDS[slot]))),
+        decode: json!({
+            "proposer": "block_draft",
+            "generatedTokens": 100,
+            "decodeSeconds": tok_s.map(|speed| 100.0 / speed),
+            "decodeTokensPerSecond": tok_s,
+        }),
+        wall_seconds: 1.0,
+    };
+    let run = |replies: Vec<CompareReply>| CompareRun {
+        snapshot: json!({ "model": "m", "repo": "a/b", "revision": "r" }),
+        weights_dir: PathBuf::from("/hub/a"),
+        draft: Value::Null,
+        decisions: vec![json!({
+            "backend": "Mlx", "format": "dflash2", "prefer": false,
+            "reason": "run 1: DFlash2 loses to MTP",
+        })],
+        gpu_memory: json!({ "baselineMib": 1000, "peakMib": 30000, "peakDeltaMib": 29000 }),
+        warmup_seconds: 1.0,
+        replies,
+    };
+    let qwen4 = run(vec![
+        reply(true, Some(90.0), "fox|one"),
+        reply(true, Some(110.0), "apple"),
+    ]);
+    let qwen38 = run(vec![
+        reply(true, Some(40.0), "fox two"),
+        reply(false, None, "{broken"),
+    ]);
+    let (at2, at3, verdict) = comparison_verdict(&qwen4, &qwen38);
+    assert!(at2 && at3, "{verdict}");
+    assert_eq!(verdict["at3"]["qwen4"], 100.0);
+    assert_eq!(verdict["at3"]["qwen38"], 40.0);
+    assert_eq!(qwen38.summary()["validJsonShare"], 0.5);
+    // Equal shares pass AT2; no timed reply on either side fails AT3.
+    let untimed = run(vec![reply(true, None, "x"), reply(true, None, "y")]);
+    let (at2, at3, _) = comparison_verdict(&untimed, &qwen4);
+    assert!(at2 && !at3);
+
+    let images: Vec<CompareImage> = ["one", "two"]
+        .into_iter()
+        .map(|id| CompareImage {
+            id: id.to_owned(),
+            path: format!("{id}.png"),
+            source: "made up".to_owned(),
+            absolute: PathBuf::from(format!("/{id}.png")),
+        })
+        .collect();
+    let runs = [qwen4, qwen38];
+    let md = comparison_markdown("mlx", "q4", &images, &runs, &verdict);
+    assert!(md.contains("**AT2** (Qwen4 valid-JSON share >= Qwen3.8): **pass**"));
+    assert!(
+        md.contains("| description | fox\\|one description | fox two description |"),
+        "{md}"
+    );
+    assert!(md.contains("invalid JSON: expected value — raw reply: {broken"));
+    assert!(md.contains("| Mean decode speed | 100.0 tok/s | 40.0 tok/s |"));
+    // The baseline and batching notes, each model's decision rows, and the card's peak.
+    assert!(md.contains("Qwen3.8-27B's baseline is therefore its production `auto` choice at q4"));
+    assert!(md.contains("batches of 8, and a batch decodes without a proposer"));
+    assert!(md.contains("- Qwen3.8-27B, Mlx dflash2: auto keeps MTP — run 1: DFlash2 loses to MTP"));
+    assert!(md
+        .contains("| GPU memory | 30000 MiB peak, 29000 MiB above the 1000 MiB before the load |"));
+}
+
+/// The decision rows the comparison cites come from the engine's table for this backend: each
+/// describer has one row per block-draft format at every tier, and Qwen4 prefers its draft at
+/// every tier it was measured at.
+#[test]
+fn the_comparison_cites_the_engines_decision_rows() {
+    for tier in ["q4", "q8", "bf16"] {
+        for describer in COMPARED {
+            let rows = crate::block_draft::auto_decision_rows(describer, tier);
+            assert_eq!(rows.len(), 2, "{tier} {}", describer.model_id);
+        }
+        let qwen4 = crate::block_draft::auto_decision_rows(&QWEN4_35B_A3B_DESCRIBER, tier);
+        assert!(
+            qwen4.iter().any(|row| row["format"] == "dflash2"
+                && row["prefer"] == true
+                && row["reason"].is_string()),
+            "{tier}: {qwen4:?}"
+        );
+    }
+}

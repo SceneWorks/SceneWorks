@@ -1,15 +1,15 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "6aab10add6cf9fbb1c09eeb01ee81a5fa600c578",
+  "inferenceRevision": "bc3f1d9abfcb6cf403eaf1fb3ef39fe167f593aa",
   "models": {
     "bernini:candle": {
       "entryPoints": [
         "crates/media/candle-gen/candle-gen-bernini/src/bernini.rs",
         "crates/media/candle-gen/candle-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "768a7a0d94b2991ac4071bc38177c6b50e144bba69549038a5fead18f67b8463",
-      "closureFileCount": 816,
+      "digest": "428d2409c09fc75201e5415e4067cd158602e8ea520fbc3aa94bd8a3969a543a",
+      "closureFileCount": 820,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -282,6 +282,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -296,6 +298,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -834,7 +838,7 @@
         "crates/media/mlx-gen/mlx-gen-bernini/src/bernini.rs",
         "crates/media/mlx-gen/mlx-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "ac10661e2139ca3524092b5f7a3d9779ab8891064307b24518e8902f2c3de884",
+      "digest": "9ee4e791a055cb444816a2fb96e7ddc91b796e5a81df84452468235d1fa1a7e3",
       "closureFileCount": 659,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -1504,8 +1508,8 @@
         "crates/media/candle-gen/candle-gen-bernini/src/bernini.rs",
         "crates/media/candle-gen/candle-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "c512e80f2489a0023c5cbc3a7fa743a857b5d61bb9d9ded6bfee16ebbfa21295",
-      "closureFileCount": 816,
+      "digest": "1ea7ef03522b5e935857eed63407c3790bd8f7e203703c129cfa9c164bee98f3",
+      "closureFileCount": 820,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -1778,6 +1782,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -1792,6 +1798,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -2331,7 +2339,7 @@
         "crates/media/mlx-gen/mlx-gen-bernini/src/bernini.rs",
         "crates/media/mlx-gen/mlx-gen-bernini/src/memory_strategy.rs"
       ],
-      "digest": "f5845032a1c8c91bba0df9f400bda3fd9950c3f8c5fcb13cfc67a4d5fe87aaff",
+      "digest": "227c1a930c3f5d6429fc3b360225b99c3799a7f4027f9c6276fb8c24a7ce08a4",
       "closureFileCount": 659,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -3001,8 +3009,8 @@
         "crates/media/candle-gen/candle-gen-chroma/src/lib.rs",
         "crates/media/candle-gen/candle-gen-chroma/src/memory_strategy.rs"
       ],
-      "digest": "27b1febbdb7da9f69de63e03460607ea6848bf860531b87010d38dcc53e26788",
-      "closureFileCount": 758,
+      "digest": "213d973bed7f0f1dbd9683ec8cf91e06d47816050d9c3bb7e48ee8306988a855",
+      "closureFileCount": 762,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -3259,6 +3267,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -3273,6 +3283,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -3771,7 +3783,7 @@
         "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-chroma/src/model.rs"
       ],
-      "digest": "6840949768f941e635ae72a5e89c136f15a99b72a1da28610f54fc0898df758c",
+      "digest": "c2f99dabf577cdae1a976e28ebadf7eeaa511d987c64abc8f888034cebc3c8fa",
       "closureFileCount": 740,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -4522,8 +4534,8 @@
         "crates/media/candle-gen/candle-gen-chroma/src/lib.rs",
         "crates/media/candle-gen/candle-gen-chroma/src/memory_strategy.rs"
       ],
-      "digest": "d02ca1810da35353c9a7508e406ac686912e2923da268a8a08abb6013c4ee3a6",
-      "closureFileCount": 758,
+      "digest": "4e6aa49cbe9ddd2eddc51cb59f4a4d8c18bc3bd490ca9c1ebedaea4026b28867",
+      "closureFileCount": 762,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -4780,6 +4792,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -4794,6 +4808,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -5292,7 +5308,7 @@
         "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-chroma/src/model.rs"
       ],
-      "digest": "72f1d5643a2c0ec5c8b596ca165ba0a06b4cb254e3cb5a122c7277baecbbbab2",
+      "digest": "de0b7fceffc38e62a810dc2709a4611a59c3ae2fa06fa824b471ba38940a5d3e",
       "closureFileCount": 740,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -6043,8 +6059,8 @@
         "crates/media/candle-gen/candle-gen-chroma/src/lib.rs",
         "crates/media/candle-gen/candle-gen-chroma/src/memory_strategy.rs"
       ],
-      "digest": "1013fc3ae2396c75ac82ed4045fce843267754a1d30ae7057e3f3ed252e90fd9",
-      "closureFileCount": 758,
+      "digest": "4a4647e2f5cd82d25281ca04eab5876493b9b05c03424d3cbc85e03bb1120df6",
+      "closureFileCount": 762,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -6301,6 +6317,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -6315,6 +6333,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -6813,7 +6833,7 @@
         "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-chroma/src/model.rs"
       ],
-      "digest": "7072d7367f6c509379c705d7a3b72ceb4b3a528aec99aa0825d444510e0bee33",
+      "digest": "9f97b0821530aa5e225d8af2ddec6397cfe8d5c855d2a37de05597885611b227",
       "closureFileCount": 740,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -7564,8 +7584,8 @@
         "crates/media/candle-gen/candle-gen-flux2/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux2/src/memory_strategy.rs"
       ],
-      "digest": "86d66e0eb6c47214bf2abf6b9a1e5df2d429ffe16461e5e94be21fe52f0eec9f",
-      "closureFileCount": 763,
+      "digest": "32fec1f98741b1370b1ea59e8d7647a190ff48b6bf9a8a3ce2d978e986e548d0",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -7822,6 +7842,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -7836,6 +7858,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -8338,7 +8362,7 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "993d47f0205558fc899b5acf922dba8a16c260b8e8ca23662d43c9b72006220f",
+      "digest": "5ab5f2ef9ca5fbc4e474f777d6349839b0bc545d4ee93a52235bc519b740d94d",
       "closureFileCount": 578,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -8927,8 +8951,8 @@
         "crates/media/candle-gen/candle-gen-flux2/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux2/src/memory_strategy.rs"
       ],
-      "digest": "24850bac7b1a6886bec755f3d05c895d753df4569f693db98db5bd1078db7b3f",
-      "closureFileCount": 763,
+      "digest": "133109f29cc68272f028448b82b2f79cdd5213ac0d6129fd06814907bf5c77e6",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -9185,6 +9209,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -9199,6 +9225,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -9702,7 +9730,7 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "13ff20c9bba5a384364011039c2365368761e782470f80fb4c4705eb425d9e3d",
+      "digest": "c5eb62b9d2b9bdc558fb277cce1da578f7dd617e3899e0b5d038295da3338e3c",
       "closureFileCount": 578,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -10292,8 +10320,8 @@
         "crates/media/candle-gen/candle-gen-flux2/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux2/src/memory_strategy.rs"
       ],
-      "digest": "ec216012df674ad88b4b11ca485cec9168c264daf0b0bbe69e2952a0da718ccc",
-      "closureFileCount": 763,
+      "digest": "a487179fb499eaf3db9bde5b2310354bc64e1c3e9997821d5fda8fdb2c2a759f",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -10550,6 +10578,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -10564,6 +10594,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -11068,7 +11100,7 @@
         "crates/media/mlx-gen/mlx-gen-flux2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux2/src/model.rs"
       ],
-      "digest": "3385c18558726e5d2c741f1da8fc78272f2d533f507e6b6f4c00536dceb7007c",
+      "digest": "7f0d2ea5ee72cbb33f1bd8197bb7fcffb761f5c5c017e2b31b6bf50ca31e872f",
       "closureFileCount": 578,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -11657,8 +11689,8 @@
         "crates/media/candle-gen/candle-gen-flux3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-flux3/src/model.rs"
       ],
-      "digest": "60a5a554510f58a5ada1ad7524a3966227c444b7bcbd3b06986e5e784e3dc1bb",
-      "closureFileCount": 763,
+      "digest": "bf40c313f5713ddcef9d0dd1e1f5c20426146881f098456d495e0519e85b1c2e",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -11939,6 +11971,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -11953,6 +11987,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -12431,7 +12467,7 @@
         "crates/media/mlx-gen/mlx-gen-flux3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux3/src/model.rs"
       ],
-      "digest": "0c2a07ca45abb2c1904475aea8a90a1dd7d3d9e93bc83d388575128f971ee15e",
+      "digest": "5a088a69024292b98165173c8f69ad192827756a671f0d228a1c5b8bd66048db",
       "closureFileCount": 588,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -13030,8 +13066,8 @@
         "crates/media/candle-gen/candle-gen-flux3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-flux3/src/model.rs"
       ],
-      "digest": "ba6c7542cab4ccf0d7651a0658b425f25005bba94570d8e6406ed6c5bb52a48b",
-      "closureFileCount": 763,
+      "digest": "d6eb80c1e3698b71972657e4f4464061c0bbbdcd6b5af3e76479ddc609f88453",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -13312,6 +13348,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -13326,6 +13364,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -13804,7 +13844,7 @@
         "crates/media/mlx-gen/mlx-gen-flux3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux3/src/model.rs"
       ],
-      "digest": "9f3af8efc731be34e794db57da8f58adfbe82e14c94744a22e5b44398ff73c51",
+      "digest": "4d947f0360ac968202d9b17e283c31458f08a1b940deb99e502f3ef249bd1d5d",
       "closureFileCount": 588,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -14403,8 +14443,8 @@
         "crates/media/candle-gen/candle-gen-flux/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs"
       ],
-      "digest": "d4d00798259419dc8ff09a3f8e538dea56d35e080680c5fda877b4b27d74ef87",
-      "closureFileCount": 836,
+      "digest": "ea93f1801fc4d6ef2c2541e84986933e1064856342484081fedf82375a1f3ee4",
+      "closureFileCount": 840,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -14676,6 +14716,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -14690,6 +14732,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -15251,7 +15295,7 @@
         "crates/media/mlx-gen/mlx-gen-flux/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux/src/model.rs"
       ],
-      "digest": "6f7a5a8062619cf1df675d43a1853d8603caf8d89cdd5e754fc2c5dc019ba125",
+      "digest": "3f2d904674cf60c0ef46dfb863ade3e80d24715df1a4f9db7045c80a6a1a2d80",
       "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -15989,8 +16033,8 @@
         "crates/media/candle-gen/candle-gen-flux/src/lib.rs",
         "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs"
       ],
-      "digest": "6dd8d5fc74c43793acb6909e2ab4aba628aea1d8d420b15381edb253120e17c1",
-      "closureFileCount": 836,
+      "digest": "a44da822bed475a5216d790af5be5751a30e09f5f74a0a61aa6ad9d738c2c1ad",
+      "closureFileCount": 840,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -16262,6 +16306,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -16276,6 +16322,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -16837,7 +16885,7 @@
         "crates/media/mlx-gen/mlx-gen-flux/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-flux/src/model.rs"
       ],
-      "digest": "0fbf57869662c48204027a46b19b7e8081fc6dcda78a373e8463074371453756",
+      "digest": "9a5928a01faba7ca9da610453b64dd181294122787df732c660d61ac94d893df",
       "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -17574,8 +17622,8 @@
         "crates/media/candle-gen/candle-gen-ideogram/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ideogram/src/memory_strategy.rs"
       ],
-      "digest": "0fa7668bbd46ce06d327c67597b71a6e04dd2be5428e04ee21c9d06ab66280b4",
-      "closureFileCount": 758,
+      "digest": "a26ccec5b87c4113095ee8d50dcd4528cab8289bdf647427e27f327eb5c77d33",
+      "closureFileCount": 762,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -17833,6 +17881,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -17847,6 +17897,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -18342,7 +18394,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "255374bc92ff963cbd6b9f24499c3f91d03551aef77ab701d5e20cc139468770",
+      "digest": "a27707979567dc2d206d74462f50396013e2dc2a14cd5af2678ba2383930652a",
       "closureFileCount": 596,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -18948,8 +19000,8 @@
         "crates/media/candle-gen/candle-gen-ideogram/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ideogram/src/memory_strategy.rs"
       ],
-      "digest": "8cb8b2cb1895b5be6c3d27af4114a6ab31ac03177c16abee839f9b48cb045aa6",
-      "closureFileCount": 758,
+      "digest": "0df0d8e8dfc410de83a102bd8061acef92b8b9aaf755a1976ed5ca224f948c39",
+      "closureFileCount": 762,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -19207,6 +19259,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -19221,6 +19275,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -19716,7 +19772,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "41a61a3c42b2ac2b551d24e613d27079486b159216778145a5507c8ffccae5bf",
+      "digest": "a4e741276a3640059e4e7f59bcce88d314eff11dd277c0549d2957a6b05dad3a",
       "closureFileCount": 596,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -20323,8 +20379,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "61746c6a570d7338150799bdd0ea17b528854252b9da69d24898480efe6053df",
-      "closureFileCount": 807,
+      "digest": "6044caa5b40a8dc441f92730351c90473aa79c33bb5385be81c311de3b1c7518",
+      "closureFileCount": 811,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -20587,6 +20643,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -20601,6 +20659,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -21141,7 +21201,7 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "dbcd143717feb79ee7c7ca3077a30e0e127614228a34cd7eaef4421f3dbcd429",
+      "digest": "4b9d99b404cc791928ec418fd8b060f3f332eed1288d046875f7574cc2152e16",
       "closureFileCount": 653,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -21805,8 +21865,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "723f3349a3e32cc72738062dd6d36bebd4e958f4b8ea8622da11a7bf3bc55bba",
-      "closureFileCount": 807,
+      "digest": "1a8b25805d81fedd97f0ae757b3246d11685c3e88a623a61b7098c76c627e36f",
+      "closureFileCount": 811,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -22069,6 +22129,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -22083,6 +22145,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -22623,7 +22687,7 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "7eabfc7482b321d475a8abcff117e515f1ae1aad2f91b79ecda9ce3bd7439ec5",
+      "digest": "b1786c700b28ff2ed104eabd251c10a1cad5f18ff0995c5280282b4e5d36cbff",
       "closureFileCount": 653,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -23287,8 +23351,8 @@
         "crates/media/candle-gen/candle-gen-instantid/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-instantid/src/model.rs"
       ],
-      "digest": "0d1eecff684200728ea16b8a7d8f0240c58b99f1da3db30eb9315f3be34a04db",
-      "closureFileCount": 817,
+      "digest": "477a18fd556e88e784f84738c01bf0c0bc86a8391215596544e9ba38697f3de8",
+      "closureFileCount": 821,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -23552,6 +23616,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -23566,6 +23632,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -24115,7 +24183,7 @@
         "crates/media/mlx-gen/mlx-gen-instantid/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-instantid/src/model.rs"
       ],
-      "digest": "b4987845b39de24a0a0b60333749b42a045e2facceba9cf1e0cde12f4c4cd5f2",
+      "digest": "53a2c96feabaeaf0123933d5ee0e11e97a0830e6400e484eba38802f5b8752fe",
       "closureFileCount": 663,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -24789,8 +24857,8 @@
         "crates/media/candle-gen/candle-gen-iris/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-iris/src/model.rs"
       ],
-      "digest": "e3a2682ec1ec216cbc07b90f77ff24d0bd9e8ea00bdae818e56f776ec3d62e9c",
-      "closureFileCount": 751,
+      "digest": "be57dcc2aef53668072bb5a2a2504dbd4d74b10663bb05128c6e91cd0c595eed",
+      "closureFileCount": 755,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -25070,6 +25138,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -25084,6 +25154,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -25551,7 +25623,7 @@
         "crates/media/mlx-gen/mlx-gen-iris/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-iris/src/model.rs"
       ],
-      "digest": "9228b07bc73c4a38064313eab9739f7a88388e40d5cbb9f36a393afdf57635e4",
+      "digest": "91f866546e3d419c68e333a7e74411e68f5b757992e0e83a4a3723c54dcfb837",
       "closureFileCount": 557,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -26119,8 +26191,8 @@
         "crates/media/candle-gen/candle-gen-iris/src/depth.rs",
         "crates/media/candle-gen/candle-gen-iris/src/memory_strategy.rs"
       ],
-      "digest": "2d38c554119955a22a680b588ec3226f5fbdaa2d8c50814a3d9021f557084d4a",
-      "closureFileCount": 751,
+      "digest": "ee4561416c4c2e3ffad01a297e35aabecddf85c47fac092292cb8c7f9dc362a7",
+      "closureFileCount": 755,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -26400,6 +26472,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -26414,6 +26488,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -26881,7 +26957,7 @@
         "crates/media/mlx-gen/mlx-gen-iris/src/depth.rs",
         "crates/media/mlx-gen/mlx-gen-iris/src/memory_strategy.rs"
       ],
-      "digest": "ea6b7128fb3d98025a7ef2bda8a2c504de5d2f5dde93c7cd5b215fba00b01bf2",
+      "digest": "e0e6d8d6108860bbea838579260917804b6cf7af967b487f28613d833c210d76",
       "closureFileCount": 557,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -27449,8 +27525,8 @@
         "crates/media/candle-gen/candle-gen-iris/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-iris/src/restoration.rs"
       ],
-      "digest": "9a96b2f519749d8890cbf4c83e740b2b4feca655f61d99ebee61be1502d27122",
-      "closureFileCount": 750,
+      "digest": "11b106cff8e041ac1e1cf8d3871c35d76913f39323282bdac738ad03e550ddff",
+      "closureFileCount": 754,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -27729,6 +27805,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -27743,6 +27821,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -28210,7 +28290,7 @@
         "crates/media/mlx-gen/mlx-gen-iris/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-iris/src/restoration.rs"
       ],
-      "digest": "a5c1a2323532d7410b0d8ba498fc1809f0959f207ec0cf07bd6c471af80647bd",
+      "digest": "1ebfa9b68778bc92ab46770baa113c362add752baaad0736c6bb6c41586a59ee",
       "closureFileCount": 554,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -28774,8 +28854,8 @@
         "crates/media/candle-gen/candle-gen-kolors/src/lib.rs",
         "crates/media/candle-gen/candle-gen-kolors/src/memory_strategy.rs"
       ],
-      "digest": "d33ccc69232ee6196d61a5a8379191bc96500980b8ce8e29b449825d1de90184",
-      "closureFileCount": 823,
+      "digest": "03d0c1154eea7e06c103d78ef2b9bbc96020cf5a86b2210817d100b89badc4c3",
+      "closureFileCount": 827,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -29038,6 +29118,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -29052,6 +29134,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -29607,7 +29691,7 @@
         "crates/media/mlx-gen/mlx-gen-kolors/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-kolors/src/registry.rs"
       ],
-      "digest": "d1c71c5b68f0ac762e252e1fd121ba963982c385c142e5d8a9b8cc3e6279484b",
+      "digest": "3d199c2b9049b00fe0478ca0e059055038addf7a13c1af22d291c4822f424a69",
       "closureFileCount": 665,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -30281,8 +30365,8 @@
       "entryPoints": [
         "crates/media/candle-gen/candle-gen-krea/src/lib.rs"
       ],
-      "digest": "d13bfaca728f9e7d7cf73d09e090ec7c9cd7dee0d873537faa5aeba9ee202671",
-      "closureFileCount": 820,
+      "digest": "0a6a4f1a79521280726feb5c3b7c07cbccf4eae32749a5b9dd1d0cad621ae17b",
+      "closureFileCount": 824,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -30546,6 +30630,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -30560,6 +30646,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -31111,7 +31199,7 @@
         "crates/media/mlx-gen/mlx-gen-krea/src/block_memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-krea/src/model.rs"
       ],
-      "digest": "d5efc46c67dade5d05ebae6f540a82a1b8e96afe42331ffcf59b808bd0a02c72",
+      "digest": "87ae94c74505711fb374507febc39f0feb2a55fb77b6273d02dd51e14a370d63",
       "closureFileCount": 716,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -31836,8 +31924,8 @@
       "entryPoints": [
         "crates/media/candle-gen/candle-gen-krea/src/lib.rs"
       ],
-      "digest": "0ca4d18eaf5487ec457eab2c0fecd1aa6a0d7b4433a50fbae47b4f84765384fb",
-      "closureFileCount": 820,
+      "digest": "91d40de1764262403c0662bfb27ec5ec25dc3bd3e17b795bfc70de6ccb06be1e",
+      "closureFileCount": 824,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -32101,6 +32189,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -32115,6 +32205,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -32666,7 +32758,7 @@
         "crates/media/mlx-gen/mlx-gen-krea/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-krea/src/model.rs"
       ],
-      "digest": "a2f28333bddb23df5e66a5a977518f52aef73dca039f7dc0c760d911c8247b73",
+      "digest": "40e4be829902e4b4c599ecdb32738806658fb355806ebf6f22a19e45cb50140d",
       "closureFileCount": 716,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -33393,7 +33485,7 @@
         "crates/media/mlx-gen/mlx-gen-krea-realtime/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-krea-realtime/src/pipeline.rs"
       ],
-      "digest": "ba056b85c99737f3bb0f31dcead2df58ee0bf4a63afe7d6e30445419a9156ce2",
+      "digest": "245bedf1c7d5443e178f83dd00954ca45c7259f7cd565b1c721bfbe2ad47b017",
       "closureFileCount": 649,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -34053,8 +34145,8 @@
         "crates/media/candle-gen/candle-gen-ltx/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ltx/src/memory_strategy.rs"
       ],
-      "digest": "11096075264b944f9b03ba9fa72f48569990bc06e849fc24e8b0baf4e53d2a61",
-      "closureFileCount": 805,
+      "digest": "1de40ec9fec6aedb0003961e033a5aaf1acf971791d448de28ca111328801986",
+      "closureFileCount": 809,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -34331,6 +34423,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -34345,6 +34439,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -34868,7 +34964,7 @@
         "crates/media/mlx-gen/mlx-gen-ltx/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-ltx/src/model.rs"
       ],
-      "digest": "9531b60e35c45fdacf162a6d33c7c26b6eda74c035508648cb877b93b4aff7c6",
+      "digest": "661fa368872deafaf7816ca0fb07f239f595c5cbc6c783b47e1f67711909a7e6",
       "closureFileCount": 656,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -35535,8 +35631,8 @@
         "crates/media/candle-gen/candle-gen-ltx/src/lib.rs",
         "crates/media/candle-gen/candle-gen-ltx/src/memory_strategy_2_5.rs"
       ],
-      "digest": "1f9a7ad842b0ec0afb159e9f9fe954fd6201eccc0a73649ea7aebc80518c62a6",
-      "closureFileCount": 805,
+      "digest": "dec2af5df716927b07f0e4924fd30215e1ac2662171e8c27a9f2103547dce2b8",
+      "closureFileCount": 809,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -35813,6 +35909,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -35827,6 +35925,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -36350,7 +36450,7 @@
         "crates/media/mlx-gen/mlx-gen-ltx/src/memory_strategy_2_5.rs",
         "crates/media/mlx-gen/mlx-gen-ltx/src/model.rs"
       ],
-      "digest": "f53b9e868465187257cc643203627a06bb8e12089b4020c67d36aa33ff854d79",
+      "digest": "afe6682b3b89787a4fd7e9298ffebcf64b876b78963fce2ac3cd5d75379260d3",
       "closureFileCount": 656,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -37016,8 +37116,8 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "3f07cc823f62a56e0aa7cc97c643ace4258d615db4516bac37fedb69b2af4a32",
-      "closureFileCount": 1104,
+      "digest": "055de997aabee2a1a7e0c9fba0ed376dcaed374f3bc9f67cd2773651afd445ed",
+      "closureFileCount": 1108,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -37312,6 +37412,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -37326,6 +37428,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -38130,7 +38234,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "d169a57df48da46a0c0aae6d1085aaa815db9d260682baeb77b7e49234fd2998",
+      "digest": "1f285de62795d6f5e74c6f8fc3a16be7917844312d4d5952a2f812e301c9c47c",
       "closureFileCount": 655,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -38795,8 +38899,8 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/image_memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/image_model.rs"
       ],
-      "digest": "681262f39623df1b878fe74e0edfe097daf4afdb821750c2ee939b0a3f62995a",
-      "closureFileCount": 1104,
+      "digest": "3f7dc6cf5c5118d48b27b70d8515d3a51cbbecbf5cb7e1babd91a97a7191e4b5",
+      "closureFileCount": 1108,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -39091,6 +39195,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -39105,6 +39211,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -39909,7 +40017,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/h3_image/memory.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/h3_image/model.rs"
       ],
-      "digest": "7a1c3fc608f57e64f79ba9c00d5737af1d45b0ffd1b1b2094b9c10c006ae8e96",
+      "digest": "38bdd55e8aba268022167383e3dc3ab3ebb39dc67d1c9f50c9bcab34ecdb2da1",
       "closureFileCount": 655,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -40575,8 +40683,8 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "5b4087b794f1c2e416d481d531ecfb24386f368135b631b812b1ee94633dc98f",
-      "closureFileCount": 1104,
+      "digest": "e27978b8ac02c667270775b7a413d2743fa949d6655f45857fb979a3efaa2d70",
+      "closureFileCount": 1108,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -40871,6 +40979,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -40885,6 +40995,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -41690,7 +41802,7 @@
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "5093f3171ba7db3f7574ed7dfe2c7c08a3c4dafc59de2388c8db1e55c8763424",
+      "digest": "8a7c91c7578018db88787289853ed4cab4f57c322f1a1315c02e4880f70cd5ed",
       "closureFileCount": 655,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -42356,8 +42468,8 @@
         "crates/media/candle-gen/candle-gen-pulid/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-pulid/src/pulid_flux.rs"
       ],
-      "digest": "94e6944f0d643b00479453cc8a769bd68625e335fae9f8cbcba1baf51cf0e959",
-      "closureFileCount": 852,
+      "digest": "01e51716b70d1fa75cba6e76cab2efc65536055abf3cb2079f88cbf2dce9c391",
+      "closureFileCount": 856,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -42629,6 +42741,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -42643,6 +42757,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -43219,7 +43335,7 @@
         "crates/media/mlx-gen/mlx-gen-pulid/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-pulid/src/pulid_flux.rs"
       ],
-      "digest": "060f6a02d3f90c895e295bb2fc64114b1fbc0a32a6447f1628a5252818f5a964",
+      "digest": "808b8af5946897911715b076820b73606a8b5403f144e75a913eea6433dd914c",
       "closureFileCount": 740,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -43969,8 +44085,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image/src/lib.rs",
         "crates/media/candle-gen/candle-gen-qwen-image/src/memory_strategy.rs"
       ],
-      "digest": "189ef42ccc2d36743066c411db2be57bccf8e1137e979e628a0c45cbae36d4e9",
-      "closureFileCount": 763,
+      "digest": "51ad1bbdfbeb7dfc4d890d1937ecf6852816b22929d7a604700294efb8294981",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -44227,6 +44343,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -44241,6 +44359,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -44742,7 +44862,7 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/model.rs"
       ],
-      "digest": "de1bd3e8eca8bb134d0fd37255abf3a1f2258930b61ad1c659547615348d9f07",
+      "digest": "6fef86db14aa9ccc61f0e848fd3fb32d92833e3690f595e2678d23860dc6f079",
       "closureFileCount": 687,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -45439,8 +45559,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/lib.rs",
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
       ],
-      "digest": "0142b18ff8ebebcd0504f48a72d786b7396f1be3c4cb41421bd32975f05dfceb",
-      "closureFileCount": 765,
+      "digest": "b1ee447167c896d084f910e85698fd8908ad377c1f18a6f7c8a8b506e29c16a2",
+      "closureFileCount": 769,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -45706,6 +45826,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -45720,6 +45842,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -46214,7 +46338,7 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/model.rs"
       ],
-      "digest": "c3ba3c4f43e8c439a185a094efba82e6df912392ff4a7a14401f5ec9b4a18265",
+      "digest": "11104978f030b784b1a3e6d4790d5dc8caca9c372b23e1885c5877fd7668cb40",
       "closureFileCount": 597,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -46821,8 +46945,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/lib.rs",
         "crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
       ],
-      "digest": "7222d3c996cabde6f2b3a3f139f9501f2fdde226e085cb4853fd6c7bac5e525a",
-      "closureFileCount": 765,
+      "digest": "f73b97a8b968ccf2494f253bcd6303d316f9619e8bb6d9d4302e42d06d495030",
+      "closureFileCount": 769,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -47088,6 +47212,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -47102,6 +47228,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -47596,7 +47724,7 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image-2-1/src/model.rs"
       ],
-      "digest": "3f835390acdc2c3bc0568d0711581d4d3f3979cc1b2b3b4992705efbcf469a06",
+      "digest": "ac2f594d2dbf7e086555e573e06e8eb893fc8d81b7f8dd3eea6e2f31bb293d24",
       "closureFileCount": 597,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -48204,8 +48332,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image/src/edit.rs",
         "crates/media/candle-gen/candle-gen-qwen-image/src/memory_strategy.rs"
       ],
-      "digest": "9124e784211fec9acd68ad12d6b94f0add1b7728a61a73034615466689929f40",
-      "closureFileCount": 763,
+      "digest": "cde7ff86368f72d82e6b90ec7f44b083164a25a4c05bc6ac6999b836ab3576c5",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -48462,6 +48590,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -48476,6 +48606,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -48978,7 +49110,7 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/model_edit.rs"
       ],
-      "digest": "cfe9ea80365f70cb1510baacf15619da5a0d226ca1e70e54994c13db2a76c511",
+      "digest": "dfef6c10be06c968a17b73e19ef26ccd75dea8e88327c7899556d40f63338902",
       "closureFileCount": 687,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -49676,8 +49808,8 @@
         "crates/media/candle-gen/candle-gen-qwen-image/src/edit.rs",
         "crates/media/candle-gen/candle-gen-qwen-image/src/memory_strategy.rs"
       ],
-      "digest": "a682ca0adba7ddb79f41ee2e22288b7a4f9c68f5f464c8eea69470e5a11a7ad8",
-      "closureFileCount": 763,
+      "digest": "5fde409d173d903eb835b946c5d9fbbe72d08552043c61ae4836ff8bdf100fae",
+      "closureFileCount": 767,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -49934,6 +50066,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -49948,6 +50082,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -50450,7 +50586,7 @@
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-qwen-image/src/model_edit.rs"
       ],
-      "digest": "fceb948fe5620548be121c5ee85a7bf652ba6ca351bddbf4bc08d5c2e689fa7f",
+      "digest": "d929e828f5e8f0d6f1caf1c23fb2f7482404206c16ecfc9649c55bd1612b6f93",
       "closureFileCount": 687,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -51148,8 +51284,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "b77d3130986423c6a0321f9529bd979bc5a41ff2fe22f9454d61808d7d818f4e",
-      "closureFileCount": 807,
+      "digest": "4d1b9273262edbff75caed176429200fa5195295969f407f6cc7a041c752f0bb",
+      "closureFileCount": 811,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -51412,6 +51548,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -51426,6 +51564,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -51966,7 +52106,7 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "e391047d1e08df2786d2f0c06e5b16541cbf9df98ccf02918a1f38fbf0ae93a6",
+      "digest": "99611639b03a29fbdec91942e5010dda10652abc3940feb0ca883a55b4cc74ec",
       "closureFileCount": 653,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -52630,8 +52770,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "77296b2fddda3fe1dc3c6a85a518a2d2a84666351cb9d413c9d710362673f492",
-      "closureFileCount": 807,
+      "digest": "d0b507dde554b56c19898a2881d96343e0ee7f4c68ff333b9137a0f4e1c084c1",
+      "closureFileCount": 811,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -52894,6 +53034,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -52908,6 +53050,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -53448,7 +53592,7 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "b1f166bcd3d3c653be928891405c5737b80abc3cc5182625dc80f7c93fad37bb",
+      "digest": "9fcbe05b2c639246ce9faaf7f5b2424319ed9bd29b2dda15e864ea870745a50c",
       "closureFileCount": 653,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -54111,8 +54255,8 @@
         "crates/media/candle-gen/candle-gen-sana/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-sana/src/model.rs"
       ],
-      "digest": "357fc3ab136f72d8b83a770655dfc3d0966737c907e40d107784d50eb1d1f442",
-      "closureFileCount": 734,
+      "digest": "90ea99a0a8a65bcc1dec64fff5706dfbe389e50374d04e79edd10e684e64533f",
+      "closureFileCount": 738,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -54370,6 +54514,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -54384,6 +54530,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -54856,7 +55004,7 @@
         "crates/media/mlx-gen/mlx-gen-sana/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sana/src/model.rs"
       ],
-      "digest": "68fc3dd0da48be0c663b090bac15a2c4a96ab70e2c1f51a2310ce582feff1bac",
+      "digest": "fa41499100bdc534a0bdd63281ec70b40bd4b915a67e3ef9522e859b259b0ac8",
       "closureFileCount": 573,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -55439,8 +55587,8 @@
         "crates/media/candle-gen/candle-gen-sana/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-sana/src/model.rs"
       ],
-      "digest": "fd4e056415980dce2e8b3f93ad58db2e4dd48cd4cd8b682b78cc46dc6ceca984",
-      "closureFileCount": 734,
+      "digest": "02c62e92055f32b81be36e7b6eb60bb9ab2adb9f3da96658cd0bbe0c8f4a5566",
+      "closureFileCount": 738,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -55698,6 +55846,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -55712,6 +55862,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -56184,7 +56336,7 @@
         "crates/media/mlx-gen/mlx-gen-sana/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sana/src/model.rs"
       ],
-      "digest": "0c8eea45beadd764c79f14830db22cfb92bbc8738e5747e12e980f6d10290c73",
+      "digest": "91735fa7c884910c03a5928a4944096434519aa6d16c78dd98cddf91319b41a6",
       "closureFileCount": 573,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -56767,8 +56919,8 @@
         "crates/media/candle-gen/candle-gen-scail2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "b8b9a66396f027921fb8b07ebc868a0ccc70afd54f52c690d9b86417dffaea48",
-      "closureFileCount": 706,
+      "digest": "37e548ea52e8ae925bcbad8f9f878db86e633455a19f118fffe6fef91937ed9c",
+      "closureFileCount": 710,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -57027,6 +57179,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -57035,6 +57189,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -57483,7 +57639,7 @@
         "crates/media/mlx-gen/mlx-gen-scail2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-scail2/src/pipeline.rs"
       ],
-      "digest": "f4f73b3684cc28b08302efdd0ac7fd150e887be188633fce7c8ba9dc53c1213e",
+      "digest": "002427db5ff6bbd69621a76fa2a8ae6335948d119029a28d56f81c1cb4111140",
       "closureFileCount": 651,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -58144,8 +58300,8 @@
         "crates/media/candle-gen/candle-gen-sd3/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sd3/src/memory_strategy.rs"
       ],
-      "digest": "54cce18cfa6976db3d47641c2f3e69a262b13e5a5cfcca8f5b022def918bc2f1",
-      "closureFileCount": 667,
+      "digest": "58b7d43ae83f926526a43012b383b95d48c030668f903ef084acd92688aa6a90",
+      "closureFileCount": 671,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -58395,6 +58551,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -58403,6 +58561,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -58823,7 +58983,7 @@
         "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sd3/src/model.rs"
       ],
-      "digest": "abde7b053dfa805f25fd22cb011b147a788bdcdfb687bea9c9e744a7efa8b0b0",
+      "digest": "da71c81e9d433d8b2edf5c31c60f55a53fff5e70e2c97f6a5822cfc25c731084",
       "closureFileCount": 728,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -59561,8 +59721,8 @@
         "crates/media/candle-gen/candle-gen-sd3/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sd3/src/memory_strategy.rs"
       ],
-      "digest": "36e12ad02085a1640706982dda0b27516c3436ceebf39c77db0e1e3b97838a7b",
-      "closureFileCount": 667,
+      "digest": "7ec611a5372867dbbe121fcb3762eac61d714b0b62d9b7a4cd58faff8c0e12bf",
+      "closureFileCount": 671,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -59812,6 +59972,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -59820,6 +59982,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -60240,7 +60404,7 @@
         "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sd3/src/model.rs"
       ],
-      "digest": "d5007e7ef8503143e8987686e01ab0691233dde37f19ae692aff7483e745ddfb",
+      "digest": "0f27db7584d1104d969d8116950af528e48d94cecaea9c30b1d7b7daeca2bfed",
       "closureFileCount": 728,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -60978,8 +61142,8 @@
         "crates/media/candle-gen/candle-gen-sd3/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sd3/src/memory_strategy.rs"
       ],
-      "digest": "6632b6f32f396889846a8e22b43a9614db9835d67ee62ee3deaf2d47e907b0f4",
-      "closureFileCount": 667,
+      "digest": "2441170fba8ef752cfc550602130bb9198a60e3f9fe83782e4defd876416640c",
+      "closureFileCount": 671,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -61229,6 +61393,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -61237,6 +61403,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -61657,7 +61825,7 @@
         "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sd3/src/model.rs"
       ],
-      "digest": "0d186b5425e599cec2d374c2d1fcf968bdeea66be3fbc61bd8cfac103534c518",
+      "digest": "2fff28619df32cadf8af1db981b46b81bed5ccd3430d43ec97347a25ea790a6f",
       "closureFileCount": 728,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -62395,8 +62563,8 @@
         "crates/media/candle-gen/candle-gen-sdxl/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sdxl/src/memory_strategy.rs"
       ],
-      "digest": "7d048280e920b1fde9a2be4bc7e1f35a21d70933e05ea9250acf0cd8e756db21",
-      "closureFileCount": 807,
+      "digest": "88873b8448521369351cf1db368e6dfa1692fa636c67361333e6fd6f75611e37",
+      "closureFileCount": 811,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -62659,6 +62827,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -62673,6 +62843,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -63212,7 +63384,7 @@
         "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sdxl/src/model.rs"
       ],
-      "digest": "de0a0ab2fafa7bf25adbd74781c35b4497e75310b9c79d35613922b47cf21812",
+      "digest": "cbbd1892c86e79dba89392dec5a401c7738110f68e8d818c054cdf105c72fa68",
       "closureFileCount": 653,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -63875,8 +64047,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "383267320edc55094835eb8fe78d66d193b536d693a8ca6f35bd3b90cf0006f9",
-      "closureFileCount": 723,
+      "digest": "ffe016a6edd7dac47843be1511542e562ad19a66ff86ca1c2f8d9edd8d366921",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -64141,6 +64313,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -64155,6 +64329,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -64608,7 +64784,7 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "b0442d29ac49023332e0200ee3f43af4ff4c0712ecbc8aec526e330771be3ea9",
+      "digest": "2dfe49fa0a702dd619728ad31d03462d896f24fdc215b676c26ce119f392584c",
       "closureFileCount": 522,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -65140,8 +65316,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "111ec50ad331b5d044c21b830bb29424a58ffac463fc2ed0791fa6de0b7b9283",
-      "closureFileCount": 723,
+      "digest": "5af1cc194d99a2eff4dc3e611a6f176b50f3962976d25c6bac38a5c88e174e0f",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -65406,6 +65582,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -65420,6 +65598,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -65873,7 +66053,7 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "f9af2cd88dd71b1779fe6143ced1ea8d9045e577d2264194d9f2c816c93eb754",
+      "digest": "f7c758843e4a17e5f598134964c00e4836a28235bd5491a178816197d42da2d1",
       "closureFileCount": 522,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -66406,8 +66586,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "d8caa59ccef5f9c4e5dc10f4fadf1f143c42480a2c86cacf3e98e41847dacf35",
-      "closureFileCount": 723,
+      "digest": "36895637ec36e9e663915bae08514169756a2f83cb457ef5240e42b3bbed7d2c",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -66672,6 +66852,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -66686,6 +66868,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -67140,7 +67324,7 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "db4f43d6adf8b6b86aca53c675441d971ff0714b22ac12d9438dcb9586c2e5b3",
+      "digest": "7b7e299c3b6d20931557b7893eceed85ce089e041796be323e9b0f2981fbefdc",
       "closureFileCount": 522,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -67673,8 +67857,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "16863e03044816f54f0f2edf1abd913f6c18e8ec5d252c1dfeaef345089d5d2e",
-      "closureFileCount": 723,
+      "digest": "b222f1cc73ce3fb172b275cfd640c787597a01ddb1a2a5c9d8db33af6a7257cf",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -67939,6 +68123,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -67953,6 +68139,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -68407,7 +68595,7 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "7ef425c87e00fabe165b778d755f345e21294da4b398981771aa967ffd9a329c",
+      "digest": "8056073ac02ba6082d3fcaec4dd43bfa49ad45a5327ba73b84480c8a65ccc4ad",
       "closureFileCount": 522,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -68940,8 +69128,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "9389bef4698fadebd7550d6ba399d25b6aa83ad5561345318992bbaf1bd59aa2",
-      "closureFileCount": 723,
+      "digest": "f92f88724fa5848e7cc7d5a9390260c8ae57cff086897e19be1ca59d6d88d66f",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -69206,6 +69394,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -69220,6 +69410,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -69674,7 +69866,7 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "8c45f2ccad93a9fa2a8b5b4e8841dd4b1632d64f816d2eb1e7d20dd6a34eb76b",
+      "digest": "53e703af948d53c135beeebf3803cfda6e17c29e9da1faf01c3aa143d7298ed6",
       "closureFileCount": 522,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -70207,8 +70399,8 @@
         "crates/media/candle-gen/candle-gen-sensenova/src/lib.rs",
         "crates/media/candle-gen/candle-gen-sensenova/src/memory_strategy.rs"
       ],
-      "digest": "07d30cd7b60537a5fded7401fb57b2e2665ef472279f22a4db2449d319783390",
-      "closureFileCount": 723,
+      "digest": "239b697aabf151be60e91346cc46afd0258b5bf36d634716603c309854cb5853",
+      "closureFileCount": 727,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -70473,6 +70665,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -70487,6 +70681,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -70941,7 +71137,7 @@
         "crates/media/mlx-gen/mlx-gen-sensenova/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-sensenova/src/model.rs"
       ],
-      "digest": "d1b2dbd6fd5facceced66f67255c9dbd0b4f898bfb810c0c4e42df098d51620b",
+      "digest": "0ac5dfdff259ce8254b9ce9c82d3012462b3ef28bbc8a4e5a4c8bb787ef04ac3",
       "closureFileCount": 522,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -71475,8 +71671,8 @@
         "crates/media/candle-gen/candle-gen-supra2/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-supra2/src/model.rs"
       ],
-      "digest": "6c7a1a09b4c7e52d8424aa37eba6e8629c0eb5c94db8ca1a4cf79d43b3511f55",
-      "closureFileCount": 824,
+      "digest": "1f028a404ac9a16ea7a825c8570c9472fcf722508e4373d5435a0ffc2b31d8c0",
+      "closureFileCount": 828,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -71747,6 +71943,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -71761,6 +71959,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -72311,7 +72511,7 @@
         "crates/media/mlx-gen/mlx-gen-supra2/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-supra2/src/model.rs"
       ],
-      "digest": "330b0da1068eb2f7e90fafa0a2adef253299b794fe3ed359c02c96fefdf351a7",
+      "digest": "4fab558c1c70e4b2636ef24056aed17efa461459d8cfe1c20487e3bdcca5add9",
       "closureFileCount": 669,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -72991,8 +73191,8 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/memory_strategy.rs"
       ],
-      "digest": "b89c0e36293d9dbe7c263309529d2830b9f6792d5a815617e863376011cc90d7",
-      "closureFileCount": 692,
+      "digest": "49417fed8d8a8e5ce14e49999a5b885a883bf306d6c91e8871911fe7d3141e08",
+      "closureFileCount": 696,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -73250,6 +73450,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -73258,6 +73460,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -73694,7 +73898,7 @@
         "crates/media/mlx-gen/mlx-gen-wan/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-wan/src/model.rs"
       ],
-      "digest": "3614dcb806adee90ea6cf11e8a2543591bb09ff1f13a3a4ac32dbffd6ac0c682",
+      "digest": "1a97066cb2d9d038da05776ecfe66ac64066dd21904b484f1a6d204a14012cbd",
       "closureFileCount": 636,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -74341,8 +74545,8 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "21f25da22e10540847ad008398d036b31f3e7e38343bd0003caaab25106b4579",
-      "closureFileCount": 692,
+      "digest": "ecf7f105903c8907f95a5726a821eeb24e1ea711ad06b305800e8282742f9999",
+      "closureFileCount": 696,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -74600,6 +74804,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -74608,6 +74814,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -75044,7 +75252,7 @@
         "crates/media/mlx-gen/mlx-gen-wan/src/i2v_memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-wan/src/model.rs"
       ],
-      "digest": "b0f20f9770eff060f024a420bf43bfa472310fc1c87deef841bf30ba261e470d",
+      "digest": "65ec3794c828a10e26596336ee63f18da8daf35ee22d797aba0dab743a1efcdc",
       "closureFileCount": 636,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -75691,8 +75899,8 @@
         "crates/media/candle-gen/candle-gen-wan/src/config.rs",
         "crates/media/candle-gen/candle-gen-wan/src/i2v_memory_strategy.rs"
       ],
-      "digest": "8ce9f1894720b1a5fa752955e57feeb442cfcc2dfae7af0f6ea61ac875f663f2",
-      "closureFileCount": 692,
+      "digest": "822caeb7b5722e39c1fbba42bfed23b79fe81994fb581d5bce948cd61e83c212",
+      "closureFileCount": 696,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -75950,6 +76158,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -75958,6 +76168,8 @@
         "crates/kernels/candle-quant-kernels/src/fused_decode.rs",
         "crates/kernels/candle-quant-kernels/src/fused_path.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -76394,7 +76606,7 @@
         "crates/media/mlx-gen/mlx-gen-wan/src/i2v_memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-wan/src/model.rs"
       ],
-      "digest": "796c9c9cfc25b6682c4a1fa2fcd62513e7c554a2af53db1cec77b6ecdc4f6cf1",
+      "digest": "5da733d9b2d82ab7690edb73880aee721f015dcfe9e0129da6c70f3ee30dc9ed",
       "closureFileCount": 636,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -77040,8 +77252,8 @@
         "crates/media/candle-gen/candle-gen-z-image/src/base.rs",
         "crates/media/candle-gen/candle-gen-z-image/src/memory_strategy.rs"
       ],
-      "digest": "6d590379a80cfd652d1f6ca2511e5b801ecfbb469c4aeeec4cedc8b3ab862a0c",
-      "closureFileCount": 784,
+      "digest": "f239520f3fb129f57529844fd3f83bd42173d1efc8915b7a6bf74bc23cafd5ac",
+      "closureFileCount": 788,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -77303,6 +77515,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -77317,6 +77531,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -77834,7 +78050,7 @@
         "crates/media/mlx-gen/mlx-gen-z-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-z-image/src/model_base.rs"
       ],
-      "digest": "df33a14155ec53a0c7a771700062e8ff8874cb7911bb1531479d90d4c7be93b7",
+      "digest": "016253e198f91f74a172573f8ff4f81ed71b18baa8f2f1ca8df82bf6624262bd",
       "closureFileCount": 660,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -78505,8 +78721,8 @@
         "crates/media/candle-gen/candle-gen-z-image/src/lib.rs",
         "crates/media/candle-gen/candle-gen-z-image/src/memory_strategy.rs"
       ],
-      "digest": "6ff8cfea59f577cd0d7cf62e237a8d2d2129439c1900b8509864c601a4dedbf2",
-      "closureFileCount": 786,
+      "digest": "cd3335089949a8f9116d14abdd4b906c40037e3c6b8750752db1ddcfbbcd6d03",
+      "closureFileCount": 790,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -78768,6 +78984,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -78782,6 +79000,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -79302,7 +79522,7 @@
         "crates/media/mlx-gen/mlx-gen-z-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-z-image/src/model.rs"
       ],
-      "digest": "b2c079a18919e8ef852b1a7242714b71e22caec8d8ccab3e984b1f15a5aa3113",
+      "digest": "106d4ffb6cdf4b5a0b43798834f6b5b34690dded57cf458d1d7f3f8391e57860",
       "closureFileCount": 660,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -79972,8 +80192,8 @@
         "crates/media/candle-gen/candle-gen-z-image/src/lib.rs",
         "crates/media/candle-gen/candle-gen-z-image/src/memory_strategy.rs"
       ],
-      "digest": "f6964e4d8fdc426f4a3cb3457e7b4d37dcd1769d1448c08afb43f774167e5123",
-      "closureFileCount": 786,
+      "digest": "844c3a518921f149d907c9412db15407c8c5231e82209dea69fb6f231c7204ac",
+      "closureFileCount": 790,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
         "crates/contracts/core-llm/src/block_draft.rs",
@@ -80235,6 +80455,8 @@
         "crates/kernels/candle-quant-kernels/src/cublaslt.rs",
         "crates/kernels/candle-quant-kernels/src/decode_attention.cu",
         "crates/kernels/candle-quant-kernels/src/decode_attention.rs",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.cu",
+        "crates/kernels/candle-quant-kernels/src/dit_elementwise.rs",
         "crates/kernels/candle-quant-kernels/src/eight_bit_linear.rs",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.cu",
         "crates/kernels/candle-quant-kernels/src/flux3_quant.rs",
@@ -80249,6 +80471,8 @@
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.cu",
         "crates/kernels/candle-quant-kernels/src/gdn_tree_kernels.rs",
         "crates/kernels/candle-quant-kernels/src/int8_attention_common.cuh",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.cu",
+        "crates/kernels/candle-quant-kernels/src/int8_gemm.rs",
         "crates/kernels/candle-quant-kernels/src/kitchen_int8.cu",
         "crates/kernels/candle-quant-kernels/src/lib.rs",
         "crates/kernels/candle-quant-kernels/src/media_rope.cu",
@@ -80768,7 +80992,7 @@
         "crates/media/mlx-gen/mlx-gen-z-image/src/memory_strategy.rs",
         "crates/media/mlx-gen/mlx-gen-z-image/src/model.rs"
       ],
-      "digest": "13a6b1db750a3709fdc45fa5991439416f0b4c8b93c9c520a0490e59a5c5ad0f",
+      "digest": "869b33cf1fd905d76bf4aeaeae4f00945422b3ff0fb00dd8c7a466b92ecee404",
       "closureFileCount": 660,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
