@@ -263,8 +263,13 @@ export function ImageEditor() {
   // Each live layer owns its decoded `image` + `objectUrl` (revoked on eviction).
   const [working, setWorking] = useState(null);
   const [status, setStatus] = useState({ loading: false, error: "" });
+  const analysisAssetId = working?.source?.assetId;
+  const analysisAsset = useMemo(() => (
+    analysisAssetId ? assets?.find((asset) => asset.id === analysisAssetId) : null
+  ), [analysisAssetId, assets]);
   const analysis = useImageAiAnalysis({
-    assetId: working?.source?.assetId,
+    asset: analysisAsset,
+    assetId: analysisAssetId,
     projectId: working?.source?.projectId ?? activeProject?.id,
     file: working?.source?.originalUpload,
     sourceName: working?.source?.name,
