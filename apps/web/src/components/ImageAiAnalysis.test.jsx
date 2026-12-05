@@ -21,26 +21,29 @@ const projectId = "project-1";
 const detectorVersion = "detector-v1";
 const createPath = `/api/v1/projects/${projectId}/ai-analysis/jobs`;
 const submissionCancelPath = (requestId) => `/api/v1/projects/${projectId}/ai-analysis/submissions/${requestId}/cancel`;
-const artifact = (name) => `${createPath}/analysis-1/diagnostics/${name}`;
-const baseDiagnostics = {
-  base: artifact("base"),
-  residual: artifact("residual"),
-  spectrum: artifact("spectrum"),
-};
+const artifact = (name, jobId = "analysis-1") => `${createPath}/${jobId}/diagnostics/${name}`;
+const diagnosticsFor = (jobId) => Object.fromEntries(
+  ["base", "residual", "spectrum"].map((name) => [name, artifact(name, jobId)]),
+);
+const baseDiagnostics = diagnosticsFor("analysis-1");
 
 const original = { id: "original", projectId, type: "image", displayName: "Original plate", file: { path: "plate.jpg" }, status: {} };
 const upscaled = {
   id: "upscaled", projectId, type: "image", displayName: "Upscaled plate", file: { path: "plate-2x.png" },
-  extra: { upscaledFromAssetId: original.id }, status: {},
+  extra: { upscaledFromAssetId: original.id }, lineage: { sourceAssetId: original.id }, status: {},
 };
 const pair = { ...upscaled, variants: { original, upscaled } };
+const savedEdit = {
+  id: "saved-edit", projectId, type: "image", displayName: "Saved plate edit", file: { path: "plate-edited.png" },
+  extra: { editor: "image_editor" }, lineage: { sourceAssetId: original.id }, status: {},
+};
 
 const json = (payload, status = 200) => ({
   ok: status >= 200 && status < 300, status, json: async () => payload,
 });
 
-const resultJob = (score, interpretation, diagnostics = baseDiagnostics) => ({
-  id: "analysis-1",
+const resultJob = (score, interpretation, diagnostics = baseDiagnostics, id = "analysis-1") => ({
+  id,
   status: "completed",
   result: { score, interpretation, detectorVersion, diagnostics },
 });
@@ -139,6 +142,7 @@ describe("Analyze for AI", () => {
     expect(submissions()[0].headers.get("X-SceneWorks-Token")).toBe("remote-token");
     expect(dialog().textContent).toContain("Analyzing image");
     await finishPoll();
+    expect(submissions()).toHaveLength(1);
     expect(dialog().textContent).toContain("Inconclusive");
     expect(dialog().textContent).toContain("28 / 100");
     expect(dialog().textContent).toContain(detectorVersion);
@@ -292,6 +296,94 @@ describe("Analyze for AI", () => {
     await analyze(container.querySelector(".ie-topbar"));
     expect(submissions()[0].body.get("assetId")).toBe(original.id);
     expect(submissions()[0].body.has("file")).toBe(false);
+  });
+
+  it.each(["Advanced Library", "Simple Library", "Image Editor"])(
+    "compares the saved edit with its linked original in %s",
+    async (entryPoint) => {
+      const fallback = endpoint.getMockImplementation();
+      endpoint.mockImplementation(async (path, options) => {
+        if (path === createPath && options.body.get("assetId") === original.id) {
+          return json({ id: "analysis-original", status: "queued" }, 201);
+        }
+        if (path === "/api/v1/jobs/analysis-original") {
+          return json(resultJob(91, "inconclusive", diagnosticsFor("analysis-original"), "analysis-original"));
+        }
+        return fallback(path, options);
+      });
+      const assets = [savedEdit];
+      if (entryPoint === "Image Editor") {
+        vi.stubGlobal("Image", class {
+          naturalWidth = 600;
+          naturalHeight = 600;
+          set src(value) {
+            if (value) Promise.resolve().then(() => this.onload?.());
+          }
+        });
+        await render(<ImageEditor />, {
+          assets, editorLaunch: { id: "launch-saved", assetId: savedEdit.id }, clearEditorLaunch: vi.fn(),
+        });
+        await act(async () => vi.advanceTimersByTimeAsync(20));
+      } else if (entryPoint === "Simple Library") {
+        await render(<SimpleShell requestedScreen="assets" />, { assets, assetsReady: true });
+        await click(container.querySelector('.su-asset[title="Saved plate edit"]'));
+      } else {
+        await render(<FullscreenPreview asset={savedEdit} onClose={vi.fn()} />);
+      }
+      await analyze(document.body);
+      expect(submissions().map(({ body }) => [...body.entries()])).toEqual([
+        [["assetId", savedEdit.id]], [["assetId", original.id]],
+      ]);
+      await finishPoll();
+      expect(dialog().querySelector('[aria-label="Saved edit"]').textContent).toContain("28 / 100");
+      expect(dialog().querySelector('[aria-label="Linked original"]').textContent).toContain("91 / 100");
+      expect(dialog().textContent).toContain("Saved edit diagnostics");
+    },
+  );
+
+  it("retains the edit score when the original fails and retries only the original", async () => {
+    const fallback = endpoint.getMockImplementation();
+    let originalMissing = true;
+    endpoint.mockImplementation(async (path, options) => {
+      if (path === createPath && options.body.get("assetId") === original.id) {
+        return originalMissing
+          ? json({ detail: "Original image file not found" }, 404)
+          : json({ id: "analysis-original", status: "queued" }, 201);
+      }
+      if (path === "/api/v1/jobs/analysis-original") {
+        return json(resultJob(18, "low", diagnosticsFor("analysis-original"), "analysis-original"));
+      }
+      return fallback(path, options);
+    });
+    await render(<FullscreenPreview asset={savedEdit} onClose={vi.fn()} />);
+    await analyze(document.body);
+    await finishPoll();
+    const originalPanel = dialog().querySelector('[aria-label="Linked original"]');
+    expect(originalPanel.querySelector('[role="alert"]').textContent).toContain("Analysis failed");
+    expect(dialog().querySelector('[aria-label="Saved edit"]').textContent).toContain("28 / 100");
+
+    originalMissing = false;
+    await click(button("Try again", originalPanel));
+    await finishPoll();
+    expect(originalPanel.textContent).toContain("18 / 100");
+    expect(submissions().map(({ body }) => body.get("assetId"))).toEqual([savedEdit.id, original.id, original.id]);
+  });
+
+  it("cancels both jobs when the comparison closes before either finishes", async () => {
+    const fallback = endpoint.getMockImplementation();
+    endpoint.mockImplementation(async (path, options) => {
+      if (path === createPath && options.body.get("assetId") === original.id) {
+        return json({ id: "analysis-original", status: "queued" }, 201);
+      }
+      return fallback(path, options);
+    });
+    await render(<FullscreenPreview asset={savedEdit} onClose={vi.fn()} />);
+    await analyze(document.body);
+    await click(button("Cancel analysis", dialog()));
+    expect(dialog()).toBeNull();
+    expect(calls.filter(({ path }) => path.endsWith("/cancel")).map(({ path }) => path)).toEqual([
+      "/api/v1/jobs/analysis-1/cancel", "/api/v1/jobs/analysis-original/cancel",
+    ]);
   });
 
   it("shows job failures without an evidence score and lets the current image retry", async () => {

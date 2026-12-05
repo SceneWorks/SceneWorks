@@ -9,6 +9,8 @@ export function useImageAiAnalysis({ asset, assetId, projectId, file, sourceName
   const datasetPath = datasetAsset ? asset.file?.path : null;
   const id = datasetAsset ? null : (asset?.id ?? assetId);
   const source = id || datasetPath || file;
+  const linkedId = asset?.extra?.editor === "image_editor" ? asset.lineage?.sourceAssetId : null;
+  const originalId = id && linkedId && linkedId !== id ? linkedId : null;
   const name = sourceName ?? asset?.displayName;
   const request = useRef(null);
   const [run, setRun] = useState(null);
@@ -24,31 +26,51 @@ export function useImageAiAnalysis({ asset, assetId, projectId, file, sourceName
       request.current?.abort();
       request.current = null;
     };
-  }, [scope, source]);
+  }, [scope, source, originalId]);
 
   const available = Boolean(scope && source);
-  const start = useCallback(async () => {
+  const submit = useCallback(async (retryIndex) => {
     if (!available || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const identity = { scope, source, sourceName: name };
-    setRun({ ...identity, status: "running" });
-    try {
-      const result = await runImageAiAnalysis({ projectId: scope, assetId: id, datasetPath, file, signal, token });
-      if (!signal.aborted) setRun({ ...identity, status: "completed", result });
-    } catch (error) {
-      if (!signal.aborted) setRun({ ...identity, status: "failed", error });
-    } finally {
-      if (request.current === controller) request.current = null;
-    }
-  }, [available, datasetPath, file, id, name, scope, source, token]);
+    const inputs = [{ assetId: id, datasetPath, file }];
+    if (originalId) inputs.push({ assetId: originalId });
+    const shouldSubmit = (index) => retryIndex === undefined || retryIndex === index;
+    setRun((previous) => ({
+      scope,
+      source,
+      originalId,
+      sourceName: name,
+      analyses: inputs.map((_, index) =>
+        shouldSubmit(index) ? { status: "running" } : previous.analyses[index],
+      ),
+    }));
+    await Promise.all(inputs.map(async (input, index) => {
+      if (!shouldSubmit(index)) return;
+      let outcome;
+      try {
+        const result = await runImageAiAnalysis({ projectId: scope, ...input, signal, token });
+        outcome = { status: "completed", result };
+      } catch (error) {
+        outcome = { status: "failed", error };
+      }
+      if (!signal.aborted) {
+        setRun((current) => ({
+          ...current,
+          analyses: current.analyses.map((entry, position) => position === index ? outcome : entry),
+        }));
+      }
+    }));
+    if (request.current === controller) request.current = null;
+  }, [available, datasetPath, file, id, name, originalId, scope, source, token]);
+  const start = useCallback(() => submit(), [submit]);
 
   return {
     available,
     start,
-    dialog: available && run?.scope === scope && run.source === source
-      ? { run, token, onClose: close, onRetry: start }
+    dialog: available && run?.scope === scope && run.source === source && run.originalId === originalId
+      ? { run, token, onClose: close, onRetry: submit }
       : null,
   };
 }
