@@ -395,6 +395,16 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     let dflash2 = Some(BlockDraftFormat::DFlash2);
     let auto_keeps_mtp =
         |backend, format, tier| auto_keeps_mtp(&QWEN38_27B_DESCRIBER, backend, format, tier);
+    // Qwen4 has its own rows: its draft is preferred on every backend and tier.
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        for tier in ["q4", "q8", "bf16"] {
+            assert_eq!(
+                super::auto_keeps_mtp(&QWEN4_35B_A3B_DESCRIBER, backend, dflash2, Some(tier)),
+                None,
+                "{backend:?} {tier}"
+            );
+        }
+    }
     assert_eq!(
         auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("q4")),
         None
@@ -430,39 +440,65 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     assert!(auto_keeps_mtp(DecodeBackend::Mlx, None, Some("q4")).is_some());
 }
 
-/// The engine's recorded decisions are measurements of Qwen3.8-27B. Qwen4 has its own draft and no
-/// measurement, so `auto` keeps its MTP head on every tier and backend, also where Qwen3.8-27B runs
-/// its draft, and the record says why.
+/// Every tiered describer maps to an engine family, and a family string the engine has no rows for
+/// keeps MTP instead of borrowing another model's decision.
 #[test]
-fn qwen4_keeps_its_mtp_head_where_qwen38_runs_its_draft() {
+fn every_describer_has_a_draft_family_and_an_unknown_one_borrows_none() {
+    use super::draft_family;
+    use sceneworks_core::dataset_batch_describe::{TieredDescriber, TIERED_DESCRIBERS};
+    for describer in TIERED_DESCRIBERS {
+        assert!(draft_family(describer).is_some(), "{}", describer.family);
+    }
+    let unknown = TieredDescriber {
+        family: "Qwen9",
+        ..QWEN4_35B_A3B_DESCRIBER
+    };
+    assert_eq!(draft_family(&unknown), None);
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        let reason = auto_keeps_mtp(
+            &unknown,
+            backend,
+            Some(BlockDraftFormat::DFlash2),
+            Some("q4"),
+        );
+        assert!(reason.is_some(), "{backend:?}");
+    }
+}
+
+/// Qwen4's draft was measured faster than MTP on every backend and tier, so `auto` runs it where
+/// Qwen3.8-27B keeps MTP (Candle/CUDA q4 and q8) as well as where both run it, and the load names it
+/// at q8.
+#[test]
+fn qwen4_runs_its_draft_on_every_backend_and_tier() {
     let (data, _guard) = isolated();
     let qwen4 = QWEN4_35B_A3B_DESCRIBER;
     let repo = qwen4.block_draft_repos[0];
     let dir = install(data.path(), repo, None);
     install(data.path(), DFLASH2, None);
-    for (backend, tier) in [
-        (DecodeBackend::Mlx, "q4"),
-        (DecodeBackend::Mlx, "q8"),
-        (DecodeBackend::CandleCuda, "bf16"),
-    ] {
-        let on = |describer: &TieredDescriber| {
-            installed_block_draft_on(backend, data.path(), describer.model_id, Some(tier)).unwrap()
-        };
-        assert!(on(&QWEN38_27B_DESCRIBER).auto_runs(), "{backend:?} {tier}");
-        let draft = on(&qwen4);
-        assert_eq!((draft.repo.as_str(), &draft.dir), (repo, &dir));
-        // Qwen3.8's 4-bit draft beside its q4 tier is a measurement of that model too.
-        assert_eq!(draft.precision, "q8", "{backend:?} {tier}");
-        let expected = format!(
-            "block draft: auto keeps MTP on {backend:?} {tier} (not measured on Qwen4 35B-A3B)"
-        );
-        assert_eq!(draft_fallback(Some(&draft), None, None), Some(expected));
-        // The load neither names the draft nor pays for it.
-        assert_eq!(
-            with_block_draft(LoadSpec::default(), Some(&draft)).draft_source,
-            None
-        );
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        for tier in ["q4", "q8", "bf16"] {
+            let draft =
+                installed_block_draft_on(backend, data.path(), qwen4.model_id, Some(tier)).unwrap();
+            assert_eq!((draft.repo.as_str(), &draft.dir), (repo, &dir));
+            assert!(
+                draft.auto_runs(),
+                "{backend:?} {tier}: {:?}",
+                draft.auto_keeps_mtp
+            );
+            assert_eq!(draft.precision, "q8", "{backend:?} {tier}");
+            let spec = with_block_draft(LoadSpec::default(), Some(&draft));
+            assert_eq!(spec.draft_source.as_deref(), dir.to_str());
+        }
     }
+    // Qwen3.8-27B's own decisions are unchanged: CUDA q4 still keeps MTP.
+    let qwen38 = installed_block_draft_on(
+        DecodeBackend::CandleCuda,
+        data.path(),
+        QWEN38_27B_DESCRIBER_MODEL_ID,
+        Some("q4"),
+    )
+    .unwrap();
+    assert!(!qwen38.auto_runs());
 }
 
 /// The installed draft carries `auto`'s decision for the backend, read from its config's format:

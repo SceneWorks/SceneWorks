@@ -87,10 +87,10 @@ pub struct TieredDescriber {
     pub block_draft_repos: &'static [&'static str],
     /// What the job record says when no block draft is installed.
     pub no_block_draft: &'static str,
-    /// Whether the engine's recorded speed decisions (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) were
-    /// measured on this model. They name a backend, a draft format and a tier but no model, so a
-    /// describer that was not measured must not be answered from them: its `auto` runs the
-    /// model's own MTP head.
+    /// Whether the engine has measured rows (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) for this
+    /// describer's family. The rows are keyed by backend, block-draft family, draft format and
+    /// tier, so a describer whose family has none must not be answered from another family's
+    /// rows: its `auto` runs the model's own MTP head.
     pub block_draft_measured: bool,
     /// The tiers beside which a block draft loads at 4-bit; beside every other tier it loads at
     /// 8-bit.
@@ -124,8 +124,9 @@ pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
 };
 
 /// The Qwen4 35B-A3B describer (SW-F394). It describes images only: Refine prompt, the film planner
-/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Its DFlash2 draft has not been measured
-/// beside any tier.
+/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Inference measured RadixArk's DFlash2
+/// draft faster than MTP and than plain decoding on all six backend and tier pairs (CUDA and MLX;
+/// q4, q8, bf16), with the draft loaded at q8.
 pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     model_id: QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
     repo: QWEN4_35B_A3B_DESCRIBER_REPO,
@@ -136,7 +137,7 @@ pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     block_draft_repos: &["RadixArk/Qwen4-35B-A3B-Dflash2"],
     no_block_draft:
         "block draft: none installed (the DFlash2 draft downloads with the model's tiers)",
-    block_draft_measured: false,
+    block_draft_measured: true,
     four_bit_draft_tiers: &[],
     floor_checked_from_image: true,
     refused_before_unloading: true,
