@@ -3277,7 +3277,9 @@ fn automatic_queue_priority_puts_image_editor_and_language_model_jobs_first() {
     let ordinary = store
         .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
         .unwrap();
-    let promoted = store.prioritize_jobs(&[ordinary.id.clone()]).unwrap();
+    let promoted = store
+        .prioritize_jobs(std::slice::from_ref(&ordinary.id))
+        .unwrap();
     let mut last_rank = promoted[0].extra["queueRank"].as_i64().unwrap();
 
     for job_type in [
