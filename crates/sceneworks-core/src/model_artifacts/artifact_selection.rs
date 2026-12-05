@@ -2032,11 +2032,15 @@ mod tests {
                     .clone(),
             );
             retain_downloads_for_os(&mut model, os);
+            let default = model_download(&model).expect("a default row");
+            assert_eq!(default["variant"], describer.default_tier, "{os}");
+            assert_eq!(default["default"], true, "{os}");
             for tier in describer.tiers {
                 let primary = model_download_for_variant(&model, tier)
                     .unwrap_or_else(|| panic!("{os}: a {tier} row"));
                 assert_eq!(primary["repo"], repo, "{os} {tier}");
                 assert_eq!(primary["variant"], *tier, "{os}");
+                assert!(!is_pending_artifact_download(&primary), "{os} {tier}");
                 let files = primary["files"].as_array().expect("the row names files");
                 let folder = format!("{tier}/");
                 assert!(

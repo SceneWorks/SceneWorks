@@ -38960,7 +38960,7 @@
       {
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-        "revision": "0000000000000000000000000000000000000000",
+        "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
         "variant": "q4",
         "files": [
           "q4/config.json",
@@ -38979,7 +38979,7 @@
       {
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-        "revision": "0000000000000000000000000000000000000000",
+        "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
         "variant": "q8",
         "files": [
           "q8/config.json",
@@ -38998,7 +38998,7 @@
       {
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-        "revision": "0000000000000000000000000000000000000000",
+        "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
         "variant": "bf16",
         "files": [
           "bf16/config.json",

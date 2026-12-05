@@ -15844,13 +15844,11 @@
       // disk a few rows at a time and never loads: in files of its own (`ngram-table-*`) in q4 and q8,
       // among the shards in bf16. Memory is therefore not the download size.
       //
-      // VALUES THAT PUBLISHING SETTLES (SW-7383 publishes the tiers, SW-7385 measures them). Until then
-      // every tier row is `pendingArtifact` with the forty-zero revision, so nothing can queue it, and
-      // no row may be the `default`. Publishing replaces, on each of the six tier rows, the revision
-      // (and drops `pendingArtifact` with it), the file list, the two sizes, and puts `default: true` on
-      // the two q4 rows. The same revision and file list identify the MLX rows in registry
-      // evidence.json. The sizes below are the ones the tier writer produced for MLX (the Candle tiers
-      // are the same size to within rounding), pending the publication report.
+      // PUBLISHED TIERS. Each repository holds its three tiers at the one revision its rows pin. A row
+      // names every file the loader reads, as the Qwen3.8 rows do, and its size is the sum of those
+      // files at that revision. Each folder also holds a licence, a README, SOURCE_REVISION.json (its
+      // recipe) and, in some, the source's Python, tokenizer and preprocessor files, which the engine
+      // does not read.
       //
       // MEMORY (registry evidence.json). The floors are calculated; no tier has been run and measured:
       //   weights kept in memory: q4 20.67 GiB, q8 36.72 GiB, bf16 67.69 GiB, the tier writer's totals
@@ -15874,9 +15872,9 @@
         {
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-          "revision": "0000000000000000000000000000000000000000",
-          "pendingArtifact": true,
+          "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
           "variant": "q4",
+          "default": true,
           "license": "Apache-2.0",
           "files": [
             "q4/config.json",
@@ -15889,14 +15887,13 @@
             "q4/ngram-table-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 33713980920,
-          "footprint": { "diskSizeBytes": 33713980920 }
+          "estimatedSizeBytes": 33727793398,
+          "footprint": { "diskSizeBytes": 33727793398 }
         },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-          "revision": "0000000000000000000000000000000000000000",
-          "pendingArtifact": true,
+          "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
           "variant": "q8",
           "license": "Apache-2.0",
           "files": [
@@ -15910,14 +15907,13 @@
             "q8/ngram-table-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 61184935416,
-          "footprint": { "diskSizeBytes": 61184935416 }
+          "estimatedSizeBytes": 61198748155,
+          "footprint": { "diskSizeBytes": 61198748155 }
         },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-          "revision": "0000000000000000000000000000000000000000",
-          "pendingArtifact": true,
+          "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
           "variant": "bf16",
           "license": "Apache-2.0",
           "files": [
@@ -15930,15 +15926,15 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 113646523896,
-          "footprint": { "diskSizeBytes": 113646523896 }
+          "estimatedSizeBytes": 113660189412,
+          "footprint": { "diskSizeBytes": 113660189412 }
         },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
-          "revision": "0000000000000000000000000000000000000000",
-          "pendingArtifact": true,
+          "revision": "9a1d3dffbce02341d25fde2cd36f4ce930945864",
           "variant": "q4",
+          "default": true,
           "license": "Apache-2.0",
           "files": [
             "q4/config.json",
@@ -15951,14 +15947,13 @@
             "q4/ngram-table-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 33713980920,
-          "footprint": { "diskSizeBytes": 33713980920 }
+          "estimatedSizeBytes": 33727643961,
+          "footprint": { "diskSizeBytes": 33727643961 }
         },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
-          "revision": "0000000000000000000000000000000000000000",
-          "pendingArtifact": true,
+          "revision": "9a1d3dffbce02341d25fde2cd36f4ce930945864",
           "variant": "q8",
           "license": "Apache-2.0",
           "files": [
@@ -15972,14 +15967,13 @@
             "q8/ngram-table-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 61184935416,
-          "footprint": { "diskSizeBytes": 61184935416 }
+          "estimatedSizeBytes": 61198598575,
+          "footprint": { "diskSizeBytes": 61198598575 }
         },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
-          "revision": "0000000000000000000000000000000000000000",
-          "pendingArtifact": true,
+          "revision": "9a1d3dffbce02341d25fde2cd36f4ce930945864",
           "variant": "bf16",
           "license": "Apache-2.0",
           "files": [
@@ -15992,8 +15986,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 113646523896,
-          "footprint": { "diskSizeBytes": 113646523896 }
+          "estimatedSizeBytes": 113660189412,
+          "footprint": { "diskSizeBytes": 113660189412 }
         },
         // The DFlash2 block draft (D6), published. RadixArk's repository declares no licence, so it
         // downloads from there and SceneWorks must not re-host it. Soft: the model runs without it.
