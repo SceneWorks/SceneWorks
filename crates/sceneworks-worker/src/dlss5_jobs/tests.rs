@@ -272,8 +272,8 @@ async fn a_program_that_cannot_start_points_at_the_setup() {
 
 #[test]
 fn the_setup_names_one_program_and_this_gpus_adapter() {
-    let dir = std::env::temp_dir();
-    let dir = dir.to_str().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().to_str().unwrap();
     let tool = Dlss5Tool::from_setup(dir, "0=1,1=0", "0");
     assert_eq!(
         tool.is_some(),
