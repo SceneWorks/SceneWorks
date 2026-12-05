@@ -112,6 +112,7 @@ pub enum GuidanceOperatorWire {
     Apg,
     CfgPp,
     Pag,
+    CfgZeroStar,
 }
 
 impl GuidanceOperatorWire {
@@ -125,6 +126,7 @@ impl GuidanceOperatorWire {
             Self::Apg => "apg",
             Self::CfgPp => "cfg_pp",
             Self::Pag => "pag",
+            Self::CfgZeroStar => "cfg_zero_star",
         }
     }
 }
@@ -945,6 +947,7 @@ pub fn guidance_method_eval_multiplier(
         "apg" => Some(GuidanceOperatorWire::Apg),
         "cfg_pp" => Some(GuidanceOperatorWire::CfgPp),
         "pag" => Some(GuidanceOperatorWire::Pag),
+        "cfg_zero_star" => Some(GuidanceOperatorWire::CfgZeroStar),
         _ => None,
     });
     let base = guidance_eval_multiplier(supports_guidance, guidance_scale, op, pag_active);
@@ -1886,22 +1889,49 @@ pub fn parse_chained_denoise_passes_wire_value_with_limits(
     Ok(wire)
 }
 
+fn validate_cfg_zero_star_pass_conflicts(
+    advanced: &JsonObject,
+    spec: &ChainedDenoisePassesWireConfig,
+) -> Result<(), ValidationRefusal> {
+    if advanced.get("cfgZeroStar").and_then(Value::as_bool) != Some(true) {
+        return Ok(());
+    }
+    for (index, pass) in spec.passes.iter().enumerate() {
+        if let Some(op) = pass.guidance_operator {
+            if op != GuidanceOperatorWire::CfgZeroStar {
+                return Err(ValidationRefusal::new(
+                    format!(
+                        "advanced.{CHAINED_DENOISE_PASSES_KEY}.passes[{index}].guidance_operator"
+                    ),
+                    format!(
+                        "advanced.cfgZeroStar conflicts with explicit pass {index} guidance_operator '{}'",
+                        op.as_str()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Shape-only validation called by `request_validation::validate_shape` (HTTP extractor, MCP
 /// tool args, WASM `validate_shape`, and worker preflight). Checks strict schema AND O(1)
 /// whole-job caps/overflows against [`WholeJobWorkLimits::v1`] without requiring catalog facts.
 pub fn validate_chained_denoise_passes_shape(
     payload: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
-    let Some(raw) = payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get(CHAINED_DENOISE_PASSES_KEY))
+    let Some(advanced) = payload.get("advanced").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let Some(raw) = advanced
+        .get(CHAINED_DENOISE_PASSES_KEY)
         .filter(|value| !value.is_null())
     else {
         return Ok(());
     };
     let limits = WholeJobWorkLimits::v1();
     let spec = parse_chained_denoise_passes_wire_value_with_limits(raw, &limits)?;
+    validate_cfg_zero_star_pass_conflicts(advanced, &spec)?;
 
     // Check fresh-schedule expansion (`steps / denoise`) even in shape-only mode so tiny `denoise`
     // refuses immediately with `whole_job_work_overflow`.
@@ -2324,6 +2354,10 @@ fn validate_pass_guidance_operator(
                 ));
             }
         }
+        GuidanceOperatorWire::CfgZeroStar => {
+            // Shared per-step CFG-Zero* guidance operator (`PAT-1`): applies automatically on
+            // every route exposing a guidance axis (`supports_guidance`, checked above).
+        }
     }
     Ok(())
 }
@@ -2354,6 +2388,7 @@ pub fn requested_chained_denoise_passes(
 
     let limits = whole_job_work_limits_for_entry(entry)?;
     let spec = parse_chained_denoise_passes_wire_value_with_limits(raw, &limits)?;
+    validate_cfg_zero_star_pass_conflicts(advanced, &spec)?;
 
     if advanced
         .get("phases")
