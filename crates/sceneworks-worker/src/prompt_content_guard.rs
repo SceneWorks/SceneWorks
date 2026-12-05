@@ -908,6 +908,54 @@ fn retain_present_schema_fields(schema: &mut serde_json::Value, draft: &serde_js
     schema["required"] = json!(required);
 }
 
+/// `value` with its object keys in `schema`'s `properties` order, through `items` and the first
+/// `anyOf` branch that names every key, so a draft can be checked against a schema that fixes the
+/// key order. Keys the schema does not name stay, last, for the schema to refuse.
+fn in_schema_order(value: &serde_json::Value, schema: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+
+    match value {
+        Value::Object(fields) => {
+            let schema = schema
+                .get("anyOf")
+                .and_then(Value::as_array)
+                .and_then(|branches| {
+                    branches.iter().find(|branch| {
+                        branch
+                            .get("properties")
+                            .and_then(Value::as_object)
+                            .is_some_and(|properties| {
+                                fields.keys().all(|key| properties.contains_key(key))
+                            })
+                    })
+                })
+                .unwrap_or(schema);
+            let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+                return value.clone();
+            };
+            let mut ordered: serde_json::Map<String, Value> = properties
+                .iter()
+                .filter_map(|(key, property)| {
+                    fields
+                        .get(key)
+                        .map(|field| (key.clone(), in_schema_order(field, property)))
+                })
+                .collect();
+            for (key, field) in fields {
+                if !ordered.contains_key(key) {
+                    ordered.insert(key.clone(), field.clone());
+                }
+            }
+            Value::Object(ordered)
+        }
+        Value::Array(items) => match schema.get("items") {
+            Some(item) => Value::Array(items.iter().map(|v| in_schema_order(v, item)).collect()),
+            None => value.clone(),
+        },
+        _ => value.clone(),
+    }
+}
+
 /// A narrow English source-grounding backstop for an observed exclusion failure: an arm
 /// behind removed equipment must not be moved behind the person's body. Existing direct
 /// arm/body relations remain valid; this is not a general pose classifier.
@@ -1121,10 +1169,18 @@ pub(crate) fn generate_checked_with_initial(
                 ) {
                     let mut source = schema.source().clone();
                     retain_present_schema_fields(&mut source, &value);
-                    request.constraint = Some(Constraint::JsonSchema(
-                        gen_core::core_llm::JsonSchema::compile(&source)
-                            .map_err(WorkerError::Engine)?,
-                    ));
+                    let narrowed = gen_core::core_llm::JsonSchema::compile(&source)
+                        .map_err(WorkerError::Engine)?;
+                    // SW-7403: a draft value of a shape the parser reads but the schema does not
+                    // (a describer `pose` written as a string or a map) would be forced into the
+                    // schema's shape and lost. The schema dialect has no "any" type to relax that
+                    // one field, so such a draft is edited under plain JSON instead.
+                    let conforms = narrowed.accepts(&in_schema_order(&value, &source).to_string());
+                    request.constraint = Some(if conforms {
+                        Constraint::JsonSchema(narrowed)
+                    } else {
+                        Constraint::Json
+                    });
                 }
                 if is_json && request.constraint.is_none() {
                     request.constraint = Some(Constraint::Json);

@@ -494,21 +494,36 @@ fn empty_non_length_result_keeps_the_established_generic_failure() {
     );
 }
 
+/// A model advertising the given constraint kinds, with or without a thinking mode.
+fn llm_capabilities(
+    supports_thinking: bool,
+    constraints: &[gen_core::core_llm::ConstraintKind],
+) -> gen_core::core_llm::TextLlmCapabilities {
+    gen_core::core_llm::TextLlmCapabilities {
+        supports_thinking,
+        supported_constraints: constraints.to_vec(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn json_decode_constraint_yields_only_to_a_reasoning_capable_thinking_run() {
-    use gen_core::core_llm::{Constraint, ThinkingMode};
+    use gen_core::core_llm::{Constraint, ConstraintKind, ThinkingMode};
 
+    let both = [ConstraintKind::Json, ConstraintKind::JsonSchema];
+    let thinking = llm_capabilities(true, &both);
+    let answer_only = llm_capabilities(false, &both);
     let schema = RefineTask::ImageCaption.reply_constraint();
     assert!(matches!(schema, Some(Constraint::JsonSchema(_))));
     for mode in [ThinkingMode::Enabled, ThinkingMode::Auto] {
         assert_eq!(
-            json_decode_constraint(schema.clone(), true, mode),
+            json_decode_constraint(schema.clone(), &thinking, mode),
             None,
             "a live thinking channel must be able to close before the JSON answer"
         );
     }
     assert_eq!(
-        json_decode_constraint(schema.clone(), true, ThinkingMode::Disabled),
+        json_decode_constraint(schema.clone(), &thinking, ThinkingMode::Disabled),
         schema,
         "Qwen no-think generation keeps the reply schema"
     );
@@ -518,16 +533,64 @@ fn json_decode_constraint_yields_only_to_a_reasoning_capable_thinking_run() {
         ThinkingMode::Disabled,
     ] {
         assert_eq!(
-            json_decode_constraint(schema.clone(), false, mode),
+            json_decode_constraint(schema.clone(), &answer_only, mode),
             schema,
             "a non-reasoning refiner such as Anubis keeps the reply schema"
         );
         assert_eq!(
-            json_decode_constraint(None, true, mode),
+            json_decode_constraint(None, &thinking, mode),
             None,
             "prose tasks remain unconstrained"
         );
     }
+}
+
+/// SW-7403: model selection asks only for plain JSON, so a model that enforces JSON but not a
+/// schema decodes the reply under `Constraint::Json` instead of being refused the schema.
+#[test]
+fn a_model_without_schema_enforcement_falls_back_to_plain_json() {
+    use gen_core::core_llm::{Constraint, ConstraintKind, ThinkingMode};
+
+    let json_only = llm_capabilities(false, &[ConstraintKind::Json]);
+    let thinking_json_only = llm_capabilities(true, &[ConstraintKind::Json]);
+    let both = llm_capabilities(false, &[ConstraintKind::Json, ConstraintKind::JsonSchema]);
+    for task in [
+        RefineTask::MagicPrompt,
+        RefineTask::ImageCaption,
+        RefineTask::FilmPlan,
+        RefineTask::QwenImageRewrite,
+    ] {
+        let schema = task.reply_constraint();
+        assert!(
+            matches!(schema, Some(Constraint::JsonSchema(_))),
+            "{task:?}"
+        );
+        assert_eq!(
+            supported_reply_constraint(schema.clone(), &json_only),
+            Some(Constraint::Json),
+            "{task:?}"
+        );
+        assert_eq!(
+            json_decode_constraint(schema.clone(), &json_only, ThinkingMode::Disabled),
+            Some(Constraint::Json),
+            "{task:?}"
+        );
+        assert_eq!(
+            json_decode_constraint(schema.clone(), &thinking_json_only, ThinkingMode::Enabled),
+            None,
+            "{task:?}: a thinking run still drops the fallback"
+        );
+        assert_eq!(
+            supported_reply_constraint(schema.clone(), &both),
+            schema,
+            "{task:?}"
+        );
+    }
+    assert_eq!(
+        supported_reply_constraint(Some(Constraint::Json), &json_only),
+        Some(Constraint::Json)
+    );
+    assert_eq!(supported_reply_constraint(None, &json_only), None);
 }
 
 /// SW-7403: every JSON task decodes under its reply schema; the prose tasks stay unconstrained, and
@@ -3604,6 +3667,146 @@ fn reply_schemas_compile_and_accept_a_realistic_reply() {
         assert!(!rewrite.accepts(refused), "{refused}");
         assert!(crate::qwen_prompt_rewrite::parse_rewrite(refused).is_err());
     }
+}
+
+/// The keys a prompt's JSON template writes, in its order: every `"key":` in `template`.
+pub(crate) fn template_keys(template: &str) -> Vec<&str> {
+    let parts: Vec<&str> = template.split('"').collect();
+    (1..parts.len())
+        .step_by(2)
+        .filter(|&index| {
+            parts
+                .get(index + 1)
+                .is_some_and(|next| next.trim_start().starts_with(':'))
+        })
+        .map(|index| parts[index])
+        .collect()
+}
+
+/// A reply schema's keys in document order: each object's properties, each followed by its own
+/// properties and its list items' properties. `anyOf` branches are not entered.
+pub(crate) fn schema_keys(schema: &Value) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(properties) = schema["properties"].as_object() {
+        for (key, property) in properties {
+            keys.push(key.clone());
+            keys.extend(schema_keys(property));
+            keys.extend(schema_keys(&property["items"]));
+        }
+    }
+    keys
+}
+
+/// The first line of `prompt` that starts with `prefix`.
+fn prompt_line<'a>(prompt: &'a str, prefix: &str) -> &'a str {
+    prompt
+        .lines()
+        .find(|line| line.starts_with(prefix))
+        .unwrap_or_else(|| panic!("the prompt has a line starting {prefix}"))
+}
+
+/// SW-7403: the constrained decode fixes key order, so each Ideogram schema writes its keys in the
+/// order its prompt teaches: the contract line, each element line, and the `style_description`
+/// bullets with the discriminator right after `medium`.
+#[test]
+fn ideogram_reply_schemas_follow_their_prompts_key_order() {
+    use sceneworks_core::ideogram_caption::{caption_reply_schema, magic_prompt_reply_schema};
+
+    for (prompt, schema, contract, styled) in [
+        (
+            IMAGE_CAPTION_V1,
+            caption_reply_schema(),
+            r#"{"high_level_description""#,
+            true,
+        ),
+        (
+            IMAGE_CAPTION_MOODBOARD_V1,
+            caption_reply_schema(),
+            r#"{"high_level_description""#,
+            true,
+        ),
+        (
+            MAGIC_PROMPT_V1,
+            magic_prompt_reply_schema(),
+            r#"{"aspect_ratio""#,
+            false,
+        ),
+    ] {
+        let system = magic_section_from(prompt, "SYSTEM");
+        assert_eq!(
+            template_keys(prompt_line(&system, contract)),
+            schema_keys(&schema)
+        );
+        let elements = &schema["properties"]["compositional_deconstruction"]["properties"]
+            ["elements"]["items"]["anyOf"];
+        for kind in ["obj", "text"] {
+            let element = elements
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|branch| branch["properties"]["type"]["const"] == kind)
+                .unwrap_or_else(|| panic!("an {kind} element branch"));
+            let line = prompt_line(&system, &format!(r#"{{"type":"{kind}""#));
+            assert_eq!(template_keys(line), schema_keys(element), "{kind}");
+        }
+        let styles = &schema["properties"]["style_description"]["anyOf"];
+        if !styled {
+            assert!(styles.is_null());
+            continue;
+        }
+        let section = &system[system.find("## `style_description`").unwrap()..];
+        let section = &section[..section.find("\n### ").unwrap_or(section.len())];
+        let bullets: Vec<&str> = section
+            .lines()
+            .filter_map(|line| line.strip_prefix("- `")?.split_once("`:"))
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(system.matches("Place it right after `medium`.").count(), 2);
+        let medium = bullets.iter().position(|&key| key == "medium").unwrap() + 1;
+        for discriminator in ["photo", "art_style"] {
+            let mut taught = bullets.clone();
+            taught.insert(medium, discriminator);
+            let branch = styles
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|branch| branch["properties"].get(discriminator).is_some())
+                .unwrap_or_else(|| panic!("a {discriminator} style branch"));
+            assert_eq!(schema_keys(branch), taught, "{discriminator}");
+        }
+    }
+}
+
+/// SW-7403: the film-plan schema writes its keys in [`PLAN_JSON_CONTRACT`]'s order: the `loras`
+/// field placeholder before `shots`, the shot template's keys, and the conditioning slots in the
+/// order the contract's rules first name them. `negativePrompt` and `resolution` are not in the
+/// contract; they keep the draft type's positions.
+#[test]
+fn film_plan_reply_schema_follows_the_contract_key_order() {
+    use sceneworks_core::film_planner::{
+        planner_reply_schema, LORA_FIELD_PLACEHOLDER, PLAN_JSON_CONTRACT,
+    };
+
+    let template = &PLAN_JSON_CONTRACT[..PLAN_JSON_CONTRACT.find("\n\nRules:").unwrap()];
+    assert!(template.find(LORA_FIELD_PLACEHOLDER).unwrap() < template.find(r#""shots""#).unwrap());
+    let taught: Vec<&str> = std::iter::once("loras")
+        .chain(template_keys(template))
+        .collect();
+    let schema = planner_reply_schema();
+    let written: Vec<String> = schema_keys(&schema)
+        .into_iter()
+        .filter(|key| taught.contains(&key.as_str()))
+        .collect();
+    assert_eq!(written, taught);
+    for absent in ["negativePrompt", "resolution"] {
+        assert!(!PLAN_JSON_CONTRACT.contains(absent), "{absent}");
+    }
+
+    let conditioning = &schema["properties"]["shots"]["items"]["properties"]["conditioning"];
+    let slots = schema_keys(conditioning);
+    let mut named = slots.clone();
+    named.sort_by_key(|slot| PLAN_JSON_CONTRACT.find(slot.as_str()).unwrap());
+    assert_eq!(slots, named);
 }
 
 /// SW-7403: the rewrite schema names exactly the fields `parse_rewrite` reads, in template order.

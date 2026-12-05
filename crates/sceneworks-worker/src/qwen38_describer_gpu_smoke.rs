@@ -535,7 +535,6 @@ async fn qwen38_decode_paths_on_cuda() {
          animals. Each text value is a long paragraph of at least eighty words.\n\n{}",
         prompt.output_contract
     );
-    let user = user.as_str();
     use gen_core::core_llm::{Speculative, SpeculativeProposer};
     let mtp = Some(Speculative::proposer(SpeculativeProposer::Mtp, 3));
     let cases: [(&str, f32, Option<Constraint>, Option<Speculative>); 8] = [
@@ -550,13 +549,14 @@ async fn qwen38_decode_paths_on_cuda() {
     ];
     for (label, temperature, constraint, speculative) in cases {
         let started = std::time::Instant::now();
+        let user = user.clone();
         let output = crate::refine_model_cache::with_cached_refiner(
             bench_spec.clone(),
             bench_requirements.clone(),
             "bench load failed",
             move |model| {
                 let request = TextLlmRequest {
-                    messages: vec![Message::user(user.to_owned())],
+                    messages: vec![Message::user(user)],
                     sampling: Sampling {
                         temperature,
                         top_p: if temperature > 0.0 { 0.9 } else { 1.0 },

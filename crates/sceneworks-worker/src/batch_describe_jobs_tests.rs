@@ -14,6 +14,16 @@ use sceneworks_core::dataset_batch_describe::{
 
 const DRAFT_OUTPUT_HEADING: &str = "## OUTPUT — one JSON object, no other text";
 
+/// A describer that enforces both JSON constraint kinds, as mlx-llm and candle-llm advertise.
+fn describer_capabilities(supports_thinking: bool) -> gen_core::core_llm::TextLlmCapabilities {
+    use gen_core::core_llm::ConstraintKind;
+    gen_core::core_llm::TextLlmCapabilities {
+        supports_thinking,
+        supported_constraints: vec![ConstraintKind::Json, ConstraintKind::JsonSchema],
+        ..Default::default()
+    }
+}
+
 #[test]
 fn explicit_custom_observation_instructions_keep_their_detail_level() {
     let instruction = "Describe the clearly visible palm orientation and exact hand positions.";
@@ -874,7 +884,7 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             "system".to_owned(),
             "user".to_owned(),
             image.clone(),
-            matches!(model, DescribeModel::Tiered(_)),
+            &describer_capabilities(matches!(model, DescribeModel::Tiered(_))),
             DescribeReviewMode::Fast,
             CancelFlag::new(),
             KvCompressionPolicy::default(),
@@ -904,6 +914,38 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
     }
 }
 
+/// SW-7403: describer selection asks only for plain JSON, so a describer without schema
+/// enforcement decodes under `Constraint::Json` rather than being refused the reply schema.
+#[test]
+fn a_describer_without_schema_enforcement_decodes_under_plain_json() {
+    use gen_core::core_llm::{
+        Constraint, ConstraintKind, ImageRef, KvCompressionPolicy, TextLlmCapabilities,
+    };
+
+    let json_only = TextLlmCapabilities {
+        supported_constraints: vec![ConstraintKind::Json],
+        ..Default::default()
+    };
+    let request = |capabilities: &TextLlmCapabilities| {
+        describe_request(
+            None,
+            "system".to_owned(),
+            "user".to_owned(),
+            ImageRef::new(1, 1, vec![0; 3]).unwrap(),
+            capabilities,
+            DescribeReviewMode::Fast,
+            CancelFlag::new(),
+            KvCompressionPolicy::default(),
+        )
+        .constraint
+    };
+    assert_eq!(request(&json_only), Some(Constraint::Json));
+    assert_eq!(
+        request(&describer_capabilities(false)),
+        Some(describer_reply_constraint())
+    );
+}
+
 #[test]
 fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
     use gen_core::core_llm::{ImageRef, KvCompressionPolicy, TextLlmOutput, ThinkingMode};
@@ -923,7 +965,7 @@ fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
                 prompt.system(),
                 prompt.user(),
                 ImageRef::new(1, 1, vec![0; 3]).unwrap(),
-                true,
+                &describer_capabilities(true),
                 mode,
                 CancelFlag::new(),
                 KvCompressionPolicy::default(),
@@ -977,7 +1019,7 @@ fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
         "system".to_owned(),
         "user".to_owned(),
         ImageRef::new(1, 1, vec![0; 3]).unwrap(),
-        true,
+        &describer_capabilities(true),
         DescribeReviewMode::Fast,
         CancelFlag::new(),
         KvCompressionPolicy::default(),
@@ -4310,7 +4352,7 @@ fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_it
             "sys".to_owned(),
             "usr".to_owned(),
             image.clone(),
-            false,
+            &describer_capabilities(false),
             DescribeReviewMode::Fast,
             CancelFlag::new(),
             Default::default(),
@@ -4358,7 +4400,7 @@ fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_it
         "sys".to_owned(),
         "usr".to_owned(),
         image,
-        false,
+        &describer_capabilities(false),
         DescribeReviewMode::Fast,
         canceled.clone(),
         Default::default(),
@@ -4598,7 +4640,7 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
                 "sys".to_owned(),
                 format!("usr {i}"),
                 image.clone(),
-                false,
+                &describer_capabilities(false),
                 DescribeReviewMode::Fast,
                 CancelFlag::new(),
                 Default::default(),
@@ -4687,7 +4729,7 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
                     "sys".to_owned(),
                     "usr".to_owned(),
                     image.clone(),
-                    false,
+                    &describer_capabilities(false),
                     DescribeReviewMode::Fast,
                     CancelFlag::new(),
                     Default::default(),
@@ -5168,17 +5210,13 @@ fn describer_reply_schema_names_exactly_the_parsed_fields() {
         .collect();
     parsed.sort();
     assert_eq!(sorted_fields, parsed);
+    // The constrained decode fixes key order: the [OUTPUT] contract's template order.
+    let (prompt, _) = DescribePrompt::for_instruction(DescribeModel::VisionCaptioner, None);
+    let contract = &prompt.output_contract;
+    let template = &contract[contract.find('{').unwrap()..=contract.rfind('}').unwrap()];
     assert_eq!(
-        fields,
-        [
-            "description",
-            "style",
-            "camera",
-            "composition",
-            "lighting",
-            "environment",
-            "pose"
-        ],
+        crate::prompt_refine_jobs::tests::schema_keys(&schema),
+        crate::prompt_refine_jobs::tests::template_keys(template),
         "the [OUTPUT] contract's order"
     );
     let entry = names(&schema["properties"]["pose"]["items"]);
@@ -5261,7 +5299,7 @@ fn thorough_content_edit_carries_the_describer_reply_schema() {
         "system".to_owned(),
         "user".to_owned(),
         ImageRef::new(1, 1, vec![0; 3]).unwrap(),
-        true,
+        &describer_capabilities(true),
         DescribeReviewMode::Thorough,
         CancelFlag::new(),
         KvCompressionPolicy::default(),
@@ -5309,4 +5347,106 @@ fn thorough_content_edit_carries_the_describer_reply_schema() {
         assert_eq!(field, &full["properties"][name], "{name}");
     }
     assert_eq!(schema.source()["additionalProperties"], json!(false));
+}
+
+/// Runs one describe draft through the content guard with a Style exclusion and returns the
+/// constraint the content edit decoded under and the edit's reply. The edit replies with the draft
+/// and its `style` emptied.
+fn content_edit_of(
+    review_mode: DescribeReviewMode,
+    draft: Value,
+) -> (Option<gen_core::core_llm::Constraint>, String) {
+    use gen_core::core_llm::{ImageRef, KvCompressionPolicy, TextLlmOutput};
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+
+    let mut request = describe_request(
+        None,
+        "system".to_owned(),
+        "user".to_owned(),
+        ImageRef::new(1, 1, vec![0; 3]).unwrap(),
+        &describer_capabilities(true),
+        review_mode,
+        CancelFlag::new(),
+        KvCompressionPolicy::default(),
+    );
+    let mut edited = draft.clone();
+    edited["style"] = json!("");
+    let mut constraints = Vec::new();
+    let output = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::Style],
+        "fixture",
+        false,
+        Some(&describer_reply_constraint()),
+        |request| {
+            constraints.push(request.constraint.clone());
+            let reply = if constraints.len() == 1 {
+                &draft
+            } else {
+                &edited
+            };
+            Ok(TextLlmOutput {
+                text: reply.to_string(),
+                ..Default::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(constraints.len(), 2, "one describe, one content edit");
+    (constraints.pop().unwrap(), output.text)
+}
+
+/// SW-7403: the parser reads a `pose` written as text or as a map keyed by label, which the
+/// describer schema (a list of entries) refuses. The content edit of such a Thorough draft decodes
+/// under plain JSON, so the pose keeps its shape and its text.
+#[test]
+fn a_thorough_draft_pose_the_schema_refuses_is_edited_under_plain_json() {
+    use gen_core::core_llm::Constraint;
+
+    let pose_index = DESCRIBE_FIELDS
+        .iter()
+        .position(|&name| name == "pose")
+        .unwrap();
+    for pose in [
+        json!("She stands with her weight on the left leg."),
+        json!({"woman_1": {"stance": "weight on the left leg", "head": "tilted down"}}),
+    ] {
+        let draft = json!({"description": "A room.", "style": "oil painting", "pose": pose});
+        let (constraint, reply) = content_edit_of(DescribeReviewMode::Thorough, draft);
+        assert_eq!(constraint, Some(Constraint::Json), "{pose}");
+        let fields = parse_described_fields(&reply).unwrap();
+        assert_eq!(
+            fields.fields[pose_index],
+            flatten_pose(&pose).unwrap(),
+            "{pose}"
+        );
+        assert!(!fields.fields[pose_index].is_empty(), "{pose}");
+    }
+}
+
+/// SW-7403: a Fast describe decodes under the full reply schema; its content edit narrows that
+/// schema to the fields the draft wrote, each required, so the edit can neither add a field nor
+/// drop one.
+#[test]
+fn a_fast_content_edit_narrows_the_schema_to_the_drafts_fields() {
+    use gen_core::core_llm::Constraint;
+
+    let draft = json!({"description": "A room.", "style": "oil painting"});
+    let (constraint, _) = content_edit_of(DescribeReviewMode::Fast, draft);
+    let Some(Constraint::JsonSchema(schema)) = constraint else {
+        panic!("the content edit decodes under {constraint:?}");
+    };
+    let full = describer_reply_schema();
+    let properties = schema.source()["properties"].as_object().unwrap();
+    assert_eq!(
+        properties.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["description", "style"]
+    );
+    for (name, field) in properties {
+        assert_eq!(field, &full["properties"][name], "{name}");
+    }
+    assert_eq!(schema.source()["required"], json!(["description", "style"]));
+    assert!(schema.accepts(r#"{"description":"A room.","style":""}"#));
+    assert!(!schema.accepts(r#"{"description":"A room."}"#));
+    assert!(!schema.accepts(r#"{"description":"A room.","style":"","pose":[]}"#));
 }

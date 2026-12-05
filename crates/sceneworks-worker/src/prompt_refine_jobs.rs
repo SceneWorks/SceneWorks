@@ -142,18 +142,38 @@ pub(crate) fn prepare_expansion_request(
 /// `TextLlmOutput::thinking` and the final-answer text is empty. A no-think request renders a closed
 /// reasoning block before generation and remains safe to constrain. Models without a thinking mode
 /// (including the default Anubis refiner) also keep the reply constraint in every mode. `reply` is
-/// the task's constraint: its reply schema (SW-7403), or `None` for a prose task.
+/// the task's constraint: its reply schema (SW-7403), or `None` for a prose task. It is first
+/// narrowed to what the model enforces ([`supported_reply_constraint`]).
 #[cfg(any(test, native_lane))]
 pub(crate) fn json_decode_constraint(
     reply: Option<gen_core::core_llm::Constraint>,
-    supports_thinking: bool,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
     thinking_mode: gen_core::core_llm::ThinkingMode,
 ) -> Option<gen_core::core_llm::Constraint> {
     use gen_core::core_llm::ThinkingMode;
 
-    reply.filter(|_| {
-        !(supports_thinking && matches!(thinking_mode, ThinkingMode::Enabled | ThinkingMode::Auto))
+    supported_reply_constraint(reply, capabilities).filter(|_| {
+        !(capabilities.supports_thinking
+            && matches!(thinking_mode, ThinkingMode::Enabled | ThinkingMode::Auto))
     })
+}
+
+/// The reply constraint this model can enforce (SW-7403). Model selection requires only plain
+/// JSON, so a reply schema on a model that does not advertise schema enforcement falls back to
+/// `Constraint::Json` rather than being refused; the parsers still check every reply.
+#[cfg(any(test, native_lane))]
+pub(crate) fn supported_reply_constraint(
+    reply: Option<gen_core::core_llm::Constraint>,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+) -> Option<gen_core::core_llm::Constraint> {
+    use gen_core::core_llm::Constraint;
+
+    match reply {
+        Some(schema @ Constraint::JsonSchema(_)) if !capabilities.supports_constraint(&schema) => {
+            Some(Constraint::Json)
+        }
+        reply => reply,
+    }
 }
 
 /// A reply schema as a decode constraint (SW-7403). Every schema SceneWorks sends is compiled at
@@ -1177,6 +1197,11 @@ pub(crate) async fn run_prompt_refine_job(
             // tasks carry no image, so their `from_request` reqs never set the vision filter anyway.)
             let output = {
                 use gen_core::core_llm::{Content, Message, Role, Sampling, StreamEvent};
+                // The reply constraint this refiner enforces, for the decode and the content edit.
+                let reply_constraint = supported_reply_constraint(
+                    reply_constraint,
+                    &refiner.descriptor().capabilities,
+                );
                 // SW-7102: the engine-built expansion request keeps its messages, sampling recipe,
                 // budget, reasoning knobs and reply schema; it gains this job's cancel flag,
                 // progress observer and KV opt-in, and (SW-7204) `auto` checked linearly.
@@ -1252,7 +1277,7 @@ pub(crate) async fn run_prompt_refine_job(
                     // and the planner's existing bounded repair loop handles malformed plans.
                     let constraint = json_decode_constraint(
                         reply_constraint.clone(),
-                        refiner.descriptor().capabilities.supports_thinking,
+                        &refiner.descriptor().capabilities,
                         thinking_mode,
                     );
                     let request = refine_text_request(
@@ -1861,4 +1886,4 @@ fn refine_failure_result(
 
 #[cfg(test)]
 #[path = "prompt_refine_jobs_tests.rs"]
-mod tests;
+pub(crate) mod tests;
