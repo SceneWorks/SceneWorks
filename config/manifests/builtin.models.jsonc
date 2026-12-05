@@ -15850,15 +15850,43 @@
       // recipe) and, in some, the source's Python, tokenizer and preprocessor files, which the engine
       // does not read.
       //
-      // MEMORY (registry evidence.json). The floors are calculated; no tier has been run and measured:
-      //   weights kept in memory: q4 20.67 GiB, q8 36.72 GiB, bf16 67.69 GiB, the tier writer's totals
-      //   without the lookup table. The MLX rows carry them as `footprint.residentMemoryBytes`, so the
-      //   Model Manager's host-size quote does not count the table.
-      //   mlx floors: those weights plus the 7.54 GiB of working memory Qwen3.8-27B q4 was measured to
-      //   need, / 0.9 (the catalog's MLX fit rule), rounded up: q4 32, q8 50, bf16 84.
-      //   candle floors: q4 26 and q8 42 are those weights plus the 4.7 GiB Qwen3.8-27B q8 was measured
-      //   to need above its files, rounded up; bf16 85 is the engine's rule for a dense source, the
-      //   weights plus 25%. The scalar of each lane is its bf16 floor.
+      // MEMORY (registry evidence.json). Both lanes' floors are measured on the published tiers.
+      //   weights kept in memory (`footprint.residentMemoryBytes` on the MLX rows): what MLX holds
+      //   between requests with the MTP head loaded, so not the lookup table: q4 20.74 GiB (run
+      //   47467767276), q8 36.79 (run 47473842733), bf16 67.76 (run 47492161701). The Model Manager's
+      //   host-size quote starts from these, not from the download.
+      //   mlx floors: the worker refuses a tier whose floor is above the Mac's total memory (GiB), and
+      //   Macs come in fixed sizes, so each floor is the smallest Mac size the tier passed on. The runs
+      //   played a Mac of each size: macOS and other programs keep 8 GiB, and MLX may use only the
+      //   GPU's working set for that size (24.00 / 28.08 / 37.44 / 51.84 GiB for 32 / 36 / 48 / 64 GB;
+      //   72.00 for 96 GB is assumed, 75% of the memory). A run passes only if MLX's arrays stay
+      //   within that working set.
+      //     q4 32 — passed as a 32 GB Mac (no MTP head; MLX peak 22.35 GiB, process 23.17) and as 36
+      //             and 48 GB Macs (MTP head; MLX peak 22.83), run 47473209229. A 24 GB Mac is refused.
+      //     q8 64 — passed as a 64 GB Mac (MTP head; MLX peak 38.88 GiB, process 43.22), run
+      //             47473842733. As a 48 GB Mac MLX peaked at 37.58 GiB, over its 37.44 working set,
+      //             run 47490234626, so 48 GB is refused.
+      //     bf16 96 — passed as a 96 GB Mac (MTP head; MLX peak 69.85 GiB, process 72.43) at inference
+      //               67589ad1e, run 47492161701; the 96 GB working set is the assumed one. As a 64 GB
+      //               Mac the engine refused the load (73.6 GB needed, 60.1 free), run 47473909909.
+      //   A full-size 128 GB runner peaked at 32.15 GiB (q4, run 47467767276), 51.7 (q8) and 82.7
+      //   (bf16) for the whole process.
+      //   candle floors: the worker refuses a tier whose floor is above the card's free memory (GiB,
+      //   read after it unloads a cached image model), so each floor is the least free memory a run
+      //   of the published tier passed with, rounded up to whole GiB. Measured at inference
+      //   3b9f4575c on a 96 GB RTX PRO 6000 under Windows, with the rest of the card held so that
+      //   only the stated memory was free; every run described the test picture correctly:
+      //     q4 22 — passed with 21.5 GiB free (run 47463889427; peak 21.55 GiB, no MTP head). At the
+      //             earlier inference 614ed48de (run 47459524785) it also passed with 21.5, 22.0 (0.70
+      //             GiB still free at the lowest), 22.5 and 23.5 (with the MTP head), and the engine's
+      //             own request check refused 21.0. A 24 GB card (23.99 GiB) is admitted with up to
+      //             2.0 GiB in use by other programs.
+      //     q8 38 — passed with 38.0 GiB free (no MTP head, peak 37.87 GiB) and 39.5 (MTP head, peak
+      //             38.71), run 47463874233. A 48 GB card is admitted with up to 10 GiB in use.
+      //     bf16 76 — passed with 76.0 and 79.0 GiB free (MTP head, peak 71.67 GiB), run
+      //               47463881925. Less was not tried. An 80 GB card (79.6 GiB) is admitted with up
+      //               to 3.6 GiB in use.
+      //   The scalar of each lane is its bf16 floor.
       "id": "vision_describe_qwen4_35b_a3b",
       "autoDownload": false,
       "macOnly": false,

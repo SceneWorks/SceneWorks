@@ -69194,7 +69194,7 @@
           "q4/ngram-table-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 22190000000
+          "residentMemoryBytes": 22270000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
@@ -69213,7 +69213,7 @@
           "q8/ngram-table-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 39430000000
+          "residentMemoryBytes": 39500000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
@@ -69231,7 +69231,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 72680000000
+          "residentMemoryBytes": 72760000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
@@ -69241,20 +69241,20 @@
     ],
     "evidence": {
       "candle": {
-        "measured": false,
-        "minMemoryGb": 85,
+        "measured": true,
+        "minMemoryGb": 76,
         "minMemoryGbByTier": {
-          "bf16": 85,
-          "q4": 26,
-          "q8": 42
+          "bf16": 76,
+          "q4": 22,
+          "q8": 38
         }
       },
       "mlx": {
-        "minMemoryGb": 84,
+        "minMemoryGb": 96,
         "minMemoryGbByTier": {
-          "bf16": 84,
+          "bf16": 96,
           "q4": 32,
-          "q8": 50
+          "q8": 64
         }
       }
     },

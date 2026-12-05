@@ -38940,21 +38940,21 @@
       "minMemoryGb": 32
     },
     "mlx": {
-      "minMemoryGb": 84,
+      "minMemoryGb": 96,
       "minMemoryGbByTier": {
-        "bf16": 84,
-        "q8": 50,
+        "bf16": 96,
+        "q8": 64,
         "q4": 32
       }
     },
     "candle": {
-      "minMemoryGb": 85,
+      "minMemoryGb": 76,
       "minMemoryGbByTier": {
-        "bf16": 85,
-        "q8": 42,
-        "q4": 26
+        "bf16": 76,
+        "q8": 38,
+        "q4": 22
       },
-      "measured": false
+      "measured": true
     },
     "downloads": [
       {
@@ -38973,7 +38973,7 @@
           "q4/ngram-table-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 22190000000
+          "residentMemoryBytes": 22270000000
         }
       },
       {
@@ -38992,7 +38992,7 @@
           "q8/ngram-table-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 39430000000
+          "residentMemoryBytes": 39500000000
         }
       },
       {
@@ -39010,7 +39010,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 72680000000
+          "residentMemoryBytes": 72760000000
         }
       }
     ]
