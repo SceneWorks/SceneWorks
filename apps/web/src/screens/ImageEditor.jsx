@@ -62,7 +62,7 @@ import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
 import { mossAdvancedDefaults } from "../mossImageAdvanced.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossComponentState, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
-import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking } from "../imageLayers.js";
+import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
 // Pure job builders + model/engine helpers (sc-6112) — extracted to a konva-free module
 // so the Library batch flow can reuse them; imported for internal use and re-exported
@@ -924,6 +924,11 @@ export function ImageEditor() {
   // Every render lands in the same canvas, so Konva has to be told its pixels changed.
   const deAiNodeRef = useRef(null);
   useEffect(() => { deAiNodeRef.current?.getLayer()?.batchDraw(); }, [deAiTool.deAiPreview]);
+  const suppressedLayers = suppressedLayerIds(working?.layers ?? []);
+  const hiddenDuringPreview = deAiTool.deAiPreview?.hidden ?? [];
+  const suppressedDuringPreview = hiddenDuringPreview.length
+    ? suppressedLayerIds(working.layers, hiddenDuringPreview)
+    : suppressedLayers;
 
   // ── Keyboard shortcuts (sc-6111) ───────────────────────────────────────────
   // One editor-scoped window keydown handler. Held behind a ref so the listener is
@@ -2231,7 +2236,9 @@ export function ImageEditor() {
                         event.stopPropagation();
                         toggleLayerVisible(layer.id);
                       }}
-                      title="Toggle visibility"
+                      title={suppressedLayers.has(layer.id)
+                        ? "Hide the De-AI result to see this source layer"
+                        : "Toggle visibility"}
                       type="button"
                     >
                       {layer.visible ? <IeEyeOpen /> : <IeEyeOff />}
@@ -2241,7 +2248,8 @@ export function ImageEditor() {
                         alt=""
                         className="ie-layer-thumb"
                         src={layer.objectUrl}
-                        style={layer.visible ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
+                        style={layer.visible && !suppressedLayers.has(layer.id)
+                          ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
                       />
                     ) : (
                       <span className="ie-layer-thumb" />
@@ -2621,7 +2629,7 @@ export function ImageEditor() {
                     rotation={t.rotation}
                     scaleX={t.scaleX}
                     scaleY={t.scaleY}
-                    visible={layer.visible && !deAiTool.deAiPreview?.replaced.includes(layer)}
+                    visible={layer.visible && !suppressedDuringPreview.has(layer.id) && !hiddenDuringPreview.includes(layer)}
                     width={layer.image.naturalWidth}
                     x={t.x}
                     y={t.y}

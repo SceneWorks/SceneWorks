@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { blobToImage } from "../../imageDimensions.js";
 import { DEFAULT_BLEND_MODE, addLayer, compositeLayersToCanvas, createLayer, deAiLayers, removeLayer } from "../../imageLayers.js";
 import { canvasToPngBlob } from "./export.js";
+import { bayerRows } from "./deAiBayer.js";
+import { lensRows } from "./deAiLens.js";
 import {
   DE_AI_DEFAULTS,
+  changesLens,
+  changesSensor,
   deAiRows,
   highPassRows,
   isEmpty,
@@ -53,7 +57,7 @@ async function runRows(rows, isCancelled) {
 // encodes the same canvas into a new layer, so what is applied is what was shown.
 export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId, isRestoringRef, setWorking, setTool, setEdits, setDirty, setStatus }) {
   const [settings, setSettings] = useState(readStoredDeAiSettings);
-  // The finished render: { canvas, blendMode, replaced, layers, settings, resolved, seed }.
+  // The finished render records the exact layer and settings identities Apply expects.
   const [preview, setPreview] = useState(null);
   const [applying, setApplying] = useState(false);
   // Buffers kept between renders of one visit to the tool: moving a slider that does not
@@ -107,29 +111,69 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
           buffers.detail = null;
           buffers.out = null;
         }
-        Object.assign(buffers, { layers, replaced, data, empty: isEmpty(data), opaque: isOpaque(data), detailRadius: null });
+        Object.assign(buffers, {
+          layers, source, replaced, data, empty: isEmpty(data), opaque: isOpaque(data),
+          lensKey: null, sensorInput: null, detailInput: null,
+        });
       }
       if (buffers.empty) {
         setPreview({ canvas: null, empty: true, replaced: [], layers, settings });
         return;
       }
       const next = resolveDeAi(settings, width, height);
-      if (sharpens(next) && buffers.detailRadius !== next.radius) {
+      const warped = changesLens(next);
+      const replacesSources = warped && !buffers.opaque;
+      let input = buffers.data;
+      if (warped) {
+        const key = `${next.lensDistortion}:${next.chromaticAberration}`;
+        if (buffers.lensKey !== key) {
+          if (buffers.lens?.length !== input.length) buffers.lens = new Uint8ClampedArray(input.length);
+          // The new warp rewrites the buffer in place. Invalidate both caches before it starts.
+          buffers.lensKey = null;
+          buffers.sensorInput = null;
+          buffers.detailInput = null;
+          if (!(await runRows(lensRows(input, width, height, next, buffers.lens), isCancelled))) return;
+          buffers.lensKey = key;
+        }
+        input = buffers.lens;
+      }
+      if (changesSensor(next)) {
+        const key = `${next.moire}:${next.sensorNoise ?? 0}`;
+        if (buffers.sensorInput !== input || buffers.sensorKey !== key) {
+          if (buffers.sensor?.length !== input.length) buffers.sensor = new Uint8ClampedArray(input.length);
+          buffers.sensorInput = null;
+          buffers.detailInput = null;
+          const rows = bayerRows(input, width, height, next, {
+            seed: buffers.seed, opaque: buffers.opaque, out: buffers.sensor,
+          });
+          if (!(await runRows(rows, isCancelled))) return;
+          buffers.sensorInput = input;
+          buffers.sensorKey = key;
+        }
+        input = buffers.sensor;
+      }
+
+      if (sharpens(next) && (buffers.detailInput !== input || buffers.detailRadius !== next.radius)) {
         buffers.detail ??= new Int16Array(width * height * 3);
         // Not valid again until the whole pass is done: a cancelled one leaves it half written.
-        buffers.detailRadius = null;
-        const rows = highPassRows(buffers.data, width, height, next.radius, buffers.detail, buffers.opaque);
+        buffers.detailInput = null;
+        const rows = highPassRows(input, width, height, next.radius, buffers.detail, buffers.opaque);
         if (!(await runRows(rows, isCancelled))) return;
         buffers.detailRadius = next.radius;
+        buffers.detailInput = input;
       }
       const context = buffers.canvas.getContext("2d");
       buffers.out ??= context.createImageData(width, height);
-      const rows = deAiRows(buffers.data, width, height, next, { detail: buffers.detail, seed: buffers.seed, out: buffers.out.data });
+      const rows = deAiRows(input, width, height, next, {
+        detail: buffers.detail, seed: buffers.seed, out: buffers.out.data, preserveAlpha: warped,
+      });
       if (!(await runRows(rows, isCancelled))) return;
       context.putImageData(buffers.out, 0, 0);
       setPreview({
         canvas: buffers.canvas,
-        blendMode: buffers.opaque ? DEFAULT_BLEND_MODE : "source-atop",
+        blendMode: buffers.opaque || warped ? DEFAULT_BLEND_MODE : "source-atop",
+        hidden: replacesSources ? [...buffers.replaced, ...buffers.source] : buffers.replaced,
+        replacesLayerIds: replacesSources ? buffers.source.map(({ id }) => id) : undefined,
         replaced: buffers.replaced,
         layers,
         settings,
@@ -161,11 +205,13 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
     ? "Nothing is visible to work on. If a De-AI layer is showing, turn on the layers beneath it."
     : shown?.blendMode === "source-atop"
       ? "This image has transparency, so keep the layers beneath the De-AI layer visible."
-      : "";
+      : shown?.replacesLayerIds
+        ? "Hide the De-AI layer after applying to see the original layers."
+        : "";
 
   async function applyDeAi() {
     if (!ready || applying) return;
-    const { canvas, blendMode, replaced, resolved: applied, seed } = shown;
+    const { canvas, blendMode, replaced, replacesLayerIds, resolved: applied, seed } = shown;
     const buffers = buffersRef.current;
     setApplying(true);
     try {
@@ -178,7 +224,9 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
         return;
       }
       checkpoint();
-      const layer = createLayer({ id: nextLayerId(), name: "De-AI", image, objectUrl, blob, blendMode, deAi: true });
+      const layer = createLayer({
+        id: nextLayerId(), name: "De-AI", image, objectUrl, blob, blendMode, deAi: true, replacesLayerIds,
+      });
       setWorking((prev) => replaced.reduce((work, { id }) => removeLayer(work, id).working, addLayer(prev, layer)));
       for (const old of replaced) if (old.objectUrl) URL.revokeObjectURL(old.objectUrl);
       setEdits((prev) => [...prev, { op: "deAi", ...applied, seed }]);
