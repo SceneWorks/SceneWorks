@@ -107,13 +107,14 @@ pub(crate) fn auto_keeps_mtp(
             "block draft: auto keeps MTP on {backend:?} (no target tier named)"
         ));
     };
-    if !describer.block_draft_measured {
+    let family = draft_family(describer).filter(|_| describer.block_draft_measured);
+    let Some(family) = family else {
         return Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} (not measured on {} {})",
             describer.family, describer.size
         ));
-    }
-    match auto_block_draft_decision(backend, draft_family(describer), format, tier) {
+    };
+    match auto_block_draft_decision(backend, family, format, tier) {
         Some(decision) if decision.prefer => None,
         Some(decision) => Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} ({})",
@@ -125,13 +126,13 @@ pub(crate) fn auto_keeps_mtp(
     }
 }
 
-/// The engine's block-draft family of `describer`: Qwen4 for the Qwen4 describer, else the
-/// Qwen3.5/3.8 hybrid.
-fn draft_family(describer: &TieredDescriber) -> BlockDraftFamily {
-    if describer.family == "Qwen4" {
-        BlockDraftFamily::Qwen4
-    } else {
-        BlockDraftFamily::Qwen35
+/// The engine's block-draft family of `describer`, or `None` for a family the engine has no rows
+/// for (`auto` then keeps MTP rather than borrow another model's decision).
+fn draft_family(describer: &TieredDescriber) -> Option<BlockDraftFamily> {
+    match describer.family {
+        "Qwen3.8" => Some(BlockDraftFamily::Qwen35),
+        "Qwen4" => Some(BlockDraftFamily::Qwen4),
+        _ => None,
     }
 }
 

@@ -87,10 +87,10 @@ pub struct TieredDescriber {
     pub block_draft_repos: &'static [&'static str],
     /// What the job record says when no block draft is installed.
     pub no_block_draft: &'static str,
-    /// Whether the engine's recorded speed decisions (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) were
-    /// measured on this model. They name a backend, a draft format and a tier but no model, so a
-    /// describer that was not measured must not be answered from them: its `auto` runs the
-    /// model's own MTP head.
+    /// Whether the engine has measured rows (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) for this
+    /// describer's family. The rows are keyed by backend, block-draft family, draft format and
+    /// tier, so a describer whose family has none must not be answered from another family's
+    /// rows: its `auto` runs the model's own MTP head.
     pub block_draft_measured: bool,
     /// The tiers beside which a block draft loads at 4-bit; beside every other tier it loads at
     /// 8-bit.

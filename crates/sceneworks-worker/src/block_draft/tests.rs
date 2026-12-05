@@ -440,6 +440,31 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     assert!(auto_keeps_mtp(DecodeBackend::Mlx, None, Some("q4")).is_some());
 }
 
+/// Every tiered describer maps to an engine family, and a family string the engine has no rows for
+/// keeps MTP instead of borrowing another model's decision.
+#[test]
+fn every_describer_has_a_draft_family_and_an_unknown_one_borrows_none() {
+    use super::draft_family;
+    use sceneworks_core::dataset_batch_describe::{TieredDescriber, TIERED_DESCRIBERS};
+    for describer in TIERED_DESCRIBERS {
+        assert!(draft_family(describer).is_some(), "{}", describer.family);
+    }
+    let unknown = TieredDescriber {
+        family: "Qwen9",
+        ..QWEN4_35B_A3B_DESCRIBER
+    };
+    assert_eq!(draft_family(&unknown), None);
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        let reason = auto_keeps_mtp(
+            &unknown,
+            backend,
+            Some(BlockDraftFormat::DFlash2),
+            Some("q4"),
+        );
+        assert!(reason.is_some(), "{backend:?}");
+    }
+}
+
 /// Qwen4's draft was measured faster than MTP on every backend and tier, so `auto` runs it where
 /// Qwen3.8-27B keeps MTP (Candle/CUDA q4 and q8) as well as where both run it, and the load names it
 /// at q8.

@@ -201,6 +201,10 @@ changes: this draft is causal, and it reads Qwen4's four-stream hidden states.
   from RadixArk at a pinned revision and not re-host it unless they add one.
 - **(b) MTP only.** Less engine work, and one fewer third-party file.
 
+**Outcome.** Inference measured DFlash2 (draft loaded at q8) faster than MTP and plain decoding on
+all six backend and tier pairs, so `auto` prefers it for Qwen4. The bf16 tier starts at depth 2 on
+MLX and 6 on CUDA.
+
 ## 7. Risks
 
 - The architecture is new everywhere. llama.cpp has an open CUDA crash in its Qwen4 MTP path
