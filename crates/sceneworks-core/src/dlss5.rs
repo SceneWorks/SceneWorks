@@ -42,8 +42,20 @@ pub const MAX_PIXELS: u64 = 4096 * 4096;
 
 /// GPU memory one pass needs, in GiB. Measured on driver 621.47 as 0.27 GiB at 256², 0.54 at 1024²,
 /// 0.83 at 2048² and 1.99 at 4096², with some room added.
-pub fn required_vram_gb(width: u32, height: u32) -> f64 {
+fn required_vram_gb(width: u32, height: u32) -> f64 {
     0.6 + 0.1 * (f64::from(width) * f64::from(height) / 1_000_000.0)
+}
+
+/// Refuse a pass that needs more GPU memory than `free_gb`, the GiB free on the card.
+pub fn check_free_vram(width: u32, height: u32, free_gb: f64) -> Result<(), String> {
+    let required = required_vram_gb(width, height);
+    if free_gb >= required {
+        return Ok(());
+    }
+    Err(format!(
+        "Not enough GPU memory for DLSS 5: this {width}×{height} image needs about \
+         {required:.1} GB and {free_gb:.1} GB is free."
+    ))
 }
 
 /// The tool's `--adapter` is an index into Direct3D's high-performance adapter order, not the
@@ -289,6 +301,17 @@ mod tests {
         }
         assert!(parse(json!({ "projectId": " ", "sourceAssetId": "a" })).is_err());
         assert!(parse(json!({ "projectId": "p", "sourceAssetId": "" })).is_err());
+    }
+
+    #[test]
+    fn a_pass_the_card_has_no_room_for_is_refused_with_the_numbers() {
+        assert_eq!(check_free_vram(4096, 4096, 2.5), Ok(()));
+        assert_eq!(
+            check_free_vram(4096, 4096, 1.5).unwrap_err(),
+            "Not enough GPU memory for DLSS 5: this 4096×4096 image needs about 2.3 GB and 1.5 GB is free."
+        );
+        // The same card still has room for a smaller picture.
+        assert_eq!(check_free_vram(1024, 1024, 1.5), Ok(()));
     }
 
     #[test]

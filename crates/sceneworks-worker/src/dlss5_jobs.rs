@@ -277,19 +277,15 @@ async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult
         .ok()
         .flatten()
     };
-    let required = dlss5::required_vram_gb(width, height);
-    if free_gb().await.is_none_or(|free| free >= required) {
+    // An unreadable card is not refused: the tool reports its own failure.
+    let check =
+        |free: Option<f64>| free.map_or(Ok(()), |free| dlss5::check_free_vram(width, height, free));
+    if check(free_gb().await).is_ok() {
         return Ok(());
     }
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
-    match free_gb().await {
-        Some(free) if free < required => Err(WorkerError::Engine(format!(
-            "Not enough GPU memory for DLSS 5: this {width}×{height} image needs about \
-             {required:.1} GB and {free:.1} GB is free."
-        ))),
-        _ => Ok(()),
-    }
+    check(free_gb().await).map_err(WorkerError::Engine)
 }
 
 #[cfg(target_os = "macos")]
