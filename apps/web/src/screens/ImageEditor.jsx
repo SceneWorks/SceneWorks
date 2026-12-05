@@ -67,7 +67,7 @@ import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layer
 // Pure job builders + model/engine helpers (sc-6112) — extracted to a konva-free module
 // so the Library batch flow can reuse them; imported for internal use and re-exported
 // below to keep this module's public surface (and its tests) unchanged.
-import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, tileControlNetInstalled, tileControlNetModel, TILE_CONTROLNET_MODEL_ID, sam3SegmentInstalled, sam3SegmentModel, SAM3_SEGMENT_MODEL_ID, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
+import { DLSS5_DEFAULTS, buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, tileControlNetInstalled, tileControlNetModel, TILE_CONTROLNET_MODEL_ID, sam3SegmentInstalled, sam3SegmentModel, SAM3_SEGMENT_MODEL_ID, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
 import {
   availableUpscaleEngines as upscaleEnginesForPlatform,
   useUpscaleEngineFallback,
@@ -128,6 +128,7 @@ import {
   ImageEditorToolPanel,
 } from "./imageEditor/ImageEditorToolPanel.jsx";
 import { EditorDepthPanel } from "./imageEditor/EditorDepthPanel.jsx";
+import { EditorDlss5Panel } from "./imageEditor/EditorDlss5Panel.jsx";
 
 import { editTransparencyFor, imageBytesCarryAlpha } from "../qwenAlpha.js";
 
@@ -199,6 +200,7 @@ export function ImageEditor() {
     token,
     requestedGpu,
     jobs,
+    jobAction,
     importAsset,
     confirmWorkflowEmbeddingBeforeGeneration,
     purgeAsset,
@@ -390,6 +392,7 @@ export function ImageEditor() {
   // structure-lock (controlnet scale). Defaults are the sc-2437 spike's locked recipe.
   const detailModels = detailCapableModels(imageModels);
   const [detailModel, setDetailModel] = useState("");
+  const [dlss5Settings, setDlss5Settings] = useState(DLSS5_DEFAULTS);
   const [detailStrength, setDetailStrength] = useState(0.55);
   const [detailCnScale, setDetailCnScale] = useState(0.7);
   // The tile ControlNet is a hard co-requisite of every detail run (worker `detail.rs`), but it ships as
@@ -1678,6 +1681,7 @@ export function ImageEditor() {
     runAiOp,
     runUpscale,
     runDetail,
+    runDlss5,
     runEdit
   } = useEditorAiOps({
     working,
@@ -1734,6 +1738,8 @@ export function ImageEditor() {
   workingRef,
   replaceLayerImage,
   installWorkingImage,
+  setWorking,
+  nextLayerId,
   setEdits,
   setDirty,
   releaseEditorScratchOp
@@ -1854,6 +1860,9 @@ export function ImageEditor() {
 
   // ── Redesign shell derived values / dispatch (epic 10243) ──────────────────
   const activeMeta = EDITOR_TOOL_META[tool];
+  // DLSS 5 runs on Windows hosts only, so a Mac never shows it.
+  const editorTools =
+    macCapabilities?.platform === "macos" ? EDITOR_TOOL_ORDER.filter((key) => key !== "dlss5") : EDITOR_TOOL_ORDER;
   const zoomPct = Math.round(view.scale * 100);
   const layerCount = working ? working.layers.length : 0;
   const docName = working ? working.source.name : "No image open";
@@ -1897,6 +1906,7 @@ export function ImageEditor() {
     upscale: "Pick an engine and factor, then run",
     detail: "Tune detail & structure, then enhance",
     color: "Grade with adjust, levels or curves",
+    dlss5: "Pick a look, then add it as a new layer",
     deai: "Adjust the look, then apply it as a new layer",
     cutout: maskMode
       ? (maskSubTool === "select" ? "Drag a box to select an object with SAM3" : "Paint to refine the cutout selection")
@@ -2158,6 +2168,14 @@ export function ImageEditor() {
   const renderToolPanel = (key) =>
     key === "depth" ? (
       <EditorDepthPanel dirty={dirty} working={working} />
+    ) : key === "dlss5" ? (
+      <EditorDlss5Panel
+        busy={Boolean(aiOp)}
+        onChange={setDlss5Settings}
+        onRun={() => runDlss5(dlss5Settings)}
+        settings={dlss5Settings}
+        working={working}
+      />
     ) : (
       <ImageEditorToolPanel panelKey={key} {...toolPanels[key]} />
     );
@@ -2296,7 +2314,7 @@ export function ImageEditor() {
 
   const renderInspectorBody = () => (
     <div className="ie-insp-body">
-      {EDITOR_TOOL_ORDER.map((key) => {
+      {editorTools.map((key) => {
         const open = tool === key && panelOpen;
         return (
           <React.Fragment key={key}>
@@ -2494,7 +2512,7 @@ export function ImageEditor() {
       {working ? (
         <nav className="ie-rail" aria-label="Tools">
           <div className="ie-rail-cap">Tools</div>
-          {EDITOR_TOOL_ORDER.map((key) => (
+          {editorTools.map((key) => (
             <button
               className="ie-tool"
               data-active={tool === key}
@@ -2844,7 +2862,9 @@ export function ImageEditor() {
                       ? "Enhancing detail…"
                       : aiOp.label === "smart select"
                         ? "Segmenting…"
-                        : "Working…"}
+                        : aiOp.label === "DLSS 5"
+                          ? "Applying DLSS 5…"
+                          : "Working…"}
               </p>
               <p className="ie-busy-msg">
                 {activeAiJob?.message ||
@@ -2857,6 +2877,16 @@ export function ImageEditor() {
                   <div className="ie-busy-fill" />
                 )}
               </div>
+              {activeAiJob ? (
+                <button
+                  className="ie-btn block"
+                  disabled={activeAiJob.cancelRequested}
+                  onClick={() => jobAction?.(activeAiJob, "cancel")}
+                  type="button"
+                >
+                  {activeAiJob.cancelRequested ? "Canceling…" : "Cancel"}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}

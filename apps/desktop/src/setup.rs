@@ -1770,6 +1770,8 @@ pub fn restart_gpu_worker(app: &AppHandle) {
         app.state::<Managed>()
             .expected_worker_restart
             .store(true, Ordering::SeqCst);
+        // Before the kill: the respawn records the new worker's folder.
+        crate::dlss5::worker_stopping();
         // macOS runs a single MLX worker process — CommandChild::kill() (TerminateProcess
         // on Windows / a plain kill here) reaps it fully. Off-Mac runs the candle `auto`
         // supervisor, which spawns one child per GPU plus a CPU child, each inheriting
@@ -2466,6 +2468,10 @@ fn supervise_candle_worker(app: AppHandle) {
                 &crate::settings::load_settings().resolved_cache,
             )?;
             command = apply_candle_loader_env(ctx.app, command);
+            #[cfg(target_os = "windows")]
+            {
+                command = command.envs(crate::dlss5::worker_environment());
+            }
             // The worker muxes generated video with ffmpeg; point it at the bundled
             // binary when staged (else it falls back to PATH ffmpeg), as spawn_api does.
             if let Some(ffmpeg) = resolve_bundled_ffmpeg(ctx.app)? {

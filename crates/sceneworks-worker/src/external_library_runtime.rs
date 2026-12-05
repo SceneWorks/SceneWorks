@@ -5007,7 +5007,9 @@ fn job_requires_typed_model_source(job_type: &JobType) -> bool {
         | JobType::ModelImport
         | JobType::LoraImport
         // SW-6058: downloads and validates RefMod files; never opens a model.
-        | JobType::RefModImport => false,
+        | JobType::RefModImport
+        // SW-F396: runs the user's own program; it opens no SceneWorks model.
+        | JobType::ImageDlss5 => false,
         JobType::ImageAiAnalysis
         | JobType::ImageGenerate
         | JobType::ImageEdit

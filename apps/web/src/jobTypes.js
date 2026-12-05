@@ -15,6 +15,7 @@ export const GPU_REQUIRED_JOB_TYPES = new Set([
   "image_detail",
   "image_segment",
   "image_depth",
+  "image_dlss5",
   "video_generate",
   "video_extend",
   "video_bridge",

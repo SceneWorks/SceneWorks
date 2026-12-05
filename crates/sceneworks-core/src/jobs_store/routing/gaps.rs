@@ -303,6 +303,7 @@ pub(crate) fn oom_remediation_hint(job_type: Option<&JobType>) -> &'static str {
             | JobType::ImageDetail
             | JobType::ImageSegment
             | JobType::ImageDepth
+            | JobType::ImageDlss5
             | JobType::ImageVqa
             | JobType::ImageInterleave,
         ) => ", likely out-of-memory — reduce the image count or resolution",
@@ -580,6 +581,14 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         // installed task export, so it queues by capability rather than enforce-failing here.
         JobType::ImageDepth => Ok(()),
 
+        // SW-F396: DLSS 5 needs an NVIDIA Blackwell card on Windows; there is no Mac path.
+        JobType::ImageDlss5 => Err(UnsupportedReason::new(
+            None,
+            "image_dlss5 (DLSS 5)",
+            "DLSS 5 runs only on Windows with an RTX 50-series-generation NVIDIA card, so it is not available on Mac.",
+            Some("SW-F396"),
+        )),
+
         // Pure audio synthesis (SceneWorks Audio Studio, epic 13400 / sc-13404): Kokoro TTS runs
         // in-process on the runtime's candle audio lane (`catalog().audio()`, shipped default-on in
         // `runtime-macos`) — audio is candle-native on every platform, so it is not a native-flow
@@ -757,6 +766,8 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ImageSegment
         // sc-25682: Iris depth on the Candle lane routes by the `image_depth` capability.
         | JobType::ImageDepth
+        // SW-F396: DLSS 5 routes by the `image_dlss5` capability of a worker whose setup check passed.
+        | JobType::ImageDlss5
         | JobType::LoraTrain
         // epic 10159: control_training routes by capability (only a candle worker with the
         // krea_control trainer advertises it); candle-eligible ones already early-returned Ok via

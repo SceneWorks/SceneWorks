@@ -779,6 +779,7 @@ export function SettingsScreen({
             setGpuLimitPercent={setGpuLimitPercent}
             telemetryGibLabel={telemetryGibLabel}
             unifiedGb={unifiedGb}
+            visibleWorkers={visibleWorkers}
           />
         ) : null}
 

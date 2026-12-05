@@ -38,6 +38,13 @@ export function hasCapability(worker, capability) {
   return Array.isArray(worker.capabilities) && worker.capabilities.includes(capability);
 }
 
+/// Whether some live worker can run this kind of job now.
+export function hasReadyWorker(workers, capability) {
+  return (workers ?? []).some(
+    (worker) => canWorkerTakeWork(worker) && hasCapability(worker, capability),
+  );
+}
+
 export function isPlaceholderOnlyGpuWorker(worker) {
   if (!hasCapability(worker, "gpu")) {
     return false;

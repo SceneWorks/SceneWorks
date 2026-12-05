@@ -8915,6 +8915,54 @@ fn image_detail_routes_to_mlx_worker() {
     assert_eq!(claimed.assigned_gpu.as_deref(), Some("mlx"));
 }
 
+/// DLSS 5 needs a set-up card, so only a worker that advertises it may claim the job, however many
+/// other candle GPUs are idle.
+#[test]
+fn only_a_worker_set_up_for_dlss5_claims_the_job() {
+    let store = store("dlss5-routing");
+    let candle = WorkerCapability::Unknown("candle".to_owned());
+    register_gpu_worker(
+        &store,
+        "worker-plain",
+        "0",
+        vec![
+            WorkerCapability::Gpu,
+            WorkerCapability::ImageDepth,
+            candle.clone(),
+        ],
+    );
+    let job = store
+        .create_job(CreateJob {
+            job_type: JobType::ImageDlss5,
+            project_id: Some("project-1".to_owned()),
+            project_name: Some("Project 1".to_owned()),
+            payload: object(json!({ "projectId": "project-1", "sourceAssetId": "asset_src" })),
+            requested_gpu: "auto".to_owned(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+        })
+        .expect("DLSS 5 job creates");
+    assert!(store
+        .claim_portable("worker-plain")
+        .expect("claim ok")
+        .is_none());
+
+    register_gpu_worker(
+        &store,
+        "worker-dlss5",
+        "1",
+        vec![WorkerCapability::Gpu, WorkerCapability::ImageDlss5, candle],
+    );
+    let claimed = store
+        .claim_portable("worker-dlss5")
+        .expect("claim ok")
+        .expect("the set-up worker claims it");
+    assert_eq!(claimed.id, job.id);
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("1"));
+}
+
 #[test]
 fn native_candle_utility_capabilities_dispatch_supported_shapes_only() {
     let store = store("candle-routing-native-utilities");

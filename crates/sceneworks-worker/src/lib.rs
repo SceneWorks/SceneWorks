@@ -1127,6 +1127,10 @@ mod segment_jobs;
 // derived preview, served by the native MLX worker on macOS and the Candle worker off-Mac.
 #[cfg(native_lane)]
 mod depth_jobs;
+// DLSS 5 (SW-F396): the `image_dlss5` job behind the Image Editor tool, run as the user's own external
+// program. Windows/NVIDIA only; the setup comes from the desktop shell's spawn environment.
+#[cfg(native_lane)]
+mod dlss5_jobs;
 // Reading a saved depth asset as a consumer (sc-25682): the depth-control adapter. Compiled on every
 // build; its only caller (strict depth control) is gated behind a native lane.
 #[cfg_attr(not(native_lane), allow(dead_code))]

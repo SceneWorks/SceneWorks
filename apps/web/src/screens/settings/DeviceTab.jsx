@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import { isDesktop } from "../../runtime.js";
+import { Dlss5Setup } from "./Dlss5Setup.jsx";
 
 export function DeviceTab({
   GPU_LIMIT_MIN_PERCENT,
@@ -12,11 +13,17 @@ export function DeviceTab({
   gpuTelemetry,
   macGpuMemory,
   rerunSetupWizard,
-  restartWorker,
+  restartWorker: requestRestart,
   setGpuLimitPercent,
   telemetryGibLabel,
   unifiedGb,
+  visibleWorkers,
 }) {
+  const [restarts, setRestarts] = useState(0);
+  async function restartWorker() {
+    await requestRestart();
+    setRestarts((count) => count + 1);
+  }
   return (
 <div className="settings-tab-body">
             <div className="settings-group-title">This machine</div>
@@ -116,6 +123,10 @@ export function DeviceTab({
                 Requires current NVIDIA drivers with CUDA support.{" "}
                 {!cudaGpuMemory ? "GPU memory target unavailable: NVIDIA VRAM metadata could not be read. Check the driver and retry." : "The MOSS training target is not a per-process quota for other CUDA jobs."}
               </p>
+            ) : null}
+
+            {isDesktop && gpu?.platform === "windows" ? (
+              <Dlss5Setup restarts={restarts} restartWorker={restartWorker} visibleWorkers={visibleWorkers} />
             ) : null}
 
             <div className="work-panel-divider" />

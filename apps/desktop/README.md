@@ -26,6 +26,7 @@ API so the workspace can open without NVIDIA libraries when GPU setup fails.
 - [Where your files live](#where-your-files-live)
 - [Keeping models on an external drive](#keeping-models-on-an-external-drive)
 - [GPU memory tuning (macOS)](#gpu-memory-tuning-macos)
+- [DLSS 5 in the Image Editor (Windows, experimental)](#dlss-5-in-the-image-editor-windows-experimental)
 - [Supported features & known limitations](#supported-features--known-limitations)
 - [Desktop vs. server](#desktop-vs-server)
 - [Troubleshooting](#troubleshooting)
@@ -398,6 +399,32 @@ starting point is ~85–90% of total unified memory:
 
 ---
 
+## DLSS 5 in the Image Editor (Windows, experimental)
+
+The Image Editor can run NVIDIA's DLSS 5 Neural Rendering over a picture. It adds
+light, material and skin detail, and the result is a new layer.
+
+SceneWorks does not include or download the tool. Put these three files in one
+folder of your own:
+
+- `video2dlssnr.exe` and `nvngx.dll_dlssnr.dll`, from the video2dlssnr project
+- `nvngx_dlssnr.dll`, an unmodified copy signed by NVIDIA
+
+You also need an RTX 50-series or RTX PRO Blackwell card and NVIDIA driver 616.56 or
+newer.
+
+1. Open **Settings → Device → DLSS 5**, click **Choose…** and pick the folder.
+2. Click **Check**. It starts the tool on each supported card and says what is wrong
+   if it can't run.
+3. Restart the inference worker when asked.
+4. In the Image Editor, open the **DLSS 5** tool, pick a style and click **Apply
+   DLSS 5**.
+
+Pictures must be at least 256 pixels on each side. The folder can be chosen only in
+the desktop app. Browsers on your network can use the tool but can't change it.
+
+---
+
 ## Supported features & known limitations
 
 SceneWorks advertises capabilities per device, so the UI only offers what the
@@ -417,6 +444,7 @@ capability set.
 | Person-track **segmentation** (replace masks) | ✅ (MLX SAM3, SAM2 opt-in) | ✅ (candle SAM3) |
 | Image / video upscale | ✅ | ✅ |
 | Standalone **image segmentation** (`image_segment`) | ✅ | ⏳ not yet ported off-Mac |
+| DLSS 5 in the Image Editor (your own tool) | — | Windows with an RTX 50-series or RTX PRO Blackwell card |
 | LoRA training (image & video) | ✅ | ✅ (see Training Quickstart) |
 
 Notes:

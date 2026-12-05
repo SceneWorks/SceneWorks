@@ -619,6 +619,7 @@ fn lifecycle(job: JobType) -> Result<(&'static str, &'static str, &'static str),
         FrameExtract => ("media-utility", "image-assets", "APP-6"),
         TimelineExport => ("media-utility", "video", "APP-6"),
         DatasetUpscale => ("image-utility", "dataset-images", "APP-6"),
+        ImageDlss5 => ("image-utility", "image-asset", "APP-6"),
         DatasetSubjectMask | ImageSegment => ("vision-utility", "mask", "APP-6"),
         ImageDepth => ("vision-utility", "float32-npy-depth+preview", "APP-6"),
         PersonDetect | PersonTrack | PoseDetect | KpsExtract | DatasetAnalysis

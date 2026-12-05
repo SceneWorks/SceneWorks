@@ -733,6 +733,13 @@ async fn dispatch_utility_job(
         JobType::ImageDepth => depth_jobs::run_image_depth_job(api, settings, job)
             .await
             .map_err(|error| ("Depth estimation failed.", error)),
+        // DLSS 5 (SW-F396): runs the user's own `video2dlssnr` program. Only a Windows worker whose
+        // desktop shell passed the setup check advertises `image_dlss5`; anywhere else the job would
+        // be refused here by the missing setup.
+        #[cfg(native_lane)]
+        JobType::ImageDlss5 => dlss5_jobs::run_image_dlss5_job(api, settings, job)
+            .await
+            .map_err(|error| ("DLSS 5 failed.", error)),
         // SeedVR2 video upscaling (epic 4811): one-step super-resolution — native MLX on Mac (sc-4816)
         // / candle CUDA on Windows (sc-5928). SceneWorks' first video upscaler: decodes the source
         // clip, runs the temporal-chunked 5D upscale, re-encodes, and passes the source audio through.
