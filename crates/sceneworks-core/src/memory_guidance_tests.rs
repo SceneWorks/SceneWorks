@@ -59,33 +59,102 @@ fn mlx_fit_threshold_follows_the_peak_priority() {
     assert_eq!(order, ["bf16", "q8", "q4"]);
 }
 
-/// Qwen4 reads its n-gram lookup table from disk, so its download is far larger than what it holds
-/// in memory: the host size quoted for a tier comes from its resident weights.
-#[test]
-fn qwen4_host_sizes_leave_out_the_lookup_table_it_reads_from_disk() {
-    let model = Value::Object(
-        crate::builtin_manifests::builtin_model_entry(
-            crate::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
-        )
-        .expect("Qwen4 ships")
-        .clone(),
+fn shipped(model_id: &str, os: &str) -> Value {
+    let mut entry = Value::Object(
+        crate::builtin_manifests::builtin_model_entry(model_id)
+            .expect("the describer ships")
+            .clone(),
     );
-    let served = guidance(&model);
-    for name in ["q4", "q8", "bf16"] {
-        let row = model["downloads"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["variant"] == name)
-            .unwrap();
-        let disk = row["footprint"]["diskSizeBytes"].as_f64().unwrap();
-        let quoted = tier(&served, "mlx", name)["minHostGb"].as_f64().unwrap();
-        let with_table = dense_peak_bytes(disk) / GIB / MEMORY_HEADROOM_FRACTION;
-        assert!(
-            quoted < with_table - 10.0,
-            "{name}: {quoted} GB quoted, {with_table} GB if the table were loaded"
-        );
+    crate::model_artifacts::artifact_selection::retain_downloads_for_os(&mut entry, os);
+    entry
+}
+
+/// The tier the Model Manager pre-selects, as the web's `suggestTier` walks the served order: the
+/// first tier whose threshold the host meets, else the last (smallest).
+fn suggested(served: &Value, lane: &str, host_gb: f64) -> String {
+    let order = served[lane]["suggestion"].as_array().unwrap();
+    order
+        .iter()
+        .find(|entry| entry["minHostGb"].as_f64().is_none_or(|min| host_gb >= min))
+        .unwrap_or_else(|| order.last().unwrap())["tier"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// A tiered describer is quoted the floor its worker admits against: on a Mac the tier's
+/// `mlx.minMemoryGbByTier` row (compared with total memory), on a card its `candle` row (compared
+/// with free memory). Neither describer has a measured `candle.vramGbByTier` row, so the CUDA fit
+/// gate reads the floor row too.
+#[test]
+fn tiered_describers_are_quoted_the_floor_their_worker_admits() {
+    for describer in crate::dataset_batch_describe::TIERED_DESCRIBERS {
+        for (os, lane) in [("macos", "mlx"), ("windows", "candle"), ("linux", "candle")] {
+            let entry = shipped(describer.model_id, os);
+            assert!(entry["candle"].get("vramGbByTier").is_none());
+            let served = guidance(&entry);
+            for name in describer.tiers {
+                let floor = entry[lane]["minMemoryGbByTier"][name].as_f64().unwrap();
+                let row = tier(&served, lane, name);
+                assert_eq!(
+                    row["minHostGb"],
+                    json!(floor),
+                    "{os}/{}/{name}",
+                    describer.model_id
+                );
+                assert_eq!(
+                    row["installedHostGb"],
+                    json!(floor),
+                    "{os}/{}/{name}",
+                    describer.model_id
+                );
+                assert_eq!(row["installedEstimated"], json!(false));
+            }
+        }
     }
+}
+
+/// The measured Qwen4 floors put each tier on the smallest host its worker accepts it on.
+#[test]
+fn qwen4_is_suggested_the_tier_its_worker_accepts() {
+    let id = crate::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_MODEL_ID;
+    let mac = guidance(&shipped(id, "macos"));
+    assert_eq!(suggested(&mac, "mlx", 32.0), "q4");
+    assert!(tier(&mac, "mlx", "q8")["minHostGb"].as_f64().unwrap() > 32.0);
+    assert_eq!(suggested(&mac, "mlx", 36.0), "q4");
+    assert_eq!(suggested(&mac, "mlx", 48.0), "q4");
+    assert_eq!(suggested(&mac, "mlx", 64.0), "q8");
+    assert_eq!(suggested(&mac, "mlx", 96.0), "bf16");
+    let card = guidance(&shipped(id, "windows"));
+    // A 24 GB card reports 23.99 GiB.
+    assert_eq!(suggested(&card, "candle", 23.99), "q4");
+    assert!(tier(&card, "candle", "q8")["minHostGb"].as_f64().unwrap() > 23.99);
+    assert_eq!(suggested(&card, "candle", 48.0), "q8");
+}
+
+/// The describer rule is keyed on the catalog id: the same numbers on any other model keep the
+/// image rule, resident weights plus the fixed transient over the unified-memory budget.
+#[test]
+fn only_a_tiered_describer_takes_the_worker_floor() {
+    let rows = |id: &str| {
+        json!({
+            "id": id,
+            "mlx": {"minMemoryGb": 32, "minMemoryGbByTier": {"q4": 32}},
+            "downloads": [hf("q4", json!({"residentMemoryBytes": 20.0 * GIB}))],
+        })
+    };
+    let image = guidance(&rows("some_image_model"));
+    let image_rule = (20.0 + 14.0) / MEMORY_HEADROOM_FRACTION;
+    assert_eq!(tier(&image, "mlx", "q4")["minHostGb"], json!(image_rule));
+    assert_eq!(tier(&image, "mlx", "q4")["installedHostGb"], json!(38.0));
+    let describer = guidance(&rows(
+        crate::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
+    ));
+    assert_eq!(tier(&describer, "mlx", "q4")["minHostGb"], json!(32.0));
+    assert_eq!(
+        tier(&describer, "mlx", "q4")["installedHostGb"],
+        json!(32.0)
+    );
 }
 
 #[test]
