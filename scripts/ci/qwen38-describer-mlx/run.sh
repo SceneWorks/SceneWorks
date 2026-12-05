@@ -42,7 +42,6 @@
 # QWEN38_IMAGE_SIDE = default | 1536, QWEN38_EVIDENCE_DIR, QWEN38_MAC_RUNNER = cv-validation | nax-macos-2.
 set -euo pipefail
 
-export MLX_LLM_KERNEL_TRACE=1  # SW-F394 diagnostic branch only: trace every MLX custom-kernel launch
 out="${QWEN38_EVIDENCE_DIR:?}"
 job="${QWEN38_JOB:-describer}"
 tier="${QWEN38_TIER:?}"
