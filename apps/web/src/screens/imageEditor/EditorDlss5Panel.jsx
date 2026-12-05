@@ -2,7 +2,7 @@ import React from "react";
 
 import { hasReadyWorker } from "../../appHelpers.js";
 import { useAppContext } from "../../context/AppContext.js";
-import { DLSS5_MIN_SIDE, DLSS5_STYLES } from "../../imageJobs.js";
+import { DLSS5_MIN_SIDE, DLSS5_STYLES } from "./dlss5.js";
 
 const AMOUNTS = [
   { key: "strength", label: "Strength", note: "How much of the change to keep. Above 100% exaggerates it." },

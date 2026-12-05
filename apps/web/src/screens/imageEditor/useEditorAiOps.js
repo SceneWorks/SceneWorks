@@ -9,7 +9,8 @@ import { terminalStatuses } from "../../jobTypes.js";
 import { assetUrl } from "../../components/assetMedia.jsx";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { activeLayerOf, addLayer, createLayer, layerById } from "../../imageLayers.js";
-import { buildDetailJobBody, buildDlss5JobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
+import { buildDlss5JobBody } from "./dlss5.js";
+import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
 import { irisRestoreControls } from "../../irisRestore.js";
 import { maskHasContent } from "./maskShared.js";
 
