@@ -300,8 +300,10 @@ pub const CANONICAL_ROUTE_INVENTORY: &[(&str, AdmissionRouteFamily)] = &[
 
 /// Exhaustively classify every [`JobType`] dispatched by the worker (`ADM-6`).
 ///
-/// Deliberately contains NO wildcard arm so adding a new `JobType` fails to compile until its
-/// admission routing or explicit `NotRouted` rationale is declared here.
+/// Because [`JobType`] is `#[non_exhaustive]` across crates, the match carries a fallback arm for
+/// future variants; `admission::tests::sw7054_adm6_every_job_type_is_explicitly_classified`
+/// iterates [`JobType::known_values()`] and asserts that every declared variant is explicitly
+/// classified without hitting the `"future non-exhaustive job type"` fallback.
 pub const fn classify_job_type_admission(job_type: &JobType) -> RouteAdmissionDisposition {
     use AdmissionRouteFamily as F;
     use RouteAdmissionDisposition::{NotRouted, Routed};

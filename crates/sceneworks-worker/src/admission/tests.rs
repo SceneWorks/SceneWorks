@@ -1484,55 +1484,22 @@ fn sw7054_adm6_canonical_route_inventory_covers_every_admission_route_family() {
 #[test]
 fn sw7054_adm6_every_job_type_is_explicitly_classified() {
     use sceneworks_core::contracts::JobType;
-    let all_job_types = [
-        JobType::Placeholder,
-        JobType::ImageGenerate,
-        JobType::ImageEdit,
-        JobType::ImageVqa,
-        JobType::ImageInterleave,
-        JobType::VectorGenerate,
-        JobType::VideoGenerate,
-        JobType::VideoExtend,
-        JobType::VideoBridge,
-        JobType::PersonDetect,
-        JobType::PersonTrack,
-        JobType::PersonReplace,
-        JobType::AudioGenerate,
-        JobType::PoseDetect,
-        JobType::KpsExtract,
-        JobType::ImageUpscale,
-        JobType::ImageDetail,
-        JobType::ImageSegment,
-        JobType::ImageDepth,
-        JobType::ImageDlss5,
-        JobType::VideoUpscale,
-        JobType::FrameExtract,
-        JobType::TimelineExport,
-        JobType::ModelDownload,
-        JobType::ModelImport,
-        JobType::ModelConvert,
-        JobType::LoraImport,
-        JobType::LoraDownload,
-        JobType::LoraTrain,
-        JobType::ControlTraining,
-        JobType::TrainingCaption,
-        JobType::DatasetParquetImport,
-        JobType::ImageAiAnalysis,
-        JobType::DatasetAnalysis,
-        JobType::CatalogAnalysis,
-        JobType::DatasetUpscale,
-        JobType::DatasetFaceAnalysis,
-        JobType::DatasetSubjectMask,
-        JobType::FaceLikenessCompare,
-        JobType::PromptRefine,
-        JobType::DatasetBatchDescribe,
-        JobType::RefModCreate,
-        JobType::RefModBatchCreate,
-        JobType::RefModImport,
-    ];
+    let known_values = JobType::known_values();
+    assert!(
+        !known_values.is_empty(),
+        "JobType::known_values() must list every declared JobType variant"
+    );
     let mut routed_count = 0usize;
-    for job_type in &all_job_types {
-        match classify_job_type_admission(job_type) {
+    for &wire in known_values {
+        let job_type: JobType = serde_json::from_value(serde_json::Value::String(wire.to_owned()))
+            .unwrap_or_else(|err| {
+                panic!("failed to parse JobType::known_values() entry {wire:?}: {err}")
+            });
+        assert!(
+            !matches!(job_type, JobType::Unknown(_)),
+            "JobType::known_values() entry {wire:?} unexpectedly parsed as JobType::Unknown"
+        );
+        match classify_job_type_admission(&job_type) {
             RouteAdmissionDisposition::Routed(family) => {
                 routed_count += 1;
                 let _ = route_admission_profile(family);
@@ -1541,6 +1508,10 @@ fn sw7054_adm6_every_job_type_is_explicitly_classified() {
                 assert!(
                     !reason.trim().is_empty(),
                     "NotRouted job type {job_type:?} must declare an explicit reason"
+                );
+                assert_ne!(
+                    reason, "future non-exhaustive job type",
+                    "declared JobType {job_type:?} ({wire:?}) fell through to the non-exhaustive fallback arm in classify_job_type_admission"
                 );
             }
         }
@@ -1732,6 +1703,21 @@ fn sw7054_remaining_image_admission_helpers_route_through_pipeline() {
         .refusal()
         .expect("floor overflow must refuse BEFORE ladder even if ladder peak is smaller");
     assert_eq!(refusal.binding_phase, "conditioning_weights_floor");
+    // Ensure clamping past `fit_gate::exceeds_budget`'s epsilon boundary refuses even at sub-ULP
+    // float boundaries.
+    for available_gb in [0.0_f64, 0.5, 16.0, 96.0] {
+        let refusal_peak_gb = (available_gb + f64::EPSILON).next_up();
+        let boundary_refusal = image::admit_candle_krea_control_floor_first(
+            "krea_2_turbo",
+            None,
+            Some(refusal_peak_gb),
+            Some(available_gb),
+        );
+        assert!(
+            boundary_refusal.refusal().is_some(),
+            "clamped Krea control peak {refusal_peak_gb} against {available_gb} GiB must refuse"
+        );
+    }
 
     // 3. MOSS-Image batch auto-chunking uses AdmissionPipeline.
     let budget = gen_core::MemoryBudget {
@@ -1747,9 +1733,19 @@ fn sw7054_remaining_image_admission_helpers_route_through_pipeline() {
     let impossible = image::select_moss_fitting_batch("candle", &[25 * GIB], 1, 0, budget);
     assert!(impossible.is_err());
 
-    // 4. InstantID: missing calibration refuses; probe unavailable admits.
+    // 4. InstantID: missing calibration refuses through AdmissionPipeline (preserving exact
+    //    message), over-budget refuses, and probe unavailable admits.
     let no_cal = image::admit_instantid("mlx", "bf16", false, 10 * GIB, Some(32 * GIB));
-    assert!(no_cal.refusal().is_some());
+    let no_cal_refusal = no_cal
+        .refusal()
+        .expect("missing InstantID calibration must refuse via AdmissionPipeline");
+    assert_eq!(
+        no_cal_refusal.message,
+        "InstantID memory contract declares no calibration identity"
+    );
+    assert_eq!(no_cal_refusal.reason_code, "unpriced_recipe");
+    let over_budget = image::admit_instantid("mlx", "bf16", true, 33 * GIB, Some(32 * GIB));
+    assert!(over_budget.refusal().is_some());
     let no_probe = image::admit_instantid("mlx", "bf16", true, 10 * GIB, None);
     assert!(no_probe.admitted().is_some());
 

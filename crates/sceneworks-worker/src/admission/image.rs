@@ -1448,14 +1448,6 @@ pub fn admit_instantid(
     } else {
         BudgetDomain::DeviceVram
     };
-    if !has_calibration {
-        return AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
-            "instantid_realvisxl",
-            AdmissionPhase::Plan,
-            domain,
-            "InstantID memory contract declares no calibration identity",
-        ));
-    }
     let probe = match available_bytes {
         Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
             DomainBudget::new(domain, avail, 0, 0, 0),
@@ -1468,7 +1460,7 @@ pub fn admit_instantid(
         )),
     };
     let budget = SnapshotBackendBudget::single(backend, probe, 0, MarginPolicy::ZERO);
-    super::admit_single_stage_bytes(
+    let decision = super::admit_single_stage_bytes(
         sceneworks_core::admission::AdmissionRouteFamily::InstantId,
         AdmissionPhase::Plan,
         "instantid_realvisxl",
@@ -1476,11 +1468,22 @@ pub fn admit_instantid(
         tier,
         "instantid_load",
         domain,
-        Some(predicted_peak_bytes),
-        EvidenceBasis::Floor,
+        has_calibration.then_some(predicted_peak_bytes),
+        if has_calibration {
+            EvidenceBasis::Floor
+        } else {
+            EvidenceBasis::Unpriced
+        },
         MemoryStrategy::Resident,
         &budget,
-    )
+    );
+    if !has_calibration {
+        super::with_refusal_message(decision, |_| {
+            "InstantID memory contract declares no calibration identity".to_owned()
+        })
+    } else {
+        decision
+    }
 }
 
 /// Produce a typed [`AdmissionDecision::Refuse`] for Candle bespoke shared-ladder routes

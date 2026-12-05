@@ -1083,30 +1083,38 @@ pub(super) async fn generate_candle_krea_control_stream(
             needed_gb,
             available_gb,
         } => {
+            let message = format!(
+                "Krea 2 pose-ControlNet at the {tier} base tier needs ~{needed} GB of VRAM (with \
+                 headroom, sequential residency + tiled VAE decode + attention chunking) but \
+                 GPU {gpu} has ~{available} GB available. Lower the output resolution or run on a card \
+                 with more VRAM.",
+                needed = needed_gb.round() as i64,
+                available = available_gb.round() as i64,
+                gpu = settings.gpu_id,
+            );
+            // Ensure the ladder peak passed to `AdmissionPipeline` strictly exceeds `available_gb`
+            // past `fit_gate::exceeds_budget`'s epsilon boundary so sub-ULP float rejections still
+            // refuse cleanly without panicking (matching `mlx_fit_gate/request.rs`).
+            let refusal_peak_gb = if crate::fit_gate::exceeds_budget(needed_gb, available_gb) {
+                needed_gb
+            } else {
+                needed_gb.max((available_gb + f64::EPSILON).next_up())
+            };
             let decision = crate::admission::with_refusal_message(
                 crate::admission::image::admit_candle_krea_control_floor_first(
                     KREA_CONTROL_ENGINE_ID,
                     None,
-                    Some(needed_gb),
+                    Some(refusal_peak_gb),
                     Some(available_gb),
                 ),
-                |_| {
-                    format!(
-                        "Krea 2 pose-ControlNet at the {tier} base tier needs ~{needed} GB of VRAM (with \
-                         headroom, sequential residency + tiled VAE decode + attention chunking) but \
-                         GPU {gpu} has ~{available} GB available. Lower the output resolution or run on a card \
-                         with more VRAM.",
-                        needed = needed_gb.round() as i64,
-                        available = available_gb.round() as i64,
-                        gpu = settings.gpu_id,
-                    )
-                },
+                |_| message.clone(),
             );
-            let refusal = decision
-                .refusal()
-                .cloned()
-                .expect("over-budget Krea control ladder must refuse");
-            return Err(crate::admission::refusal_to_worker_error(refusal));
+            return Err(match decision {
+                crate::admission::AdmissionDecision::Refuse(refusal) => {
+                    crate::admission::refusal_to_worker_error(refusal)
+                }
+                _ => WorkerError::InvalidPayload(message),
+            });
         }
     };
     // sc-13960: record the admitted control peak so a repeated control render (or a following

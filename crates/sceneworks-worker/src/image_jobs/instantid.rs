@@ -408,6 +408,36 @@ async fn instantid_memory_budget(
     }
 }
 
+fn instantid_admit_memory(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    predicted_peak_bytes: u64,
+    budget: gen_core::MemoryBudget,
+) -> WorkerResult<()> {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let tier_label = match tier.quant {
+        Some(gen_core::Quant::Q4) => "q4",
+        Some(gen_core::Quant::Q8) => "q8",
+        _ => "bf16",
+    };
+    if let crate::admission::AdmissionDecision::Refuse(refusal) =
+        crate::admission::image::admit_instantid(
+            backend,
+            tier_label,
+            contract.calibration.is_some(),
+            predicted_peak_bytes,
+            Some(budget.effective_bytes()),
+        )
+    {
+        return Err(crate::admission::refusal_to_worker_error(refusal));
+    }
+    Ok(())
+}
+
 /// Build the exact `MemoryRunContext` the InstantID provider admits.
 ///
 /// Every field is pinned by the provider's own safety check: `character_image` mode, one reference,
@@ -430,29 +460,7 @@ fn instantid_memory_context(
     budget: gen_core::MemoryBudget,
     predicted_peak_bytes: u64,
 ) -> WorkerResult<gen_core::MemoryRunContext> {
-    let backend = if cfg!(target_os = "macos") {
-        "mlx"
-    } else {
-        "candle"
-    };
-    let tier_label = match tier.quant {
-        Some(gen_core::Quant::Q4) => "q4",
-        Some(gen_core::Quant::Q8) => "q8",
-        _ => "bf16",
-    };
-    if let crate::admission::AdmissionDecision::Refuse(refusal) =
-        crate::admission::image::admit_instantid(
-            backend,
-            tier_label,
-            contract.calibration.is_some(),
-            predicted_peak_bytes,
-            Some(budget.effective_bytes()),
-        )
-    {
-        if contract.calibration.is_none() {
-            return Err(crate::admission::refusal_to_worker_error(refusal));
-        }
-    }
+    instantid_admit_memory(contract, tier, predicted_peak_bytes, budget)?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         WorkerError::InvalidPayload(
             "InstantID memory contract declares no calibration identity".to_owned(),
@@ -501,6 +509,7 @@ fn instantid_validate_admission(
     identity: &InstantIdMemoryIdentity,
     context: &gen_core::MemoryRunContext,
 ) -> WorkerResult<()> {
+    instantid_admit_memory(contract, tier, context.predicted_peak_bytes, context.budget)?;
     instantid_memory::validate_context(contract, tier, identity, context).map_err(|error| {
         crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
@@ -515,7 +524,7 @@ fn instantid_validate_admission(
     identity: &InstantIdMemoryIdentity,
     context: &gen_core::MemoryRunContext,
 ) -> WorkerResult<()> {
-    let _ = tier;
+    instantid_admit_memory(contract, tier, context.predicted_peak_bytes, context.budget)?;
     instantid_memory::validate_context(contract, identity, context).map_err(|error| {
         crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
@@ -2262,6 +2271,69 @@ mod instantid_memory_tests {
                 "crossing {axis} must fail closed"
             );
         }
+    }
+
+    /// Both missing-calibration and over-budget InstantID requests must refuse through
+    /// `AdmissionPipeline` in `instantid_memory_context` and `instantid_validate_admission`
+    /// rather than discarding pipeline refusals.
+    #[test]
+    fn missing_calibration_and_over_budget_refuse_via_admission_pipeline() {
+        let identity = identity(InstantIdRoute::Identity, 0, false, false);
+        let tier = dense_tier();
+        let contract = instantid_provider_contract(tier);
+        let backend = if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        };
+
+        // 1. Missing calibration refuses via AdmissionPipeline in both entrypoints with the
+        //    preserved missing-calibration message.
+        let mut uncalibrated = contract.clone();
+        uncalibrated.calibration = None;
+        let expected_no_cal_msg = "InstantID memory contract declares no calibration identity";
+        let err =
+            instantid_memory_context(&uncalibrated, tier, &identity, 1024, 1024, budget(64), 8)
+                .expect_err("missing calibration contract must refuse in instantid_memory_context");
+        assert!(
+            matches!(&err, WorkerError::InvalidPayload(msg) if msg == expected_no_cal_msg),
+            "expected InvalidPayload({expected_no_cal_msg:?}), got {err:?}"
+        );
+
+        let (_, _, valid_context) = admitted(&identity, 8, 64);
+        let err = instantid_validate_admission(&uncalibrated, tier, &identity, &valid_context)
+            .expect_err("missing calibration contract must refuse in instantid_validate_admission");
+        assert!(
+            matches!(&err, WorkerError::InvalidPayload(msg) if msg == expected_no_cal_msg),
+            "expected InvalidPayload({expected_no_cal_msg:?}), got {err:?}"
+        );
+
+        // 2. Over-budget request refuses via AdmissionPipeline in both entrypoints, propagating
+        //    the exact AdmissionPipeline refusal message.
+        let expected_budget_refusal =
+            crate::admission::image::admit_instantid(backend, "bf16", true, 65, Some(64))
+                .refusal()
+                .cloned()
+                .expect("65 B peak against 64 B budget must refuse in AdmissionPipeline");
+        let err = instantid_memory_context(&contract, tier, &identity, 1024, 1024, budget(64), 65)
+            .expect_err("over-budget InstantID request must refuse in instantid_memory_context");
+        assert!(
+            matches!(&err, WorkerError::InvalidPayload(msg) if msg == &expected_budget_refusal.message),
+            "expected InvalidPayload({:?}), got {err:?}",
+            expected_budget_refusal.message
+        );
+
+        let mut over_budget_context = valid_context;
+        over_budget_context.predicted_peak_bytes = 65;
+        let err = instantid_validate_admission(&contract, tier, &identity, &over_budget_context)
+            .expect_err(
+                "over-budget InstantID context must refuse in instantid_validate_admission",
+            );
+        assert!(
+            matches!(&err, WorkerError::InvalidPayload(msg) if msg == &expected_budget_refusal.message),
+            "expected InvalidPayload({:?}), got {err:?}",
+            expected_budget_refusal.message
+        );
     }
 
     /// The overlay key is the identity, so a job whose composition differs in ANY axis cannot be
