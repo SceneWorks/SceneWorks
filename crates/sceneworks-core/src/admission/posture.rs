@@ -44,6 +44,16 @@ pub enum EvidenceBasis {
 }
 
 impl EvidenceBasis {
+    pub const ALL: &'static [Self] = &[
+        Self::Measured,
+        Self::FittedCurve,
+        Self::AnchorDerived,
+        Self::MeasuredEndpoint,
+        Self::Floor,
+        Self::Unpriced,
+        Self::Unknown,
+    ];
+
     pub const fn is_estimate(self) -> bool {
         matches!(
             self,
@@ -323,6 +333,38 @@ impl RouteFailurePolicy {
         self
     }
 
+    /// Set the unpriced-evidence posture across every [`EvidenceBasis`] for one `backend` on this
+    /// route (still per-route, never a global backend constant — `ADM-2`).
+    pub fn with_backend_unpriced_posture(mut self, backend: &str, posture: FailurePosture) -> Self {
+        debug_assert!(matches!(
+            posture,
+            FailurePosture::AdmitUnpriced | FailurePosture::RefuseUnpriced
+        ));
+        for &basis in EvidenceBasis::ALL {
+            self.unpriced_overrides
+                .insert((backend.to_owned(), basis), posture);
+        }
+        self
+    }
+
+    /// Set the probe-unavailable posture across every [`EvidenceBasis`] for one `backend` on this
+    /// route (still per-route, never a global backend constant — `ADM-2`).
+    pub fn with_backend_probe_unavailable_posture(
+        mut self,
+        backend: &str,
+        posture: FailurePosture,
+    ) -> Self {
+        debug_assert!(matches!(
+            posture,
+            FailurePosture::AdmitOnProbeUnavailable | FailurePosture::RefuseOnProbeUnavailable
+        ));
+        for &basis in EvidenceBasis::ALL {
+            self.probe_overrides
+                .insert((backend.to_owned(), basis), posture);
+        }
+        self
+    }
+
     pub fn unpriced_posture(&self, backend: &str, basis: EvidenceBasis) -> FailurePosture {
         self.unpriced_overrides
             .get(&(backend.to_owned(), basis))
@@ -341,5 +383,429 @@ impl RouteFailurePolicy {
 impl Default for RouteFailurePolicy {
     fn default() -> Self {
         Self::legacy_ordinary()
+    }
+}
+
+/// Evaluation precedence between a route's base/control floor and its shared memory-strategy
+/// ladder (`ADM-7`).
+///
+/// Preserved per route so routes like `krea_control_candle` (`FloorFirst`) keep exact legacy
+/// refusal/downtier ordering without introducing unapproved refusals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvaluationOrder {
+    /// Evaluate the shared memory-strategy ladder first, then fall back to the base floor.
+    LadderFirst,
+    /// Evaluate the explicit base/control floor first, then consult the shared ladder.
+    FloorFirst,
+}
+
+impl EvaluationOrder {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::LadderFirst => "ladder_first",
+            Self::FloorFirst => "floor_first",
+        }
+    }
+}
+
+/// Canonical route-family registry for declarative admission postures (`ADM-2`, `ADM-7`, `ADM-8`,
+/// `SW-7053`).
+///
+/// Every route family carries an explicit per-`(backend × evidence basis)` [`RouteFailurePolicy`],
+/// its [`EvaluationOrder`], and whether it separates discrete device VRAM and host RAM domains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdmissionRouteFamily {
+    /// Main MLX image request evaluation (`preflight_request` / `evaluate_request`).
+    MlxImageRequest,
+    /// MLX image load-time residency weights-floor policy (`apply_residency_policy`).
+    MlxImageResidencyPolicy,
+    /// MLX bespoke controls/edit/PuLID & FLUX.2-dev multi-reference edit.
+    MlxBespokeEditAndControl,
+    /// Main Candle image stream (`generate_candle_stream`).
+    CandleImageMain,
+    /// Candle bespoke shared-ladder routes (e.g. SDXL bespoke: refuses unpriced/missing strategy).
+    CandleBespokeSharedLadder,
+    /// Candle bespoke base-floor routes (e.g. Qwen edit, FLUX.2 edit).
+    CandleBespokeBaseFloor,
+    /// Candle conditioning / control / IP-Adapter / PuLID / Bernini routes.
+    CandleConditioningGate,
+    /// Candle Krea control (`krea_control_candle`: preserves `FloorFirst` order per `ADM-7`).
+    CandleKreaControl,
+    /// Imported checkpoints Hires.fix (`krea_imported`, `sdxl_imported`, `checkpoint_plan`).
+    ImportedCheckpointHires,
+    /// Imported checkpoints warm workspace & phase host RAM (`krea_multiphase`).
+    ImportedCheckpointWarmWorkspace,
+    /// MOSS-Image (`moss_image_sft`, MLX & Candle).
+    MossImage,
+    /// InstantID (MLX & Candle: admits probe-unavailable, refuses missing calibration contract).
+    InstantId,
+    /// SenseNova-U1 direct (MLX admits unpriced & probe-unavailable; Candle refuses unpriced,
+    /// admits probe-unavailable).
+    SenseNovaDirect,
+    /// Standard video Plan/Run routes (Wan, LTX, Mochi, SVD, ComfyUI Wan).
+    VideoStandard,
+    /// Fail-closed video families (MiniMax-H3, SCAIL-2, Wan2.2 VACE-Fun).
+    VideoFailClosed,
+    /// SCAIL-2 plural multi-character references (fail-closed accelerator + host witness fit).
+    VideoScail2Plural,
+    /// Audio YuE, YuE2, and YuE2 transcription (host + device domains separated on Candle).
+    AudioYueAndYue2,
+    /// Iris-3B training on worker (fail-closed on missing floor/evidence or unreadable GPU).
+    TrainingIrisWorker,
+    /// Iris-3B training API submit-time (co-located macOS MLX refuses; off-macOS defers to worker).
+    TrainingIrisApiSubmit,
+    /// Iris-3B Restoration (admits probe-unavailable).
+    IrisRestoration,
+    /// Iris-3B Depth (fail-closed on missing catalog/admission or unavailable GPU).
+    IrisDepth,
+    /// DLSS 5 frame-generation/upscale pre-flight (admits probe-unavailable).
+    Dlss5,
+    /// Vector StarVector (fail-closed on missing contract, unsupported device, or missing metadata).
+    VectorStarVector,
+    /// Dataset Batch Describe Qwen3.8 (admits unpriced or probe-unavailable).
+    DatasetBatchDescribeQwen38,
+    /// RefMod Create & Batch extraction (pricing failure refuses; host + device domains separated).
+    RefModExtractAndBatch,
+}
+
+impl AdmissionRouteFamily {
+    pub const ALL: &'static [Self] = &[
+        Self::MlxImageRequest,
+        Self::MlxImageResidencyPolicy,
+        Self::MlxBespokeEditAndControl,
+        Self::CandleImageMain,
+        Self::CandleBespokeSharedLadder,
+        Self::CandleBespokeBaseFloor,
+        Self::CandleConditioningGate,
+        Self::CandleKreaControl,
+        Self::ImportedCheckpointHires,
+        Self::ImportedCheckpointWarmWorkspace,
+        Self::MossImage,
+        Self::InstantId,
+        Self::SenseNovaDirect,
+        Self::VideoStandard,
+        Self::VideoFailClosed,
+        Self::VideoScail2Plural,
+        Self::AudioYueAndYue2,
+        Self::TrainingIrisWorker,
+        Self::TrainingIrisApiSubmit,
+        Self::IrisRestoration,
+        Self::IrisDepth,
+        Self::Dlss5,
+        Self::VectorStarVector,
+        Self::DatasetBatchDescribeQwen38,
+        Self::RefModExtractAndBatch,
+    ];
+
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::MlxImageRequest => "mlx_image_request",
+            Self::MlxImageResidencyPolicy => "mlx_image_residency_policy",
+            Self::MlxBespokeEditAndControl => "mlx_bespoke_edit_and_control",
+            Self::CandleImageMain => "candle_image_main",
+            Self::CandleBespokeSharedLadder => "candle_bespoke_shared_ladder",
+            Self::CandleBespokeBaseFloor => "candle_bespoke_base_floor",
+            Self::CandleConditioningGate => "candle_conditioning_gate",
+            Self::CandleKreaControl => "candle_krea_control",
+            Self::ImportedCheckpointHires => "imported_checkpoint_hires",
+            Self::ImportedCheckpointWarmWorkspace => "imported_checkpoint_warm_workspace",
+            Self::MossImage => "moss_image",
+            Self::InstantId => "instantid",
+            Self::SenseNovaDirect => "sensenova_direct",
+            Self::VideoStandard => "video_standard",
+            Self::VideoFailClosed => "video_fail_closed",
+            Self::VideoScail2Plural => "video_scail2_plural",
+            Self::AudioYueAndYue2 => "audio_yue_and_yue2",
+            Self::TrainingIrisWorker => "training_iris_worker",
+            Self::TrainingIrisApiSubmit => "training_iris_api_submit",
+            Self::IrisRestoration => "iris_restoration",
+            Self::IrisDepth => "iris_depth",
+            Self::Dlss5 => "dlss5",
+            Self::VectorStarVector => "vector_starvector",
+            Self::DatasetBatchDescribeQwen38 => "dataset_batch_describe_qwen38",
+            Self::RefModExtractAndBatch => "refmod_extract_and_batch",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|f| f.as_key() == key)
+    }
+
+    /// Resolve the canonical [`RouteAdmissionProfile`] for this route family.
+    pub fn profile(self) -> RouteAdmissionProfile {
+        route_admission_profile(self)
+    }
+}
+
+/// Complete declarative admission posture profile for one [`AdmissionRouteFamily`].
+///
+/// Captures:
+/// - `failure_policy`: exact per-`(backend × evidence basis)` unpriced and probe-unavailable
+///   postures (`ADM-2`, `ADM-8`);
+/// - `host_ram_probe_unavailable`: explicit posture when a secondary host-RAM probe is unavailable
+///   on discrete-GPU routes that separate `DeviceVram` and `HostRam` (`E2`);
+/// - `evaluation_order`: `LadderFirst` vs `FloorFirst` (`ADM-7`);
+/// - `separates_host_and_device`: whether the route enforces discrete device and host domains
+///   distinctly without summing them (`E2`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteAdmissionProfile {
+    pub family: AdmissionRouteFamily,
+    pub evaluation_order: EvaluationOrder,
+    pub separates_host_and_device: bool,
+    pub failure_policy: RouteFailurePolicy,
+    pub host_ram_probe_unavailable: FailurePosture,
+}
+
+impl RouteAdmissionProfile {
+    pub fn unpriced_posture(&self, backend: &str, basis: EvidenceBasis) -> FailurePosture {
+        self.failure_policy.unpriced_posture(backend, basis)
+    }
+
+    pub fn probe_unavailable_posture(
+        &self,
+        backend: &str,
+        domain: super::BudgetDomain,
+        basis: EvidenceBasis,
+    ) -> FailurePosture {
+        if domain == super::BudgetDomain::HostRam && self.separates_host_and_device {
+            return self.host_ram_probe_unavailable;
+        }
+        self.failure_policy
+            .probe_unavailable_posture(backend, basis)
+    }
+}
+
+/// Declarative per-route admission posture resolver covering every production route family
+/// (`ADM-2`, `ADM-7`, `ADM-8`, `SW-7053`).
+pub fn route_admission_profile(family: AdmissionRouteFamily) -> RouteAdmissionProfile {
+    match family {
+        AdmissionRouteFamily::MlxImageRequest => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::new(
+                FailurePosture::RefuseUnpriced,
+                FailurePosture::RefuseOnProbeUnavailable,
+            ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::MlxImageResidencyPolicy => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::MlxBespokeEditAndControl => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::CandleImageMain => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::CandleBespokeSharedLadder => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: false,
+            // SDXL bespoke refuses missing strategy/unpriced evidence, while probe-unavailable
+            // preserves legacy Candle fail-open semantics.
+            failure_policy: RouteFailurePolicy::new(
+                FailurePosture::RefuseUnpriced,
+                FailurePosture::AdmitOnProbeUnavailable,
+            ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::CandleBespokeBaseFloor => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::CandleConditioningGate => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::CandleKreaControl => RouteAdmissionProfile {
+            family,
+            // `ADM-7`: `krea_control_candle` preserves FloorFirst order before consulting ladder.
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::ImportedCheckpointHires => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: true,
+            // Hires refuses unavailable device VRAM probe; host RAM probe unavailable admits.
+            failure_policy: RouteFailurePolicy::new(
+                FailurePosture::RefuseUnpriced,
+                FailurePosture::RefuseOnProbeUnavailable,
+            ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::ImportedCheckpointWarmWorkspace => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: true,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::MossImage => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            // MOSS-Image refuses unavailable budget probes on BOTH MLX and Candle.
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::InstantId => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            // InstantID admits probe-unavailable on MLX & Candle, but refuses missing calibration
+            // contract (`RefuseUnpriced`).
+            failure_policy: RouteFailurePolicy::new(
+                FailurePosture::RefuseUnpriced,
+                FailurePosture::AdmitOnProbeUnavailable,
+            ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::SenseNovaDirect => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            // Per-`(backend × basis)` divergence (`ADM-2`):
+            // - MLX admits unpriced and probe-unavailable;
+            // - Candle refuses unpriced (missing declaration for tier) and admits probe-unavailable.
+            failure_policy: RouteFailurePolicy::legacy_ordinary()
+                .with_backend_unpriced_posture("mlx", FailurePosture::AdmitUnpriced)
+                .with_backend_probe_unavailable_posture(
+                    "mlx",
+                    FailurePosture::AdmitOnProbeUnavailable,
+                )
+                .with_backend_unpriced_posture("candle", FailurePosture::RefuseUnpriced)
+                .with_backend_probe_unavailable_posture(
+                    "candle",
+                    FailurePosture::AdmitOnProbeUnavailable,
+                ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::VideoStandard => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: true,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::VideoFailClosed => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: true,
+            // MiniMax-H3, SCAIL-2, Wan2.2 VACE-Fun fail closed on probe-unavailable and unpriced.
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::VideoScail2Plural => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: true,
+            // SCAIL-2 plural fails closed on missing witness or accelerator budget; Linux omits
+            // cgroup-blind MemAvailable so secondary host probe absence is handled per host OS.
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::AudioYueAndYue2 => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::LadderFirst,
+            separates_host_and_device: true,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::TrainingIrisWorker => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::TrainingIrisApiSubmit => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            // Co-located macOS API refuses undersized Mac / missing floor (`mlx`); off-macOS API
+            // defers to worker (`candle`).
+            failure_policy: RouteFailurePolicy::legacy_ordinary()
+                .with_backend_unpriced_posture("mlx", FailurePosture::RefuseUnpriced)
+                .with_backend_probe_unavailable_posture(
+                    "mlx",
+                    FailurePosture::RefuseOnProbeUnavailable,
+                )
+                .with_backend_unpriced_posture("candle", FailurePosture::AdmitUnpriced)
+                .with_backend_probe_unavailable_posture(
+                    "candle",
+                    FailurePosture::AdmitOnProbeUnavailable,
+                ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::IrisRestoration => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::IrisDepth => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::Dlss5 => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::VectorStarVector => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::DatasetBatchDescribeQwen38 => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::RefModExtractAndBatch => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: true,
+            // Pricing failure refuses (`RefuseUnpriced`); missing device/host probe admits.
+            failure_policy: RouteFailurePolicy::new(
+                FailurePosture::RefuseUnpriced,
+                FailurePosture::AdmitOnProbeUnavailable,
+            ),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+        },
     }
 }

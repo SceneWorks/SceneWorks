@@ -1644,7 +1644,7 @@ pub(super) async fn generate_sdxl_imported_stream(
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let hires_workspace_bytes = if let Some(hires) = &hires_memory {
-        if let Some(available) = crate::yue2_admission::host_available_bytes()
+        if let Some(available) = crate::admission::budget::probe_host_available_bytes()
             .await
             .filter(|&available| available < hires.host_bytes)
         {

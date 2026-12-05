@@ -447,7 +447,7 @@ pub(super) async fn candle_phase_adapter_memory(
     if bound.host_bytes > 0 {
         check_candle_phase_host_memory(
             bound.host_bytes,
-            crate::yue2_admission::host_available_bytes().await,
+            crate::admission::budget::probe_host_available_bytes().await,
         )?;
     }
     Ok(bound)
@@ -475,7 +475,9 @@ pub(super) async fn admit_warm_candle_krea_workspace(
     if needed_bytes == 0 {
         return Ok(());
     }
-    let budget = crate::vram_gate::live_capped_budget(gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok();
     check_warm_candle_krea_budget(label, gpu_id, needed_bytes, budget)
 }
 
@@ -888,7 +890,9 @@ pub(super) async fn generate_krea_multiphase_stream(
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let (generation_memory, memory_strategy_context) = {
         let tier = candle_resolved_tier_key(request, &weights_dir, false);
-        let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+        let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+            .await
+            .ok();
         let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);
         let budget =
             raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable_gb));

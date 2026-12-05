@@ -382,7 +382,7 @@ async fn qwen38_memory_admission(
         qwen38_fit_refusal(
             tier,
             qwen38_tier_floor_gb(payload, "mlx", tier),
-            crate::fit_gate::unified_total_gb(),
+            crate::admission::budget::probe_mlx_total_unified_gib().ok(),
         )
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

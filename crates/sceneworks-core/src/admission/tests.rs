@@ -1436,3 +1436,352 @@ fn admit_run_prices_new_candidates_against_live_snapshot_after_unpriced_plan() {
     assert!(!run_admitted.unpriced_legacy_admitted);
     assert!(run_admitted.reselected_at_run);
 }
+
+#[test]
+fn sw7053_e2_domain_accounting_separates_host_device_unified_and_bounds_eviction_credit() {
+    // DeviceVram and HostRam stay distinct in a discrete snapshot and never sum across domains.
+    let device =
+        DomainBudget::from_total_and_free(BudgetDomain::DeviceVram, 24 * GIB, 8 * GIB, 0, 2 * GIB);
+    assert_eq!(device.committed_bytes, 16 * GIB);
+    assert_eq!(device.free_bytes(), 8 * GIB);
+    assert_eq!(device.effective_bytes(), 6 * GIB);
+
+    let host = DomainBudget::from_total_and_free(BudgetDomain::HostRam, 64 * GIB, 48 * GIB, 0, 0);
+    let snap =
+        MemoryBudgetSnapshot::single_domain(device, MemoryCacheState::Warm).with_domain(host);
+    assert_eq!(snap.domain(BudgetDomain::DeviceVram), Some(&device));
+    assert_eq!(snap.domain(BudgetDomain::HostRam), Some(&host));
+    assert_eq!(snap.domain(BudgetDomain::UnifiedMemory), None);
+
+    // Cross-domain eviction credit (HostRam credit against DeviceVram) must be ignored.
+    let host_credit = EvictionCredit::bounded(
+        BudgetDomain::HostRam,
+        12 * GIB,
+        16 * GIB,
+        0,
+        0,
+        "host_buffer_evict",
+    );
+    assert_eq!(device.with_eviction_credit(&host_credit), device);
+
+    // Same-domain credit is bounded by committed bytes minus already-credited bytes and cap clipping.
+    // Raw committed = 50 GiB, cap = 32 GiB => clipped = 18 GiB, retained = 20 GiB => 2 GiB credit.
+    let clipped_credit = EvictionCredit::bounded(
+        BudgetDomain::DeviceVram,
+        20 * GIB,
+        50 * GIB,
+        0,
+        18 * GIB,
+        "retained_warm_weights",
+    );
+    assert_eq!(clipped_credit.reclaimable_bytes, 2 * GIB);
+
+    // Already-credited provider_resident_bytes (10 GiB) cannot be double-counted from 60 GiB raw
+    // committed when retained claim is 60 GiB => at most 50 GiB creditable.
+    let non_double_counted = EvictionCredit::bounded(
+        BudgetDomain::DeviceVram,
+        60 * GIB,
+        60 * GIB,
+        10 * GIB,
+        0,
+        "retained_warm_weights",
+    );
+    assert_eq!(non_double_counted.reclaimable_bytes, 50 * GIB);
+
+    // for_domain_budget cannot exceed committed_bytes even when candidate > total.
+    let over_claim = EvictionCredit::for_domain_budget(&device, 40 * GIB, 4 * GIB, "pool");
+    assert_eq!(over_claim.reclaimable_bytes, 12 * GIB);
+    let credited = device.with_eviction_credit(&over_claim);
+    assert_eq!(credited.reclaimable_bytes, 12 * GIB);
+    assert_eq!(credited.effective_bytes(), 18 * GIB);
+    // Applying a second credit cannot double-count past committed_bytes (16 GiB).
+    let second = EvictionCredit::for_domain_budget(&credited, 10 * GIB, 0, "second");
+    assert_eq!(second.reclaimable_bytes, 4 * GIB);
+    assert_eq!(
+        credited.with_eviction_credit(&second).reclaimable_bytes,
+        16 * GIB
+    );
+}
+
+#[test]
+fn sw7053_adm8_budget_unavailable_preserves_source_and_never_masquerades_as_memory_refusal() {
+    let err = BudgetUnavailable::new(
+        BudgetDomain::DeviceVram,
+        "vram_probe_unavailable",
+        "nvidia-smi timed out",
+    )
+    .with_source("nvidia_smi:fresh_blocking");
+    assert_eq!(err.domain_kind(), BudgetDomain::DeviceVram);
+    assert_eq!(err.source.as_deref(), Some("nvidia_smi:fresh_blocking"));
+    assert!(err.to_string().contains("via nvidia_smi:fresh_blocking"));
+
+    let fail_closed_profile = AdmissionRouteFamily::MossImage.profile();
+    let request = AdmissionRequest::new(
+        "moss_image_sft",
+        "candle",
+        "bf16",
+        BudgetDomain::DeviceVram,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::Resident,
+            MemoryStrategyParameters::default(),
+            PricingPlan::single_stage(
+                "denoise",
+                MemoryPhase::Denoise,
+                BudgetDomain::DeviceVram,
+                12 * GIB,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                EvidenceBasis::Measured,
+            ),
+            "resident",
+        )],
+    )
+    .with_failure_policy(fail_closed_profile.failure_policy);
+
+    let unavailable_budget =
+        MockBackendBudget::plan_then_run("candle", Err(err.clone()), Err(err), MarginPolicy::ZERO);
+    let refusal = AdmissionPipeline::admit_plan(&request, &unavailable_budget)
+        .refusal()
+        .cloned()
+        .expect("MOSS-Image must fail closed when live probe returns BudgetUnavailable");
+    assert_eq!(refusal.reason_code, "budget_probe_unavailable");
+    assert_ne!(refusal.reason_code, "insufficient_memory");
+    assert_eq!(refusal.domain_kind(), BudgetDomain::DeviceVram);
+}
+
+#[test]
+fn sw7053_adm2_adm7_per_route_backend_basis_posture_matrix_and_evaluation_order() {
+    // 1. Every route family has a unique key, round-trips through from_key, and produces a profile.
+    let mut keys = std::collections::BTreeSet::new();
+    for &family in AdmissionRouteFamily::ALL {
+        let key = family.as_key();
+        assert!(keys.insert(key), "duplicate route family key: {key}");
+        assert_eq!(AdmissionRouteFamily::from_key(key), Some(family));
+        let profile = route_admission_profile(family);
+        assert_eq!(profile.family, family);
+    }
+
+    // 2. Same backend ("mlx") MUST have divergent postures across routes — NEVER a backend constant!
+    let mlx_req = AdmissionRouteFamily::MlxImageRequest.profile();
+    let mlx_residency = AdmissionRouteFamily::MlxImageResidencyPolicy.profile();
+    let mlx_bespoke = AdmissionRouteFamily::MlxBespokeEditAndControl.profile();
+    let sensenova = AdmissionRouteFamily::SenseNovaDirect.profile();
+    let instantid = AdmissionRouteFamily::InstantId.profile();
+    let moss = AdmissionRouteFamily::MossImage.profile();
+    assert_eq!(
+        mlx_req.probe_unavailable_posture(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        mlx_residency.probe_unavailable_posture(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Floor
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        mlx_bespoke.probe_unavailable_posture(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Floor
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        sensenova.probe_unavailable_posture(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Unpriced
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        sensenova.unpriced_posture("mlx", EvidenceBasis::Unpriced),
+        FailurePosture::AdmitUnpriced
+    );
+    assert_eq!(
+        instantid.probe_unavailable_posture(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        instantid.unpriced_posture("mlx", EvidenceBasis::Unpriced),
+        FailurePosture::RefuseUnpriced
+    );
+    assert_eq!(
+        moss.probe_unavailable_posture("mlx", BudgetDomain::UnifiedMemory, EvidenceBasis::Measured),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+
+    // 3. Same backend ("candle") MUST have divergent postures across routes!
+    let candle_main = AdmissionRouteFamily::CandleImageMain.profile();
+    let candle_sdxl_bespoke = AdmissionRouteFamily::CandleBespokeSharedLadder.profile();
+    let candle_cond = AdmissionRouteFamily::CandleConditioningGate.profile();
+    let video_std = AdmissionRouteFamily::VideoStandard.profile();
+    let video_fail_closed = AdmissionRouteFamily::VideoFailClosed.profile();
+    let video_scail2_plural = AdmissionRouteFamily::VideoScail2Plural.profile();
+    let hires = AdmissionRouteFamily::ImportedCheckpointHires.profile();
+    let warm_ws = AdmissionRouteFamily::ImportedCheckpointWarmWorkspace.profile();
+
+    assert_eq!(
+        candle_main.probe_unavailable_posture(
+            "candle",
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        candle_cond.unpriced_posture("candle", EvidenceBasis::Unpriced),
+        FailurePosture::AdmitUnpriced
+    );
+    assert_eq!(
+        candle_sdxl_bespoke.unpriced_posture("candle", EvidenceBasis::Unpriced),
+        FailurePosture::RefuseUnpriced
+    );
+    assert_eq!(
+        candle_sdxl_bespoke.probe_unavailable_posture(
+            "candle",
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        video_std.probe_unavailable_posture(
+            "candle",
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        video_fail_closed.probe_unavailable_posture(
+            "candle",
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        video_scail2_plural.probe_unavailable_posture(
+            "candle",
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Measured
+        ),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    // Hires refuses unavailable DeviceVram probe, admits unavailable secondary HostRam probe.
+    assert!(hires.separates_host_and_device);
+    assert_eq!(
+        hires.probe_unavailable_posture("candle", BudgetDomain::DeviceVram, EvidenceBasis::Floor),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        hires.probe_unavailable_posture("candle", BudgetDomain::HostRam, EvidenceBasis::Floor),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        warm_ws.probe_unavailable_posture("candle", BudgetDomain::DeviceVram, EvidenceBasis::Floor),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+
+    // 4. Same route family diverges across backends (SenseNovaDirect & TrainingIrisApiSubmit).
+    assert_eq!(
+        sensenova.unpriced_posture("mlx", EvidenceBasis::Unpriced),
+        FailurePosture::AdmitUnpriced
+    );
+    assert_eq!(
+        sensenova.unpriced_posture("candle", EvidenceBasis::Unpriced),
+        FailurePosture::RefuseUnpriced
+    );
+    let training_api = AdmissionRouteFamily::TrainingIrisApiSubmit.profile();
+    assert_eq!(
+        training_api.probe_unavailable_posture(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Floor
+        ),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        training_api.probe_unavailable_posture(
+            "candle",
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Floor
+        ),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+
+    // 5. ADM-7 EvaluationOrder preservation: krea_control_candle is FloorFirst while standard
+    //    Candle image/bespoke/conditioning routes are LadderFirst.
+    assert_eq!(
+        AdmissionRouteFamily::CandleKreaControl
+            .profile()
+            .evaluation_order,
+        EvaluationOrder::FloorFirst
+    );
+    assert_eq!(candle_main.evaluation_order, EvaluationOrder::LadderFirst);
+    assert_eq!(
+        candle_sdxl_bespoke.evaluation_order,
+        EvaluationOrder::LadderFirst
+    );
+    assert_eq!(candle_cond.evaluation_order, EvaluationOrder::LadderFirst);
+
+    // 6. Remaining utility/media families match Phase 0 inventory.
+    assert!(
+        AdmissionRouteFamily::AudioYueAndYue2
+            .profile()
+            .separates_host_and_device
+    );
+    assert_eq!(
+        AdmissionRouteFamily::RefModExtractAndBatch
+            .profile()
+            .unpriced_posture("candle", EvidenceBasis::Unpriced),
+        FailurePosture::RefuseUnpriced
+    );
+    assert_eq!(
+        AdmissionRouteFamily::RefModExtractAndBatch
+            .profile()
+            .probe_unavailable_posture("candle", BudgetDomain::DeviceVram, EvidenceBasis::Floor),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        AdmissionRouteFamily::IrisDepth
+            .profile()
+            .probe_unavailable_posture("mlx", BudgetDomain::UnifiedMemory, EvidenceBasis::Floor),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        AdmissionRouteFamily::IrisRestoration
+            .profile()
+            .probe_unavailable_posture("mlx", BudgetDomain::UnifiedMemory, EvidenceBasis::Floor),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        AdmissionRouteFamily::Dlss5
+            .profile()
+            .probe_unavailable_posture("candle", BudgetDomain::DeviceVram, EvidenceBasis::Floor),
+        FailurePosture::AdmitOnProbeUnavailable
+    );
+    assert_eq!(
+        AdmissionRouteFamily::VectorStarVector
+            .profile()
+            .probe_unavailable_posture("candle", BudgetDomain::DeviceVram, EvidenceBasis::Floor),
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        AdmissionRouteFamily::DatasetBatchDescribeQwen38
+            .profile()
+            .unpriced_posture("mlx", EvidenceBasis::Unpriced),
+        FailurePosture::AdmitUnpriced
+    );
+}

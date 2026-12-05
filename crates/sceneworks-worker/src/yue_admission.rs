@@ -923,38 +923,22 @@ fn note_budget_probe() {
     BUDGET_PROBES.with(|probes| probes.set(probes.get() + 1));
 }
 
-/// Read this host's budget for the candle audio lane.
+/// Read this host's budget for the candle audio lane via `admission::budget`.
 #[cfg(target_os = "macos")]
 pub(crate) async fn live_budget(_gpu_id: &str) -> Option<YueBudget> {
-    let gb = crate::fit_gate::working_set_capacity_gb(
-        working_set_ceiling_bytes().map(gib),
-        || {
-            crate::mlx_fit_gate::probe_total_unified_memory_bytes()
-                .map(gib)
-                .map(crate::fit_gate::unified_available_gb)
-        },
-        crate::mlx_fit_gate::mlx_memory_cap_gb(),
-    )?;
+    let gb = crate::admission::budget::probe_mlx_working_set_gb(!cfg!(test)).ok()?;
     Some(YueBudget::UnifiedWorkingSet { gb })
-}
-
-#[cfg(all(target_os = "macos", not(test)))]
-fn working_set_ceiling_bytes() -> Option<u64> {
-    crate::fit_gate::working_set_ceiling_bytes()
-}
-
-#[cfg(all(target_os = "macos", test))]
-fn working_set_ceiling_bytes() -> Option<u64> {
-    None
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn live_budget(gpu_id: &str) -> Option<YueBudget> {
-    let budget = crate::vram_gate::live_capped_budget(gpu_id).await?;
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok()?;
     Some(YueBudget::DedicatedVram {
         free_gb: budget.free_gb,
         total_gb: budget.total_gb,
-        reclaimable_gb: crate::vram_gate::reclaimable_pool_gb(gpu_id),
+        reclaimable_gb: crate::admission::budget::reclaimable_pool_gb(gpu_id),
         gpu_id: gpu_id.to_owned(),
     })
 }

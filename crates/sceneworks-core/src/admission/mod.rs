@@ -22,8 +22,8 @@ mod posture;
 mod pricing;
 
 pub use budget::{
-    BackendBudget, BudgetDomain, BudgetDomainDto, BudgetUnavailable, DomainBudget, MarginPolicy,
-    MemoryBudgetSnapshot,
+    BackendBudget, BudgetDomain, BudgetDomainDto, BudgetUnavailable, DomainBudget, EvictionCredit,
+    MarginPolicy, MemoryBudgetSnapshot,
 };
 pub use decision::{
     memory_decision_rung, stamp_memory_decision, AdmissionDecision, AdmissionRefusal,
@@ -32,7 +32,8 @@ pub use decision::{
 pub use features::{parse_strategy_rung_key, strategy_rung_key, CandidateFeature, ExactReplayPin};
 pub use pipeline::AdmissionPipeline;
 pub use posture::{
-    AdmissionPhase, EvidenceBasis, EvidenceCoverage, FailurePosture, RouteFailurePolicy,
+    route_admission_profile, AdmissionPhase, AdmissionRouteFamily, EvaluationOrder, EvidenceBasis,
+    EvidenceCoverage, FailurePosture, RouteAdmissionProfile, RouteFailurePolicy,
 };
 pub use pricing::{PricedPlan, PricingError, PricingOutcome, PricingPlan};
 

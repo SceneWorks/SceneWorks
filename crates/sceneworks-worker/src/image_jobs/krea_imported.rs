@@ -2429,7 +2429,7 @@ fn candle_hires_admitted_budget(
     gpu_id: &str,
     base_is_retained: bool,
 ) -> WorkerResult<gen_core::MemoryBudget> {
-    let raw = crate::vram_gate::live_capped_budget_fresh_blocking(gpu_id).ok_or_else(|| {
+    let raw = crate::admission::budget::probe_candle_vram_fresh_blocking(gpu_id).map_err(|_| {
         WorkerError::InvalidPayload(format!(
             "Imported Krea Hires.fix could not qualify live VRAM on GPU {gpu_id}."
         ))
@@ -2917,7 +2917,7 @@ pub(super) async fn generate_krea_imported_stream(
     });
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let hires_workspace_bytes = if let Some(hires) = &hires_memory {
-        if let Some(available) = crate::yue2_admission::host_available_bytes()
+        if let Some(available) = crate::admission::budget::probe_host_available_bytes()
             .await
             .filter(|&available| available < hires.host_bytes)
         {

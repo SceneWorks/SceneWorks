@@ -373,9 +373,8 @@ async fn instantid_memory_budget(
     _settings: &Settings,
     predicted_peak_bytes: u64,
 ) -> gen_core::MemoryBudget {
-    let total_bytes = crate::gpu::total_unified_memory_gb()
-        .await
-        .map(instantid_gib_bytes)
+    let total_bytes = crate::admission::budget::probe_mlx_total_unified_bytes()
+        .ok()
         .unwrap_or(predicted_peak_bytes);
     gen_core::MemoryBudget {
         total_bytes,
@@ -390,7 +389,9 @@ async fn instantid_memory_budget(
     settings: &Settings,
     predicted_peak_bytes: u64,
 ) -> gen_core::MemoryBudget {
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     match budget {
         Some(budget) => gen_core::MemoryBudget {
             total_bytes: instantid_gib_bytes(budget.total_gb),

@@ -1073,7 +1073,9 @@ pub(super) async fn generate_candle_qwen_edit_stream(
             tier,
             user_adapter_bytes.saturating_add(pag_workspace_bytes),
         );
-        let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+        let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+            .await
+            .ok();
         let quant = match tier {
             "q4" => Some(gen_core::Quant::Q4),
             "q8" => Some(gen_core::Quant::Q8),

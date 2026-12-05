@@ -196,7 +196,7 @@ pub(crate) async fn release_declared_sequential_for_request(
     else {
         return Ok((declared, plan));
     };
-    let budget = crate::generator_cache::mlx_tier_budget(engine_id).await?;
+    let budget = crate::admission::budget::probe_mlx_tier_budget(engine_id).await?;
     let admits = |spec: &LoadSpec, plan: &crate::mlx_fit_gate::MlxRequestPlan| {
         crate::mlx_fit_gate::preflight_request(spec, plan, inputs, budget)
             .is_ok_and(|admission| admission_needs_no_staging(&admission))

@@ -82,6 +82,34 @@ impl DomainBudget {
         )
     }
 
+    /// Construct a byte-denominated domain budget from `total_bytes` and currently `free_bytes`.
+    ///
+    /// Clamps `free_bytes <= total_bytes` and `reclaimable_bytes <= committed_bytes` so neither
+    /// rounding nor over-credited caches can invent capacity beyond physical/capped total bytes.
+    pub fn from_total_and_free(
+        domain: BudgetDomain,
+        total_bytes: u64,
+        free_bytes: u64,
+        reclaimable_bytes: u64,
+        reserve_bytes: u64,
+    ) -> Self {
+        let clamped_free = free_bytes.min(total_bytes);
+        let committed_bytes = total_bytes.saturating_sub(clamped_free);
+        Self::new(
+            domain,
+            total_bytes,
+            committed_bytes,
+            reclaimable_bytes.min(committed_bytes),
+            reserve_bytes,
+        )
+    }
+
+    /// Currently uncommitted bytes (`total_bytes - committed_bytes`) before reserve or eviction
+    /// credit.
+    pub fn free_bytes(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.committed_bytes)
+    }
+
     pub fn domain_kind(&self) -> BudgetDomain {
         self.domain.into()
     }
@@ -127,6 +155,85 @@ impl DomainBudget {
             .min(self.committed_bytes);
         self
     }
+
+    /// Apply a bounded [`EvictionCredit`] to this domain if the credit targets the same domain.
+    ///
+    /// Credits targeting a different domain (e.g. `HostRam` credit against `DeviceVram`) are
+    /// ignored so domains never leak into one another (`MEM-3`, `E2`).
+    pub fn with_eviction_credit(self, credit: &EvictionCredit) -> Self {
+        if credit.domain_kind() != self.domain_kind() {
+            return self;
+        }
+        self.with_additional_reclaimable(credit.reclaimable_bytes)
+    }
+}
+
+/// Bounded byte-denominated eviction credit for a single [`BudgetDomain`] (`E2`).
+///
+/// Unifies generator-cache eviction credit, MLX allocator cache credit, Candle `cudarc` reclaimable
+/// pool credit, and retained-weight warm-set credit under one monotonic, non-double-counting rule:
+///
+/// - Credit is scoped strictly to one [`BudgetDomain`].
+/// - Bytes already credited elsewhere (e.g. `provider_resident_bytes` excluded from an incoming
+///   load's incremental peak) are excluded from `committed_bytes` before capping.
+/// - Emulation-cap clipping (`clipped_bytes = raw_committed - capped_committed`) reduces the
+///   credit so a small-card emulation cap never over-credits bytes that clipping already discarded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvictionCredit {
+    pub domain: BudgetDomainDto,
+    pub reclaimable_bytes: u64,
+    pub source: String,
+}
+
+impl EvictionCredit {
+    /// Compute a bounded eviction credit against raw committed bytes, subtracting any
+    /// `already_credited_bytes` (e.g. `provider_resident_bytes`) and `clipped_bytes` (bytes
+    /// discarded when an emulation cap clipped `raw_committed`).
+    pub fn bounded(
+        domain: BudgetDomain,
+        candidate_reclaimable_bytes: u64,
+        raw_committed_bytes: u64,
+        already_credited_bytes: u64,
+        clipped_bytes: u64,
+        source: impl Into<String>,
+    ) -> Self {
+        let creditable_committed = raw_committed_bytes.saturating_sub(already_credited_bytes);
+        let reclaimable_bytes = candidate_reclaimable_bytes
+            .min(creditable_committed)
+            .saturating_sub(clipped_bytes);
+        Self {
+            domain: domain.into(),
+            reclaimable_bytes,
+            source: source.into(),
+        }
+    }
+
+    /// Compute a bounded eviction credit directly against a [`DomainBudget`].
+    pub fn for_domain_budget(
+        budget: &DomainBudget,
+        candidate_reclaimable_bytes: u64,
+        already_credited_bytes: u64,
+        source: impl Into<String>,
+    ) -> Self {
+        let remaining_committed = budget
+            .committed_bytes
+            .saturating_sub(budget.reclaimable_bytes)
+            .saturating_sub(already_credited_bytes);
+        Self {
+            domain: budget.domain,
+            reclaimable_bytes: candidate_reclaimable_bytes.min(remaining_committed),
+            source: source.into(),
+        }
+    }
+
+    pub fn domain_kind(&self) -> BudgetDomain {
+        self.domain.into()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.reclaimable_bytes == 0
+    }
 }
 
 /// Complete multi-domain memory budget snapshot taken at `Plan` or `Run` admission.
@@ -170,6 +277,12 @@ impl MemoryBudgetSnapshot {
         self.domains.get(&domain)
     }
 
+    /// Insert or replace one distinct [`BudgetDomain`] without merging across domains (`E2`).
+    pub fn with_domain(mut self, budget: DomainBudget) -> Self {
+        self.domains.insert(budget.domain_kind(), budget);
+        self
+    }
+
     pub fn with_reclaimable_resident_bytes(mut self, bytes: u64) -> Self {
         self.reclaimable_resident_bytes = bytes;
         self
@@ -186,6 +299,8 @@ impl MemoryBudgetSnapshot {
 pub struct BudgetUnavailable {
     pub reason_code: String,
     pub domain: BudgetDomainDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub detail: String,
 }
 
@@ -198,8 +313,14 @@ impl BudgetUnavailable {
         Self {
             reason_code: reason_code.into(),
             domain: domain.into(),
+            source: None,
             detail: detail.into(),
         }
+    }
+
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
     }
 
     pub fn domain_kind(&self) -> BudgetDomain {
@@ -209,13 +330,24 @@ impl BudgetUnavailable {
 
 impl fmt::Display for BudgetUnavailable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "budget probe unavailable for {} ({}): {}",
-            self.domain_kind().as_key(),
-            self.reason_code,
-            self.detail
-        )
+        if let Some(source) = &self.source {
+            write!(
+                f,
+                "budget probe unavailable for {} ({} via {}): {}",
+                self.domain_kind().as_key(),
+                self.reason_code,
+                source,
+                self.detail
+            )
+        } else {
+            write!(
+                f,
+                "budget probe unavailable for {} ({}): {}",
+                self.domain_kind().as_key(),
+                self.reason_code,
+                self.detail
+            )
+        }
     }
 }
 

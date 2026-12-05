@@ -547,12 +547,16 @@ pub(crate) fn admission_error(
 /// caps (`SCENEWORKS_MLX_MEMORY_CAP_GB` / `SCENEWORKS_CUDA_VRAM_CAP_GB`).
 #[cfg(target_os = "macos")]
 pub(crate) async fn live_total_gb(settings: &Settings) -> Option<f64> {
-    crate::fit_gate::lane_total_gb(&settings.gpu_id).await
+    crate::admission::budget::probe_lane_total_gb(&settings.gpu_id)
+        .await
+        .ok()
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn live_total_gb(settings: &Settings) -> Option<f64> {
-    crate::fit_gate::lane_total_gb(&settings.gpu_id).await
+    crate::admission::budget::probe_lane_total_gb(&settings.gpu_id)
+        .await
+        .ok()
 }
 
 #[cfg(not(native_lane))]

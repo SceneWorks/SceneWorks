@@ -580,7 +580,7 @@ pub(super) async fn generate_stream_using(
     let quality_opt_in = crate::mlx_fit_gate::manifest_declares_decode_quality_policies(
         &request.model_manifest_entry,
     );
-    let memory_budget = crate::generator_cache::mlx_tier_budget(engine_id).await?;
+    let memory_budget = crate::admission::budget::probe_mlx_tier_budget(engine_id).await?;
     // Resolve every tier through the exact production composition BEFORE scoring it. No candidate
     // loads tensors, and the winning spec/plan are retained rather than rebuilt after selection.
     let prepare = |weights_dir: PathBuf,

@@ -235,27 +235,14 @@ mod plural {
         Ok(())
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(test)]
     fn windows_available_host_bytes(text: &str) -> Option<u64> {
-        let mut counters = text.lines().map(|s| s.trim().parse::<u64>().ok());
-        let physical = counters.next()??;
-        let commit_limit = counters.next()??;
-        let committed = counters.next()??;
-        if counters.next().is_some() || commit_limit == 0 {
-            return None;
-        }
-        Some(physical.min(commit_limit.checked_sub(committed)?))
+        crate::admission::budget::parse_windows_commit_bounded_host_bytes(text)
     }
 
     #[cfg(windows)]
     async fn available_host() -> Option<u64> {
-        let mut command = tokio::process::Command::new("powershell.exe");
-        command.args(["-NoProfile", "-NonInteractive", "-Command",
-            "$m = Get-CimInstance Win32_PerfRawData_PerfOS_Memory -ErrorAction Stop; $m.AvailableBytes; $m.CommitLimit; $m.CommittedBytes"]);
-        let output = crate::gpu::run_bounded_command(command, Duration::from_secs(10))
-            .await
-            .ok()?;
-        windows_available_host_bytes(std::str::from_utf8(&output.stdout).ok()?)
+        crate::admission::budget::probe_windows_commit_bounded_host_bytes().await
     }
 
     #[cfg(test)]
@@ -333,8 +320,8 @@ mod plural {
             #[cfg(target_os = "macos")]
             {
                 let mut budget = state.budget;
-                let working_set =
-                    crate::fit_gate::working_set_ceiling_bytes().ok_or_else(|| {
+                let working_set = crate::admission::budget::mlx_working_set_ceiling_bytes()
+                    .ok_or_else(|| {
                         crate::WorkerError::InvalidPayload(
                             "SCAIL-2 Metal working set is unavailable".into(),
                         )
@@ -343,7 +330,7 @@ mod plural {
                 Ok((
                     budget,
                     self.runtime
-                        .block_on(crate::gpu::available_unified_memory_bytes()),
+                        .block_on(crate::admission::budget::probe_macos_available_unified_bytes()),
                 ))
             }
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
