@@ -199,7 +199,6 @@ impl JobMetricsProbe {
 /// shared verbatim by the image and video stream consumers:
 /// load = start→first step, sample = step→decoding, decode = decoding→item-done,
 /// summed across a batch's items (the model loads once, so load is one-time).
-#[cfg(native_lane)]
 pub(crate) struct PhaseTimer {
     start: Instant,
     load_ms: Option<u64>,
@@ -209,7 +208,6 @@ pub(crate) struct PhaseTimer {
     decode_started: Option<Instant>,
 }
 
-#[cfg(native_lane)]
 impl PhaseTimer {
     pub(crate) fn new(start: Instant) -> Self {
         Self {

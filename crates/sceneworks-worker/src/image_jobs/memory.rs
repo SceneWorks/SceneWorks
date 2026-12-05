@@ -506,7 +506,7 @@ pub(super) fn verified_only_memory_family_label(engine_id: &str) -> Option<&'sta
 /// like a hung render (sc-16104). This is deliberately presentation-small: the worker folds the note
 /// into its ordinary progress message rather than creating a dialog, toast, or separate UI surface.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct AutoTierStreamingDisclosure {
+pub(crate) struct AutoTierStreamingDisclosure {
     pub(super) tier: String,
     pub(super) measured_materialization_ms_per_block: Option<f64>,
     pub(super) measured_materialization_ms_per_step: Option<u64>,
@@ -550,7 +550,7 @@ impl AutoTierStreamingDisclosure {
     }
 }
 
-pub(super) fn progress_with_auto_tier_streaming(
+pub(crate) fn progress_with_auto_tier_streaming(
     progress: &str,
     disclosure: Option<&AutoTierStreamingDisclosure>,
 ) -> String {

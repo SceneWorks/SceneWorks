@@ -1,0 +1,732 @@
+//! Shared `StreamSupervisor`-backed event consumer (`SW-7057` / `LANE-4`).
+//!
+//! Serves image, video, and audio generation streams through one supervision loop parameterized
+//! by [`OutputSink`], [`StreamControl`], and [`WatchdogPolicy`]. Built directly on
+//! [`crate::stream_supervision::StreamSupervisor`], guaranteeing producer cancellation and join
+//! on every exit path (normal completion, user cancel, shutdown, stall timeout, consumer I/O
+//! error, and fatal `ProcessPoisoned` recovery).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Instant;
+
+use gen_core::{CancelFlag, LoadPhase, PreviewFrame, PromptEnhancementReport};
+use sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1;
+use sceneworks_core::contracts::{JobStatus, JsonObject, ProgressStage};
+use sceneworks_core::request_validation::prompt_enhancement::FACT_KEY as PROMPT_ENHANCEMENT_FACT_KEY;
+use serde_json::Value;
+
+use crate::mlx_worker_recovery::MlxWorkerRecovery;
+use crate::stream_supervision::{StreamControl, StreamSignal, StreamSupervisor};
+use crate::{task_join_error, WorkerError, WorkerResult};
+
+use super::{
+    GenerationExecutionReport, LivePreviewFrame, OutputSink, ProgressUpdate, StagedOutputInput,
+    TypedGenerationOutput, WatchdogPolicy,
+};
+
+#[cfg(any(test, native_lane))]
+use crate::face_likeness::FACE_LIKENESS_FACT_KEY;
+#[cfg(not(any(test, native_lane)))]
+const FACE_LIKENESS_FACT_KEY: &str = "faceLikeness";
+
+pub(crate) type PromptEnhancementReports = HashMap<usize, (String, PromptEnhancementReport)>;
+
+/// Events produced by a generation stream and consumed by [`consume_stream_events`] (`LANE-4`).
+#[allow(dead_code)] // Modality-general variants (StageProgress/Warning/TypedOutput) serve video/audio/tests.
+pub(crate) enum StreamEvent {
+    AssetWritten {
+        index: usize,
+        fact: JsonObject,
+    },
+    Step {
+        index: usize,
+        current: u32,
+        total: u32,
+    },
+    Decoding {
+        index: usize,
+    },
+    Upsampling {
+        index: usize,
+        tokens: u32,
+        max_tokens: u32,
+    },
+    Loading {
+        index: usize,
+        phase: LoadPhase,
+    },
+    Preview {
+        index: usize,
+        frame: PreviewFrame,
+    },
+    PromptEnhancement {
+        index: usize,
+        expected_prompt: String,
+        report: PromptEnhancementReport,
+    },
+    CheckpointWeightFacts {
+        facts: CheckpointWeightFactsV1,
+    },
+    ImageFacts {
+        index: usize,
+        facts: JsonObject,
+    },
+    Image {
+        index: usize,
+        seed: Option<i64>,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        face_likeness: Option<JsonObject>,
+    },
+    StageProgress {
+        index: usize,
+        status: JobStatus,
+        stage: ProgressStage,
+        progress: f64,
+        message: String,
+    },
+    Warning {
+        message: String,
+    },
+    TypedOutput {
+        index: usize,
+        fact: JsonObject,
+        output: TypedGenerationOutput,
+    },
+}
+
+/// Configuration for one [`consume_stream_events`] invocation.
+#[derive(Clone, Debug)]
+pub(crate) struct StreamConsumerConfig {
+    pub(crate) total: usize,
+    pub(crate) one_pass: bool,
+    pub(crate) prompt_enhancement_expected: bool,
+    pub(crate) raw_settings: JsonObject,
+    pub(crate) auto_tier_streaming_disclosure: Option<String>,
+    pub(crate) watchdog: WatchdogPolicy,
+    pub(crate) cancel_message: String,
+}
+
+impl StreamConsumerConfig {
+    #[cfg(any(test, native_lane))]
+    pub(crate) fn for_image(
+        total: usize,
+        one_pass: bool,
+        raw_settings: JsonObject,
+        auto_tier_streaming_disclosure: Option<String>,
+        watchdog: WatchdogPolicy,
+    ) -> Self {
+        let prompt_enhancement_expected = raw_settings
+            .get("enhancePrompt")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Self {
+            total,
+            one_pass,
+            prompt_enhancement_expected,
+            raw_settings,
+            auto_tier_streaming_disclosure,
+            watchdog,
+            cancel_message: "Image generation canceled by user.".to_owned(),
+        }
+    }
+}
+
+/// Result of driving one generation stream to completion or cancellation.
+#[derive(Clone, Debug)]
+pub(crate) enum StreamConsumeOutcome {
+    Completed(GenerationExecutionReport),
+    Canceled {
+        message: String,
+        partial_asset_writes: Vec<Value>,
+    },
+}
+
+/// Map a `(item_index, current_step, total_steps, slice_count)` tuple into the `[0.10, 0.95]`
+/// progress band used by generation jobs.
+pub(crate) fn step_fraction(index: usize, current: u32, total: u32, count: u32) -> f64 {
+    let per = 0.85 / count.max(1) as f64;
+    let within = if total > 0 {
+        (current as f64 / total as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (0.1 + per * (index as f64 + within)).min(0.95)
+}
+
+/// Coalesce prompt-upsampling token updates to avoid flooding progress POSTs.
+pub(crate) fn publish_upsampling_progress(tokens: u32, max_tokens: u32) -> bool {
+    tokens == 0 || tokens.is_multiple_of(32) || (max_tokens > 0 && tokens >= max_tokens)
+}
+
+/// Choose the authoritative failure after joining a canceled/errored producer: a fatal
+/// `ProcessPoisoned` result or a newly latched process fault takes precedence over a secondary
+/// progress/heartbeat I/O failure.
+pub(crate) fn consumer_failure_after_join(
+    error: WorkerError,
+    joined: Option<Result<WorkerResult<()>, tokio::task::JoinError>>,
+    process_fault_at_start: Option<&str>,
+    recovery: &MlxWorkerRecovery,
+) -> WorkerError {
+    if let Some(Ok(Err(fatal @ WorkerError::ProcessPoisoned(_)))) = joined {
+        return fatal;
+    }
+    if process_fault_at_start.is_none() {
+        if let Some(detail) = recovery.process_fault_detail() {
+            return WorkerError::ProcessPoisoned(detail);
+        }
+    }
+    error
+}
+
+pub(crate) fn record_prompt_enhancement_report(
+    reports: &mut PromptEnhancementReports,
+    enhancement_expected: bool,
+    image_count: usize,
+    index: usize,
+    expected_prompt: String,
+    report: PromptEnhancementReport,
+) -> WorkerResult<()> {
+    if !enhancement_expected {
+        return Err(WorkerError::Engine(
+            "provider emitted a prompt-enhancement report for a disabled request".to_owned(),
+        ));
+    }
+    if index >= image_count {
+        return Err(WorkerError::Engine(
+            "provider emitted a prompt-enhancement report for an unknown image".to_owned(),
+        ));
+    }
+    match reports.entry(index) {
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert((expected_prompt, report));
+        }
+        std::collections::hash_map::Entry::Occupied(_) => {
+            return Err(WorkerError::Engine(format!(
+                "provider emitted duplicate prompt-enhancement reports for image {index}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Encode one latent-resolution preview frame (~128×128 RGB8) as a `data:image/jpeg` URL,
+/// ~10 KB at quality 70. Decorative by contract: any failure drops the frame, never the job.
+pub(crate) fn encode_preview_data_url(frame: &PreviewFrame) -> Option<String> {
+    use base64::Engine as _;
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut std::io::Cursor::new(&mut jpeg), 70)
+        .encode(
+            &frame.image.pixels,
+            frame.image.width,
+            frame.image.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .inspect_err(|error| {
+            tracing::debug!(%error, "preview frame JPEG encode failed; dropping frame");
+        })
+        .ok()?;
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&jpeg)
+    ))
+}
+
+fn format_with_auto_tier_disclosure(progress: &str, disclosure: Option<&str>) -> String {
+    match disclosure {
+        Some(text) => format!("{progress} {text}"),
+        None => progress.to_owned(),
+    }
+}
+
+/// Share one cancel-poll throttle across both `StreamSupervisor`'s heartbeat ticks and fast
+/// per-step checkpoints while always honoring local process shutdown immediately (sc-9618).
+struct ThrottledCancelControl<'a, Ctrl: StreamControl + ?Sized> {
+    inner: &'a mut Ctrl,
+    min_interval: std::time::Duration,
+    last_poll: Instant,
+}
+
+impl<'a, Ctrl: StreamControl + ?Sized> ThrottledCancelControl<'a, Ctrl> {
+    fn new(inner: &'a mut Ctrl, min_interval: std::time::Duration) -> Self {
+        Self {
+            inner,
+            min_interval,
+            last_poll: Instant::now(),
+        }
+    }
+}
+
+impl<Ctrl: StreamControl + ?Sized> StreamControl for ThrottledCancelControl<'_, Ctrl> {
+    fn heartbeat(
+        &mut self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = WorkerResult<()>> + Send + '_>> {
+        self.inner.heartbeat()
+    }
+
+    fn cancel_requested(
+        &mut self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+        if crate::progress::shutdown_requested() || crate::shutdown_requested() {
+            return Box::pin(async { true });
+        }
+        if self.last_poll.elapsed() < self.min_interval {
+            return Box::pin(async { false });
+        }
+        self.last_poll = Instant::now();
+        self.inner.cancel_requested()
+    }
+}
+
+/// Drive one generation stream through [`StreamSupervisor`] into `sink`, returning a typed
+/// [`StreamConsumeOutcome`] (with [`GenerationExecutionReport`] on completion).
+pub(crate) async fn consume_stream_events<S, Ctrl>(
+    config: StreamConsumerConfig,
+    mut rx: tokio::sync::mpsc::Receiver<StreamEvent>,
+    cancel: CancelFlag,
+    producer: tokio::task::JoinHandle<WorkerResult<()>>,
+    control: &mut Ctrl,
+    sink: &mut S,
+    recovery: &MlxWorkerRecovery,
+) -> WorkerResult<StreamConsumeOutcome>
+where
+    S: OutputSink + ?Sized,
+    Ctrl: StreamControl + ?Sized,
+{
+    let process_fault_at_start = recovery.process_fault_detail();
+    let total = config.total;
+    let total_u32 = total as u32;
+    let (step_slices, step_label) = if config.one_pass {
+        (1, format!("Batch of {total}"))
+    } else {
+        (total_u32, String::new())
+    };
+    let step_text = |index: usize, detail: String| {
+        if config.one_pass {
+            format!("{step_label} — {detail}.")
+        } else {
+            format!("Image {}/{total} — {detail}.", index + 1)
+        }
+    };
+
+    let mut supervisor = StreamSupervisor::new(
+        cancel,
+        producer,
+        config.watchdog.heartbeat_interval,
+        config.watchdog.progress_tick_interval,
+    );
+    let mut throttled_control =
+        ThrottledCancelControl::new(control, config.watchdog.cancel_poll_min_interval);
+    let mut canceled = false;
+    let mut last_activity = tokio::time::Instant::now();
+    let mut started: HashSet<usize> = HashSet::new();
+    let mut phase_timer = crate::job_metrics::PhaseTimer::new(Instant::now());
+    let mut effective_steps: Option<u32> = None;
+    let mut latest_preview: Option<LivePreviewFrame> = None;
+    let mut prompt_enhancement_reports = PromptEnhancementReports::new();
+    let mut measured_checkpoint_facts: Option<CheckpointWeightFactsV1> = None;
+    let mut pending_image_facts: HashMap<usize, JsonObject> = HashMap::new();
+    let mut pending_execution_reports: HashMap<usize, Value> = HashMap::new();
+    let mut pending_execution_stages: HashMap<usize, Value> = HashMap::new();
+    let mut completed_execution_reports: BTreeMap<usize, Value> = BTreeMap::new();
+    let mut completed_execution_stages: BTreeMap<usize, Value> = BTreeMap::new();
+    let mut outputs: Vec<TypedGenerationOutput> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut progress_ticks: usize = 0;
+
+    let loop_result: WorkerResult<()> = async {
+        loop {
+            let signal = if let (Some(limit), false) = (config.watchdog.stall_timeout, canceled) {
+                let deadline = last_activity + limit;
+                match tokio::time::timeout_at(
+                    deadline,
+                    supervisor.next_with_control(Some(&mut rx), &mut throttled_control),
+                )
+                .await
+                {
+                    Ok(result) => result?,
+                    Err(_elapsed) => {
+                        supervisor.request_cancel();
+                        return Err(WorkerError::Engine(format!(
+                            "generation stream stalled after {}ms with no progress events",
+                            limit.as_millis()
+                        )));
+                    }
+                }
+            } else {
+                supervisor
+                    .next_with_control(Some(&mut rx), &mut throttled_control)
+                    .await?
+            };
+
+            let event = match signal {
+                StreamSignal::Finished => break,
+                StreamSignal::ProgressTick => {
+                    progress_ticks += 1;
+                    sink.on_progress_tick().await?;
+                    continue;
+                }
+                StreamSignal::CancelRequested => {
+                    sink.on_cancel_detected().await;
+                    canceled = true;
+                    continue;
+                }
+                StreamSignal::Event(event) => {
+                    last_activity = tokio::time::Instant::now();
+                    event
+                }
+            };
+
+            if canceled {
+                // Drain remaining events while the producer winds down so blocking senders never deadlock.
+                continue;
+            }
+
+            match event {
+                StreamEvent::Step {
+                    index,
+                    current,
+                    total: step_total,
+                } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    phase_timer.mark_sample_step(Instant::now());
+                    if effective_steps.is_none() {
+                        effective_steps = Some(step_total);
+                    }
+                    if throttled_control.cancel_requested().await {
+                        supervisor.request_cancel();
+                        sink.on_cancel_detected().await;
+                        canceled = true;
+                        continue;
+                    }
+                    sink.on_progress(ProgressUpdate {
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: step_fraction(index, current, step_total, step_slices),
+                        message: format_with_auto_tier_disclosure(
+                            &step_text(index, format!("step {current}/{step_total}")),
+                            config.auto_tier_streaming_disclosure.as_deref(),
+                        ),
+                        slim_step: true,
+                        preview: latest_preview.clone(),
+                    })
+                    .await?;
+                }
+                StreamEvent::Upsampling {
+                    index,
+                    tokens,
+                    max_tokens,
+                } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    if publish_upsampling_progress(tokens, max_tokens) {
+                        sink.on_progress(ProgressUpdate {
+                            status: JobStatus::Running,
+                            stage: ProgressStage::Generating,
+                            progress: step_fraction(index, 0, 1, step_slices),
+                            message: step_text(
+                                index,
+                                format!("enhancing prompt ({tokens}/{max_tokens} tokens)"),
+                            ),
+                            slim_step: false,
+                            preview: None,
+                        })
+                        .await?;
+                    }
+                }
+                StreamEvent::Decoding { index } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    phase_timer.mark_decoding(Instant::now());
+                    sink.on_progress(ProgressUpdate {
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: step_fraction(index, 1, 1, step_slices),
+                        message: step_text(index, "decoding".to_owned()),
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                }
+                StreamEvent::Loading { index, phase } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    let (status, stage) = crate::load_progress::generator_phase_stage(phase);
+                    sink.on_progress(ProgressUpdate {
+                        status,
+                        stage,
+                        progress: step_fraction(index, 0, 1, total_u32),
+                        message: format_with_auto_tier_disclosure(
+                            &format!(
+                                "Image {}/{total} — {}",
+                                index + 1,
+                                crate::load_progress::generator_phase(phase)
+                            ),
+                            config.auto_tier_streaming_disclosure.as_deref(),
+                        ),
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                }
+                StreamEvent::Preview { index, frame } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    let encoded = crate::load_progress::spawn_blocking(move || {
+                        let data_url = encode_preview_data_url(&frame)?;
+                        Some(LivePreviewFrame {
+                            item_index: index,
+                            current: frame.current,
+                            total: frame.total,
+                            data_url,
+                        })
+                    })
+                    .await
+                    .map_err(|error| task_join_error("preview frame encode task", error))?;
+                    if let Some(slot) = encoded {
+                        latest_preview = Some(slot);
+                    }
+                }
+                StreamEvent::CheckpointWeightFacts { facts } => {
+                    measured_checkpoint_facts = Some(facts);
+                }
+                StreamEvent::ImageFacts { index, mut facts } => {
+                    if let Some(report) = facts.remove("workerExecutionReport") {
+                        pending_execution_reports.insert(index, report);
+                    }
+                    if let Some(stages) = facts.remove("workerExecutionStages") {
+                        pending_execution_stages.insert(index, stages);
+                    }
+                    pending_image_facts.entry(index).or_default().extend(facts);
+                }
+                StreamEvent::AssetWritten { index, fact } => {
+                    phase_timer.mark_item_done(Instant::now());
+                    let width = fact.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                    let height = fact.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+                    let staged = sink
+                        .stage_output(StagedOutputInput::PrewrittenAsset {
+                            index,
+                            fact,
+                            output: TypedGenerationOutput::Images {
+                                count: 1,
+                                width,
+                                height,
+                            },
+                        })
+                        .await?;
+                    outputs.push(staged.output);
+                    sink.on_progress(ProgressUpdate {
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: 0.1 + 0.85 * ((index + 1) as f64 / total.max(1) as f64),
+                        message: format!("Generated output {}/{total}.", index + 1),
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                    throttled_control.heartbeat().await?;
+                }
+                StreamEvent::PromptEnhancement {
+                    index,
+                    expected_prompt,
+                    report,
+                } => {
+                    record_prompt_enhancement_report(
+                        &mut prompt_enhancement_reports,
+                        config.prompt_enhancement_expected,
+                        total,
+                        index,
+                        expected_prompt,
+                        report,
+                    )?;
+                }
+                StreamEvent::Image {
+                    index,
+                    seed,
+                    width,
+                    height,
+                    pixels,
+                    face_likeness,
+                } => {
+                    phase_timer.mark_item_done(Instant::now());
+                    if latest_preview
+                        .as_ref()
+                        .is_some_and(|slot| slot.item_index == index)
+                    {
+                        latest_preview = None;
+                    }
+                    let mut image_raw_settings = config.raw_settings.clone();
+                    image_raw_settings.remove(PROMPT_ENHANCEMENT_FACT_KEY);
+                    if config.prompt_enhancement_expected {
+                        let (expected_prompt, report) =
+                            prompt_enhancement_reports.remove(&index).ok_or_else(|| {
+                                WorkerError::Engine(format!(
+                                "provider emitted no prompt-enhancement report for image {index}"
+                            ))
+                            })?;
+                        let fact = sink.build_prompt_enhancement_fact(&expected_prompt, report)?;
+                        image_raw_settings.insert(PROMPT_ENHANCEMENT_FACT_KEY.to_owned(), fact);
+                    }
+                    if let Some(block) = face_likeness {
+                        image_raw_settings
+                            .insert(FACE_LIKENESS_FACT_KEY.to_owned(), Value::Object(block));
+                    }
+                    sink.prepare_item_raw_settings(
+                        &mut image_raw_settings,
+                        pending_image_facts.remove(&index),
+                        measured_checkpoint_facts.as_ref(),
+                    );
+                    let execution_report = pending_execution_reports.remove(&index);
+                    let execution_stages = pending_execution_stages.remove(&index);
+                    if let Some(report) = execution_report.as_ref() {
+                        completed_execution_reports.insert(index, report.clone());
+                    }
+                    if let Some(stages) = execution_stages.as_ref() {
+                        completed_execution_stages.insert(index, stages.clone());
+                    }
+                    let staged = sink
+                        .stage_output(StagedOutputInput::ImagePixels {
+                            index,
+                            seed,
+                            width,
+                            height,
+                            pixels,
+                            raw_settings: image_raw_settings,
+                            execution_report,
+                            execution_stages,
+                        })
+                        .await?;
+                    outputs.push(staged.output);
+                    sink.on_progress(ProgressUpdate {
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: 0.1 + 0.85 * ((index + 1) as f64 / total.max(1) as f64),
+                        message: format!("Generated image {}/{total}.", index + 1),
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                    throttled_control.heartbeat().await?;
+                }
+                StreamEvent::StageProgress {
+                    index,
+                    status,
+                    stage,
+                    progress,
+                    message,
+                } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    sink.on_progress(ProgressUpdate {
+                        status,
+                        stage,
+                        progress,
+                        message,
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                }
+                StreamEvent::Warning { message } => {
+                    warnings.push(message);
+                }
+                StreamEvent::TypedOutput {
+                    index,
+                    fact,
+                    output,
+                } => {
+                    phase_timer.mark_item_done(Instant::now());
+                    let staged = sink
+                        .stage_output(StagedOutputInput::PrewrittenAsset {
+                            index,
+                            fact,
+                            output,
+                        })
+                        .await?;
+                    outputs.push(staged.output);
+                    sink.on_progress(ProgressUpdate {
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: 0.1 + 0.85 * ((index + 1) as f64 / total.max(1) as f64),
+                        message: format!("Generated output {}/{total}.", index + 1),
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                    throttled_control.heartbeat().await?;
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    let (_supervisor_canceled, joined, handling) = supervisor
+        .finish_stream_with_output(loop_result, &mut rx)
+        .await;
+
+    if let Err(error) = handling {
+        return Err(consumer_failure_after_join(
+            error,
+            Some(joined),
+            process_fault_at_start.as_deref(),
+            recovery,
+        ));
+    }
+
+    let task_result = joined.map_err(|error| task_join_error("generation task join", error))?;
+
+    // A cancel can race an in-flight owner fault. The poisoned process must report its
+    // truthful failure through handle_job_failure, not a terminal Canceled write.
+    if canceled && matches!(&task_result, Err(WorkerError::ProcessPoisoned(_))) {
+        return Err(task_result.unwrap_err());
+    }
+
+    if canceled {
+        sink.on_canceled(&config.cancel_message).await?;
+        return Ok(StreamConsumeOutcome::Canceled {
+            message: config.cancel_message,
+            partial_asset_writes: sink.asset_writes().to_vec(),
+        });
+    }
+
+    if !prompt_enhancement_reports.is_empty() {
+        return Err(WorkerError::Engine(
+            "provider emitted a prompt-enhancement report without a completed image".to_owned(),
+        ));
+    }
+
+    let phase = phase_timer.into_metrics(Instant::now());
+    let phase_tuple = phase
+        .as_ref()
+        .map(|metrics| (metrics.load_ms, metrics.sample_ms, metrics.decode_ms));
+    sink.on_stream_completed(
+        effective_steps,
+        measured_checkpoint_facts.as_ref(),
+        phase_tuple,
+    )
+    .await;
+
+    task_result?;
+
+    Ok(StreamConsumeOutcome::Completed(GenerationExecutionReport {
+        effective_steps,
+        outputs,
+        asset_writes: sink.asset_writes().to_vec(),
+        warnings,
+        phase_load_ms: phase.as_ref().and_then(|m| m.load_ms),
+        phase_sample_ms: phase.as_ref().and_then(|m| m.sample_ms),
+        phase_decode_ms: phase.as_ref().and_then(|m| m.decode_ms),
+        execution_reports: completed_execution_reports,
+        execution_stages: completed_execution_stages,
+        progress_ticks,
+    }))
+}

@@ -3516,3 +3516,90 @@ fn adm6_pat9_exhaustive_route_inventory_and_structural_coverage() {
         }
     }
 }
+
+#[test]
+fn sw7057_lane1_job_type_classification_is_exhaustive_and_matches_admission() {
+    let repo_root = root();
+    let contracts_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-core/src/contracts.rs")).unwrap();
+    let classification_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-core/src/job_classification.rs"))
+            .unwrap();
+
+    // 1. Every declared JobType variant is explicitly matched in classify_job_type with no `_` arm.
+    let declared_job_types: BTreeSet<String> = enum_variants(&contracts_src, "JobType")
+        .into_keys()
+        .collect();
+    let classified_job_types =
+        collect_matched_enum_variants(&classification_src, "classify_job_type", "JobType");
+    let missing = missing_route_variants(&declared_job_types, &classified_job_types);
+    assert!(
+        missing.is_empty(),
+        "LANE-1 violation: classify_job_type is missing JobType variants: {missing:?}"
+    );
+
+    // Verify no wildcard `_` arm hides future variants in classify_job_type.
+    let classify_fn = function(&classification_src, "classify_job_type");
+    struct WildcardFinder(bool);
+    impl<'ast> Visit<'ast> for WildcardFinder {
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            if matches!(arm.pat, Pat::Wild(_)) {
+                self.0 = true;
+            }
+            visit::visit_arm(self, arm);
+        }
+    }
+    let mut wildcard = WildcardFinder(false);
+    wildcard.visit_item_fn(&classify_fn);
+    assert!(
+        !wildcard.0,
+        "LANE-1 violation: classify_job_type must be exhaustive with no wildcard `_` arm"
+    );
+
+    // 2. Runtime parity with JobType::known_values() and classify_job_type_admission.
+    let known = sceneworks_core::contracts::JobType::known_values();
+    assert_eq!(
+        sceneworks_core::job_classification::JOB_CLASSIFICATION_TABLE.len(),
+        known.len(),
+        "JOB_CLASSIFICATION_TABLE length must equal JobType::known_values()"
+    );
+    for &wire in known {
+        let job_type: sceneworks_core::contracts::JobType =
+            serde_json::from_value(serde_json::Value::String(wire.to_owned()))
+                .unwrap_or_else(|err| panic!("failed to parse JobType {wire:?}: {err}"));
+        let core_entry = sceneworks_core::job_classification::classify_job_type(&job_type);
+        let worker_admission = crate::admission::classify_job_type_admission(&job_type);
+        assert_eq!(
+            core_entry
+                .admission_owner
+                .route_family_for_backend(cfg!(target_os = "macos")),
+            worker_admission.family(),
+            "LANE-1 / ADM-6 admission parity mismatch for JobType::{job_type:?}"
+        );
+    }
+
+    // Unknown parity.
+    let unknown = sceneworks_core::contracts::JobType::Unknown("future_unrecognized".to_owned());
+    let core_unknown = sceneworks_core::job_classification::classify_job_type(&unknown);
+    let worker_unknown = crate::admission::classify_job_type_admission(&unknown);
+    assert_eq!(
+        core_unknown
+            .admission_owner
+            .route_family_for_backend(cfg!(target_os = "macos")),
+        worker_unknown.family()
+    );
+
+    // 3. image_jobs/events.rs no longer carries a bespoke tokio::select! / CancelJoinGuard loop.
+    let events_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/image_jobs/events.rs"),
+    )
+    .unwrap();
+    assert!(
+        !events_src.contains("tokio::select!"),
+        "LANE-4 violation: image_jobs/events.rs must delegate to StreamSupervisor-backed consumer"
+    );
+    assert!(
+        !events_src.contains("CancelJoinGuard"),
+        "LANE-4 violation: image_jobs/events.rs must use StreamSupervisor teardown, not CancelJoinGuard"
+    );
+}

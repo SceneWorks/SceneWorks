@@ -45,14 +45,14 @@ struct ImageOutputTarget<'a> {
 #[cfg(native_lane)]
 use gen_core::{
     AdapterKind, AdapterSpec, CancelFlag, Conditioning, GenerationOutput, GenerationRequest,
-    Generator, Image, LoadPhase, LoadSpec, Progress, Quant, WeightsSource,
+    Generator, Image, LoadSpec, Progress, Quant, WeightsSource,
 };
 // These helpers are tensor-neutral and identical in the two native lanes. CPU unit tests compile
 // this same implementation without pulling in an accelerator runtime bundle.
 #[cfg(any(test, native_lane))]
 pub(crate) mod flux3_references;
 #[cfg(any(test, native_lane))]
-mod prompt_upsampling;
+pub(crate) mod prompt_upsampling;
 // sc-26241: FLUX 3 package selection (bf16 / derived q4 q8 / publisher fp8r nvfp4). The request
 // check compiles on every lane, so the worker trust-boundary refusal holds even without a native
 // backend; package resolution compiles with the native lanes.
@@ -60,7 +60,7 @@ pub(crate) mod flux3_precision;
 #[cfg(all(test, native_lane))]
 use prompt_upsampling::prompt_enhancement_fact;
 #[cfg(native_lane)]
-use prompt_upsampling::{attach_prompt_upsampler, publish_upsampling_progress, PromptEnhance};
+use prompt_upsampling::{attach_prompt_upsampler, PromptEnhance};
 
 // `IdentityWeights` (the PuLID-FLUX `LoadSpec::identity` seam, sc-8827) is used only by the macOS MLX
 // PuLID path (`image_jobs/pulid.rs`); gate it so the candle lane's `-D warnings` sees no unused import.
@@ -239,7 +239,7 @@ fn requested_decoder_id(request: &ImageRequest) -> Option<&str> {
 /// Takes no `reqwest::Client`: its only use was forwarding one to the inline-upscale post-pass, and
 /// both upscalers became cache-only resolvers (sc-17633 / sc-17632). The likeness/tier staging this
 /// handler still triggers builds its own context inside `image_jobs/base.rs`.
-#[cfg(any(test, native_lane))]
+#[cfg(test)]
 use sceneworks_core::request_validation::prompt_enhancement::FACT_KEY as PROMPT_ENHANCEMENT_FACT_KEY;
 const PROMPT_ENHANCE_MAX_TEMPERATURE: f64 = 2.0;
 
@@ -986,6 +986,59 @@ async fn run_image_generate_job_unexplained(
 
     let backend = backend_label(&settings.gpu_id);
 
+    // SW-7057 (LANE-1 / APP-5): plan every real image job through the shared GenerationLane
+    // (`PlanValidate -> ModelSpecSnapshot -> Route`), preserving existing backend route choices
+    // while freezing the RouteResolver (SW-7058) and AttemptPublisher (SW-7059) seams.
+    let route_ctx = {
+        #[cfg(native_lane)]
+        let engine_id = mlx_model(&request.model)
+            .map(|model| model.engine_id().to_owned())
+            .unwrap_or_default();
+        #[cfg(not(native_lane))]
+        let engine_id = String::new();
+
+        #[cfg(native_lane)]
+        let route_name = route
+            .as_ref()
+            .map(|selected| format!("{:?}", selected.kind()))
+            .unwrap_or_else(|| "Stub".to_owned());
+        #[cfg(not(native_lane))]
+        let route_name = "Stub".to_owned();
+
+        #[cfg(native_lane)]
+        let render_plan_mode = if render::is_eng2_preload_planned_engine(&engine_id) {
+            crate::generation_lane::RenderPlanMode::CompileRenderPlan
+        } else {
+            crate::generation_lane::RenderPlanMode::Direct
+        };
+        #[cfg(not(native_lane))]
+        let render_plan_mode = crate::generation_lane::RenderPlanMode::Direct;
+
+        #[cfg(native_lane)]
+        let uses_shared_generator_cache = route.is_some();
+        #[cfg(not(native_lane))]
+        let uses_shared_generator_cache = false;
+
+        crate::generation_lane::image_adapter::ImageRouteContext {
+            model_id: request.model.clone(),
+            engine_id,
+            backend: backend.to_owned(),
+            route_name,
+            adapter_label: plan.adapter.to_owned(),
+            expected_outputs: plan.image_count,
+            render_plan_mode,
+            uses_shared_generator_cache,
+        }
+    };
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &request.model,
+        &route_ctx,
+        &crate::generation_lane::image_adapter::ImageRouteResolver,
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
+
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
         api,
@@ -1166,48 +1219,20 @@ async fn run_image_generate_job_unexplained(
     let warnings = lane_controls::job_warning_messages(&asset_writes);
     #[cfg(not(native_lane))]
     let warnings: Vec<String> = Vec::new();
-    let mut message = format!("Generated {} output(s).", plan.image_count);
-    if !warnings.is_empty() {
-        message.push_str(&format!(" Warning: {}", warnings.join(" ")));
-    }
-    let execution_receipt = if crate::progress::EXECUTION_CLAIM_CAPABILITY
-        .try_with(|capability| capability.is_some())
-        .unwrap_or(false)
-    {
-        let receipt_store = ProjectStore::new(settings.data_dir.clone(), "worker");
-        let receipt_project_id = request.project_id.clone();
-        let receipt_writes = asset_writes.clone();
-        // Inline upscale adds an asset to each logical output while preserving its base index.
-        let receipt_count = (plan.image_count / upscale_mult) as usize;
-        Some(
-            crate::load_progress::spawn_blocking(move || {
-                image_execution_receipt(&receipt_writes, receipt_count, |id, relative| {
-                    Ok(receipt_store.generated_asset_sha256(&receipt_project_id, id, relative)?)
-                })
-            })
-            .await
-            .map_err(|error| crate::task_join_error("completed image receipt", error))??,
-        )
-    } else {
-        None
-    };
-    update_job(api, &job.id, {
-        let mut terminal = image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            &message,
-            Some(streaming_result(&plan, &asset_writes)),
-            backend,
-        );
-        if let Some(receipt) = execution_receipt {
-            terminal.extra.insert(
-                "executionReceipt".to_owned(),
-                serde_json::to_value(receipt).map_err(WorkerError::Json)?,
-            );
-        }
-        terminal
-    })
+    let mut publisher = crate::generation_lane::image_adapter::LegacyImageAttemptPublisher::new(
+        api,
+        settings,
+        job,
+        &plan,
+        backend,
+        upscale_mult,
+    );
+    crate::generation_lane::image_adapter::commit_image_generation_outcome(
+        lane_plan,
+        asset_writes,
+        warnings,
+        &mut publisher,
+    )
     .await?;
     Ok(())
 }
@@ -1371,7 +1396,7 @@ pub(crate) fn extract_low_res_start_receipt_value(
 /// inline variants are appended and before the terminal POST. A provider report
 /// belongs to the asset's producing render; request settings and sidecars never
 /// stand in for engine observations.
-fn image_execution_receipt(
+pub(crate) fn image_execution_receipt(
     asset_writes: &[Value],
     image_count: usize,
     hash_artifact: impl Fn(&str, &str) -> WorkerResult<String>,
@@ -2145,7 +2170,7 @@ pub(crate) struct ImagePlan {
     /// set is 11 and a pose set is the pose count (sc-3030) — the generation set's
     /// `count`/`expectedCount` reflect this so the gallery streams against the real
     /// total, not the requested `count`.
-    image_count: u32,
+    pub(crate) image_count: u32,
     /// The job's raw `payload_json`, or `None` when nothing should be embedded (epic 15945,
     /// sc-15948). One field for both halves of the decision, resolved ONCE per job by
     /// [`workflow_source`], so the two write seams that read it cannot disagree about whether the
@@ -3764,7 +3789,7 @@ fn write_upscaled_asset(
 /// (`Image` / `Decoding` / `Loading` events and every terminal post), and the store
 /// (`jobs_store::merge_progress_result_accumulations`) restores an omitted accumulation
 /// from the previous stored result so a slim tick never regresses the durable row.
-fn streaming_result(plan: &ImagePlan, asset_writes: &[Value]) -> JsonObject {
+pub(crate) fn streaming_result(plan: &ImagePlan, asset_writes: &[Value]) -> JsonObject {
     let mut result = json!({
         "generationSetId": plan.genset_id,
         "expectedCount": plan.image_count,
@@ -3818,7 +3843,7 @@ fn job_prefix_kv_cache_records(asset_writes: &[Value]) -> Vec<Value> {
 /// Gated with its native image-job callers on macOS and the Candle lane so the default lane
 /// never dead-code warns.
 #[cfg(native_lane)]
-fn slim_step_result(plan: &ImagePlan) -> JsonObject {
+pub(crate) fn slim_step_result(plan: &ImagePlan) -> JsonObject {
     json!({
         "generationSetId": plan.genset_id,
         "expectedCount": plan.image_count,
@@ -4104,7 +4129,7 @@ use tier_resolver::{
 #[cfg(native_lane)]
 mod adapters;
 #[cfg(native_lane)]
-mod artifact_resolution;
+pub(crate) mod artifact_resolution;
 #[cfg(native_lane)]
 mod candle;
 #[cfg(native_lane)]
@@ -4118,9 +4143,9 @@ mod load_policy;
 #[cfg(native_lane)]
 mod load_spec;
 #[cfg(native_lane)]
-mod memory;
+pub(crate) mod memory;
 #[cfg(native_lane)]
-mod metrics;
+pub(crate) mod metrics;
 #[cfg(native_lane)]
 mod mlx;
 #[cfg(native_lane)]
@@ -4128,7 +4153,7 @@ mod moss;
 #[cfg(native_lane)]
 mod quantization;
 #[cfg(native_lane)]
-mod render;
+pub(crate) mod render;
 #[cfg(native_lane)]
 mod routing;
 #[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]

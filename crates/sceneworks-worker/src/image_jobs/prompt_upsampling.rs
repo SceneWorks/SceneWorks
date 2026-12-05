@@ -144,7 +144,7 @@ pub(super) fn prompt_enhancement_fact(
     prompt_enhancement_fact_for_model(report, requested_prompt, "flux2_dev")
 }
 
-pub(super) fn prompt_enhancement_fact_for_model(
+pub(crate) fn prompt_enhancement_fact_for_model(
     report: gen_core::PromptEnhancementReport,
     requested_prompt: &str,
     model: &str,
@@ -263,9 +263,8 @@ pub(super) fn prompt_enhancement_fact_for_model(
 
 /// Coalesce per-token VLM callbacks before posting progress. The independent heartbeat/cancel
 /// interval remains active even between these updates; no diffusion step is synthesized.
-pub(super) fn publish_upsampling_progress(tokens: u32, max_tokens: u32) -> bool {
-    tokens == 0 || tokens.is_multiple_of(32) || (max_tokens > 0 && tokens >= max_tokens)
-}
+#[cfg(test)]
+pub(super) use crate::generation_lane::consumer::publish_upsampling_progress;
 
 #[cfg(test)]
 mod tests {

@@ -10,6 +10,55 @@ pub(crate) enum StreamSignal<E> {
     Finished,
 }
 
+/// Control plane used by [`StreamSupervisor`] to pump heartbeats and check cancellation.
+///
+/// Production callers use [`ApiStreamControl`]; deterministic unit tests can inject a synthetic
+/// implementation without spinning up an HTTP stub server.
+pub(crate) trait StreamControl: Send {
+    fn heartbeat(&mut self) -> Pin<Box<dyn Future<Output = WorkerResult<()>> + Send + '_>>;
+    fn cancel_requested(&mut self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
+}
+
+/// Production [`StreamControl`] backed by the worker's [`ApiClient`], shutdown flags, and cancel
+/// peek endpoint.
+pub(crate) struct ApiStreamControl<'a> {
+    api: &'a ApiClient,
+    settings: &'a Settings,
+    job_id: &'a str,
+}
+
+impl<'a> ApiStreamControl<'a> {
+    pub(crate) const fn new(api: &'a ApiClient, settings: &'a Settings, job_id: &'a str) -> Self {
+        Self {
+            api,
+            settings,
+            job_id,
+        }
+    }
+}
+
+impl StreamControl for ApiStreamControl<'_> {
+    fn heartbeat(&mut self) -> Pin<Box<dyn Future<Output = WorkerResult<()>> + Send + '_>> {
+        Box::pin(async move {
+            heartbeat(
+                self.api,
+                self.settings,
+                WorkerStatus::Busy,
+                Some(self.job_id),
+            )
+            .await
+        })
+    }
+
+    fn cancel_requested(&mut self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async move {
+            crate::progress::shutdown_requested()
+                || crate::shutdown_requested()
+                || cancel_requested_peek(self.api, self.job_id).await
+        })
+    }
+}
+
 /// Own the producer until it has actually stopped. Cancellation only trips the flag; the caller
 /// writes its lane-specific terminal acknowledgment after `finish` joins. Errors also cancel and
 /// join, so neither a processing lease nor a worker slot is released around a detached producer.
@@ -53,7 +102,18 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
         api: &ApiClient,
         settings: &Settings,
         job_id: &str,
+        rx: Option<&mut tokio::sync::mpsc::Receiver<E>>,
+    ) -> WorkerResult<StreamSignal<E>> {
+        let mut control = ApiStreamControl::new(api, settings, job_id);
+        self.next_with_control(rx, &mut control).await
+    }
+
+    /// Advance stream supervision using an injectable [`StreamControl`] for heartbeats and
+    /// cancellation checks.
+    pub(crate) async fn next_with_control<E, Ctrl: StreamControl + ?Sized>(
+        &mut self,
         mut rx: Option<&mut tokio::sync::mpsc::Receiver<E>>,
+        control: &mut Ctrl,
     ) -> WorkerResult<StreamSignal<E>> {
         loop {
             if self.result.is_some() && (rx.is_none() || self.stream_closed) {
@@ -73,12 +133,8 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
                 _ = async { self.progress.as_mut().expect("enabled progress timer").tick().await },
                     if self.progress.is_some() => return Ok(StreamSignal::ProgressTick),
                 _ = self.heartbeat.tick() => {
-                    heartbeat(api, settings, WorkerStatus::Busy, Some(job_id)).await?;
-                    if !self.canceled && self.result.is_none()
-                        && (crate::progress::shutdown_requested()
-                            || crate::shutdown_requested()
-                            || cancel_requested_peek(api, job_id).await)
-                    {
+                    control.heartbeat().await?;
+                    if !self.canceled && self.result.is_none() && control.cancel_requested().await {
                         // The task may have finished while the heartbeat/cancel HTTP requests
                         // were in flight. Prefer that completed result over a late cancel.
                         if let std::task::Poll::Ready(result) = futures_util::poll!(&mut self.task) {
@@ -125,6 +181,26 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
     ) -> WorkerResult<(bool, F::Output)> {
         rx.close();
         self.finish(handling).await
+    }
+
+    /// Stop accepting stream events and join the producer, returning the cancel flag, producer
+    /// output, and `handling` result together so callers can inspect fatal producer outcomes
+    /// (such as `WorkerError::ProcessPoisoned`) before propagating a consumer error.
+    pub(crate) async fn finish_stream_with_output<E>(
+        mut self,
+        handling: WorkerResult<()>,
+        rx: &mut tokio::sync::mpsc::Receiver<E>,
+    ) -> (bool, F::Output, WorkerResult<()>) {
+        rx.close();
+        if handling.is_err() {
+            self.request_cancel();
+        }
+        let result = match self.result.take() {
+            Some(result) => result,
+            None => self.task.as_mut().await,
+        };
+        self.finished = true;
+        (self.canceled, result, handling)
     }
 
     /// Always await the producer, including after a failed event/progress/heartbeat handler. Unlike

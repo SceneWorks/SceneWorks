@@ -57,6 +57,7 @@ pub mod image_restoration;
 // SW-6132: `advanced.lossyAttention` on the standalone (engine-named) job types.
 pub mod image_sampling_controls;
 pub mod inference_provenance;
+pub mod job_classification;
 pub mod jobs_store;
 pub mod jsonc;
 pub mod license_acknowledgments;

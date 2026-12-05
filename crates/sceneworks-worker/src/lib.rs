@@ -435,6 +435,7 @@ mod gpu;
 // say so.
 pub mod admission;
 mod checkpoint_weight_facts_host;
+pub(crate) mod generation_lane;
 pub mod memory_route_registry;
 use gpu::*;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

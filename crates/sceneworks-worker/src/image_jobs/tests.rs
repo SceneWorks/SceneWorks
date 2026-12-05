@@ -24596,6 +24596,9 @@ mod preview_stream_tests {
             GenEvent::ImageFacts { .. } => "ImageFacts",
             GenEvent::AssetWritten { .. } => "AssetWritten",
             GenEvent::Image { .. } => "Image",
+            GenEvent::StageProgress { .. } => "StageProgress",
+            GenEvent::Warning { .. } => "Warning",
+            GenEvent::TypedOutput { .. } => "TypedOutput",
         }
     }
 

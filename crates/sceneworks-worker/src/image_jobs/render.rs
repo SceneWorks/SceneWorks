@@ -612,7 +612,7 @@ pub(super) fn is_conditionally_preload_planned_engine(engine_id: &str) -> bool {
 
 /// Whether `engine_id` participates in `ENG-2` pre-load [`gen_core::RenderPlan`] /
 /// [`gen_core::MultiPassRenderPlan`] compilation (`SW-6948`).
-pub(super) fn is_eng2_preload_planned_engine(engine_id: &str) -> bool {
+pub(crate) fn is_eng2_preload_planned_engine(engine_id: &str) -> bool {
     is_unconditionally_preload_planned_engine(engine_id)
         || is_conditionally_preload_planned_engine(engine_id)
 }
@@ -1402,16 +1402,6 @@ pub(super) fn drive_hires_passes<Base, Final>(
 }
 
 /// Within-image step fraction mapped into the 0.10..0.95 generation band.
-pub(super) fn step_fraction(index: usize, current: u32, total: u32, count: u32) -> f64 {
-    let per = 0.85 / count.max(1) as f64;
-    let within = if total > 0 {
-        (current as f64 / total as f64).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (0.1 + per * (index as f64 + within)).min(0.95)
-}
-
 #[cfg(test)]
 mod process_fault_tests {
     use super::*;
