@@ -931,10 +931,30 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
     )?
     .ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "SDXL {} {} at {tier} has no exact shared memory strategy before load",
-            request.model, request_mode
-        ))
+        let decision = crate::admission::with_refusal_message(
+            crate::admission::image::admit_candle_bespoke_shared_ladder(
+                &request.model,
+                tier,
+                None,
+                budget.map(|b| crate::admission::budget::gib_to_bytes_rounded(b.free_gb)),
+                crate::admission::EvidenceBasis::Unpriced,
+            ),
+            |_| {
+                format!(
+                    "SDXL {} {} at {tier} has no exact shared memory strategy before load",
+                    request.model, request_mode
+                )
+            },
+        );
+        match decision {
+            crate::admission::AdmissionDecision::Refuse(refusal) => {
+                crate::admission::refusal_to_worker_error(refusal)
+            }
+            _ => WorkerError::InvalidPayload(format!(
+                "SDXL {} {} at {tier} has no exact shared memory strategy before load",
+                request.model, request_mode
+            )),
+        }
     })?;
     Ok((evaluation, spec))
 }

@@ -297,7 +297,7 @@ fn mlx_available(request: &ImageRequest, settings: &Settings) -> bool {
 
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ImageRoute {
+pub(crate) enum ImageRoute {
     /// FLUX.1's IP-Adapter and strict-control providers are separate graphs.  A reference plus
     /// pose set must not be claimed by the control route, which would otherwise consume the pose
     /// while treating the reference only as post-generation scoring input.
@@ -923,7 +923,7 @@ impl ImageRoute {
 /// falls through to the stub, exactly as before.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CandleImageRoute {
+pub(crate) enum CandleImageRoute {
     /// Typed native MOSS editing, using the shared MOSS stream rather than generic conditioning.
     MossImageEdit,
     /// InstantID identity (sc-5491) — the off-Mac sibling of `ImageRoute::InstantId`. Checked first

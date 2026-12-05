@@ -1524,20 +1524,44 @@ pub(crate) fn select_request_with_budget_using_bundle(
                     )
                 })
                 .unwrap_or_default();
-            return Ok(MlxRequestAdmission::Rejected(WorkerError::InvalidPayload(format!(
-                "{} request {}x{} count {} needs {:.2} GiB for the complete pipeline but only {:.2} GiB is safely available \
-                 ({:.2} GiB total, {:.2} GiB unrelated active allocations, {:.2} GiB reserved){}",
-                plan.engine_id,
-                inputs.width,
-                inputs.height,
-                inputs.count.max(1),
-                needed_gb,
-                available_gb,
-                budget.total_bytes as f64 / BYTES_PER_GIB,
-                budget.committed_bytes as f64 / BYTES_PER_GIB,
-                budget.reserved_headroom_bytes as f64 / BYTES_PER_GIB,
-                alternative,
-            ))));
+            let (need_b, avail_b) =
+                crate::admission::gib_pair_to_exact_bytes(needed_gb, available_gb);
+            let decision = crate::admission::with_refusal_message(
+                crate::admission::image::admit_mlx_bespoke_request(
+                    plan.engine_id,
+                    plan.tier.quant.map_or("bf16", |q| match q {
+                        gen_core::Quant::Q4 => "q4",
+                        gen_core::Quant::Q8 => "q8",
+                        _ => "quant",
+                    }),
+                    Some(need_b.max(avail_b.saturating_add(1))),
+                    Some(avail_b),
+                    crate::admission::EvidenceBasis::Measured,
+                ),
+                |_| {
+                    format!(
+                        "{} request {}x{} count {} needs {:.2} GiB for the complete pipeline but only {:.2} GiB is safely available \
+                         ({:.2} GiB total, {:.2} GiB unrelated active allocations, {:.2} GiB reserved){}",
+                        plan.engine_id,
+                        inputs.width,
+                        inputs.height,
+                        inputs.count.max(1),
+                        needed_gb,
+                        available_gb,
+                        budget.total_bytes as f64 / BYTES_PER_GIB,
+                        budget.committed_bytes as f64 / BYTES_PER_GIB,
+                        budget.reserved_headroom_bytes as f64 / BYTES_PER_GIB,
+                        alternative,
+                    )
+                },
+            );
+            let refusal = decision
+                .refusal()
+                .cloned()
+                .expect("over-budget MLX bespoke request must refuse");
+            return Ok(MlxRequestAdmission::Rejected(
+                crate::admission::refusal_to_worker_error(refusal),
+            ));
         }
         // sc-18096 retired the "no measured evidence ⇒ refuse" meaning of this arm: every
         // implemented rung of a legacy route now carries an estimate-backed candidate, so the
@@ -1565,7 +1589,13 @@ pub(crate) fn select_request_with_budget_using_bundle(
                 inputs.height,
                 inputs.count.max(1),
             );
-            return Err(WorkerError::InvalidPayload(message));
+            let refusal = crate::admission::AdmissionRefusal::invalid_plan(
+                plan.engine_id,
+                crate::admission::AdmissionPhase::Run,
+                crate::admission::BudgetDomain::UnifiedMemory,
+                message,
+            );
+            return Err(crate::admission::refusal_to_worker_error(refusal));
         }
     };
     let selected_basis = candidates

@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
 
+use gen_core::{MemoryStrategy, MemoryStrategyParameters};
+
+use crate::contracts::JsonObject;
 use crate::execution_receipt::ReplayUnavailable;
 
 use super::{
     AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRequest, AdmittedPlan,
-    BackendBudget, BudgetDomain, CandidateFeature, FailurePosture, MemoryBudgetSnapshot,
-    PricingError, PricingOutcome,
+    BackendBudget, BudgetDomain, CandidateFeature, EvidenceBasis, FailurePosture,
+    MemoryBudgetSnapshot, PricingError, PricingOutcome,
 };
 
 /// Two-phase memory admission pipeline (`E1`, `ADM-1..8`, `MEM-3`, `MEM-4`, `DEC-8`, `OPT-6`).
@@ -25,6 +28,78 @@ enum CandidateFit {
 }
 
 impl AdmissionPipeline {
+    /// Request-geometry envelope admission (`sc-24112`, `ADM-1`, `ADM-4`).
+    ///
+    /// Evaluates the manifest's optional `admissionGeometry` envelope (side, area, reference count,
+    /// batch, and composite joint-token bound) and produces a typed [`AdmissionDecision`]:
+    /// - [`AdmissionDecision::NotRouted`] when the manifest declares no complete envelope;
+    /// - [`AdmissionDecision::Admit`] when the request fits inside the declared envelope;
+    /// - [`AdmissionDecision::Refuse`] with a typed `geometry_envelope_exceeded` refusal when any
+    ///   axis or the composite joint-token bound is exceeded.
+    pub fn admit_geometry_envelope(
+        route_id: &str,
+        manifest_entry: &JsonObject,
+        width: u32,
+        height: u32,
+        reference_count: u32,
+        batch: u32,
+        domain: BudgetDomain,
+    ) -> AdmissionDecision {
+        if crate::admission_geometry::AdmissionGeometry::from_manifest(manifest_entry).is_none() {
+            return AdmissionDecision::NotRouted {
+                route_id: route_id.to_owned(),
+                reason: "model declares no request geometry envelope".to_owned(),
+            };
+        }
+        if let Some(message) = crate::admission_geometry::refuse_over_envelope(
+            route_id,
+            manifest_entry,
+            width,
+            height,
+            reference_count,
+            batch,
+        ) {
+            return AdmissionDecision::Refuse(AdmissionRefusal::geometry_envelope(
+                AdmissionPhase::Plan,
+                domain,
+                message,
+            ));
+        }
+        let domain_peaks = BTreeMap::new();
+        let parameters = MemoryStrategyParameters::default();
+        let plan_digest = AdmittedPlan::compute_plan_digest(
+            route_id,
+            "geometry",
+            "envelope",
+            MemoryStrategy::Resident,
+            &parameters,
+            None,
+            EvidenceBasis::Measured,
+            &domain_peaks,
+            false,
+        );
+        AdmissionDecision::Admit(AdmittedPlan {
+            route_id: route_id.to_owned(),
+            backend: "geometry".to_owned(),
+            phase: AdmissionPhase::Plan,
+            tier: "envelope".to_owned(),
+            strategy: MemoryStrategy::Resident,
+            parameters,
+            selected_feature_id: None,
+            parameter_summary: format!("{width}x{height} refs={reference_count} batch={batch}"),
+            evidence_basis: EvidenceBasis::Measured,
+            binding_domain: domain,
+            binding_stage_id: "geometry_envelope".to_owned(),
+            priced_peak_bytes: 0,
+            domain_peaks,
+            budget_snapshot: None,
+            unpriced_legacy_admitted: false,
+            reselected_at_run: false,
+            skipped_non_equivalent: Vec::new(),
+            plan_digest,
+        })
+    }
+
     /// Phase 1 (`Plan`): price and admit a request plan before loading model weights.
     pub fn admit_plan(
         request: &AdmissionRequest,
@@ -88,9 +163,18 @@ impl AdmissionPipeline {
         let snapshot = match budget_provider.probe(AdmissionPhase::Run, &request.route_id) {
             Ok(snapshot) => snapshot,
             Err(unavailable) => {
-                let posture = request
-                    .failure_policy
-                    .probe_unavailable_posture(&request.backend, plan_admitted.evidence_basis);
+                let posture = if unavailable.domain_kind() == BudgetDomain::HostRam {
+                    request.host_ram_probe_unavailable.unwrap_or_else(|| {
+                        request.failure_policy.probe_unavailable_posture(
+                            &request.backend,
+                            plan_admitted.evidence_basis,
+                        )
+                    })
+                } else {
+                    request
+                        .failure_policy
+                        .probe_unavailable_posture(&request.backend, plan_admitted.evidence_basis)
+                };
                 return match posture {
                     FailurePosture::AdmitOnProbeUnavailable => {
                         let mut carried = plan_admitted.clone();
@@ -243,9 +327,17 @@ impl AdmissionPipeline {
         baseline_basis: super::EvidenceBasis,
         unavailable: super::BudgetUnavailable,
     ) -> AdmissionDecision {
-        let posture = request
-            .failure_policy
-            .probe_unavailable_posture(&request.backend, baseline_basis);
+        let posture = if unavailable.domain_kind() == BudgetDomain::HostRam {
+            request.host_ram_probe_unavailable.unwrap_or_else(|| {
+                request
+                    .failure_policy
+                    .probe_unavailable_posture(&request.backend, baseline_basis)
+            })
+        } else {
+            request
+                .failure_policy
+                .probe_unavailable_posture(&request.backend, baseline_basis)
+        };
         if posture == FailurePosture::AdmitOnProbeUnavailable {
             let skipped_non_equivalent = Self::collect_skipped_non_equivalent(request);
             let eligible = if let Some(pin) = &request.exact_replay {
@@ -598,9 +690,18 @@ impl AdmissionPipeline {
                         continue;
                     }
                     let Some(domain_budget) = snapshot.domain(domain) else {
-                        let posture = request
-                            .failure_policy
-                            .probe_unavailable_posture(&request.backend, plan.evidence_basis);
+                        let posture = if domain == BudgetDomain::HostRam {
+                            request.host_ram_probe_unavailable.unwrap_or_else(|| {
+                                request.failure_policy.probe_unavailable_posture(
+                                    &request.backend,
+                                    plan.evidence_basis,
+                                )
+                            })
+                        } else {
+                            request
+                                .failure_policy
+                                .probe_unavailable_posture(&request.backend, plan.evidence_basis)
+                        };
                         if posture == FailurePosture::AdmitOnProbeUnavailable {
                             continue;
                         }

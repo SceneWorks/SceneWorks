@@ -545,15 +545,44 @@ mod plural {
         free: Option<u64>,
         physical: Option<u64>,
     ) -> crate::WorkerResult<()> {
-        for (pool, required, available) in [
-            ("accelerator", accelerator, free),
-            ("physical host", host, physical),
-        ] {
-            let available = available.ok_or_else(|| crate::WorkerError::InvalidPayload(format!("SCAIL-2 plural fit requires {required} {pool} bytes; available capacity could not be verified")))?;
-            if available < required {
-                return Err(crate::WorkerError::InvalidPayload(format!("SCAIL-2 plural fit requires {required} {pool} bytes, only {available} are available")));
+        let (backend, device_domain) = match LANE {
+            VideoLane::Mlx => ("mlx", crate::admission::BudgetDomain::UnifiedMemory),
+            VideoLane::Candle => ("candle", crate::admission::BudgetDomain::DeviceVram),
+        };
+        let decision = crate::admission::with_refusal_message(
+            crate::admission::video::admit_video_scail2_plural(
+                backend,
+                device_domain,
+                "scail2_14b",
+                accelerator,
+                host,
+                free,
+                physical,
+            ),
+            |refusal| {
+                let (pool, required) =
+                    if refusal.domain_kind() == crate::admission::BudgetDomain::HostRam {
+                        ("physical host", host)
+                    } else {
+                        ("accelerator", accelerator)
+                    };
+                if refusal.reason_code == "budget_probe_unavailable" {
+                    format!(
+                        "SCAIL-2 plural fit requires {required} {pool} bytes; available capacity could not be verified"
+                    )
+                } else {
+                    format!(
+                        "SCAIL-2 plural fit requires {required} {pool} bytes, only {} are available",
+                        refusal.available_bytes
+                    )
+                }
+            },
+        );
+        match decision {
+            crate::admission::AdmissionDecision::Refuse(refusal) => {
+                Err(crate::admission::refusal_to_worker_error(refusal))
             }
+            _ => Ok(()),
         }
-        Ok(())
     }
 }

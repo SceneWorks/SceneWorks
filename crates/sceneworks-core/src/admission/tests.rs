@@ -1752,7 +1752,13 @@ fn sw7053_adm2_adm7_per_route_backend_basis_posture_matrix_and_evaluation_order(
         AdmissionRouteFamily::RefModExtractAndBatch
             .profile()
             .probe_unavailable_posture("candle", BudgetDomain::DeviceVram, EvidenceBasis::Floor),
-        FailurePosture::AdmitOnProbeUnavailable
+        FailurePosture::RefuseOnProbeUnavailable
+    );
+    assert_eq!(
+        AdmissionRouteFamily::RefModExtractAndBatch
+            .profile()
+            .probe_unavailable_posture("candle", BudgetDomain::HostRam, EvidenceBasis::Floor),
+        FailurePosture::RefuseOnProbeUnavailable
     );
     assert_eq!(
         AdmissionRouteFamily::IrisDepth
@@ -1784,4 +1790,103 @@ fn sw7053_adm2_adm7_per_route_backend_basis_posture_matrix_and_evaluation_order(
             .unpriced_posture("mlx", EvidenceBasis::Unpriced),
         FailurePosture::AdmitUnpriced
     );
+}
+
+#[test]
+fn sw7054_geometry_envelope_flows_through_admission_pipeline() {
+    let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("valid embedded model catalog");
+    let models = manifest["models"].as_array().expect("models array");
+    let empty_entry = serde_json::Map::new();
+    let qwen_2_1 = models
+        .iter()
+        .find(|model| model["id"] == "qwen_image_2_1")
+        .and_then(|model| model.as_object())
+        .expect("qwen_image_2_1 entry");
+
+    // Model with no envelope returns NotRouted.
+    let not_routed = AdmissionPipeline::admit_geometry_envelope(
+        "sdxl",
+        &empty_entry,
+        1024,
+        1024,
+        0,
+        1,
+        BudgetDomain::DeviceVram,
+    );
+    assert!(matches!(not_routed, AdmissionDecision::NotRouted { .. }));
+
+    // Known enveloped model (qwen_image_2_1) within bounds admits.
+    let admitted = AdmissionPipeline::admit_geometry_envelope(
+        "qwen_image_2_1",
+        qwen_2_1,
+        2048,
+        2048,
+        10,
+        1,
+        BudgetDomain::UnifiedMemory,
+    );
+    assert!(admitted.admitted().is_some());
+
+    // Known enveloped model exceeding bounds produces a typed AdmissionRefusal.
+    let refused = AdmissionPipeline::admit_geometry_envelope(
+        "qwen_image_2_1",
+        qwen_2_1,
+        3072,
+        1024,
+        0,
+        1,
+        BudgetDomain::DeviceVram,
+    );
+    let refusal = refused
+        .refusal()
+        .expect("over-envelope geometry must refuse");
+    assert_eq!(refusal.reason_code, "geometry_envelope_exceeded");
+    assert_eq!(refusal.domain_kind(), BudgetDomain::DeviceVram);
+    assert!(!refusal.message.is_empty());
+}
+
+#[test]
+fn sw7054_with_profile_honors_distinct_host_ram_probe_unavailable_posture() {
+    let profile = route_admission_profile(AdmissionRouteFamily::VideoFailClosed);
+    let mut op = empty_op("host_stage", MemoryPhase::Denoise);
+    op.resident_weights.push(PricedAllocation::new(
+        "host_weights",
+        BudgetDomain::HostRam,
+        8 * GIB,
+    ));
+    let plan = PricingPlan::from_live_set(
+        RequestLiveSetPlan {
+            operations: vec![op],
+            transitions: Vec::new(),
+        },
+        EvidenceBasis::Floor,
+    );
+    let request = AdmissionRequest::new(
+        "video_host_stage",
+        "candle",
+        "fp16",
+        BudgetDomain::HostRam,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::Resident,
+            MemoryStrategyParameters::default(),
+            plan,
+            "resident",
+        )],
+    )
+    .with_profile(&profile);
+
+    // Snapshot has DeviceVram only — HostRam is unavailable.
+    let snapshot = MemoryBudgetSnapshot::single_domain(
+        DomainBudget::new(BudgetDomain::DeviceVram, 24 * GIB, 0, 0, 0),
+        MemoryCacheState::Cold,
+    );
+    let budget = MockBackendBudget::uniform("candle", snapshot, MarginPolicy::ZERO);
+    let decision = AdmissionPipeline::admit_plan(&request, &budget);
+    let refusal = decision
+        .refusal()
+        .expect("VideoFailClosed must refuse when HostRam probe is unavailable");
+    assert_eq!(refusal.reason_code, "budget_probe_unavailable");
+    assert_eq!(refusal.domain_kind(), BudgetDomain::HostRam);
 }

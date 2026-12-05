@@ -324,14 +324,31 @@ pub(crate) fn qwen38_fit_refusal(
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
-    match crate::fit_gate::fit_decision(needed_gb, available_gb) {
-        crate::fit_gate::FitDecision::TooBig {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::utility::admit_batch_describe_qwen38(
+            backend,
+            tier,
             needed_gb,
             available_gb,
-        } => Err(WorkerError::InvalidPayload(format!(
-            "The {tier} tier of the Qwen3.8 27B describer needs {needed_gb:.1} GB of memory, but \
-             this worker has {available_gb:.1} GB for it. Choose a smaller tier."
-        ))),
+        ),
+        |_| {
+            format!(
+                "The {tier} tier of the Qwen3.8 27B describer needs {:.1} GB of memory, but \
+                 this worker has {:.1} GB for it. Choose a smaller tier.",
+                needed_gb.unwrap_or(0.0),
+                available_gb.unwrap_or(0.0)
+            )
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
         _ => Ok(()),
     }
 }

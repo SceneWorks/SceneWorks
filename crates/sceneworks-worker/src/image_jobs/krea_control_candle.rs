@@ -1083,15 +1083,30 @@ pub(super) async fn generate_candle_krea_control_stream(
             needed_gb,
             available_gb,
         } => {
-            return Err(WorkerError::InvalidPayload(format!(
-                "Krea 2 pose-ControlNet at the {tier} base tier needs ~{needed} GB of VRAM (with \
-                 headroom, sequential residency + tiled VAE decode + attention chunking) but \
-                 GPU {gpu} has ~{available} GB available. Lower the output resolution or run on a card \
-                 with more VRAM.",
-                needed = needed_gb.round() as i64,
-                available = available_gb.round() as i64,
-                gpu = settings.gpu_id,
-            )));
+            let decision = crate::admission::with_refusal_message(
+                crate::admission::image::admit_candle_krea_control_floor_first(
+                    KREA_CONTROL_ENGINE_ID,
+                    None,
+                    Some(needed_gb),
+                    Some(available_gb),
+                ),
+                |_| {
+                    format!(
+                        "Krea 2 pose-ControlNet at the {tier} base tier needs ~{needed} GB of VRAM (with \
+                         headroom, sequential residency + tiled VAE decode + attention chunking) but \
+                         GPU {gpu} has ~{available} GB available. Lower the output resolution or run on a card \
+                         with more VRAM.",
+                        needed = needed_gb.round() as i64,
+                        available = available_gb.round() as i64,
+                        gpu = settings.gpu_id,
+                    )
+                },
+            );
+            let refusal = decision
+                .refusal()
+                .cloned()
+                .expect("over-budget Krea control ladder must refuse");
+            return Err(crate::admission::refusal_to_worker_error(refusal));
         }
     };
     // sc-13960: record the admitted control peak so a repeated control render (or a following

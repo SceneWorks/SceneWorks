@@ -231,7 +231,7 @@ pub(super) fn predicted_peak_gb_with_headroom(weight_bytes: u64, headroom_gb: f6
 
 /// Decide whether the predicted peak fits the budget. Missing either input ⇒ `Unknown` (never
 /// block), exactly like the flux2 guard and the candle gate.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn fit_decision(needed_gb: Option<f64>, budget: Option<MlxMemoryBudget>) -> FitDecision {
     crate::fit_gate::fit_decision(needed_gb, budget.map(|budget| budget.total_gb))
 }
@@ -269,7 +269,7 @@ pub(super) fn predicted_sequential_peak_gb_with_headroom(
 /// reactive Metal-OOM / SIGKILL. `None` (staged fits, or no budget) keeps the sequential run. Unlike
 /// the candle gate — where the sequential peak is only sometimes measured — the MLX staged peak is
 /// always derivable from the on-disk component split, so this check always applies.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn sequential_overflow_gb(
     sequential_needed_gb: Option<f64>,
     budget: Option<MlxMemoryBudget>,
@@ -648,35 +648,27 @@ pub(super) fn decide_residency_by_peak_with_headroom(
         } | crate::memory_strategy::Selection::Reject { .. }
             | crate::memory_strategy::Selection::Unverified { .. }
     ));
-    let resident = fit_decision(
-        predicted_peak_gb_with_headroom(total_bytes, headroom_gb),
-        budget,
+    let resident_gb = predicted_peak_gb_with_headroom(total_bytes, headroom_gb);
+    let sequential_gb =
+        predicted_sequential_peak_gb_with_headroom(total_bytes, te_bytes, headroom_gb);
+    let decision = crate::admission::image::admit_mlx_residency_policy(
+        "mlx_residency_policy",
+        resident_gb,
+        sequential_gb,
+        sequential_capable,
+        budget.map(|b| b.total_gb),
     );
-    match resolve_offload(resident, sequential_capable) {
-        FitDecision::Fits | FitDecision::Unknown => ResidencyOutcome::Resident,
-        FitDecision::Offload {
-            needed_gb,
-            available_gb,
-        } => {
-            let staged =
-                predicted_sequential_peak_gb_with_headroom(total_bytes, te_bytes, headroom_gb);
-            match sequential_overflow_gb(staged, budget) {
-                Some(_) => ResidencyOutcome::Reject {
-                    needed_gb,
-                    available_gb,
-                    staged_gb: staged,
-                },
-                None => ResidencyOutcome::Sequential,
-            }
-        }
-        FitDecision::TooBig {
-            needed_gb,
-            available_gb,
-        } => ResidencyOutcome::Reject {
-            needed_gb,
-            available_gb,
-            staged_gb: None,
+    match decision {
+        crate::admission::AdmissionDecision::Admit(plan) => match plan.strategy {
+            gen_core::MemoryStrategy::StagedResidency => ResidencyOutcome::Sequential,
+            _ => ResidencyOutcome::Resident,
         },
+        crate::admission::AdmissionDecision::Refuse(_) => ResidencyOutcome::Reject {
+            needed_gb: resident_gb.unwrap_or(0.0),
+            available_gb: budget.map_or(0.0, |b| b.total_gb),
+            staged_gb: sequential_capable.then_some(sequential_gb).flatten(),
+        },
+        crate::admission::AdmissionDecision::NotRouted { .. } => ResidencyOutcome::Resident,
     }
 }
 

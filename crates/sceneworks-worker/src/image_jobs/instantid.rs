@@ -430,6 +430,29 @@ fn instantid_memory_context(
     budget: gen_core::MemoryBudget,
     predicted_peak_bytes: u64,
 ) -> WorkerResult<gen_core::MemoryRunContext> {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let tier_label = match tier.quant {
+        Some(gen_core::Quant::Q4) => "q4",
+        Some(gen_core::Quant::Q8) => "q8",
+        _ => "bf16",
+    };
+    if let crate::admission::AdmissionDecision::Refuse(refusal) =
+        crate::admission::image::admit_instantid(
+            backend,
+            tier_label,
+            contract.calibration.is_some(),
+            predicted_peak_bytes,
+            Some(budget.effective_bytes()),
+        )
+    {
+        if contract.calibration.is_none() {
+            return Err(crate::admission::refusal_to_worker_error(refusal));
+        }
+    }
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         WorkerError::InvalidPayload(
             "InstantID memory contract declares no calibration identity".to_owned(),

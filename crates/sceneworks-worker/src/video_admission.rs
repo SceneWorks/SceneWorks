@@ -2904,14 +2904,31 @@ pub(crate) fn admit_video_host_bytes(
     if needed == 0 {
         return Ok(());
     }
-    match available {
-        Some(available) if needed <= available => Ok(()),
-        Some(available) => Err(crate::WorkerError::InvalidPayload(format!(
-            "planned video output needs {needed} additional host bytes, only {available} are available"
-        ))),
-        None => Err(crate::WorkerError::InvalidPayload(format!(
-            "planned video output needs {needed} additional host bytes, but available host RAM could not be verified"
-        ))),
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::video::admit_video_host_ram(
+            "video_output",
+            "planned_video_host_output",
+            needed,
+            available,
+        ),
+        |refusal| {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                format!(
+                    "planned video output needs {needed} additional host bytes, but available host RAM could not be verified"
+                )
+            } else {
+                format!(
+                    "planned video output needs {needed} additional host bytes, only {} are available",
+                    refusal.available_bytes
+                )
+            }
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -3214,9 +3231,27 @@ fn admit_with_veda_bound(
         // scalar to all phases, or applying a resident-weight gate afterward, contradicts that plan.
         let outcome = dense(generator, request);
         if outcome.refusal.is_none() && outcome.context.is_none() {
-            return Err(crate::WorkerError::InvalidPayload(
-                "H3 CUDA admission could not establish a supported device-memory strategy for this request; no tensors were loaded. Check the available GPU memory and the source's supported offload/window configurations.".into(),
-            ));
+            let decision = crate::admission::with_refusal_message(
+                crate::admission::video::admit_video_run_decision(
+                    crate::admission::AdmissionRouteFamily::VideoFailClosed,
+                    "minimax_h3",
+                    "candle",
+                    "native_cuda",
+                    crate::admission::BudgetDomain::DeviceVram,
+                    None,
+                    None,
+                    crate::admission::EvidenceBasis::Unpriced,
+                    MemoryStrategy::Resident,
+                ),
+                |_| {
+                    "H3 CUDA admission could not establish a supported device-memory strategy for this request; no tensors were loaded. Check the available GPU memory and the source's supported offload/window configurations.".to_owned()
+                },
+            );
+            let refusal = decision
+                .refusal()
+                .cloned()
+                .expect("VideoFailClosed must refuse unpriced H3 CUDA strategy");
+            return Err(crate::admission::refusal_to_worker_error(refusal));
         }
         return Ok(outcome);
     }
@@ -3258,40 +3293,72 @@ pub(crate) fn admit_veda_workspace(
             "Veda admission requires the native H3 memory contract".into(),
         )
     })?;
-    let runtime = runtime.ok_or_else(|| {
-        crate::WorkerError::InvalidPayload(
-            "Veda admission could not read the live device/unified memory budget".into(),
-        )
-    })?;
-    // H3 releases conditioning, DiT and VAE phases on both native backends even at
-    // default settings. Preserve that structural staging in the dense baseline, composed with
-    // whatever rung dense admission selected.
-    let mut engaged = selection
-        .map(|selection| contract.engaged_composition_for_selection(selection))
-        .unwrap_or_default();
-    if !engaged.contains(&MemoryStrategy::StagedResidency) {
-        engaged.push(MemoryStrategy::StagedResidency);
+    let (backend, domain) = match bound.backend {
+        gen_core_h3::veda::workspace::Backend::Cuda => {
+            ("candle", crate::admission::BudgetDomain::DeviceVram)
+        }
+        gen_core_h3::veda::workspace::Backend::Mlx => {
+            ("mlx", crate::admission::BudgetDomain::UnifiedMemory)
+        }
+    };
+    let available = runtime.map(|rt| {
+        rt.budget
+            .total_bytes
+            .saturating_sub(rt.budget.committed_bytes)
+    });
+    let need = if let Some(rt) = runtime {
+        // H3 releases conditioning, DiT and VAE phases on both native backends even at
+        // default settings. Preserve that structural staging in the dense baseline, composed with
+        // whatever rung dense admission selected.
+        let mut engaged = selection
+            .map(|selection| contract.engaged_composition_for_selection(selection))
+            .unwrap_or_default();
+        if !engaged.contains(&MemoryStrategy::StagedResidency) {
+            engaged.push(MemoryStrategy::StagedResidency);
+        }
+        let base = crate::mlx_fit_gate::estimate_floor_weights_bytes(contract, &engaged);
+        let credit = rt
+            .provider_resident_bytes
+            .min(rt.budget.committed_bytes)
+            .min(base);
+        base.checked_sub(credit)
+            .and_then(|n| n.checked_add(headroom_bytes))
+            .and_then(|n| n.checked_add(veda_device_workspace_bytes(bound)))
+            .ok_or_else(|| {
+                crate::WorkerError::InvalidPayload("Veda admission size overflow".into())
+            })?
+    } else {
+        veda_device_workspace_bytes(bound)
+    };
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::video::admit_veda_workspace_bytes(
+            backend,
+            domain,
+            "minimax_h3",
+            need,
+            available,
+        ),
+        |refusal| {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                "Veda admission could not read the live device/unified memory budget".to_owned()
+            } else {
+                format!(
+                    "Veda {:?} plan {} needs {} bytes (dense native floor plus complete sparse/fallback workspace {}), but {} bytes are available",
+                    bound.backend,
+                    bound.plan,
+                    need,
+                    veda_device_workspace_bytes(bound),
+                    refusal.available_bytes
+                )
+            }
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    let base = crate::mlx_fit_gate::estimate_floor_weights_bytes(contract, &engaged);
-    let credit = runtime
-        .provider_resident_bytes
-        .min(runtime.budget.committed_bytes)
-        .min(base);
-    let need = base
-        .checked_sub(credit)
-        .and_then(|n| n.checked_add(headroom_bytes))
-        .and_then(|n| n.checked_add(veda_device_workspace_bytes(bound)))
-        .ok_or_else(|| crate::WorkerError::InvalidPayload("Veda admission size overflow".into()))?;
-    let available = runtime
-        .budget
-        .total_bytes
-        .saturating_sub(runtime.budget.committed_bytes);
-    if available < need {
-        return Err(crate::WorkerError::InvalidPayload(format!(
-            "Veda {:?} plan {} needs {} bytes (dense native floor plus complete sparse/fallback workspace {}), but {} bytes are available",
-            bound.backend,bound.plan,need,veda_device_workspace_bytes(bound),available)));
-    }
-    Ok(())
 }
 
 /// Archived catalog baseline arithmetic, retained only to keep historical measurement fixtures
@@ -3324,13 +3391,30 @@ fn admit_veda_host_workspace(
 
 #[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
 pub(crate) fn admit_h3_host_bytes(needed: u64, available: Option<u64>) -> crate::WorkerResult<()> {
-    let available=available.ok_or_else(||crate::WorkerError::InvalidPayload(
-        "H3 host-memory admission could not read available RAM; refusing tensor/predictor preparation".into()))?;
-    if needed > available {
-        return Err(crate::WorkerError::InvalidPayload(format!(
-        "H3 host preparation/retained workspace needs {needed} bytes, but host RAM has {available} bytes available. Free host RAM or use a machine with more RAM; a larger GPU does not resolve this pool limit.")));
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::video::admit_video_host_ram(
+            "minimax_h3",
+            "h3_host_workspace",
+            needed,
+            available,
+        ),
+        |refusal| {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                "H3 host-memory admission could not read available RAM; refusing tensor/predictor preparation".to_owned()
+            } else {
+                format!(
+                    "H3 host preparation/retained workspace needs {needed} bytes, but host RAM has {} bytes available. Free host RAM or use a machine with more RAM; a larger GPU does not resolve this pool limit.",
+                    refusal.available_bytes
+                )
+            }
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -595,6 +595,13 @@ fn vector_admission_refusal(
         None
     };
     let Some(facts) = facts else {
+        let decision = crate::admission::utility::admit_starvector_memory(
+            &id,
+            backend.manifest_key(),
+            required_bytes,
+            None,
+        );
+        debug_assert!(decision.refusal().is_some());
         return Some(VectorAdmissionRefusal::DeviceMetadataUnavailable { model: id, backend });
     };
     if facts.device_class != backend.device_class() {
@@ -619,14 +626,22 @@ fn vector_admission_refusal(
             total_bytes: facts.total_bytes,
         });
     }
-    (facts.total_bytes < required_bytes).then_some(
-        VectorAdmissionRefusal::InsufficientDeviceMemory {
-            model: id,
-            backend,
-            required_bytes,
-            available_bytes: facts.total_bytes,
-        },
-    )
+    match crate::admission::utility::admit_starvector_memory(
+        &id,
+        backend.manifest_key(),
+        required_bytes,
+        Some(facts.total_bytes),
+    ) {
+        crate::admission::AdmissionDecision::Refuse(_) => {
+            Some(VectorAdmissionRefusal::InsufficientDeviceMemory {
+                model: id,
+                backend,
+                required_bytes,
+                available_bytes: facts.total_bytes,
+            })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
