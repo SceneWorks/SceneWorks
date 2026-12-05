@@ -78,6 +78,7 @@
   ],
   "optionsSchemaVersion": 1,
   "recipeVersions": {
+    "chainedDenoisePasses": 1,
     "lowResStart": 1
   }
 }

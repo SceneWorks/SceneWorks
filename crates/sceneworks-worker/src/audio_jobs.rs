@@ -137,6 +137,8 @@ struct AudioRequest {
     /// Output limiter (YuE `save_audio`, upstream `--rescale`, sc-19384): `clamp` (the default) or
     /// `rescale`. `None` ⇒ the model default.
     output_limiter: Option<String>,
+    chained_denoise_passes:
+        Option<sceneworks_core::options::chained_denoise_passes::ChainedDenoisePassesWireConfig>,
 }
 
 /// Parse a `script` payload value into a multi-speaker dialogue script (sc-13676). The wire shape is
@@ -303,6 +305,15 @@ impl AudioRequest {
                 .map(|value| value as f32),
             quant_tier: string("quantTier").map(|tier| tier.to_lowercase()),
             output_limiter: string("outputLimiter").map(|limiter| limiter.to_lowercase()),
+            chained_denoise_passes:
+                match sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(
+                    payload,
+                )
+                .chained_denoise_passes
+                {
+                    sceneworks_core::resolved_options::RouteField::Valid(spec) => Some(spec),
+                    _ => None,
+                },
         }
     }
 
@@ -1684,7 +1695,49 @@ async fn run_audio_synthesis_with_completed(
             components.insert("sft_cover".to_string(), source);
         }
     }
-    let req = GenerationRequest {
+    let chained_denoise_passes = if let Some(ref wire) = request.chained_denoise_passes {
+        let supports = request
+            .model_manifest_entry
+            .get("features")
+            .and_then(|f| f.get("chained_denoise_passes"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !supports {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: The selected audio route does not support chained denoise passes.",
+                request.model
+            )));
+        }
+        let raw = serde_json::to_value(wire).map_err(WorkerError::Json)?;
+        let spec: gen_core::ChainedDenoisePassesSpec =
+            serde_json::from_value(raw).map_err(WorkerError::Json)?;
+        spec.validate_structure(&request.model)
+            .map_err(|err| WorkerError::InvalidPayload(err.to_string()))?;
+        let limits = gen_core::WholeJobWorkLimits::v1();
+        gen_core::validate_chained_denoise_spec_work(
+            &spec,
+            1,
+            steps,
+            None,
+            guidance,
+            steps.unwrap_or(50),
+            "euler",
+            guidance,
+            guidance.is_some(),
+            false,
+            None,
+            gen_core::OutputChannels::Rgb,
+            false,
+            1,
+            &[],
+            &limits,
+        )
+        .map_err(|refusal| WorkerError::InvalidPayload(refusal.to_string()))?;
+        Some(spec)
+    } else {
+        None
+    };
+    let mut req = GenerationRequest {
         prompt,
         negative_prompt,
         seed,
@@ -1714,6 +1767,7 @@ async fn run_audio_synthesis_with_completed(
         cancel: cancel.clone(),
         ..Default::default()
     };
+    req.features.chained_denoise_passes = chained_denoise_passes;
     let quantize = tier.and_then(|tier| tier.quantize);
     let handle = {
         crate::load_progress::spawn_blocking(move || -> WorkerResult<(gen_core::AudioTrack, gen_core::generator::ExecutionIdentity)> {

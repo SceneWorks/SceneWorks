@@ -24,6 +24,7 @@ export const CORE_CUSTOM_RENDERERS = Object.freeze([
 export const COMPOSITE_CUSTOM_RENDERERS = Object.freeze([
   "appearanceMenu",
   "aspectResolution",
+  "chainedDenoisePasses",
   "h3ImageSampler",
   "irisRestore",
   "lossyAttention",

@@ -28,6 +28,23 @@ impl ValidationRefusal {
             context: Box::new(json!({})),
         }
     }
+    pub fn with_code(
+        code: &'static str,
+        field: impl Into<String>,
+        detail: impl Into<String>,
+        context: Value,
+    ) -> Self {
+        Self {
+            code,
+            field: field.into(),
+            detail: detail.into(),
+            context: Box::new(if context.is_object() {
+                context
+            } else {
+                json!({})
+            }),
+        }
+    }
     // Existing source-owned compound rules retain their human-readable wording. The stable
     // machine field identifies a mentioned declaration, or the whole request for compound rules.
     pub fn bad_request(detail: impl Into<String>) -> Self {
@@ -181,6 +198,7 @@ pub fn validate_shape(kind: &str, payload: &JsonObject) -> Result<(), Validation
         {
             crate::low_res_start::parse_low_res_start_wire_value(raw_low_res)?;
         }
+        crate::chained_denoise_passes::validate_chained_denoise_passes_shape(payload)?;
         match kind {
             "image" => shape::validate_image_job(&decode::<ImageJobRequest>(payload)?),
             "video" => shape::validate_video_job(&decode::<VideoJobRequest>(payload)?),
@@ -408,6 +426,9 @@ pub fn validate(
             .or(default_model.as_deref())
             .unwrap_or_default();
         crate::low_res_start::requested_low_res_start(model, payload, advanced, entry)?;
+        crate::chained_denoise_passes::requested_chained_denoise_passes(
+            kind, model, payload, advanced, entry,
+        )?;
         crate::pag::requested_pag(model, advanced, entry)?;
         crate::nag::requested_nag(model,payload,advanced,entry)?;
         // SW-6132: a generation job is admitted against its model's catalog capability. A

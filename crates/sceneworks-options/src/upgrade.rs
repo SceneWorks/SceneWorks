@@ -197,6 +197,18 @@ fn walk(value: &mut Value, path: &str, depth: usize, interleave: bool) -> Result
                             version(recipe, "version", 1, &child_path)?;
                         }
                     }
+                    "chainedDenoisePasses" => {
+                        if let Some(recipe) = child.as_object() {
+                            if !recipe.contains_key("version") {
+                                return Err(refusal(
+                                    "MissingRecipeVersion",
+                                    &format!("{child_path}version"),
+                                    "chainedDenoisePasses requires an explicit recipe version",
+                                ));
+                            }
+                            version(recipe, "version", 1, &child_path)?;
+                        }
+                    }
                     "advanced" | "rawAdapterSettings" => {
                         if let Some(options) = child.as_object_mut() {
                             advanced_aliases(options, &child_path, interleave)?;
@@ -276,7 +288,7 @@ pub fn upgrade_object(
 pub fn metadata() -> Value {
     serde_json::json!({
         "optionsSchemaVersion": OPTIONS_SCHEMA_VERSION,
-        "recipeVersions": {"lowResStart": 1},
+        "recipeVersions": {"lowResStart": 1, "chainedDenoisePasses": 1},
         "interleaveIndependentAdvancedKeys": ["schedulerShift"],
         "aliases": crate::registry().filter(|s| !s.aliases.is_empty()).map(|s|
             serde_json::json!({"location": s.location, "key": s.key, "aliases": s.aliases, "numeric": matches!(s.shape, crate::Shape::Number | crate::Shape::Integer)})
@@ -303,6 +315,8 @@ pub fn strip_machine_decisions(payload: &mut Map<String, Value>) {
             crate::nag::NAG_REPORT_SNAKE_KEY,
             "lowResStartExecutionReport",
             "low_res_start_execution_report",
+            crate::chained_denoise_passes::CHAINED_DENOISE_PASSES_REPORT_KEY,
+            crate::chained_denoise_passes::CHAINED_DENOISE_PASSES_REPORT_SNAKE_KEY,
             "mossImageSampleIndex",
             "promptEnhancement",
         ] {

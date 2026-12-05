@@ -13,15 +13,18 @@ import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.j
 import {
   ADVANCED_PREFILL,
   assetImportedWorkflow,
+  isChainedDenoisePassesActive,
   isLowResStartActive,
   looksLikeWorkflowCandidate,
   MAX_WORKFLOW_INSPECT_BYTES,
+  OMITTED_CHAINED_DENOISE_PASSES,
   OMITTED_LOW_RES_START,
   PREFILL_CONTROL,
   PREFILL_NONE,
   PREFILL_PROMPT,
   recipeFromWorkflowShare,
   revalidatePortableWorkflowShare,
+  validateChainedDenoisePassesShare,
   validateLowResStartShare,
   WORKFLOW_SHARE_LEGACY_VERSION,
   WORKFLOW_SHARE_SCHEMA_VERSION,
@@ -708,6 +711,7 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "autoDurationMaxSeconds",
       "autoDurationMinSeconds",
       "bridgeRightVideoConditioningStrength",
+      "chainedDenoisePasses",
       "cnScale",
       "distilledVariant",
       "flux3_layout",
@@ -1322,5 +1326,109 @@ describe("shared RefMods (SW-7369)", () => {
     const { normalizedSettings } = recipeFromWorkflowShare(share(), report());
     expect(normalizedSettings).not.toHaveProperty("refModIds");
     expect(normalizedSettings).not.toHaveProperty("refModComposition");
+  });
+});
+
+describe("SW-7048 · chainedDenoisePasses share v2, decimal u64 seed, and portable revalidation", () => {
+  const activePasses = {
+    version: 1,
+    passes: [
+      {
+        pass_role: "pass_0",
+        steps: 10,
+        denoise: 1.0,
+        seed_policy: { kind: "explicit", seed: "18446744073709551615" },
+      },
+      {
+        pass_role: "pass_1",
+        steps: 6,
+        denoise: 0.45,
+        transition: { kind: "renoise" },
+      },
+    ],
+  };
+
+  it("emits schemaVersion 2 only when active and validates decimal u64 seeds and version bounds", () => {
+    expect(isChainedDenoisePassesActive(null)).toBe(false);
+    expect(isChainedDenoisePassesActive(false)).toBe(false);
+    expect(isChainedDenoisePassesActive(activePasses)).toBe(true);
+    expect(workflowShareSchemaVersion({ advanced: {} })).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(workflowShareSchemaVersion({ advanced: { chainedDenoisePasses: activePasses } })).toBe(
+      WORKFLOW_SHARE_SCHEMA_VERSION,
+    );
+
+    const v2Share = share({
+      schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+      model: "flux_dev",
+      advanced: { chainedDenoisePasses: activePasses },
+    });
+    expect(validateChainedDenoisePassesShare(v2Share)).toMatchObject({ ok: true, schemaVersion: 2 });
+
+    // Active under schemaVersion 1 is refused.
+    expect(
+      validateChainedDenoisePassesShare({ ...v2Share, schemaVersion: 1 }),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "schemaVersion" });
+
+    // Unknown nested version is refused.
+    expect(
+      validateChainedDenoisePassesShare({
+        ...v2Share,
+        advanced: { chainedDenoisePasses: { ...activePasses, version: 2 } },
+      }),
+    ).toMatchObject({ ok: false, code: "UnsupportedSchemaVersion", field: "advanced.chainedDenoisePasses.version" });
+
+    // Invalid decimal u64 seed is refused.
+    expect(
+      validateChainedDenoisePassesShare({
+        ...v2Share,
+        advanced: {
+          chainedDenoisePasses: {
+            version: 1,
+            passes: [{ pass_role: "pass_0", steps: 10, denoise: 1.0, seed_policy: { kind: "explicit", seed: "18446744073709551616" } }],
+          },
+        },
+      }),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+  });
+
+  it("revalidates portable import onto supported vs unsupported routes and restores into ImageStudio patch", () => {
+    const v2Share = share({
+      schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+      model: "flux_dev",
+      advanced: { chainedDenoisePasses: activePasses },
+    });
+
+    const supported = revalidatePortableWorkflowShare(v2Share, {
+      id: "flux_dev",
+      features: { chained_denoise_passes: true },
+    });
+    expect(supported.schemaVersion).toBe(WORKFLOW_SHARE_SCHEMA_VERSION);
+    expect(supported.advanced.chainedDenoisePasses).toEqual(activePasses);
+
+    const unsupported = revalidatePortableWorkflowShare(v2Share, {
+      id: "flux3_klein",
+      features: { chained_denoise_passes: false },
+    });
+    expect(unsupported.schemaVersion).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(unsupported.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(unsupported.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    const recipe = recipeFromWorkflowShare(
+      v2Share,
+      report({ model: { state: "resolved", catalogId: "flux_dev", detail: "ok" } }),
+    );
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses).toEqual(activePasses);
+
+    const patch = recipeToStudioPatch(
+      { view: "Image", recipe },
+      {
+        model: "flux_dev",
+        advancedDefaultsModel: "flux_dev",
+        mossEditActive: false,
+        recipeMode: (r) => r.mode,
+      },
+    );
+    expect(patch.values.chainedDenoisePasses.enabled).toBe(true);
+    expect(patch.values.chainedDenoisePasses.passes[0].explicit_seed).toBe("18446744073709551615");
   });
 });

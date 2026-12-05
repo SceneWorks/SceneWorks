@@ -892,6 +892,17 @@ fn unavailable_completed_receipt(
         .map(serde_json::from_value)
         .transpose()
         .map_err(WorkerError::Json)?,
+        chained_denoise_passes: crate::image_jobs::extract_chained_denoise_passes_receipt_value(
+            &serde_json::Value::Object(result.clone()),
+        )
+        .or_else(|| {
+            writes
+                .and_then(|w| w.first())
+                .and_then(crate::image_jobs::extract_chained_denoise_passes_receipt_value)
+        })
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(WorkerError::Json)?,
     };
     if sceneworks_core::execution_receipt::validate_worker_receipt(&receipt, result).is_err() {
         return Ok(None);

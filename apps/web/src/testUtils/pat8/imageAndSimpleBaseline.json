@@ -301,6 +301,13 @@
           },
           {
             "role": "checkbox",
+            "label": "Chained denoise passes",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
             "label": "Normalized Attention Guidance (NAG)",
             "value": false,
             "disabled": false,
@@ -697,6 +704,13 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
+          },
+          {
+            "role": "checkbox",
+            "label": "Chained denoise passes",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "checkbox",
@@ -1112,6 +1126,13 @@
             "min": "0.25",
             "max": "1.75",
             "step": "0.05"
+          },
+          {
+            "role": "checkbox",
+            "label": "Chained denoise passes",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "textbox",
@@ -2764,6 +2785,13 @@
             "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
           },
           {
+            "role": "checkbox",
+            "label": "Chained denoise passes",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
             "role": "textbox",
             "label": "Negative prompt",
             "value": "",
@@ -3456,6 +3484,13 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
+          },
+          {
+            "role": "checkbox",
+            "label": "Chained denoise passes",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
             "role": "textbox",

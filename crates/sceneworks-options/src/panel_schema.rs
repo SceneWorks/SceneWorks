@@ -35,6 +35,7 @@ pub const CUSTOM_RENDERERS: &[&str] = &[
     // Explicit composite option renderers backed by OptionSpec entries:
     "appearanceMenu",
     "aspectResolution",
+    "chainedDenoisePasses",
     "h3ImageSampler",
     "irisRestore",
     "lossyAttention",

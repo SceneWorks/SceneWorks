@@ -56,6 +56,7 @@ const UNSUPPORTED_ADVANCED: &[&str] = &[
     // SW-6132: Supra-2's DiT runs its own attention (`SHARED_ATTENTION_ROUTING` Bespoke).
     "lossyAttention",
     "lowResStart",
+    "chainedDenoisePasses",
     "promptBatch",
     "mossOrdinarySettings",
     // FLUX.3's authored layout controls (`imageJobAdvanced.js`): the shared studio builder emits

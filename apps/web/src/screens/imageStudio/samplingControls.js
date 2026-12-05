@@ -553,3 +553,170 @@ export function lowResStartFromRecipe(recorded) {
     scale,
   };
 }
+
+// SW-7048 (ENG-16 / FEAT-2): User-configurable Chained Denoise Passes, capability-driven from
+// `model?.features?.chained_denoise_passes === true` and `WholeJobWorkLimits::v1`.
+export const CHAINED_DENOISE_PASSES_MAX_AUTHORED = 16;
+
+export function supportsChainedDenoisePasses(
+  model,
+  { multiPhaseActive = false } = {},
+) {
+  return Boolean(
+    model?.features?.chained_denoise_passes === true && !multiPhaseActive,
+  );
+}
+
+export function defaultChainedPassEntry(index = 0) {
+  return {
+    pass_role: `user_pass_${index}`,
+    steps: "",
+    sampler: "",
+    scheduler: "",
+    denoise: index === 0 ? "1" : "0.5",
+    guidance: "",
+    transition: index === 0 ? "start" : "renoise",
+    estimate_source: "endpoint_evaluation",
+    history: "reset",
+    explicit_seed: "",
+  };
+}
+
+export function chainedDenoisePassesDefaults() {
+  return {
+    version: 1,
+    enabled: false,
+    passes: [defaultChainedPassEntry(0), defaultChainedPassEntry(1)],
+  };
+}
+
+export function chainedDenoisePassesFromRecipe(recorded) {
+  const defaults = chainedDenoisePassesDefaults();
+  if (!recorded || typeof recorded !== "object" || !Array.isArray(recorded.passes) || recorded.passes.length === 0) {
+    return defaults;
+  }
+  const passes = recorded.passes.map((entry, index) => {
+    const transitionKind =
+      typeof entry?.transition?.kind === "string"
+        ? entry.transition.kind
+        : index === 0
+          ? "start"
+          : "renoise";
+    const explicitSeed =
+      entry?.seed_policy?.kind === "explicit" && typeof entry?.seed_policy?.seed === "string"
+        ? entry.seed_policy.seed
+        : "";
+    return {
+      pass_role: typeof entry?.pass_role === "string" && entry.pass_role.trim()
+        ? entry.pass_role
+        : `user_pass_${index}`,
+      steps: entry?.steps != null ? String(entry.steps) : "",
+      sampler: typeof entry?.sampler === "string" ? entry.sampler : "",
+      scheduler: typeof entry?.scheduler === "string" ? entry.scheduler : "",
+      denoise: entry?.denoise != null ? String(f32Decimal(Number(entry.denoise))) : "1",
+      guidance: entry?.guidance != null ? String(f32Decimal(Number(entry.guidance))) : "",
+      transition: transitionKind,
+      estimate_source: typeof entry?.estimate_source === "string" ? entry.estimate_source : "endpoint_evaluation",
+      history: entry?.history === "carry" ? "carry" : "reset",
+      explicit_seed: explicitSeed,
+    };
+  });
+  return {
+    version: 1,
+    enabled: true,
+    passes,
+  };
+}
+
+export function resolveChainedDenoisePasses({
+  supported = false,
+  options,
+} = {}) {
+  if (!supported || !options?.enabled) {
+    return { block: null, error: null, passCount: 0 };
+  }
+  const rawPasses = Array.isArray(options.passes) ? options.passes : [];
+  if (rawPasses.length === 0) {
+    return { block: null, error: "Add at least one denoise pass.", passCount: 0 };
+  }
+  if (rawPasses.length > CHAINED_DENOISE_PASSES_MAX_AUTHORED) {
+    return {
+      block: null,
+      error: `Chained denoise passes cannot exceed ${CHAINED_DENOISE_PASSES_MAX_AUTHORED} passes.`,
+      passCount: rawPasses.length,
+    };
+  }
+  const passes = [];
+  const seenRoles = new Set();
+  for (let i = 0; i < rawPasses.length; i += 1) {
+    const raw = rawPasses[i] ?? {};
+    const pass = {};
+    const role = typeof raw.pass_role === "string" ? raw.pass_role.trim() : "";
+    const effectiveRole = role || `user_pass_${i}`;
+    if (seenRoles.has(effectiveRole)) {
+      return { block: null, error: `Duplicate pass role "${effectiveRole}" at pass ${i + 1}.`, passCount: rawPasses.length };
+    }
+    seenRoles.add(effectiveRole);
+    if (role) pass.pass_role = role;
+
+    if (!isBlankText(raw.steps)) {
+      const steps = Number(raw.steps);
+      if (!Number.isInteger(steps) || steps < 1) {
+        return { block: null, error: `Pass ${i + 1} steps must be an integer >= 1.`, passCount: rawPasses.length };
+      }
+      pass.steps = steps;
+    }
+    if (!isBlankText(raw.sampler)) {
+      pass.sampler = String(raw.sampler).trim();
+    }
+    if (!isBlankText(raw.scheduler)) {
+      pass.scheduler = String(raw.scheduler).trim();
+    }
+    if (!isBlankText(raw.denoise)) {
+      const denoise = Number(raw.denoise);
+      if (!Number.isFinite(denoise) || denoise <= 0 || denoise > 1) {
+        return { block: null, error: `Pass ${i + 1} denoise must be in (0, 1].`, passCount: rawPasses.length };
+      }
+      pass.denoise = f32Decimal(denoise);
+    }
+    if (!isBlankText(raw.guidance)) {
+      const guidance = Number(raw.guidance);
+      if (!Number.isFinite(guidance)) {
+        return { block: null, error: `Pass ${i + 1} guidance must be finite.`, passCount: rawPasses.length };
+      }
+      pass.guidance = f32Decimal(guidance);
+    }
+    const transitionKind = raw.transition || (i === 0 ? "start" : "renoise");
+    if (i === 0 && transitionKind === "continue") {
+      return { block: null, error: "Pass 1 cannot use Continue transition.", passCount: rawPasses.length };
+    }
+    if (i > 0 && transitionKind === "start") {
+      return { block: null, error: `Pass ${i + 1} cannot use Start transition.`, passCount: rawPasses.length };
+    }
+    pass.transition = { kind: transitionKind };
+    if (transitionKind === "renoise" && raw.estimate_source) {
+      pass.estimate_source = raw.estimate_source;
+    }
+    const history = raw.history === "carry" ? "carry" : "reset";
+    if (history === "carry" && (i === 0 || transitionKind !== "continue")) {
+      return { block: null, error: `Pass ${i + 1} can only carry solver history across a Continue transition.`, passCount: rawPasses.length };
+    }
+    pass.history = history;
+    if (!isBlankText(raw.explicit_seed)) {
+      const seedText = String(raw.explicit_seed).trim();
+      if (!/^\d+$/.test(seedText)) {
+        return { block: null, error: `Pass ${i + 1} explicit seed must be a non-negative integer.`, passCount: rawPasses.length };
+      }
+      pass.seed_policy = { kind: "explicit", seed: seedText };
+    }
+    passes.push(pass);
+  }
+  return {
+    block: {
+      version: 1,
+      passes,
+    },
+    error: null,
+    passCount: passes.length,
+  };
+}

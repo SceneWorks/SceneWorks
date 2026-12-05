@@ -19,6 +19,7 @@
     "characterBuilder",
     "appearanceMenu",
     "aspectResolution",
+    "chainedDenoisePasses",
     "h3ImageSampler",
     "irisRestore",
     "lossyAttention",
@@ -27,6 +28,238 @@
     "pag"
   ],
   "shared": [
+    {
+      "id": "advanced.chainedDenoisePasses",
+      "shape": {
+        "object": "ChainedDenoisePassesV1"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "exclude",
+          "target": "advanced.phases"
+        }
+      ],
+      "ui": {
+        "label": "Chained denoise passes",
+        "renderer": "chainedDenoisePasses",
+        "group": "sampling",
+        "tooltip": "Run an ordered chain of denoise passes with per-pass steps, sampler, scheduler, denoise fraction, guidance, and boundary transitions."
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.version",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "version",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes",
+      "shape": {
+        "list": "ChainedDenoisePassEntry"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "passes",
+        "renderer": "ChainedDenoisePassEntry"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].pass_role",
+      "shape": "text",
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "pass_role",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].steps",
+      "shape": "integer",
+      "default": {
+        "inherit": "request steps"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "steps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].sampler",
+      "shape": "text",
+      "default": {
+        "inherit": "request sampler"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "sampler",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].scheduler",
+      "shape": "text",
+      "default": {
+        "inherit": "request scheduler"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "scheduler",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].denoise",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "denoise",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].guidance",
+      "shape": "number",
+      "default": {
+        "inherit": "request guidance"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "guidance",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].guidance_operator",
+      "shape": {
+        "oneOf": "plain_cfg | cfg_rescale | qwen_channel_l2_norm_rescale | boogu_residual_cfg_negated | apg | cfg_pp | pag"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "guidance_operator",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].adapters",
+      "shape": {
+        "list": "adapter,weight"
+      },
+      "default": {
+        "literal": "[]"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "adapters",
+        "renderer": "adapter,weight"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].transition",
+      "shape": {
+        "object": "ChainedDenoiseTransitionMode"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "transition",
+        "renderer": "ChainedDenoiseTransitionMode"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].estimate_source",
+      "shape": {
+        "oneOf": "endpoint_evaluation | previous_evaluation"
+      },
+      "default": {
+        "literal": "\"endpoint_evaluation\""
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "estimate_source",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].history",
+      "shape": {
+        "oneOf": "reset | carry"
+      },
+      "default": {
+        "literal": "\"reset\""
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "history",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].seed_policy",
+      "shape": {
+        "object": "ChainedDenoiseSeedPolicy"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "seed_policy",
+        "renderer": "ChainedDenoiseSeedPolicy"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].target_streams",
+      "shape": "strings",
+      "default": {
+        "literal": "[]"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "target_streams",
+        "renderer": "list"
+      }
+    },
     {
       "id": "advanced.resolution",
       "shape": "text",
