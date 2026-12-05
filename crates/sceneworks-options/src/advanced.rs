@@ -103,7 +103,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("chainedDenoisePasses.passes[]", "scheduler", Text, Inherit("request scheduler"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.scheduler"),
     nested!("chainedDenoisePasses.passes[]", "denoise", Number, Literal("1"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.denoise").limits(&["(0.0, 1.0]"]),
     nested!("chainedDenoisePasses.passes[]", "guidance", Number, Inherit("request guidance"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance").limits(&["finite"]),
-    nested!("chainedDenoisePasses.passes[]", "guidance_operator", OneOf("plain_cfg | cfg_rescale | qwen_channel_l2_norm_rescale | boogu_residual_cfg_negated | apg | cfg_pp | pag"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance_operator"),
+    nested!("chainedDenoisePasses.passes[]", "guidance_operator", OneOf("plain_cfg | cfg_rescale | qwen_channel_l2_norm_rescale | boogu_residual_cfg_negated | apg | cfg_pp | pag | cfg_zero_star"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance_operator"),
     nested!("chainedDenoisePasses.passes[]", "adapters", List("adapter,weight"), Literal("[]"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.adapters"),
     nested!("chainedDenoisePasses.passes[]", "transition", Object("ChainedDenoiseTransitionMode"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.transition"),
     nested!("chainedDenoisePasses.passes[]", "estimate_source", OneOf("endpoint_evaluation | previous_evaluation"), Literal("\"endpoint_evaluation\""), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.estimate_source"),
@@ -287,6 +287,11 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .ui("Guidance method", "select")
         .ui_group("sampling")
         .compat("Empty/default use native method; CFG is the studio default."),
+    opt!("cfgZeroStar", Bool, Literal("false"), Feature("cfg_zero_star"), WhatToMake, "GenerationRequest.features.cfg_zero_star")
+        .ui("CFG-Zero* guidance", "checkbox")
+        .ui_group("sampling")
+        .ui_tooltip("Scale the unconditional prediction by its optimal projection onto the conditional prediction (CFG-Zero*, Fan et al. 2025) before applying guidance.")
+        .compat("Omitted when false so schemaVersion: 1 and default payloads stay unchanged. Requires exported cfg_zero_star support."),
     opt!("numInferenceSteps", Integer, Literal("50"), INTERLEAVE, WhatToMake, "InterleaveParams.steps")
         .limits(&["clamp 1..=100"])
         .ui("Steps", "number")

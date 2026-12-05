@@ -112,6 +112,7 @@ pub enum GuidanceOperatorWire {
     Apg,
     CfgPp,
     Pag,
+    CfgZeroStar,
 }
 
 impl GuidanceOperatorWire {
@@ -125,6 +126,7 @@ impl GuidanceOperatorWire {
             Self::Apg => "apg",
             Self::CfgPp => "cfg_pp",
             Self::Pag => "pag",
+            Self::CfgZeroStar => "cfg_zero_star",
         }
     }
 }
@@ -945,6 +947,7 @@ pub fn guidance_method_eval_multiplier(
         "apg" => Some(GuidanceOperatorWire::Apg),
         "cfg_pp" => Some(GuidanceOperatorWire::CfgPp),
         "pag" => Some(GuidanceOperatorWire::Pag),
+        "cfg_zero_star" => Some(GuidanceOperatorWire::CfgZeroStar),
         _ => None,
     });
     let base = guidance_eval_multiplier(supports_guidance, guidance_scale, op, pag_active);
@@ -2323,6 +2326,10 @@ fn validate_pass_guidance_operator(
                     ),
                 ));
             }
+        }
+        GuidanceOperatorWire::CfgZeroStar => {
+            // Shared per-step CFG-Zero* guidance operator (`PAT-1`): applies automatically on
+            // every route exposing a guidance axis (`supports_guidance`, checked above).
         }
     }
     Ok(())
