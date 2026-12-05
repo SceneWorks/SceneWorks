@@ -8,7 +8,8 @@
 //! model on this backend and tier ([`auto_keeps_mtp`]), the load names it in
 //! [`LoadSpec::draft_source`] at the precision the describer's row gives for the tier. Where `auto`
 //! keeps MTP the load leaves the draft out, so it is neither loaded nor priced, and the job record
-//! says why. A model the engine's decisions were not measured on (Qwen4) always keeps MTP.
+//! says why. The engine's decisions are keyed by model family: Qwen3.8-27B and Qwen4 each have
+//! their own measured rows.
 //!
 //! Every describe, condense and expansion request sends `speculative: auto`, checked linearly
 //! ([`request_speculation`]). Since SW-7200 and SW-F391 the engine's `auto` chooses the proposer
@@ -34,8 +35,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gen_core::core_llm::{
-    auto_block_draft_decision, BlockDraftFormat, DecodeBackend, DecodeReport, LoadReport, LoadSpec,
-    Quantize, Speculative, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
+    auto_block_draft_decision, BlockDraftFamily, BlockDraftFormat, DecodeBackend, DecodeReport,
+    LoadReport, LoadSpec, Quantize, Speculative, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::TieredDescriber;
 use serde_json::{json, Value};
@@ -87,8 +88,8 @@ impl BlockDraftChoice {
 
 /// Why `auto` keeps MTP instead of a resident `format` draft beside `describer`'s `tier` on
 /// `backend`, or `None` when the engine's measured decision (`core_llm::auto_block_draft_decision`,
-/// SW-7200) prefers the draft. The engine's decisions name no model, so they answer only for a
-/// describer they were measured on
+/// SW-7200) prefers the draft. The decision is looked up for the describer's [`BlockDraftFamily`],
+/// and only for a describer it was measured on
 /// ([`block_draft_measured`](TieredDescriber::block_draft_measured)).
 pub(crate) fn auto_keeps_mtp(
     describer: &TieredDescriber,
@@ -112,7 +113,7 @@ pub(crate) fn auto_keeps_mtp(
             describer.family, describer.size
         ));
     }
-    match auto_block_draft_decision(backend, format, tier) {
+    match auto_block_draft_decision(backend, draft_family(describer), format, tier) {
         Some(decision) if decision.prefer => None,
         Some(decision) => Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} ({})",
@@ -121,6 +122,16 @@ pub(crate) fn auto_keeps_mtp(
         None => Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} (no measured decision)"
         )),
+    }
+}
+
+/// The engine's block-draft family of `describer`: Qwen4 for the Qwen4 describer, else the
+/// Qwen3.5/3.8 hybrid.
+fn draft_family(describer: &TieredDescriber) -> BlockDraftFamily {
+    if describer.family == "Qwen4" {
+        BlockDraftFamily::Qwen4
+    } else {
+        BlockDraftFamily::Qwen35
     }
 }
 
