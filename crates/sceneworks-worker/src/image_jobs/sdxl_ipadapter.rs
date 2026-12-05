@@ -12,6 +12,8 @@ use super::memory::admit_sdxl_bespoke_memory;
 use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_report;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
@@ -19,15 +21,13 @@ use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_gen_stream;
+use super::stream::start_cached_gen_stream;
 use super::uses_standard_tier_layout;
-use super::GenerationOutput;
+use super::Conditioning;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::IpAdapterSdxl;
-use super::IpAdapterSdxlPaths;
-use super::IpAdapterSdxlRequest;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -437,7 +437,7 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         Path::new("models/image_encoder"),
         &image_encoder,
     );
-    let (memory_evaluation, provider_spec) = admit_sdxl_bespoke_memory(
+    let (memory_evaluation, mut provider_spec) = admit_sdxl_bespoke_memory(
         request,
         settings,
         provider_spec,
@@ -449,6 +449,13 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         ip_artifacts_certified,
     )
     .await?;
+    // `admit_sdxl_bespoke_memory` -> `provider_contract_for_spec` expects `"sdxl_ip_image_encoder"`,
+    // while the registered `"sdxl_ip_adapter"` `dyn Generator` loader expects `"image_encoder"`.
+    if let Some(encoder_src) = provider_spec.components.remove("sdxl_ip_image_encoder") {
+        provider_spec
+            .components
+            .insert("image_encoder".to_owned(), encoder_src);
+    }
     sceneworks_core::admission::stamp_memory_strategy_rung(
         &mut raw_settings,
         memory_evaluation.context.selection.strategy,
@@ -461,49 +468,24 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         Value::String(memory_evaluation.context.evidence_revision.clone()),
     );
     let memory_context = memory_evaluation.context;
+    let adapter_count = adapters.len();
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
-        "sdxl_ipadapter",
-        0,
-        move || {
-            let paths = IpAdapterSdxlPaths {
-                sdxl_base,
-                ip_adapter: ip_bundle,
-                image_encoder,
-                tokenizer_clip_l,
-                tokenizer_clip_bigg,
-                vae_fp16_fix,
-                adapters,
-            };
-            let model = IpAdapterSdxl::load_admitted(&paths, &provider_spec, memory_context)
-                .map_err(|error| crate::generation_error("SDXL IP-Adapter load failed", error))?;
-            // Attach the optional PiD decoder (sc-8044): `Some` only when this generation opted in AND the
-            // snapshots are cached, so a native-VAE generation is a no-op here.
-            let model = match &pid_weights {
-                Some(pid) => model.with_pid(pid).map_err(|error| {
-                    crate::generation_error("SDXL IP-Adapter PiD decoder load failed", error)
-                })?,
-                None => model,
-            };
-            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
-            // included): a classified fault then forgets it instead of running its destructor.
-            let model = crate::DeviceOwned::new(model);
-            // Per-job identity-likeness scorer built ONCE here (on the blocking thread where the `!Send`
-            // face stack is allowed); source embedded once, reused across every output (sc-4411 caching
-            // AC). `None` â‡’ non-fatal staging / construction failure â‡’ scores omitted.
+        "sdxl_ip_adapter",
+        adapter_count,
+        provider_spec,
+        "SDXL IP-Adapter load failed".to_owned(),
+        move |generator, tx, cancel| {
+            // Per-job identity-likeness scorer built ONCE here (on the owner thread where the
+            // `!Send` face stack is allowed); source embedded once, reused across every output
+            // (sc-4411 caching AC). `None` -> non-fatal staging/construction failure -> scores omitted.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
-            Ok((model, reference, scorer))
-        },
-        move |(model, reference, scorer), tx, cancel| {
-            // `IpAdapterSdxl::generate` takes `&mut self` (it sets the IP image tokens on the UNet before
-            // the denoise), so the per-item closure mutates `model`.
-            let mut model = model;
             drive_gen_items_scored(
                 tx.clone(),
                 work,
@@ -511,62 +493,43 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = IpAdapterSdxlRequest {
+                    let mut req = GenerationRequest {
                         prompt,
-                        negative: negative_prompt.clone(),
+                        negative_prompt: (!negative_prompt.is_empty())
+                            .then(|| negative_prompt.clone()),
                         width,
                         height,
-                        steps: steps as usize,
-                        guidance,
-                        ip_adapter_scale: ip_scale,
-                        seed: seed as u64,
-                        sampler: sampler.clone(),
-                        scheduler: scheduler.clone(),
-                        // PiD opt-in (sc-8044): in lockstep with the `with_pid` load above.
-                        use_pid,
+                        count: 1,
+                        seed: Some(seed as u64),
+                        steps: Some(steps),
+                        guidance: Some(guidance),
+                        sampler: sampler.clone().map(Into::into),
+                        scheduler: scheduler.clone().map(Into::into),
+                        conditioning: vec![Conditioning::Reference {
+                            image: reference.clone(),
+                            strength: Some(ip_scale),
+                        }],
                         preview,
                         cancel: cancel.clone(),
+                        ..Default::default()
                     };
-                    let completed = match model.generate_with_execution_report(
-                        &req,
-                        &reference,
-                        &mut *on_progress,
+                    if use_pid {
+                        req.features.pid = Some(gen_core::PidParams::enabled());
+                    }
+                    let (out, execution, _pag) = match execute_planned_or_direct_single_image(
+                        generator,
+                        &mut req,
+                        None,
+                        Some(&memory_context),
+                        "SDXL IP-Adapter",
+                        on_progress,
                     ) {
-                        Ok(completed) => completed,
-                        // A poisoned process keeps its fatal class even when cancellation raced it.
-                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
-                            return Err(super::render::generation_error(
-                                "SDXL IP-Adapter generation failed",
-                                error,
-                            ));
-                        }
+                        Ok(result) => result,
+                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(crate::generation_error(
-                                "SDXL IP-Adapter generation failed",
-                                error,
-                            ));
-                        }
+                        Err(error) => return Err(error),
                     };
-                    let out = match completed.generation.output {
-                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                            images.remove(0)
-                        }
-                        _ => {
-                            return Err(WorkerError::Engine(
-                                "SDXL IP-Adapter returned an incomplete image".into(),
-                            ))
-                        }
-                    };
-                    let mut facts = crate::JsonObject::new();
-                    facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
-                    );
-                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
-                    // Score this finished image against the cached source embedding (sc-4411). Image build +
-                    // pixel clone paid ONLY when a scorer exists; non-frontal â†’ honest detected:false N/A;
-                    // `None` scorer â‡’ field omitted.
+                    let _ = send_execution_report(&tx, index, execution)?;
                     let face_likeness = scorer
                         .as_ref()
                         .map(|scorer| {

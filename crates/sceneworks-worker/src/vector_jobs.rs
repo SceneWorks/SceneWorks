@@ -1052,44 +1052,259 @@ fn record_vector_token_progress(
     progress.send_modify(|previous| *previous = (*previous).max(count.min(maximum)));
 }
 
-/// Poll a single latest counter at most four times a second. The heartbeat runner remains
-/// responsible for cancellation and task ownership while publication is pending.
-async fn with_vector_progress<R, G, P, F>(
+/// Route-resolution input for `JobType::VectorGenerate` on the shared [`crate::generation_lane::GenerationLane`]
+/// (`SW-7058`, `LANE-4`, `PIPE-12`).
+struct VectorRouteContext {
+    model_id: String,
+    backend: String,
+    mode: VectorMode,
+    adapter_label: String,
+}
+
+struct VectorRouteResolver;
+
+impl crate::generation_lane::RouteResolver<VectorRouteContext> for VectorRouteResolver {
+    fn resolve(
+        &self,
+        request: &VectorRouteContext,
+        model_spec: Option<&'static sceneworks_core::registry::ModelSpec>,
+    ) -> WorkerResult<crate::generation_lane::GenerationRouteTarget> {
+        let engine_id = model_spec
+            .and_then(|spec| spec.routes.get(&request.backend))
+            .map(|route| route.id.clone())
+            .unwrap_or_else(|| request.model_id.clone());
+        Ok(crate::generation_lane::GenerationRouteTarget {
+            model_id: request.model_id.clone(),
+            engine_id,
+            backend: request.backend.clone(),
+            route_name: request.mode.as_str().to_owned(),
+            adapter_label: request.adapter_label.clone(),
+            expected_outputs: 1,
+            render_plan_mode: crate::generation_lane::RenderPlanMode::Direct,
+            uses_shared_generator_cache: true,
+        })
+    }
+}
+
+/// Shared `OutputSink` adapter for `JobType::VectorGenerate` driven by
+/// [`crate::generation_lane::consumer::consume_stream_events`] (`SW-7058`, `LANE-4`).
+///
+/// Polls the bounded monotonic token counter on `StreamSupervisor`'s periodic progress tick while
+/// `StreamSupervisor` owns heartbeats, cancel polling, shutdown checks, and bounded producer join.
+struct VectorOutputSink<P, C> {
     progress: tokio::sync::watch::Receiver<u32>,
     maximum: u32,
+    reported: u32,
     cancel: gen_core::CancelFlag,
-    generation: G,
-    mut publish: P,
-) -> WorkerResult<R>
+    publish: P,
+    on_cancel: C,
+    asset_writes: Vec<Value>,
+}
+
+impl<P, PFut, C, CFut> crate::generation_lane::OutputSink for VectorOutputSink<P, C>
 where
-    G: std::future::Future<Output = WorkerResult<R>>,
-    P: FnMut(u32, u32) -> F,
-    F: std::future::Future<Output = WorkerResult<()>>,
+    P: FnMut(u32, u32) -> PFut + Send,
+    PFut: std::future::Future<Output = WorkerResult<()>> + Send,
+    C: FnMut(String) -> CFut + Send,
+    CFut: std::future::Future<Output = WorkerResult<()>> + Send,
 {
-    tokio::pin!(generation);
-    let mut interval = tokio::time::interval(Duration::from_millis(250));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut reported = 0;
-    loop {
-        tokio::select! {
-            result = &mut generation => return result,
-            _ = interval.tick() => {
-                let count = (*progress.borrow()).min(maximum);
-                if count <= reported || cancel.is_cancelled() { continue; }
-                if let Err(error) = publish(count, maximum).await {
-                    // A progress POST failure cannot detach ongoing decode. Keep polling the
-                    // heartbeat/owned task while cooperative cancel unwinds, with its usual bound.
-                    cancel.cancel();
-                    let _ = tokio::time::timeout(
-                        crate::progress::CANCEL_JOIN_GRACE + crate::progress::CANCEL_JOIN_ABANDON,
-                        &mut generation,
-                    ).await;
-                    return Err(error);
-                }
-                reported = count;
+    fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async move {
+            let count = (*self.progress.borrow()).min(self.maximum);
+            if count <= self.reported || self.cancel.is_cancelled() {
+                return Ok(());
             }
+            (self.publish)(count, self.maximum).await?;
+            self.reported = count;
+            Ok(())
+        })
+    }
+
+    fn on_progress(
+        &mut self,
+        _update: crate::generation_lane::ProgressUpdate,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stage_output(
+        &mut self,
+        input: crate::generation_lane::StagedOutputInput,
+    ) -> crate::generation_lane::BoxFuture<
+        '_,
+        WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+    > {
+        Box::pin(async move {
+            match input {
+                crate::generation_lane::StagedOutputInput::PrewrittenAsset {
+                    index,
+                    fact,
+                    output,
+                } => {
+                    let fact_val = Value::Object(fact);
+                    self.asset_writes.push(fact_val.clone());
+                    Ok(crate::generation_lane::StagedOutputArtifact {
+                        index,
+                        fact: fact_val,
+                        output,
+                    })
+                }
+                crate::generation_lane::StagedOutputInput::ImagePixels { .. } => Err(
+                    WorkerError::Engine("vector output sink received raw image pixels".to_owned()),
+                ),
+            }
+        })
+    }
+
+    fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn on_canceled(
+        &mut self,
+        message: &str,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        let message = message.to_owned();
+        Box::pin(async move { (self.on_cancel)(message).await })
+    }
+
+    fn asset_writes(&self) -> &[Value] {
+        &self.asset_writes
+    }
+}
+
+/// Terminal publication boundary for `JobType::VectorGenerate` (`SW-7058` / `SW-7059` seam).
+struct VectorAttemptPublisher<'a> {
+    api: &'a ApiClient,
+    job_id: &'a str,
+    result_payload: Option<JsonObject>,
+}
+
+impl crate::generation_lane::AttemptPublisher for VectorAttemptPublisher<'_> {
+    fn build_execution_receipt<'a>(
+        &'a self,
+        _asset_writes: &'a [Value],
+    ) -> crate::generation_lane::BoxFuture<
+        'a,
+        WorkerResult<Option<sceneworks_core::execution_receipt::WorkerExecutionReceipt>>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn commit_completed<'a>(
+        &'a mut self,
+        receipt: &'a crate::generation_lane::TerminalReceipt,
+    ) -> crate::generation_lane::BoxFuture<'a, WorkerResult<()>> {
+        Box::pin(async move {
+            update_job(
+                self.api,
+                self.job_id,
+                progress_payload(
+                    JobStatus::Completed,
+                    ProgressStage::Completed,
+                    1.0,
+                    &receipt.message,
+                    None,
+                    self.result_payload.clone(),
+                    None,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+}
+
+/// Drive a vector decode producer through the shared `StreamSupervisor`-backed consumer
+/// (`SW-7058`, `LANE-4`), polling bounded monotonic token progress on `watchdog.progress_tick_interval`
+/// while guaranteeing cooperative cancel + bounded join on any error or cancel signal.
+#[allow(clippy::too_many_arguments)]
+async fn consume_vector_stream<Ctrl, P, PFut, C, CFut>(
+    rx: tokio::sync::mpsc::Receiver<crate::generation_lane::consumer::StreamEvent>,
+    progress_rx: tokio::sync::watch::Receiver<u32>,
+    maximum: u32,
+    cancel: gen_core::CancelFlag,
+    producer: tokio::task::JoinHandle<WorkerResult<()>>,
+    watchdog: crate::generation_lane::WatchdogPolicy,
+    control: &mut Ctrl,
+    publish: P,
+    on_cancel: C,
+) -> WorkerResult<crate::generation_lane::GenerationExecutionReport>
+where
+    Ctrl: crate::stream_supervision::StreamControl + ?Sized,
+    P: FnMut(u32, u32) -> PFut + Send,
+    PFut: std::future::Future<Output = WorkerResult<()>> + Send,
+    C: FnMut(String) -> CFut + Send,
+    CFut: std::future::Future<Output = WorkerResult<()>> + Send,
+{
+    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        watchdog,
+        CANCEL_MESSAGE,
+    );
+    let mut sink = VectorOutputSink {
+        progress: progress_rx,
+        maximum,
+        reported: 0,
+        cancel: cancel.clone(),
+        publish,
+        on_cancel,
+        asset_writes: Vec::new(),
+    };
+    match crate::generation_lane::consumer::consume_stream_events(
+        config,
+        rx,
+        cancel,
+        producer,
+        control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(report) => Ok(report),
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            Err(WorkerError::Canceled(message))
         }
     }
+}
+
+async fn commit_vector_terminal(
+    api: &ApiClient,
+    job_id: &str,
+    mut lane_plan: crate::generation_lane::GenerationLanePlan,
+    message: String,
+    asset_writes: Vec<Value>,
+    output: Option<crate::generation_lane::TypedGenerationOutput>,
+    result_payload: JsonObject,
+) -> WorkerResult<()> {
+    use crate::generation_lane::AttemptPublisher as _;
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::BuildReceipt);
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::CommitTerminal);
+    let mut publisher = VectorAttemptPublisher {
+        api,
+        job_id,
+        result_payload: Some(result_payload),
+    };
+    let receipt = crate::generation_lane::TerminalReceipt {
+        job_id: lane_plan.job_id.clone(),
+        attempt_id: publisher.attempt_id(),
+        message,
+        warnings: Vec::new(),
+        asset_writes: asset_writes.clone(),
+        execution_receipt: None,
+        report: crate::generation_lane::GenerationExecutionReport {
+            outputs: output.into_iter().collect(),
+            asset_writes,
+            ..Default::default()
+        },
+        stages: lane_plan.stages,
+    };
+    publisher.commit_completed(&receipt).await
 }
 
 fn vector_token_progress(count: u32, maximum: u32) -> ProgressRequest {
@@ -1295,6 +1510,28 @@ pub(crate) async fn run_vector_job_with_provider(
     // installable before the feature train permanently pins the matching native providers, but a
     // queued/stale job must never make an unavailable backend look claimed.
     ensure_provider_available(provider.as_ref())?;
+    let backend = active_starvector_backend(settings)
+        .unwrap_or("injected")
+        .to_owned();
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_progress_tick(Duration::from_millis(250));
+    let route_ctx = VectorRouteContext {
+        model_id: payload.model.clone(),
+        backend,
+        mode: payload.mode,
+        adapter_label: provider.provider_id().to_owned(),
+    };
+    let mut lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &payload.model,
+        &route_ctx,
+        &VectorRouteResolver,
+        watchdog,
+    )?;
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::DirectExecution);
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store.get_project(&payload.project_id)?;
     let project_path = PathBuf::from(project.path);
@@ -1358,38 +1595,54 @@ pub(crate) async fn run_vector_job_with_provider(
     let blocking_provider = provider.clone();
     let blocking_request = request.clone();
     let (progress_tx, progress_rx) = tokio::sync::watch::channel(0);
+    let (stream_tx, stream_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(16);
+    let collected_slot: Arc<Mutex<Option<CollectedSvgSource>>> = Arc::new(Mutex::new(None));
+    let blocking_collected = collected_slot.clone();
     let blocking_job_id = job.id.clone();
     let task = crate::load_progress::spawn_blocking(move || {
-        collect_svg_source(
+        // Hold the stream sender for the full decode duration so StreamSupervisor keeps
+        // polling heartbeats, cancel checks, and 250ms token-progress ticks until decode exits.
+        let _keep_stream_open = stream_tx;
+        let collected = collect_svg_source(
             &blocking_job_id,
             blocking_provider.as_ref(),
             &blocking_request,
             &blocking_cancel,
             progress_tx,
-        )
+        )?;
+        *blocking_collected.lock().map_err(|_| {
+            WorkerError::Engine("vector collected output lock poisoned".to_owned())
+        })? = Some(collected);
+        Ok(())
     });
-    let generation = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel.clone()),
-        CANCEL_MESSAGE,
-        "vector provider stream",
-        no_cancel_ack(),
-        task,
-    );
-    let collected = with_vector_progress(
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::ConsumeStream);
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let _stream_report = consume_vector_stream(
+        stream_rx,
         progress_rx,
         request.detail_budget.max_new_tokens,
         cancel,
-        generation,
+        task,
+        watchdog,
+        &mut control,
         |count, maximum| async move {
             update_job(api, &job.id, vector_token_progress(count, maximum))
                 .await
                 .map(|_| ())
         },
+        |message| async move { mark_job_canceled(api, &job.id, &message).await },
     )
     .await?;
+    let collected = collected_slot
+        .lock()
+        .map_err(|_| WorkerError::Engine("vector collected output lock poisoned".to_owned()))?
+        .take()
+        .ok_or_else(|| {
+            WorkerError::Engine("vector producer exited without delivering output".to_owned())
+        })?;
     let source_raster = match request.source_path.as_deref() {
         Some(path) => Some((path.to_owned(), tokio::fs::read(path).await?)),
         None => None,
@@ -1427,18 +1680,15 @@ pub(crate) async fn run_vector_job_with_provider(
         .as_object()
         .cloned()
         .expect("terminal evidence result is an object");
-        update_job(
+        commit_vector_terminal(
             api,
             &job.id,
-            progress_payload(
-                JobStatus::Completed,
-                ProgressStage::Completed,
-                1.0,
-                "Native vector provider reached a bounded terminal outcome without publication.",
-                None,
-                Some(result),
-                None,
-            ),
+            lane_plan,
+            "Native vector provider reached a bounded terminal outcome without publication."
+                .to_owned(),
+            Vec::new(),
+            None,
+            result,
         )
         .await?;
         return Ok(());
@@ -1526,18 +1776,15 @@ pub(crate) async fn run_vector_job_with_provider(
             .as_object()
             .cloned()
             .expect("terminal rejection result is an object");
-            update_job(
+            commit_vector_terminal(
                 api,
                 &job.id,
-                progress_payload(
-                    JobStatus::Completed,
-                    ProgressStage::Completed,
-                    1.0,
-                    "Native vector output was rejected by the SVG sanitizer without publication.",
-                    None,
-                    Some(result),
-                    None,
-                ),
+                lane_plan,
+                "Native vector output was rejected by the SVG sanitizer without publication."
+                    .to_owned(),
+                Vec::new(),
+                None,
+                result,
             )
             .await?;
             return Ok(());
@@ -1647,21 +1894,23 @@ pub(crate) async fn run_vector_job_with_provider(
                 serde_json::to_value(execution).map_err(WorkerError::Json)?,
             );
     }
+    let svg_bytes = canonical.svg.len();
+    let asset_writes = vec![fact];
     let mut result = json!({
         "generationSetId": generation_set_id,
         "expectedCount": 1,
         "adapter": provider.provider_id(),
-        "model": fact["model"],
+        "model": asset_writes[0]["model"],
         "generationSet": {
             "id": generation_set_id,
-            "mode": fact["mode"],
-            "model": fact["model"],
-            "prompt": fact["prompt"],
+            "mode": asset_writes[0]["mode"],
+            "model": asset_writes[0]["model"],
+            "prompt": asset_writes[0]["prompt"],
             "negativePrompt": "",
             "count": 1,
             "createdAt": created_at,
         },
-        "assetWrites": [fact],
+        "assetWrites": asset_writes.clone(),
     })
     .as_object()
     .cloned()
@@ -1669,18 +1918,17 @@ pub(crate) async fn run_vector_job_with_provider(
     if let Some(terminal_evidence) = terminal_evidence {
         result.insert("terminalEvidence".to_owned(), terminal_evidence);
     }
-    update_job(
+    commit_vector_terminal(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Vector SVG stored with a PNG preview.",
-            None,
-            Some(result),
-            None,
-        ),
+        lane_plan,
+        "Vector SVG stored with a PNG preview.".to_owned(),
+        asset_writes,
+        Some(crate::generation_lane::TypedGenerationOutput::Vector {
+            svg_bytes,
+            has_preview: true,
+        }),
+        result,
     )
     .await?;
     Ok(())

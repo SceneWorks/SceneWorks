@@ -9,18 +9,19 @@ use super::load_policy::apply_candle_image_load_shape;
 use super::load_spec::candle_artifact_path_matches;
 use super::load_spec::candle_certified_artifact_path;
 use super::load_spec::candle_pinned_hf_artifact_path;
+use super::render::compile_render_plan;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_and_pag_report;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_f32_with;
 use super::sampling::resolved_option_or_manifest_u32_with;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_gen_stream_with_cancel;
-use super::GenerationOutput;
+use super::stream::start_cached_gen_stream_prepared;
+use super::Conditioning;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::IpAdapterFlux;
-use super::IpAdapterFluxPaths;
-use super::IpAdapterFluxRequest;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -311,48 +312,58 @@ impl FluxIpRequests {
         &self,
         seed: i64,
         prompt: String,
+        reference: &Image,
         preview: &gen_core::PreviewSink,
         cancel: &gen_core::CancelFlag,
-    ) -> IpAdapterFluxRequest {
-        IpAdapterFluxRequest {
+    ) -> GenerationRequest {
+        let mut req = GenerationRequest {
             prompt,
             width: self.width,
             height: self.height,
-            steps: self.steps as usize,
-            sampler: self.sampling.sampler.as_deref().map(str::to_owned),
-            scheduler: self.sampling.scheduler.as_deref().map(str::to_owned),
+            count: 1,
+            seed: Some(seed as u64),
+            steps: Some(self.steps),
+            guidance: Some(self.guidance),
+            sampler: self.sampling.sampler.clone(),
+            scheduler: self.sampling.scheduler.clone(),
             scheduler_shift: self.sampling.scheduler_shift,
-            guidance: self.guidance,
-            ip_adapter_scale: self.ip_scale,
-            pag: self.sampling.features.pag.clone(),
-            seed: seed as u64,
-            memory: self.memory,
+            memory: Some(self.memory),
+            conditioning: vec![Conditioning::Reference {
+                image: reference.clone(),
+                strength: Some(self.ip_scale),
+            }],
             preview: preview.clone(),
             cancel: cancel.clone(),
-        }
+            ..Default::default()
+        };
+        req.features.pag = self.sampling.features.pag.clone();
+        req
     }
 }
 
-/// Compile every output's render plan before any weights open (SW-6936): each plan binds the
-/// reference, the request and the resolved load contract, so a request the provider refuses (a
-/// load contract without the overlay it needs, a mixed overlay, an unsupported request) fails the job
-/// here with a payload error instead of after the load.
+/// Compile every output's render plan before any weights open (SW-6936 / SW-7058): each plan binds
+/// the reference, the request and the resolved load contract through the registered `ProviderRegistry`
+/// route planner.
 fn plan_flux_ip_outputs(
-    paths: &IpAdapterFluxPaths,
+    engine_id: &'static str,
     spec: &gen_core::LoadSpec,
     requests: &FluxIpRequests,
-    work: Vec<(i64, String)>,
+    work: &[(i64, String)],
     reference: &Image,
     cancel: &gen_core::CancelFlag,
-) -> WorkerResult<Vec<gen_core::RenderPlan>> {
-    work.into_iter()
+) -> WorkerResult<Vec<Option<gen_core::RenderPlan>>> {
+    let registry = crate::inference_runtime::media();
+    work.iter()
         .map(|(seed, prompt)| {
             // Preview never shapes the trajectory; the live sink is bound at generation time.
-            let req = requests.request(seed, prompt, &gen_core::PreviewSink::default(), cancel);
-            runtime_cuda::calibration::flux::ip_provider::compile_ip_plan(
-                paths, spec, &req, reference,
-            )
-            .map_err(|error| super::render::preload_plan_error("FLUX IP-Adapter", error))
+            let req = requests.request(
+                *seed,
+                prompt.clone(),
+                reference,
+                &gen_core::PreviewSink::default(),
+                cancel,
+            );
+            compile_render_plan(registry, engine_id, spec, &req)
         })
         .collect()
 }
@@ -563,6 +574,11 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         .await?;
     }
 
+    let ip_engine_id: &'static str = if request.model == "flux_schnell" {
+        "flux1_schnell_ip_adapter"
+    } else {
+        "flux1_dev_ip_adapter"
+    };
     let requests = FluxIpRequests {
         width,
         height,
@@ -573,25 +589,20 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         memory: generation_memory,
     };
     let planning_work = work.clone();
+    let plan_spec = strategy_spec.clone();
 
-    let (cancel, rx, blocking) = start_gen_stream_with_cancel(
+    let (cancel, rx, blocking) = start_cached_gen_stream_prepared(
         job.id.clone(),
-        "flux_ipadapter",
+        ip_engine_id,
         0,
+        strategy_spec,
+        "FLUX IP-Adapter load failed".to_owned(),
         move |planning_cancel| {
-            let paths = IpAdapterFluxPaths {
-                flux_base,
-                ip_adapter: adapter_file,
-                image_encoder: encoder_dir,
-                // This lane has no LoRA/LoKr plumbing; an empty stack is the load it has always
-                // performed.
-                adapters: Vec::new(),
-            };
             let plans = plan_flux_ip_outputs(
-                &paths,
-                &strategy_spec,
+                ip_engine_id,
+                &plan_spec,
                 &requests,
-                planning_work,
+                &planning_work,
                 &reference,
                 planning_cancel,
             )?;
@@ -600,35 +611,17 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
                     "FLUX IP-Adapter generation canceled before load".into(),
                 ));
             }
-            let loaded = match memory_context.as_ref() {
-                Some(context) => IpAdapterFlux::load_with_memory_context_spec(
-                    &paths,
-                    context.clone(),
-                    &strategy_spec,
-                ),
-                None => {
-                    IpAdapterFlux::load_with_memory_spec(&paths, generation_memory, &strategy_spec)
-                }
-            };
-            let model = loaded
-                .map_err(|error| crate::generation_error("FLUX IP-Adapter load failed", error))?;
-            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
-            // included): a classified fault then forgets it instead of running its destructor.
-            let model = crate::DeviceOwned::new(model);
-            // Per-job identity-likeness scorer built ONCE here (`!Send` face stack on the blocking
-            // thread); source embedded once, reused across every output (sc-4411). `None` ⇒ non-fatal
-            // staging / construction failure ⇒ scores omitted.
+            Ok((reference, plans, requests))
+        },
+        move |generator, (reference, plans, requests), tx, cancel| {
+            // Per-job identity-likeness scorer built ONCE here (`!Send` face stack on the owner
+            // thread); source embedded once, reused across every output (sc-4411).
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
-            Ok((model, reference, plans, scorer, memory_context, requests))
-        },
-        move |(model, reference, plans, scorer, memory_context, requests), tx, cancel| {
-            // `IpAdapterFlux` renders through `&self` (the IP tokens live in a per-call injector, not on
-            // the DiT), so — unlike the SDXL/Kolors lanes — the per-item closure needs no `mut model`.
             drive_gen_items_scored(
                 tx.clone(),
                 work,
@@ -636,68 +629,22 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = requests.request(seed, prompt, &preview, &cancel);
-                    let render_plan = plans.get(index).ok_or_else(|| {
-                        WorkerError::Engine(format!(
-                            "FLUX IP-Adapter: no pre-load render plan for output {index}"
-                        ))
-                    })?;
-                    // Both report entries render the pre-load plan and complete with observations
-                    // from this same attempt; the admitted one is the entry this lane loads for.
-                    let generated = match memory_context.as_ref() {
-                        Some(context) => model.generate_with_memory_context_with_execution_report(
-                            context,
-                            &req,
-                            &reference,
-                            render_plan,
-                            &mut *on_progress,
-                        ),
-                        None => model.generate_with_execution_report(
-                            &req,
-                            &reference,
-                            render_plan,
-                            &mut *on_progress,
-                        ),
-                    };
-                    let completed = match generated {
-                        Ok(completed) => completed,
-                        // A poisoned process keeps its fatal class even when cancellation raced it.
-                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
-                            return Err(super::render::generation_error(
-                                "FLUX IP-Adapter generation failed",
-                                error,
-                            ));
-                        }
+                    let mut req = requests.request(seed, prompt, &reference, &preview, &cancel);
+                    let render_plan = plans.get(index).and_then(Option::as_ref);
+                    let (out, execution, pag) = match execute_planned_or_direct_single_image(
+                        generator,
+                        &mut req,
+                        render_plan,
+                        memory_context.as_ref(),
+                        "FLUX IP-Adapter",
+                        on_progress,
+                    ) {
+                        Ok(result) => result,
+                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(super::render::generation_error(
-                                "FLUX IP-Adapter generation failed",
-                                error,
-                            ));
-                        }
+                        Err(error) => return Err(error),
                     };
-                    let out = match completed.generation.output {
-                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                            images.remove(0)
-                        }
-                        _ => {
-                            return Err(WorkerError::Engine(
-                                "FLUX IP-Adapter returned an incomplete image".into(),
-                            ))
-                        }
-                    };
-                    let mut facts = crate::JsonObject::new();
-                    facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
-                    );
-                    super::lane_controls::record_pag_execution_report(
-                        &mut facts,
-                        completed.generation.pag.as_ref(),
-                    );
-                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
-                    // Score this finished image against the cached source embedding (sc-4411). Clone paid
-                    // ONLY when a scorer exists; non-frontal → honest detected:false N/A; `None` ⇒ omitted.
+                    let _ = send_execution_and_pag_report(&tx, index, execution, pag.as_ref())?;
                     let face_likeness = scorer
                         .as_ref()
                         .map(|scorer| {

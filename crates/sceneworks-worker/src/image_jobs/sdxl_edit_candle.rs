@@ -10,19 +10,19 @@ use super::memory::admit_sdxl_bespoke_memory;
 use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_report;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items;
-use super::stream::start_gen_stream;
+use super::stream::start_cached_gen_stream;
 use super::uses_standard_tier_layout;
-use super::GenerationOutput;
+use super::Conditioning;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::SdxlEdit;
-use super::SdxlEditPaths;
-use super::SdxlEditRequest;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
@@ -402,33 +402,16 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
     );
     let memory_context = memory_evaluation.context;
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let adapter_count = adapters.len();
+    let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
         "sdxl_edit",
-        0,
-        move || {
-            let paths = SdxlEditPaths {
-                sdxl_base,
-                tokenizer_clip_l,
-                tokenizer_clip_bigg,
-                vae_fp16_fix,
-                adapters,
-            };
-            let model = SdxlEdit::load_admitted(&paths, &provider_spec, memory_context)
-                .map_err(|error| crate::generation_error("SDXL edit load failed", error))?;
-            // Attach the optional PiD decoder (sc-8044): `Some` only when this generation opted in AND the
-            // snapshots are cached, so a native-VAE edit is a no-op here.
-            let model = match &pid_weights {
-                Some(pid) => model.with_pid(pid).map_err(|error| {
-                    crate::generation_error("SDXL edit PiD decoder load failed", error)
-                })?,
-                None => model,
-            };
-            Ok((model, gen_source, gen_mask))
-        },
-        move |(model, source, mask), tx, cancel| {
-            // A typed fault classified mid-run must not let the model destructor touch the device.
-            let model = crate::DeviceOwned::new(model);
+        adapter_count,
+        provider_spec,
+        "SDXL edit load failed".to_owned(),
+        move |generator, tx, cancel| {
+            let source = gen_source;
+            let mask = gen_mask;
             drive_gen_items(
                 tx.clone(),
                 work,
@@ -436,65 +419,47 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = SdxlEditRequest {
+                    let mut conditioning = vec![Conditioning::Reference {
+                        image: source.clone(),
+                        strength: Some(strength),
+                    }];
+                    if let Some(mask) = &mask {
+                        conditioning.push(Conditioning::Mask {
+                            image: mask.clone(),
+                        });
+                    }
+                    let mut req = GenerationRequest {
                         prompt,
-                        negative: negative.clone(),
+                        negative_prompt: (!negative.is_empty()).then(|| negative.clone()),
                         width,
                         height,
-                        steps: steps as usize,
-                        guidance,
-                        strength,
-                        seed: seed as u64,
-                        // PiD opt-in (sc-8044): in lockstep with the `with_pid` load above — the engine errors
-                        // if set without a loaded student, so `use_pid` is `pid_weights.is_some()`.
-                        use_pid,
+                        count: 1,
+                        seed: Some(seed as u64),
+                        steps: Some(steps),
+                        guidance: Some(guidance),
+                        strength: Some(strength),
+                        conditioning,
                         preview,
                         cancel: cancel.clone(),
+                        ..Default::default()
                     };
-                    let result = match &mask {
-                        Some(mask) => model.generate_masked_with_execution_report(
-                            &req,
-                            &source,
-                            mask,
-                            &mut *on_progress,
-                        ),
-                        None => {
-                            model.generate_with_execution_report(&req, &source, &mut *on_progress)
-                        }
-                    };
-                    let completed = match result {
-                        Ok(completed) => completed,
-                        // A poisoned process keeps its fatal class even when cancellation raced it.
-                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
-                            return Err(super::render::generation_error(
-                                "SDXL edit generation failed",
-                                error,
-                            ));
-                        }
+                    if use_pid {
+                        req.features.pid = Some(gen_core::PidParams::enabled());
+                    }
+                    let (out, execution, _pag) = match execute_planned_or_direct_single_image(
+                        generator,
+                        &mut req,
+                        None,
+                        Some(&memory_context),
+                        "SDXL edit",
+                        on_progress,
+                    ) {
+                        Ok(result) => result,
+                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(crate::generation_error(
-                                "SDXL edit generation failed",
-                                error,
-                            ));
-                        }
+                        Err(error) => return Err(error),
                     };
-                    let out = match completed.generation.output {
-                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                            images.remove(0)
-                        }
-                        _ => {
-                            return Err(WorkerError::Engine(
-                                "SDXL edit returned an incomplete image".into(),
-                            ))
-                        }
-                    };
-                    let mut facts = crate::JsonObject::new();
-                    facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
-                    );
-                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    let _ = send_execution_report(&tx, index, execution)?;
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )

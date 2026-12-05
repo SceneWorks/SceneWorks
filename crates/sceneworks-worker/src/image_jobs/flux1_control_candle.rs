@@ -1,6 +1,5 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
-use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 use super::load_policy::apply_candle_image_load_shape;
 use super::load_spec::candle_artifact_path_matches;
@@ -9,18 +8,16 @@ use super::load_spec::candle_pinned_hf_artifact_path;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::strict_control::control_kind_label;
-use super::strict_control::requested_control_kind;
 use super::strict_control::trusted_control_weight_revision;
 use super::CancelFlag;
 use super::CandleStrictControl;
-use super::Flux1ControlPaths;
-use super::Flux1ControlRequest;
-use super::Flux1DevControl;
+use super::Conditioning;
+use super::ControlKind;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::Progress;
+use super::LoadSpec;
 use crate::conditioning_fit::{ConditioningAdmission, ConditioningFootprint};
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
@@ -321,10 +318,6 @@ pub(super) struct Flux1StrictControl {
     sampling: gen_core::GenerationRequest,
     guidance: f32,
     control_scale: f32,
-    /// The resolved control kind for this set (`pose` | `canny` | `depth`) — input-agnostic; the engine
-    /// validates it against its accepted set but does NOT branch the forward (Union-Pro-2.0 dropped the
-    /// discrete mode index). The whole pose set shares one `controlMode`, so a single label is correct.
-    control_kind: String,
     memory: gen_core::GenerationMemory,
     memory_context: Option<gen_core::MemoryRunContext>,
     adapters: Vec<gen_core::AdapterSpec>,
@@ -346,50 +339,12 @@ pub(super) fn flux1_strict_control_test_fixture(path: PathBuf) -> Flux1StrictCon
         adapters: Vec::new(),
         planning_spec: gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(path.clone()))
             .with_control(gen_core::WeightsSource::File(path)),
-        control_kind: "pose".to_owned(),
         memory: gen_core::GenerationMemory::default(),
         memory_context: None,
     }
 }
 
-impl Flux1StrictControl {
-    fn paths(&self) -> Flux1ControlPaths {
-        Flux1ControlPaths {
-            flux_base: self.base.clone(),
-            control: self.control.clone(),
-            adapters: self.adapters.clone(),
-        }
-    }
-
-    fn request_for(
-        &self,
-        seed: u64,
-        cancel: &CancelFlag,
-        preview: &gen_core::PreviewSink,
-    ) -> Flux1ControlRequest {
-        Flux1ControlRequest {
-            prompt: self.prompt.clone(),
-            width: self.width,
-            height: self.height,
-            steps: self.steps as usize,
-            sampler: self.sampling.sampler.as_deref().map(str::to_owned),
-            scheduler: self.sampling.scheduler.as_deref().map(str::to_owned),
-            scheduler_shift: self.sampling.scheduler_shift,
-            guidance: self.guidance,
-            control_scale: Some(self.control_scale),
-            control_kind: self.control_kind.clone(),
-            pag: self.sampling.features.pag.clone(),
-            seed,
-            memory: self.memory,
-            preview: preview.clone(),
-            cancel: cancel.clone(),
-        }
-    }
-}
-
 impl CandleStrictControl for Flux1StrictControl {
-    type Model = Flux1DevControl;
-
     fn engine_id(&self) -> &'static str {
         FLUX1_CONTROL_CANDLE_ENGINE_ID
     }
@@ -398,8 +353,8 @@ impl CandleStrictControl for Flux1StrictControl {
         FLUX1_CONTROL_CANDLE_ENGINE
     }
 
-    fn stream_tag(&self) -> &'static str {
-        "flux1_control"
+    fn load_error_context(&self) -> &'static str {
+        "FLUX.1-dev strict-control load failed"
     }
 
     fn out_width(&self) -> u32 {
@@ -410,8 +365,7 @@ impl CandleStrictControl for Flux1StrictControl {
         self.height
     }
 
-    /// The FLUX.1-dev base tier dir + the Shakker Union-Pro-2.0 control overlay, exactly the two paths
-    /// [`Self::load`] hands `Flux1ControlPaths` (sc-16069).
+    /// The FLUX.1-dev base tier dir + the Shakker Union-Pro-2.0 control overlay (sc-16069).
     fn conditioning_admission(&self) -> ConditioningAdmission {
         if self.memory != gen_core::GenerationMemory::default() {
             return ConditioningAdmission::GatedInPreamble {
@@ -428,76 +382,45 @@ impl CandleStrictControl for Flux1StrictControl {
         ))
     }
 
-    fn load(&self) -> WorkerResult<Self::Model> {
-        let paths = self.paths();
-        let loaded = match self.memory_context.as_ref() {
-            Some(context) => Flux1DevControl::load_with_memory_context_spec(
-                &paths,
-                context.clone(),
-                &self.planning_spec,
-            ),
-            None => {
-                Flux1DevControl::load_with_memory_spec(&paths, self.memory, &self.planning_spec)
-            }
-        };
-        loaded.map_err(|error| {
-            crate::generation_error("FLUX.1-dev strict-control load failed", error)
-        })
+    fn load_spec(&self) -> LoadSpec {
+        self.planning_spec.clone()
     }
 
-    fn requires_preload_plan(&self) -> bool {
-        true
+    fn memory_context(&self) -> Option<&gen_core::MemoryRunContext> {
+        self.memory_context.as_ref()
     }
 
-    /// Bind this pose's preprocessed control map, the request and the resolved load contract into one
-    /// render plan before any weights open (SW-6936). A refusal here is a pre-load job failure.
-    fn compile_one_before_load(
+    fn build_request(
         &self,
         control: &Image,
-        seed: u64,
-        cancel: &CancelFlag,
-    ) -> WorkerResult<gen_core::RenderPlan> {
-        // Preview never shapes the trajectory; the live sink is bound at generation time.
-        let req = self.request_for(seed, cancel, &gen_core::PreviewSink::default());
-        runtime_cuda::calibration::flux::control_provider::compile_control_plan(
-            &self.paths(),
-            &self.planning_spec,
-            &req,
-            control,
-        )
-        .map_err(|error| super::render::preload_plan_error("FLUX.1-dev strict-control", error))
-    }
-
-    fn generate_one(
-        &self,
-        model: &Self::Model,
-        control: &Image,
-        plan: Option<&gen_core::RenderPlan>,
+        control_kind: &ControlKind,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
-        let plan = plan.ok_or_else(|| {
-            WorkerError::Engine("FLUX.1-dev strict-control has no pre-load render plan".into())
-        })?;
-        let req = self.request_for(seed, cancel, preview);
-        // The admitted entry is the one this lane loads for; both report entries bind the pre-load
-        // plan and complete with observations from this same attempt.
-        let completed = match self.memory_context.as_ref() {
-            Some(context) => model.generate_with_memory_context_with_execution_report(
-                context,
-                &req,
-                control,
-                plan,
-                on_progress,
-            ),
-            None => model.generate_with_execution_report(&req, control, plan, on_progress),
-        }
-        .map_err(|error| {
-            super::render::generation_error("FLUX.1-dev strict-control generation failed", error)
-        })?;
-        completed_control_image(completed)
+    ) -> GenerationRequest {
+        let mut req = GenerationRequest {
+            prompt: self.prompt.clone(),
+            width: self.width,
+            height: self.height,
+            count: 1,
+            seed: Some(seed),
+            steps: Some(self.steps),
+            guidance: Some(self.guidance),
+            sampler: self.sampling.sampler.clone(),
+            scheduler: self.sampling.scheduler.clone(),
+            scheduler_shift: self.sampling.scheduler_shift,
+            memory: Some(self.memory),
+            conditioning: vec![Conditioning::Control {
+                image: control.clone(),
+                kind: control_kind.clone(),
+                scale: Some(self.control_scale),
+            }],
+            preview: preview.clone(),
+            cancel: cancel.clone(),
+            ..Default::default()
+        };
+        req.features.pag = self.sampling.features.pag.clone();
+        req
     }
 }
 
@@ -539,11 +462,6 @@ pub(super) async fn generate_candle_flux1_control_stream(
         FLUX1_CONTROL_CANDLE_DEFAULT_SCALE,
         0.0..=2.0,
     );
-    // Resolve the requested control kind up front (the whole pose set shares one `controlMode`). The
-    // shared driver re-validates it against `flux1_dev_control`'s `supported_kinds`; here we just carry the
-    // label into the request struct (input-agnostic — the engine validates the accepted set but does not
-    // branch the forward). Defaults to `pose` when `controlMode` is unset (byte-preserved skeleton path).
-    let control_kind = control_kind_label(&requested_control_kind(request)?);
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| {
             crate::engines::default_repo_for(&request.model)
@@ -674,7 +592,6 @@ pub(super) async fn generate_candle_flux1_control_stream(
         sampling: super::sampling::explicit_sampling_request(request),
         guidance,
         control_scale,
-        control_kind,
         memory: generation_memory,
         memory_context: memory_evaluation.map(|evaluation| evaluation.context),
         adapters,

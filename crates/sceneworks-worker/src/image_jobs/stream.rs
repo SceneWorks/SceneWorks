@@ -661,6 +661,58 @@ where
     )
 }
 
+/// Cached stream seam for bespoke routes that compile pre-load [`gen_core::RenderPlan`] state
+/// before loading weights on the cache owner thread and execute through a cached `dyn Generator`.
+#[cfg(native_lane)]
+#[allow(dead_code)]
+pub(super) fn start_cached_gen_stream_prepared<P, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: LoadSpec,
+    load_error_context: String,
+    prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    P: 'static,
+    D: FnOnce(
+            &dyn Generator,
+            P,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    start_cached_gen_stream_with_request_state_using_prepared(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        prepare,
+        crate::inference_runtime::load,
+        move |generator,
+              _cache_state,
+              _loaded_policy,
+              warm_policy: crate::execution_planner::WarmPolicyProposal,
+              _external_committed_bytes,
+              _provider_resident_bytes,
+              prepared,
+              tx,
+              cancel| {
+            warm_policy
+                .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
+            drive(generator, prepared, tx, cancel)
+        },
+    )
+}
+
 /// The reclaimable-byte estimate and the gate that consumes resident-entry credit for one cold load.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) struct ColdLoadAdmission<A> {

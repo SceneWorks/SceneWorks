@@ -2,9 +2,13 @@ use super::admit_conditioning_overlay;
 use super::conditioning::resolve_control_identity_source;
 use super::conditioning::stage_likeness;
 use super::events::consume_gen_events;
+use super::render::compile_render_plan;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_and_pag_report;
 use super::resolve_seed;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_gen_stream_with_cancel;
+use super::stream::start_cached_gen_stream_prepared;
+#[cfg(test)]
 use super::stream::GenEvent;
 use super::strict_control::ensure_depth_estimator_dir;
 use super::strict_control::preprocess_control_entry;
@@ -14,8 +18,11 @@ use super::strict_control::resolve_user_control_map;
 use super::strict_control::validate_control_kind;
 use super::CancelFlag;
 use super::ControlKind;
+use super::GenerationRequest;
+use super::Generator;
 use super::Image;
 use super::ImagePlan;
+use super::LoadSpec;
 use super::Progress;
 use crate::conditioning_fit::ConditioningAdmission;
 use crate::ApiClient;
@@ -26,8 +33,7 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use gen_core::generator::{CompletedGeneration, ExecutionIdentity};
-use gen_core::GenerationOutput;
+use gen_core::generator::ExecutionIdentity;
 
 // Shared candle (Windows/CUDA) strict-control driver (sc-8304, epic 8236). The candle siblings of the
 // MLX `strict_control.rs` driver: the six bespoke non-registry candle control providers
@@ -53,114 +59,56 @@ use gen_core::GenerationOutput;
 // engines VAE-encode any RGB control image generically (no pose-only gate), so they flow without an
 // engine change.
 
-/// The genuinely per-provider half of a candle strict-control lane: build the bespoke request struct and
-/// call the provider's `generate(&req, control_image, on_progress)`. Everything else (control-kind
-/// resolution/validation, pose/canny/depth preprocessing, source threading, the per-pose loop, scoring,
-/// streaming) is the shared [`run_candle_strict_control`] driver.
-///
-/// `Model` is the loaded `!Send` provider (`ZImageControl` / `Flux2Control` / `QwenControl`); it is built
-/// and consumed entirely inside the one `spawn_blocking`, so it never needs to be `Send`. The implementor
-/// (the small per-lane config struct) IS moved across the blocking boundary, so it must be `Send +
-/// 'static`.
+/// The genuinely per-provider half of a candle strict-control lane (`SW-7058` / `LANE-3`): produce
+/// the finalized [`LoadSpec`] for the registered `ProviderRegistry` route and build each pose's
+/// [`GenerationRequest`]. Everything else (control-kind resolution/validation, pose/canny/depth
+/// preprocessing, pre-load `compile_render_plan`, cached `dyn Generator` acquisition, planned or
+/// direct execution, identity-likeness scoring, and streaming) is handled by the shared
+/// [`run_candle_strict_control`] driver.
 pub(super) trait CandleStrictControl: Send + 'static {
-    /// The loaded candle control provider.
-    type Model;
-
-    /// The [`STRICT_CONTROL_ENGINES`] catalog id whose `supported_kinds` gates this lane's
-    /// `advanced.controlMode` (`z_image_turbo_control` / `z_image_control` / `flux1_dev_control` /
-    /// `flux2_dev_control` / `qwen_image_control`).
+    /// The registered `ProviderRegistry` and [`STRICT_CONTROL_ENGINES`] catalog id
+    /// (`z_image_turbo_control` / `z_image_control` / `flux1_dev_control` / `flux2_dev_control` /
+    /// `qwen_image_control` / `krea_2_turbo_control` / `kolors_control`).
     fn engine_id(&self) -> &'static str;
 
     /// The engine label recorded on assets / `raw_settings` (`candle_zimage_control` /
-    /// `candle_flux1_control` / `candle_flux2_control` / `candle_qwen_control`) — byte-preserved per the
-    /// regression contract.
+    /// `candle_flux1_control` / `candle_flux2_control` / `candle_qwen_control` /
+    /// `candle_krea_control` / `candle_kolors_control`) — byte-preserved per the regression
+    /// contract.
     fn engine_label(&self) -> &'static str;
 
-    /// The short `start_gen_stream` tag (`zimage_control` / `flux2_control` / `qwen_control`).
-    fn stream_tag(&self) -> &'static str;
+    /// Actionable context attached to generator load failures for this lane.
+    fn load_error_context(&self) -> &'static str;
 
     /// The output base dimensions for this generation: the geometry the control map (pose skeleton /
-    /// canny / depth) is rendered at, and the size the provider generates. Normally the request's W×H;
-    /// a PiD `2k` output tier (sc-10054) caps them so PiD's fixed 4× lands on ~2048. These MUST equal the
-    /// provider's stored `width`/`height` (used inside `generate_one`), or the control map and the latent
-    /// misalign — so each impl returns exactly those fields.
+    /// canny / depth) is rendered at, and the size the provider generates.
     fn out_width(&self) -> u32;
     fn out_height(&self) -> u32;
 
-    /// How this lane is admitted before it allocates (sc-16069): either the resident on-disk footprint
-    /// [`load`](Self::load) will hold — base weights plus the co-resident control overlay — for the shared
-    /// weights floor, or a declaration that the lane runs its own MEASURED gate, named.
-    ///
-    /// **Required on purpose — there is no default.** A strict-control lane is by definition a second
-    /// network overlaid on a base model, which is exactly the shape neither the `generate_candle_stream`
-    /// `vram_gate` nor the `generator_cache` `apply_residency_policy` can see (the route is diverted before
-    /// the first, and a bespoke `*Paths` load never produces the `LoadSpec` the second reads). Giving this
-    /// a default would let a NEW lane inherit the sc-16069 defect silently — the very regression this
-    /// method exists to make impossible — so choosing is part of the cost of adding a lane, enforced by
-    /// the compiler.
-    ///
-    /// Build the floor arm with [`ConditioningFootprint::from_paths`] from the paths the lane already
-    /// resolved. Unmeasurable weights are honest and safe: the gate treats them as no evidence and admits.
-    /// Reach for [`ConditioningAdmission::MeasuredElsewhere`] only when the lane genuinely owns a measured
-    /// gate — see that variant for why a measurement must REPLACE the floor rather than compose with it.
+    /// How this lane is admitted before it allocates (sc-16069).
     fn conditioning_admission(&self) -> ConditioningAdmission;
 
-    /// Load the provider on the blocking thread (download already happened in the async preamble).
-    fn load(&self) -> WorkerResult<Self::Model>;
+    /// The finalized [`LoadSpec`] handed to `generator_cache` and `compile_render_plan`.
+    fn load_spec(&self) -> LoadSpec;
 
-    /// Generate one image conditioned on the already-preprocessed `control` map (pose skeleton, canny
-    /// edges, or depth map — the driver picked which). Builds the bespoke request struct internally; the
-    /// driver supplies the shared seed + cancel + progress callback + preview sink. Returns the output
-    /// [`Image`] and the provider's same-attempt execution identity.
+    /// Optional admitted memory-strategy run context forwarded to generators that declare a
+    /// `memory_strategy_contract()`.
+    fn memory_context(&self) -> Option<&gen_core::MemoryRunContext> {
+        None
+    }
+
+    /// Build the [`GenerationRequest`] for one preprocessed `control` map.
     ///
-    /// `preview` is the job's **live** per-image [`gen_core::PreviewSink`] (epic 16948, sc-16962), built by
-    /// [`preview_sink_for`](super::stream) and handed down by [`run_candle_strict_control`]. Every bespoke
-    /// candle provider is invoked BY NAME rather than through `dyn Generator`, so the registry cannot thread
-    /// the sink for it — this parameter is the only route a strict-control lane has to a live sink.
-    ///
-    /// **An impl whose request struct carries a `preview` field must set it from this argument.** Writing
-    /// `preview: Default::default()` compiles, ships, and produces no previews on that lane — a silent
-    /// narrowing that looks green. [`crate::candle_preview_wiring_tests`] reads these lanes' own source
-    /// and fails on exactly that, on every platform, because both candle CI lanes are dispatch-only. An
-    /// impl whose upstream request has no `preview` field yet binds `_preview`; its file is still swept,
-    /// so adding the field upstream without wiring it here is caught the same way.
-    ///
-    /// `plan` is the render plan [`compile_one_before_load`](Self::compile_one_before_load) compiled for
-    /// this exact `control` before the model loaded: `Some` for every pose of a lane whose
-    /// [`requires_preload_plan`](Self::requires_preload_plan) is true, `None` for every other lane.
-    #[allow(clippy::too_many_arguments)]
-    fn generate_one(
+    /// `preview` is the job's **live** per-image [`gen_core::PreviewSink`] (epic 16948, sc-16962);
+    /// implementations must bind it onto `GenerationRequest.preview`, never default it.
+    fn build_request(
         &self,
-        model: &Self::Model,
         control: &Image,
-        plan: Option<&gen_core::RenderPlan>,
+        control_kind: &ControlKind,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<CompletedControlImage>;
-
-    /// Whether this lane compiles a source-bound render plan for every preprocessed control map before
-    /// [`load`](Self::load) opens any weights (SW-6936). The driver then preprocesses the whole pose set
-    /// up front, so a request the provider would refuse fails before the load instead of after it.
-    fn requires_preload_plan(&self) -> bool {
-        false
-    }
-
-    /// Compile one pose's render plan without weights. Called only when
-    /// [`requires_preload_plan`](Self::requires_preload_plan) is true; a lane that opts in must
-    /// override it.
-    fn compile_one_before_load(
-        &self,
-        _control: &Image,
-        _seed: u64,
-        _cancel: &CancelFlag,
-    ) -> WorkerResult<gen_core::RenderPlan> {
-        Err(WorkerError::Engine(format!(
-            "{} declares a pre-load render plan but has no planner",
-            self.engine_label()
-        )))
-    }
+    ) -> GenerationRequest;
 }
 
 pub(super) type CompletedControlImage = (
@@ -169,31 +117,12 @@ pub(super) type CompletedControlImage = (
     Option<gen_core::PagExecutionReport>,
 );
 
-/// Extract exactly one RGB image from a completed bespoke provider call. A missing or extra image
-/// is an engine error; never attach its identity to a different pose's output.
-pub(super) fn completed_control_image(
-    completed: CompletedGeneration,
-) -> WorkerResult<CompletedControlImage> {
-    let CompletedGeneration {
-        generation,
-        execution,
-    } = completed;
-    let pag = generation.pag;
-    match generation.output {
-        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-            Ok((images.remove(0), execution, pag))
-        }
-        _ => Err(WorkerError::Engine(
-            "strict-control provider did not complete exactly one RGB image".into(),
-        )),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn generate_control_item<P: CandleStrictControl>(
     provider: &P,
-    model: &P::Model,
+    generator: &dyn Generator,
     control: &Image,
+    control_kind: &ControlKind,
     plan: Option<&gen_core::RenderPlan>,
     seed: u64,
     cancel: &CancelFlag,
@@ -203,7 +132,15 @@ fn generate_control_item<P: CandleStrictControl>(
     if cancel.is_cancelled() {
         return Ok(None);
     }
-    match provider.generate_one(model, control, plan, seed, cancel, preview, on_progress) {
+    let mut request = provider.build_request(control, control_kind, seed, cancel, preview);
+    match execute_planned_or_direct_single_image(
+        generator,
+        &mut request,
+        plan,
+        provider.memory_context(),
+        provider.engine_label(),
+        on_progress,
+    ) {
         Ok(_) if cancel.is_cancelled() => Ok(None),
         Ok(completed) => Ok(Some(completed)),
         // A poisoned process keeps its fatal class even when cancellation raced it.
@@ -211,23 +148,6 @@ fn generate_control_item<P: CandleStrictControl>(
         Err(_) if cancel.is_cancelled() => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-fn send_control_report(
-    tx: &tokio::sync::mpsc::Sender<GenEvent>,
-    index: usize,
-    execution: ExecutionIdentity,
-    pag: Option<&gen_core::PagExecutionReport>,
-) -> WorkerResult<bool> {
-    let mut facts = JsonObject::new();
-    facts.insert(
-        "workerExecutionReport".into(),
-        serde_json::to_value(execution).map_err(WorkerError::Json)?,
-    );
-    super::lane_controls::record_pag_execution_report(&mut facts, pag);
-    Ok(tx
-        .blocking_send(GenEvent::ImageFacts { index, facts })
-        .is_ok())
 }
 
 /// The shared async preamble + per-pose streaming driver for a candle strict-control lane (sc-8304).
@@ -337,171 +257,114 @@ pub(super) async fn run_candle_strict_control<P: CandleStrictControl>(
     .await;
     let likeness_source_ref = likeness_source.as_ref().map(|(_, id)| id.clone());
 
+    let engine_id = provider.engine_id();
     let engine_label = provider.engine_label();
-    let stream_tag = provider.stream_tag();
+    let load_error_context = provider.load_error_context().to_owned();
+    let load_spec = provider.load_spec();
+    let adapter_count = load_spec.adapters.len();
+    let plan_spec = load_spec.clone();
 
-    let (cancel, rx, blocking) = start_gen_stream_with_cancel(
+    let (cancel, rx, blocking) = start_cached_gen_stream_prepared(
         job.id.clone(),
-        stream_tag,
-        0,
+        engine_id,
+        adapter_count,
+        load_spec,
+        load_error_context,
         move |planning_cancel| {
-            // A planned lane preprocesses every control map and compiles its source-bound plan before
-            // `load` opens any weights, so a request the provider refuses fails here, pre-load.
-            let planned = if provider.requires_preload_plan() {
-                let planned = poses
-                    .iter()
-                    .map(|pose| {
-                        if planning_cancel.is_cancelled() {
-                            return Err(WorkerError::Canceled(
-                                "strict-control generation canceled while planning".into(),
-                            ));
-                        }
-                        let control = preprocess_control_entry(
-                            &control_kind,
-                            user_control.as_ref(),
-                            Some(pose),
-                            control_source.as_ref(),
-                            width,
-                            height,
-                            stickwidth,
-                            depth_weights_dir.as_deref(),
-                        )?;
-                        let plan = provider.compile_one_before_load(
-                            &control,
-                            seed as u64,
-                            planning_cancel,
-                        )?;
-                        Ok((control, plan))
-                    })
-                    .collect::<WorkerResult<Vec<_>>>()?;
-                if planning_cancel.is_cancelled() {
-                    return Err(WorkerError::Canceled(
-                        "strict-control generation canceled before load".into(),
-                    ));
-                }
-                Some(planned)
-            } else {
-                None
-            };
-            let model = provider.load()?;
-            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
-            // included): a classified fault then forgets it instead of running its destructor.
-            let model = crate::DeviceOwned::new(model);
-            // Build the scorer once on the blocking thread (the `!Send` face stack lives here).
+            let registry = crate::inference_runtime::media();
+            let planned = poses
+                .iter()
+                .map(|pose| {
+                    if planning_cancel.is_cancelled() {
+                        return Err(WorkerError::Canceled(
+                            "strict-control generation canceled while planning".into(),
+                        ));
+                    }
+                    let control = preprocess_control_entry(
+                        &control_kind,
+                        user_control.as_ref(),
+                        Some(pose),
+                        control_source.as_ref(),
+                        width,
+                        height,
+                        stickwidth,
+                        depth_weights_dir.as_deref(),
+                    )?;
+                    let req = provider.build_request(
+                        &control,
+                        &control_kind,
+                        seed as u64,
+                        planning_cancel,
+                        &gen_core::PreviewSink::default(),
+                    );
+                    let plan = compile_render_plan(registry, engine_id, &plan_spec, &req)?;
+                    Ok((control, plan))
+                })
+                .collect::<WorkerResult<Vec<_>>>()?;
+            if planning_cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(
+                    "strict-control generation canceled before load".into(),
+                ));
+            }
+            Ok((provider, planned, control_kind))
+        },
+        move |generator, (provider, planned, control_kind), tx, cancel| {
+            // Build the scorer once on the owner thread (the `!Send` face stack lives here).
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
-            Ok((
-                provider,
-                model,
-                poses,
-                planned,
-                scorer,
-                user_control,
-                control_source,
-                depth_weights_dir,
-                control_kind,
-            ))
-        },
-        move |(
-            provider,
-            model,
-            poses,
-            planned,
-            scorer,
-            user_control,
-            control_source,
-            depth_weights_dir,
-            control_kind,
-        ),
-              tx,
-              cancel| {
-            let user_control = user_control.as_ref();
-            let control_source = control_source.as_ref();
-            let depth_weights_dir = depth_weights_dir.as_deref();
             let report_tx = tx.clone();
-            drive_gen_items_scored(tx, poses, move |index, pose, preview, on_progress| {
-                if cancel.is_cancelled() {
-                    return Ok(None);
-                }
-                // Pose = the same `draw_wholebody` skeleton (byte-preserved); canny/depth derive from the
-                // threaded source. A user-supplied control map short-circuits for any kind. A planned
-                // lane reuses the exact map its plan was compiled from.
-                let unplanned_control;
-                let (control, render_plan) = match planned.as_ref() {
-                    Some(planned) => {
-                        let (control, plan) = planned.get(index).ok_or_else(|| {
-                            WorkerError::Engine(format!(
-                                "{engine_label}: no pre-load render plan for pose {index}"
-                            ))
-                        })?;
-                        (control, Some(plan))
+            drive_gen_items_scored(
+                tx,
+                planned,
+                move |index, (control, render_plan), preview, on_progress| {
+                    if cancel.is_cancelled() {
+                        return Ok(None);
                     }
-                    None => {
-                        unplanned_control = preprocess_control_entry(
-                            &control_kind,
-                            user_control,
-                            Some(&pose),
-                            control_source,
-                            width,
-                            height,
-                            stickwidth,
-                            depth_weights_dir,
-                        )?;
-                        (&unplanned_control, None)
+                    let Some((out, execution, pag)) = generate_control_item(
+                        &provider,
+                        generator,
+                        &control,
+                        &control_kind,
+                        render_plan.as_ref(),
+                        seed as u64,
+                        &cancel,
+                        &preview,
+                        on_progress,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    if !send_execution_and_pag_report(&report_tx, index, execution, pag.as_ref())? {
+                        return Ok(None);
                     }
-                };
-                // The job's live per-image preview sink, handed straight to the provider's bespoke request
-                // (epic 16948, sc-16962). `drive_gen_items_scored` built it with `preview_sink_for`, so a
-                // frame emitted on the denoise thread lands as a `GenEvent::Preview` and reaches
-                // `WorkerProgressCard`. This closure used to bind `_preview` and drop it, which is why the
-                // Krea control lane shipped an inert `Default::default()` sink.
-                let Some((out, execution, pag)) = generate_control_item(
-                    &provider,
-                    &model,
-                    control,
-                    render_plan,
-                    seed as u64,
-                    &cancel,
-                    &preview,
-                    on_progress,
-                )?
-                else {
-                    return Ok(None);
-                };
-                if !send_control_report(&report_tx, index, execution, pag.as_ref())? {
-                    return Ok(None);
-                }
-                // Score this finished pose against the cached source embedding (sc-4410). The candle
-                // strict-control lane produces the FINAL image directly (no face-restore pass). Clone
-                // paid ONLY when a scorer exists; a full-body / turned pose with no reliable frontal
-                // face → honest detected:false N/A.
-                let face_likeness = scorer
-                    .as_ref()
-                    .map(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out.width,
-                                height: out.height,
-                                pixels: out.pixels.clone(),
-                            },
-                            likeness_source_ref.as_deref(),
-                        )
-                    })
-                    .transpose()?
-                    .flatten();
-                Ok(Some((
-                    seed,
-                    out.width,
-                    out.height,
-                    out.pixels,
-                    face_likeness,
-                )))
-            })
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                likeness_source_ref.as_deref(),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
+                    Ok(Some((
+                        seed,
+                        out.width,
+                        out.height,
+                        out.pixels,
+                        face_likeness,
+                    )))
+                },
+            )
         },
     );
 
@@ -526,7 +389,8 @@ pub(super) async fn run_candle_strict_control<P: CandleStrictControl>(
 #[cfg(test)]
 mod report_tests {
     use super::*;
-    use gen_core::generator::ExecutionUnavailable;
+    use gen_core::generator::{CompletedGeneration, ExecutionUnavailable};
+    use gen_core::{GenerationOutput, GenerationReport, ModelDescriptor, WeightsSource};
 
     fn unavailable(code: &str) -> ExecutionIdentity {
         ExecutionIdentity::Unavailable {
@@ -538,19 +402,98 @@ mod report_tests {
         }
     }
 
+    struct FixtureGenerator {
+        descriptor: ModelDescriptor,
+        output_count_override: Option<usize>,
+    }
+
+    impl FixtureGenerator {
+        fn new(output_count_override: Option<usize>) -> Self {
+            Self {
+                descriptor: ModelDescriptor {
+                    id: "fixture",
+                    family: "fixture",
+                    backend: "candle",
+                    modality: gen_core::Modality::Image,
+                    capabilities: gen_core::Capabilities::default(),
+                    encoder_contract: None,
+                    denoiser_output_latent_space: None,
+                    required_components: &[],
+                    control_kinds: None,
+                },
+                output_count_override,
+            }
+        }
+    }
+
+    impl Generator for FixtureGenerator {
+        fn descriptor(&self) -> &ModelDescriptor {
+            &self.descriptor
+        }
+
+        fn generate(
+            &self,
+            request: &GenerationRequest,
+            _on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<GenerationOutput> {
+            let seed = request.seed.unwrap_or(0);
+            if let Some(count) = self.output_count_override {
+                return Ok(GenerationOutput::Images(
+                    (0..count)
+                        .map(|_| Image {
+                            width: 1,
+                            height: 1,
+                            pixels: vec![0; 3],
+                        })
+                        .collect(),
+                ));
+            }
+            if seed == 2 {
+                return Err(gen_core::Error::Msg("fixture error".into()));
+            }
+            if seed == 3 {
+                request.cancel.cancel();
+            }
+            if seed == 5 {
+                request.cancel.cancel();
+                return Err(gen_core::Error::ProcessPoisoned("device lost".into()));
+            }
+            if seed == 6 {
+                request.cancel.cancel();
+                return Err(gen_core::Error::Msg("canceled mid-denoise".into()));
+            }
+            Ok(GenerationOutput::Images(vec![Image {
+                width: seed as u32,
+                height: 1,
+                pixels: vec![0; seed as usize * 3],
+            }]))
+        }
+
+        fn generate_with_execution_report(
+            &self,
+            request: &GenerationRequest,
+            on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<CompletedGeneration> {
+            let seed = request.seed.unwrap_or(0);
+            let output = self.generate(request, on_progress)?;
+            Ok(CompletedGeneration {
+                generation: GenerationReport::from_output(output),
+                execution: unavailable(&format!("attempt-{seed}")),
+            })
+        }
+    }
+
     struct Fixture;
 
     impl CandleStrictControl for Fixture {
-        type Model = ();
-
         fn engine_id(&self) -> &'static str {
             "fixture"
         }
         fn engine_label(&self) -> &'static str {
             "fixture"
         }
-        fn stream_tag(&self) -> &'static str {
-            "fixture"
+        fn load_error_context(&self) -> &'static str {
+            "fixture load failed"
         }
         fn out_width(&self) -> u32 {
             1
@@ -561,52 +504,41 @@ mod report_tests {
         fn conditioning_admission(&self) -> ConditioningAdmission {
             ConditioningAdmission::GatedInPreamble { gate: "fixture" }
         }
-        fn load(&self) -> WorkerResult<Self::Model> {
-            Ok(())
+        fn load_spec(&self) -> LoadSpec {
+            LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
         }
-        fn generate_one(
+        fn build_request(
             &self,
-            _model: &Self::Model,
-            _control: &Image,
-            _plan: Option<&gen_core::RenderPlan>,
+            control: &Image,
+            control_kind: &ControlKind,
             seed: u64,
             cancel: &CancelFlag,
             preview: &gen_core::PreviewSink,
-            _on_progress: &mut dyn FnMut(Progress),
-        ) -> WorkerResult<CompletedControlImage> {
-            let _ = preview;
-            if seed == 2 {
-                return Err(WorkerError::Engine("fixture error".into()));
+        ) -> GenerationRequest {
+            GenerationRequest {
+                prompt: "p".to_owned(),
+                width: 1,
+                height: 1,
+                count: 1,
+                seed: Some(seed),
+                conditioning: vec![gen_core::Conditioning::Control {
+                    image: control.clone(),
+                    kind: control_kind.clone(),
+                    scale: Some(1.0),
+                }],
+                preview: preview.clone(),
+                cancel: cancel.clone(),
+                ..Default::default()
             }
-            if seed == 3 {
-                cancel.cancel();
-            }
-            if seed == 5 {
-                // A device fault that races a user cancel.
-                cancel.cancel();
-                return Err(WorkerError::ProcessPoisoned("device lost".into()));
-            }
-            if seed == 6 {
-                cancel.cancel();
-                return Err(WorkerError::Engine("canceled mid-denoise".into()));
-            }
-            Ok((
-                Image {
-                    width: seed as u32,
-                    height: 1,
-                    pixels: vec![0; seed as usize * 3],
-                },
-                unavailable(&format!("attempt-{seed}")),
-                None,
-            ))
         }
     }
 
-    /// Codex P1 on PR #3434: the CUDA FLUX.1 strict-control route has no cache boundary to latch
-    /// quarantine, so a `ProcessPoisoned` that races a cancel must still fail the item with its
-    /// fatal class rather than read as a clean cancel. An ordinary error under cancel stays a cancel.
+    /// Codex P1 on PR #3434: a `ProcessPoisoned` that races a cancel must still fail the item
+    /// with its fatal class rather than read as a clean cancel. An ordinary error under cancel
+    /// stays a cancel.
     #[test]
     fn strict_control_keeps_process_poison_when_cancel_raced_it() {
+        let generator = FixtureGenerator::new(None);
         let control = Image {
             width: 1,
             height: 1,
@@ -615,8 +547,9 @@ mod report_tests {
         let preview = gen_core::PreviewSink::default();
         let poisoned = generate_control_item(
             &Fixture,
-            &(),
+            &generator,
             &control,
+            &ControlKind::Pose,
             None,
             5,
             &CancelFlag::default(),
@@ -629,8 +562,9 @@ mod report_tests {
         );
         let canceled = generate_control_item(
             &Fixture,
-            &(),
+            &generator,
             &control,
+            &ControlKind::Pose,
             None,
             6,
             &CancelFlag::default(),
@@ -643,6 +577,7 @@ mod report_tests {
     #[test]
     fn strict_control_reports_follow_each_success_and_skip_error_cancel_retry() {
         let provider = Fixture;
+        let generator = FixtureGenerator::new(None);
         let control = Image {
             width: 1,
             height: 1,
@@ -654,8 +589,9 @@ mod report_tests {
         let first_cancel = CancelFlag::default();
         let first = generate_control_item(
             &provider,
-            &(),
+            &generator,
             &control,
+            &ControlKind::Pose,
             None,
             1,
             &first_cancel,
@@ -665,13 +601,14 @@ mod report_tests {
         .unwrap()
         .unwrap();
         assert_eq!(first.0.width, 1);
-        assert!(send_control_report(&tx, 0, first.1, first.2.as_ref()).unwrap());
+        assert!(send_execution_and_pag_report(&tx, 0, first.1, first.2.as_ref()).unwrap());
 
         let failed_cancel = CancelFlag::default();
         assert!(generate_control_item(
             &provider,
-            &(),
+            &generator,
             &control,
+            &ControlKind::Pose,
             None,
             2,
             &failed_cancel,
@@ -682,8 +619,9 @@ mod report_tests {
         let canceled = CancelFlag::default();
         assert!(generate_control_item(
             &provider,
-            &(),
+            &generator,
             &control,
+            &ControlKind::Pose,
             None,
             3,
             &canceled,
@@ -696,8 +634,9 @@ mod report_tests {
         let retry_cancel = CancelFlag::default();
         let retry = generate_control_item(
             &provider,
-            &(),
+            &generator,
             &control,
+            &ControlKind::Pose,
             None,
             4,
             &retry_cancel,
@@ -707,7 +646,7 @@ mod report_tests {
         .unwrap()
         .unwrap();
         assert_eq!(retry.0.width, 4);
-        assert!(send_control_report(&tx, 1, retry.1, retry.2.as_ref()).unwrap());
+        assert!(send_execution_and_pag_report(&tx, 1, retry.1, retry.2.as_ref()).unwrap());
 
         let first_fact = rx.try_recv().unwrap();
         let retry_fact = rx.try_recv().unwrap();
@@ -722,24 +661,26 @@ mod report_tests {
 
     #[test]
     fn completed_control_image_refuses_missing_or_extra_outputs() {
-        for images in [
-            Vec::new(),
-            vec![
-                Image {
-                    width: 1,
-                    height: 1,
-                    pixels: vec![0; 3]
-                };
-                2
-            ],
-        ] {
-            let completed = CompletedGeneration {
-                generation: gen_core::GenerationReport::from_output(GenerationOutput::Images(
-                    images,
-                )),
-                execution: unavailable("fixture"),
-            };
-            assert!(completed_control_image(completed).is_err());
+        let control = Image {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 3],
+        };
+        let preview = gen_core::PreviewSink::default();
+        for count in [0, 2] {
+            let generator = FixtureGenerator::new(Some(count));
+            assert!(generate_control_item(
+                &Fixture,
+                &generator,
+                &control,
+                &ControlKind::Pose,
+                None,
+                1,
+                &CancelFlag::default(),
+                &preview,
+                &mut |_| {},
+            )
+            .is_err());
         }
     }
 }

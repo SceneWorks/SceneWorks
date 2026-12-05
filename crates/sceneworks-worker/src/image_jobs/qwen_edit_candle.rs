@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::requested_receipt_variant;
+use super::conditioning::build_reference_conditioning;
 use super::conditioning::candle_conditioned_edit_work;
 use super::conditioning::load_reference_image;
 #[cfg(test)]
@@ -24,21 +25,21 @@ use super::nvfp4_selected;
 use super::quantization::gate_tier_key;
 use super::quantization::gate_tier_key_resolved;
 use super::quantization::tier_key_from_resolved_dir;
+use super::render::compile_render_plan;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_and_pag_report;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_u32_with;
 #[cfg(test)]
 use super::standard_tier_subdir_gated;
 use super::stream::drive_gen_items;
-use super::stream::start_gen_stream;
+use super::stream::start_cached_gen_stream_prepared;
 use super::AdapterKind;
 use super::AdapterSpec;
-use super::GenerationOutput;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::QwenEdit;
-use super::QwenEditPaths;
-use super::QwenEditRequest;
 use crate::huggingface_snapshot_dir;
 use crate::read_safetensors_header;
 use crate::resolve_app_managed_model_dir;
@@ -1260,29 +1261,90 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     };
     apply_request_scoped_candle_residency(use_sequential, &mut generation_memory);
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let qwen_edit_engine_id: &'static str = match request.model.as_str() {
+        "qwen_image_edit_2509" => "qwen_image_edit_2509",
+        "qwen_image_edit_2511" => "qwen_image_edit_2511",
+        "qwen_image_edit_2511_lightning" => "qwen_image_edit_2511_lightning",
+        _ => "qwen_image_edit",
+    };
+    let build_qwen_edit_request =
+        move |seed: i64,
+              prompt: String,
+              negative: &str,
+              active_references: &[Image],
+              sampling: &gen_core::GenerationRequest,
+              preview: gen_core::PreviewSink,
+              cancel: &gen_core::CancelFlag| {
+            let mut req = GenerationRequest {
+                prompt,
+                negative_prompt: (!negative.is_empty()).then(|| negative.to_owned()),
+                width,
+                height,
+                count: 1,
+                seed: Some(seed as u64),
+                steps: Some(steps),
+                guidance: Some(guidance),
+                true_cfg: Some(guidance),
+                sampler: sampling.sampler.clone(),
+                scheduler: sampling.scheduler.clone(),
+                scheduler_shift: sampling.scheduler_shift,
+                memory: generation_memory,
+                conditioning: build_reference_conditioning(active_references),
+                // Live per-image preview sink (epic 16948, sc-16962).
+                preview,
+                cancel: cancel.clone(),
+                ..Default::default()
+            };
+            req.features.pag = sampling.features.pag.clone();
+            req
+        };
+    let planning_work = work.clone();
+    let planning_negative = negative.clone();
+    let planning_sampling = sampling.clone();
+    let planning_poses = pose_inputs.clone();
+    let plan_spec = provider_load_spec.clone();
+
+    let (cancel, rx, blocking) = start_cached_gen_stream_prepared(
         job.id.clone(),
-        "qwen_edit",
+        qwen_edit_engine_id,
         adapter_count,
-        move || {
-            let model = QwenEdit::load_with_memory_context(
-                &QwenEditPaths {
-                    root: qwen_base,
-                    text_encoder: None,
-                    adapters,
-                    // Compatibility-only load field. The fit gate's lifecycle decision is carried by
-                    // each request below so one loaded provider can serve both residency modes.
-                    offload_policy: gen_core::OffloadPolicy::Resident,
-                },
-                &provider_load_spec,
-                &memory_context,
-            )
-            .map_err(|error| crate::generation_error("Qwen edit load failed", error))?;
-            Ok((model, references, memory_context))
+        provider_load_spec,
+        "Qwen edit load failed".to_owned(),
+        move |planning_cancel| {
+            let registry = crate::inference_runtime::media();
+            let plans = planning_work
+                .into_iter()
+                .enumerate()
+                .map(|(index, (seed, prompt))| {
+                    let pose_references = planning_poses.as_ref().map(|poses| {
+                        qwen_edit_candle_pose_references(
+                            &references[0],
+                            &poses[index],
+                            width,
+                            height,
+                        )
+                    });
+                    let active_references = pose_references.as_deref().unwrap_or(&references);
+                    let req = build_qwen_edit_request(
+                        seed,
+                        prompt,
+                        &planning_negative,
+                        active_references,
+                        &planning_sampling,
+                        gen_core::PreviewSink::default(),
+                        planning_cancel,
+                    );
+                    compile_render_plan(registry, qwen_edit_engine_id, &plan_spec, &req)
+                })
+                .collect::<WorkerResult<Vec<_>>>()?;
+            if planning_cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(
+                    "Qwen edit generation canceled before load".into(),
+                ));
+            }
+            Ok((references, plans))
         },
-        move |(model, references, memory_context), tx, cancel| {
-            // A typed fault classified mid-run must not let the model destructor touch the device.
-            let model = crate::DeviceOwned::new(model);
+        move |generator, (references, plans), tx, cancel| {
             let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
@@ -1291,35 +1353,6 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = QwenEditRequest {
-                        prompt,
-                        negative: negative.clone(),
-                        width,
-                        height,
-                        steps: steps as usize,
-                        sampler: sampling.sampler.as_deref().map(str::to_owned),
-                        scheduler: sampling.scheduler.as_deref().map(str::to_owned),
-                        scheduler_shift: sampling.scheduler_shift,
-                        guidance,
-                        seed: seed as u64,
-                        lightning,
-                        stage_residency: use_sequential,
-                        memory: generation_memory,
-                        pag: sampling.features.pag.clone(),
-                        cancel: cancel.clone(),
-                        // The job's LIVE per-image preview sink (epic 16948, sc-16962), built by
-                        // `preview_sink_for` and handed in by `drive_gen_items`. Qwen-Image-Edit emits
-                        // per-step latent previews at inference `5b6d6aa` (introduced by sc-16952);
-                        // the frames are of the TARGET only — the reference latents are concatenated
-                        // onto the DiT sequence inside the predict closure and narrowed straight back
-                        // off, so the sampler's running latent never carries a reference token.
-                        //
-                        // This closure used to bind `_preview` and drop it. `Default::default()` — or
-                        // `..Default::default()`, which reads more innocent and does the same thing —
-                        // would compile and ship an inert sink: green, and no previews on this lane.
-                        // `crate::candle_preview_wiring_tests` reads this source and fails on both.
-                        preview,
-                    };
                     let pose_references = pose_inputs.as_ref().map(|poses| {
                         qwen_edit_candle_pose_references(
                             &references[0],
@@ -1329,50 +1362,31 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                         )
                     });
                     let active_references = pose_references.as_deref().unwrap_or(&references);
-                    let result = model.generate_with_memory_context_with_execution_report(
-                        &memory_context,
-                        &req,
+                    let mut req = build_qwen_edit_request(
+                        seed,
+                        prompt,
+                        &negative,
                         active_references,
-                        &mut *on_progress,
+                        &sampling,
+                        preview,
+                        &cancel,
                     );
-                    let completed = match result {
-                        Ok(completed) => completed,
-                        // A poisoned process keeps its fatal class even when cancellation raced it.
-                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
-                            return Err(super::render::generation_error(
-                                "Qwen edit generation failed",
-                                error,
-                            ));
-                        }
+                    let render_plan = plans.get(index).and_then(Option::as_ref);
+                    let (out, execution, pag) = match execute_planned_or_direct_single_image(
+                        generator,
+                        &mut req,
+                        render_plan,
+                        Some(&memory_context),
+                        "Qwen edit",
+                        on_progress,
+                    ) {
+                        Ok(result) => result,
+                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(crate::generation_error(
-                                "Qwen edit generation failed",
-                                error,
-                            ));
-                        }
+                        Err(error) => return Err(error),
                     };
-                    let out = match completed.generation.output {
-                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                            images.remove(0)
-                        }
-                        _ => {
-                            return Err(WorkerError::Engine(
-                                "Qwen edit returned an incomplete image".into(),
-                            ))
-                        }
-                    };
-                    let mut facts = JsonObject::new();
-                    facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
-                    );
-                    super::lane_controls::record_pag_execution_report(
-                        &mut facts,
-                        completed.generation.pag.as_ref(),
-                    );
-                    let _ = facts_tx
-                        .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    let _ =
+                        send_execution_and_pag_report(&facts_tx, index, execution, pag.as_ref())?;
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )

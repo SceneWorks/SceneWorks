@@ -115,92 +115,13 @@ use runtime_cuda::calibration::instantid::{
 };
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda::utilities::instantid_geometry::{BodyPoint, FACE_RESTORE_PROMPT};
-// SDXL IP-Adapter-Plus reference provider (sc-5488, epic 5480) — the candle (Windows/CUDA) reference-
-// conditioning sibling of the InstantID lane, living in `candle-gen-sdxl` (it composes that crate's
-// IP-Adapter Resampler + the new CLIP ViT-H image encoder + a pure-IP denoise). Candle-only: macOS keeps
-// the MLX SDXL IP path (the registry `SdxlSubMode::Ip`), so these named types resolve only off-Mac.
-// The bespoke reference route (`image_jobs/sdxl_ipadapter.rs`) uses this named utility export.
+// Memory-contract path descriptors retained only for pre-load contract derivation on Kolors and
+// PuLID; execution for all migrated Candle image routes runs through cached `dyn Generator`
+// (`SW-7058`, `LANE-3`, `REG-6`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::sdxl::{
-    IpAdapterSdxl, IpAdapterSdxlPaths, IpAdapterSdxlRequest, SdxlEdit, SdxlEditPaths,
-    SdxlEditRequest,
-};
-// FLUX.2-klein reference / img2img edit provider (sc-5487, epic 5480) — the candle (Windows/CUDA) FLUX.2
-// edit lane (the sibling of the SDXL edit lane above), living in `candle-gen-flux2` (Kontext-style
-// reference token-concat over the txt2img FLUX.2 stack + the VAE encoder). Candle-only: macOS keeps the
-// MLX `flux2_klein_9b_edit` registry path. The bespoke edit route
-// (`image_jobs/flux2_edit_candle.rs`) uses this named utility export. The same crate carries `Flux2Control`
-// (FLUX.2-dev Fun-Controlnet-Union strict-pose VACE branch, sc-7460) the candle pose route
-// (`image_jobs/flux2_control_candle.rs`, sc-7736) drives.
+use runtime_cuda::calibration::kolors::{IpAdapterKolorsPaths, KolorsControlPaths};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::flux2::{
-    Flux2Control, Flux2ControlPaths, Flux2ControlRequest, Flux2Edit, Flux2EditPaths,
-    Flux2EditRequest,
-};
-// Kolors IP-Adapter-Plus reference provider (sc-5488, epic 5480) — the candle (Windows/CUDA) Kolors
-// sibling of the SDXL IP lane, living in `candle-gen-kolors` (it reuses candle-gen-sdxl's vendored IP
-// UNet + the CLIP ViT-L/14-336 image encoder, with the Kolors ChatGLM3 conditioning + leading-Euler
-// sampler). Candle-only: macOS keeps the MLX Kolors IP path (the registry `Reference` route), so these
-// named types resolve only off-Mac. The bespoke reference route
-// (`image_jobs/kolors_ipadapter.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::kolors::{
-    IpAdapterKolors, IpAdapterKolorsPaths, IpAdapterKolorsRequest,
-};
-// FLUX XLabs IP-Adapter reference provider (sc-5872, epic 5480) — the candle (Windows/CUDA) FLUX sibling
-// of the SDXL/Kolors IP lanes, living in `candle-gen-flux` (the forked FLUX DiT with the per-double-block
-// XLabs seam + the pooled CLIP-ViT-L image encoder). Candle-only: macOS keeps the MLX FLUX XLabs IP path
-// (epic 3621, the registry `Reference` route). The bespoke route
-// (`image_jobs/flux_ipadapter.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::flux::{IpAdapterFlux, IpAdapterFluxPaths, IpAdapterFluxRequest};
-// FLUX.1-dev strict-control Fun-Controlnet-Union provider (sc-8412, epic 8236) — the candle (Windows/CUDA)
-// FLUX.1-dev sibling of the FLUX.2 / Z-Image / Qwen strict-control lanes, living in `candle-gen-flux` (the
-// Shakker Union-Pro-2.0 residual-emitter control branch overlaid on the FLUX.1-dev base via the
-// compose-ready DiT seam). Candle-only: macOS keeps the MLX `flux1_dev_control` registry generator
-// (flux1_control.rs). The bespoke control route (`image_jobs/flux1_control_candle.rs`) uses this
-// named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::flux::{Flux1ControlPaths, Flux1ControlRequest, Flux1DevControl};
-// Qwen-Image 2512-Fun-Controlnet-Union (strict control) provider (sc-5489 origin / sc-8350 repoint, epic
-// 8236) — the candle (Windows/CUDA) strict-control lane. As of sc-8350 this rides the input-agnostic
-// `QwenFunControl` VACE engine on the Qwen-Image-2512 base (the InstantX `QwenControl` is retired on the
-// candle lane; the engine stays in the crate, unused by the worker). Candle-only: macOS keeps the MLX
-// `qwen_image_control` registry generator. The bespoke control route
-// (`image_jobs/qwen_control.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::qwen_image::{
-    QwenFunControl, QwenFunControlPaths, QwenFunControlRequest,
-};
-// Qwen-Image-Edit provider (sc-5487, epic 5480) — the candle (Windows/CUDA) reference-edit lane (the
-// last family of sc-5487; SDXL + FLUX.2-klein edit already shipped). Candle-only: macOS keeps the MLX
-// `qwen_image_edit` registry path. The bespoke edit route (`image_jobs/qwen_edit_candle.rs`) uses
-// this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::qwen_image::{QwenEdit, QwenEditPaths, QwenEditRequest};
-// Kolors ControlNet (strict pose) provider (sc-5489, epic 5480) — the candle (Windows/CUDA) Kolors
-// sibling of the Qwen strict-pose lane, living in `candle-gen-kolors` (it reuses candle-gen-sdxl's
-// vendored UNet + the SDXL `ControlNet`, with the Kolors ChatGLM3 conditioning + leading-Euler sampler).
-// Candle-only: macOS keeps the MLX Kolors ControlNet path. The bespoke pose route
-// (`image_jobs/kolors_control.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::kolors::{KolorsControl, KolorsControlPaths, KolorsControlRequest};
-// Z-Image Fun-ControlNet (strict pose) provider (sc-5489, epic 5480) — the candle (Windows/CUDA)
-// Z-Image sibling of the Qwen/Kolors strict-pose lanes, living in `candle-gen-z-image` (the VACE-style
-// dual-injection control on the vendored DiT). Candle-only: macOS keeps the MLX `z_image_turbo_control`
-// registry generator. The bespoke pose route (`image_jobs/zimage_control.rs`) uses this named utility
-// export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::z_image::{ZImageControl, ZImageControlPaths, ZImageControlRequest};
-// PuLID-FLUX face-identity provider (sc-5492, epic 5480) — the candle (Windows/CUDA) sibling of the
-// macOS `pulid_flux` registry generator, living in `candle-gen-pulid` (the EVA02-CLIP tower + IDFormer
-// + the 20 PerceiverAttentionCA modules injected into the forked FLUX DiT via the post-block
-// `DitImageInjector` seam, composing the gen-core FaceEmbedder + the BiSeNet `face_features_image`).
-// Candle-only: macOS keeps the inventory-registered `pulid_flux` MLX generator; the candle `PulidFlux`
-// is a bespoke provider referenced BY NAME (like `InstantId`), so no `as _;` anchor is needed — this is
-// the named-type import the bespoke route (`image_jobs/pulid_candle.rs`) drives.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::pulid::{PulidFlux, PulidFluxPaths, PulidFluxRequest};
+use runtime_cuda::calibration::pulid::PulidFluxPaths;
 
 /// The stub adapter id recorded on generated assets (matches the contract fixture
 /// `tests/fixtures/rust_migration_contracts/sidecars/asset-image.sceneworks.json`).
@@ -986,56 +907,51 @@ async fn run_image_generate_job_unexplained(
 
     let backend = backend_label(&settings.gpu_id);
 
-    // SW-7057 (LANE-1 / APP-5): plan every real image job through the shared GenerationLane
-    // (`PlanValidate -> ModelSpecSnapshot -> Route`), preserving existing backend route choices
-    // while freezing the RouteResolver (SW-7058) and AttemptPublisher (SW-7059) seams.
-    let route_ctx = {
+    // SW-7058 (LANE-2 / APP-5): plan every image job through the shared GenerationLane using the
+    // data-driven `DataDrivenImageRouteResolver` backed by `ProviderRegistry`,
+    // `CheckpointAdapterRegistration`, and manifest policy (`ModelSpec`).
+    let route_input = {
         #[cfg(native_lane)]
-        let engine_id = mlx_model(&request.model)
-            .map(|model| model.engine_id().to_owned())
-            .unwrap_or_default();
+        {
+            if let Some(selected) = route.as_ref() {
+                selected
+                    .kind()
+                    .to_route_resolution_input(&request, plan.image_count, backend)
+            } else {
+                let mut stub =
+                    crate::generation_lane::route_resolver::ImageRouteResolutionInput::for_class(
+                        request.model.clone(),
+                        backend,
+                        crate::generation_lane::route_resolver::ImageRouteClass::TextToImage,
+                        plan.image_count,
+                    );
+                stub.route_name_override = Some("Stub".to_owned());
+                stub.adapter_label_override = Some(plan.adapter.to_owned());
+                stub.uses_shared_generator_cache_override = Some(false);
+                stub
+            }
+        }
         #[cfg(not(native_lane))]
-        let engine_id = String::new();
-
-        #[cfg(native_lane)]
-        let route_name = route
-            .as_ref()
-            .map(|selected| format!("{:?}", selected.kind()))
-            .unwrap_or_else(|| "Stub".to_owned());
-        #[cfg(not(native_lane))]
-        let route_name = "Stub".to_owned();
-
-        #[cfg(native_lane)]
-        let render_plan_mode = if render::is_eng2_preload_planned_engine(&engine_id) {
-            crate::generation_lane::RenderPlanMode::CompileRenderPlan
-        } else {
-            crate::generation_lane::RenderPlanMode::Direct
-        };
-        #[cfg(not(native_lane))]
-        let render_plan_mode = crate::generation_lane::RenderPlanMode::Direct;
-
-        #[cfg(native_lane)]
-        let uses_shared_generator_cache = route.is_some();
-        #[cfg(not(native_lane))]
-        let uses_shared_generator_cache = false;
-
-        crate::generation_lane::image_adapter::ImageRouteContext {
-            model_id: request.model.clone(),
-            engine_id,
-            backend: backend.to_owned(),
-            route_name,
-            adapter_label: plan.adapter.to_owned(),
-            expected_outputs: plan.image_count,
-            render_plan_mode,
-            uses_shared_generator_cache,
+        {
+            let mut stub =
+                crate::generation_lane::route_resolver::ImageRouteResolutionInput::for_class(
+                    request.model.clone(),
+                    backend,
+                    crate::generation_lane::route_resolver::ImageRouteClass::TextToImage,
+                    plan.image_count,
+                );
+            stub.route_name_override = Some("Stub".to_owned());
+            stub.adapter_label_override = Some(plan.adapter.to_owned());
+            stub.uses_shared_generator_cache_override = Some(false);
+            stub
         }
     };
     let lane_plan = crate::generation_lane::GenerationLane::plan(
         &job.id,
         job.job_type.clone(),
         &request.model,
-        &route_ctx,
-        &crate::generation_lane::image_adapter::ImageRouteResolver,
+        &route_input,
+        &crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime(),
         crate::generation_lane::WatchdogPolicy::for_settings(settings),
     )?;
 

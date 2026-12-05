@@ -51,19 +51,19 @@ use crate::architecture_tests::code_without_comments_or_literals;
 /// cannot prove the field is there at all. Reverting `Flux2EditRequest.preview` to an inert default
 /// was caught, while deleting the line outright was not.
 const WIRED_LANES: &[(&str, &str)] = &[
-    ("Krea2ControlRequest", "krea_control_candle.rs"),
-    ("QwenFunControlRequest", "qwen_control.rs"),
-    ("QwenEditRequest", "qwen_edit_candle.rs"),
-    ("SdxlEditRequest", "sdxl_edit_candle.rs"),
-    ("IpAdapterSdxlRequest", "sdxl_ipadapter.rs"),
-    ("KolorsControlRequest", "kolors_control.rs"),
-    ("IpAdapterKolorsRequest", "kolors_ipadapter.rs"),
-    ("Flux2EditRequest", "flux2_edit_candle.rs"),
-    ("Flux2ControlRequest", "flux2_control_candle.rs"),
-    ("Flux1ControlRequest", "flux1_control_candle.rs"),
-    ("IpAdapterFluxRequest", "flux_ipadapter.rs"),
-    ("PulidFluxRequest", "pulid_candle.rs"),
-    ("ZImageControlRequest", "zimage_control.rs"),
+    ("GenerationRequest", "krea_control_candle.rs"),
+    ("GenerationRequest", "qwen_control.rs"),
+    ("GenerationRequest", "qwen_edit_candle.rs"),
+    ("GenerationRequest", "sdxl_edit_candle.rs"),
+    ("GenerationRequest", "sdxl_ipadapter.rs"),
+    ("GenerationRequest", "kolors_control.rs"),
+    ("GenerationRequest", "kolors_ipadapter.rs"),
+    ("GenerationRequest", "flux2_edit_candle.rs"),
+    ("GenerationRequest", "flux2_control_candle.rs"),
+    ("GenerationRequest", "flux1_control_candle.rs"),
+    ("GenerationRequest", "flux_ipadapter.rs"),
+    ("GenerationRequest", "pulid_candle.rs"),
+    ("GenerationRequest", "zimage_control.rs"),
 ];
 
 /// Files that receive the job's live sink and must forward it into a bespoke provider. Each must
@@ -518,13 +518,13 @@ fn no_bespoke_candle_request_hides_its_preview_behind_a_rest_init() {
                 .map(|offender| format!("src/image_jobs/{file}: {offender}")),
         );
     }
-    // A sweep that inspected nothing is indistinguishable from a clean sweep. Each wired lane's
-    // literal is itself a bespoke `*Request` block, so fewer than that many means the scan broke.
+    // A sweep that inspected nothing is indistinguishable from a clean sweep. After SW-7058
+    // migrated the 13 bespoke Candle lanes onto `GenerationRequest`, only the narrow extended
+    // InstantID action hook (`InstantIdRequest`) remains a bespoke `*Request` block.
     assert!(
-        inspected >= WIRED_LANES.len(),
-        "the rest-init sweep inspected only {inspected} bespoke `*Request` blocks under \
-         src/image_jobs/, expected at least {} — the source scan is broken, not the lanes",
-        WIRED_LANES.len()
+        inspected >= 1,
+        "the rest-init sweep inspected {inspected} bespoke `*Request` blocks under \
+         src/image_jobs/, expected at least 1 — the source scan is broken, not the lanes",
     );
     assert!(
         offenders.is_empty(),

@@ -19,6 +19,7 @@ use crate::WorkerResult;
 #[cfg(test)]
 use serde_json::json;
 
+#[cfg(test)]
 pub(super) use crate::generation_lane::consumer::encode_preview_data_url;
 #[cfg(test)]
 pub(super) use crate::generation_lane::consumer::{
@@ -40,6 +41,7 @@ pub(super) fn take_prompt_enhancement_fact(
 }
 
 /// Latest per-step preview frame for the in-flight image (epic 16624, sc-16904).
+#[cfg(test)]
 pub(super) struct PreviewSlot {
     pub(super) index: usize,
     pub(super) current: u32,

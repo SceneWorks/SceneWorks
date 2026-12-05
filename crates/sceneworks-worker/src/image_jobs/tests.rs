@@ -6279,9 +6279,10 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
         "the shared selector must exclusively grant Qwen residency; the legacy gate may not select"
     );
     assert!(
-        qwen_stream.contains("QwenEdit::load_with_memory_context(")
-            && qwen_stream.contains("&provider_load_spec,")
-            && qwen_stream.contains("model.generate_with_memory_context_with_execution_report("),
+        qwen_stream.contains("start_cached_gen_stream_prepared(")
+            && qwen_stream.contains("provider_load_spec,")
+            && qwen_stream.contains("execute_planned_or_direct_single_image(")
+            && qwen_stream.contains("Some(&memory_context)"),
         "Qwen admission context and its exact tier/load receipt must remain provider-owned across load and generation"
     );
     let qwen_adapter_setup = between(
@@ -6310,8 +6311,8 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     );
     let start_args = between(
         qwen_stream,
-        "let (cancel, rx, blocking) = start_gen_stream(",
-        "move || {",
+        "let (cancel, rx, blocking) = start_cached_gen_stream_prepared(",
+        "move |planning_cancel| {",
     );
     assert!(
         start_args.contains("adapter_count,"),
@@ -18591,10 +18592,13 @@ fn sdxl_control_bespoke_load_applies_fit_and_flash_state_before_allocation() {
         .find("apply_sdxl_control_flash_attn(flash_attn);")
         .expect("the bespoke Candle route applies per-request flash attention");
     let load = source
-        .find("crate::inference_runtime::load(SDXL_CONTROL_ENGINE_ID, &spec)")
-        .expect("the provider load remains explicit");
+        .find("start_cached_gen_stream_prepared(")
+        .expect("the cached provider stream remains explicit");
+    let drive = source
+        .find("drive_gen_items(")
+        .expect("generation items are driven after the prepare hook");
     assert!(finalized < mlx_gate && finalized < candle_gate);
-    assert!(mlx_gate < load && candle_gate < load && flash < load);
+    assert!(mlx_gate < load && candle_gate < load && load < flash && flash < drive);
 }
 
 /// `requested_control_kind`: default Pose (no `controlMode` → byte-preserved pose path); parse
@@ -21078,13 +21082,19 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
     let ip = include_str!("kolors_ipadapter.rs");
     let control = include_str!("kolors_control.rs");
 
-    for (route, source, dispatch_marker) in [
+    for (route, source, dispatch_marker, memory_marker) in [
         (
             "IP-Adapter",
             ip,
-            "IpAdapterKolors::load_with_memory_context",
+            "start_cached_gen_stream(",
+            "execute_planned_or_direct_single_image(",
         ),
-        ("ControlNet", control, "run_candle_strict_control("),
+        (
+            "ControlNet",
+            control,
+            "run_candle_strict_control(",
+            "fn memory_context(&self)",
+        ),
     ] {
         let selector = source
             .find("evaluate_shared_bespoke_image(")
@@ -21102,7 +21112,7 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
             "KOLORS_BASE_REVISION",
             "KOLORS_REQUEST_EVIDENCE_REVISION",
             "image_memory_strategy_selected",
-            "generate_with_memory_context",
+            memory_marker,
         ] {
             assert!(source.contains(marker), "{route} omitted {marker}");
         }
@@ -24038,6 +24048,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "start_gen_stream(",
             "start_gen_stream_with_cancel(",
             "start_cached_gen_stream(",
+            "start_cached_gen_stream_prepared(",
             "start_cached_gen_stream_with_request_state(",
             "start_cached_gen_stream_after_cold_admission(",
             "start_cached_gen_stream_after_cold_admission_with_placement(",
@@ -24291,7 +24302,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             .find("admit_conditioning_overlay(")
             .expect("the gate call is inside the driver")
             < preamble
-                .find("start_gen_stream_with_cancel(")
+                .find("start_cached_gen_stream_prepared(")
                 .expect("the driver starts a generation stream"),
         "the conditioning gate must run BEFORE the load stream starts, or it is not a PRE-flight check \
          (sc-16069)"
@@ -24370,6 +24381,8 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         let handoff = [
             "start_gen_stream(",
             "start_gen_stream_with_cancel(",
+            "start_cached_gen_stream(",
+            "start_cached_gen_stream_prepared(",
             "run_candle_strict_control(",
         ]
         .iter()
@@ -30015,24 +30028,33 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
     let detail = include_str!("detail.rs");
     let base = include_str!("candle.rs");
     let render = include_str!("render.rs");
-    for (label, source) in [("edit", edit), ("ip", ip)] {
+    for (label, source, route_id) in [
+        ("edit", edit, "\"sdxl_edit\""),
+        ("ip", ip, "\"sdxl_ip_adapter\""),
+    ] {
         assert!(
             source.contains("let adapters = resolve_adapters(request, settings)?;"),
             "{label} must resolve the request's ordered adapter stack"
         );
         assert!(
-            source.contains("adapters,"),
-            "{label} must pass the resolved stack into the provider constructor"
+            source.contains("adapters.clone()") || source.contains("adapters,"),
+            "{label} must pass the resolved stack into the provider LoadSpec"
         );
         assert!(
             !source.contains("adapters: Vec::new()"),
             "{label} must not drop adapters at the provider boundary"
         );
         assert!(source.contains("admit_sdxl_bespoke_memory("));
-        assert!(source.contains("load_admitted("));
+        assert!(
+            source.contains("start_cached_gen_stream(") && source.contains(route_id),
+            "{label} must load through the cached `{route_id}` dyn Generator route"
+        );
     }
     assert!(detail.contains("admit_sdxl_bespoke_memory("));
-    assert!(detail.contains("SdxlDetail::load_admitted("));
+    assert!(
+        detail.contains("with_cached_generator(") && detail.contains("\"sdxl_detail\""),
+        "detail must load Candle through the cached `sdxl_detail` dyn Generator route"
+    );
     assert!(detail.contains("TILE_CONTROLNET_REVISION"));
     // sc-20799: an overridden `tileControlNetRepo` is a previously-working user control. It must
     // still run — conservatively, as an UNCERTIFIED artifact that can borrow no packaged receipt —

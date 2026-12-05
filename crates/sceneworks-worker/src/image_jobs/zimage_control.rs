@@ -1,6 +1,5 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
-use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::candle_certified_hf_artifact_path;
@@ -17,13 +16,13 @@ use super::strict_control::trusted_control_weight_revision;
 use super::zimage::zimage_control_raw_settings;
 use super::CancelFlag;
 use super::CandleStrictControl;
+use super::Conditioning;
+use super::ControlKind;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::Progress;
-use super::ZImageControl;
-use super::ZImageControlPaths;
-use super::ZImageControlRequest;
+use super::LoadSpec;
 use crate::conditioning_fit::{ConditioningAdmission, ConditioningFootprint};
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
@@ -420,8 +419,6 @@ pub(super) fn zimage_strict_control_test_cfg(control: &ZImageStrictControl) -> (
 }
 
 impl CandleStrictControl for ZImageStrictControl {
-    type Model = ZImageControl;
-
     fn engine_id(&self) -> &'static str {
         self.engine_id
     }
@@ -430,8 +427,8 @@ impl CandleStrictControl for ZImageStrictControl {
         ZIMAGE_CTRL_ENGINE
     }
 
-    fn stream_tag(&self) -> &'static str {
-        "zimage_control"
+    fn load_error_context(&self) -> &'static str {
+        "Z-Image strict-pose control load failed"
     }
 
     fn out_width(&self) -> u32 {
@@ -443,14 +440,12 @@ impl CandleStrictControl for ZImageStrictControl {
     }
 
     /// The Z-Image base snapshot + the Fun-ControlNet overlay, plus the PiD decoder pair when this
-    /// generation opted in — every path [`Self::load`] holds co-resident (sc-16069).
+    /// generation opted in (sc-16069).
     fn conditioning_admission(&self) -> ConditioningAdmission {
         let mut overlays = vec![self.controlnet.as_path()];
         overlays.extend(crate::conditioning_fit::pid_paths(
             self.load_spec.pid.as_ref(),
         ));
-        // The LoRA/LoKr stack is co-resident with the control branch, so it belongs in both the
-        // selected-encoder floor below and the plain snapshot floor.
         overlays.extend(self.adapters.iter().map(|adapter| adapter.path.as_path()));
         if let Some(text_encoder) = self.load_spec.text_encoder.as_ref() {
             let transformer = self.snapshot.join("transformer");
@@ -482,73 +477,49 @@ impl CandleStrictControl for ZImageStrictControl {
         ))
     }
 
-    fn load(&self) -> WorkerResult<Self::Model> {
-        let paths = ZImageControlPaths {
-            snapshot: self.snapshot.clone(),
-            text_encoder: None,
-            control: self.controlnet.clone(),
-            // Base `z_image` (sc-8680) → the faithful undistilled control path (shift-6.0, ~50-step,
-            // real CFG); `z_image_turbo` → the distilled Turbo path (byte-unchanged).
-            base: self.is_base,
-            adapters: self.adapters.clone(),
-        };
-        self.load_spec
-            .read_prepared_files_unchanged(|| {
-                let model =
-                    ZImageControl::load_with_memory_spec(&paths, &self.load_spec, self.memory)?;
-                match self.load_spec.pid.as_ref() {
-                    Some(pid) => model.with_pid(pid),
-                    None => Ok(model),
-                }
-            })
-            .map_err(|error| {
-                crate::generation_error("Z-Image strict-pose control load failed", error)
-            })
+    fn load_spec(&self) -> LoadSpec {
+        let mut spec = self.load_spec.clone();
+        if !self.adapters.is_empty() && spec.adapters.is_empty() {
+            spec = spec.with_adapters(self.adapters.clone());
+        }
+        spec
     }
 
-    fn generate_one(
+    fn build_request(
         &self,
-        model: &Self::Model,
         control: &Image,
-        // This lane renders without a pre-load plan (`requires_preload_plan` is false).
-        _plan: Option<&gen_core::RenderPlan>,
+        control_kind: &ControlKind,
         seed: u64,
         cancel: &CancelFlag,
-        // Forward the per-item preview sink into the provider; `None` remains the zero-cost default.
         preview: &gen_core::PreviewSink,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
-        // `guidance` + `negative_prompt` drive the base-mode real-CFG denoise; the distilled Turbo path
-        // ignores both (single cond forward), so a `None`/value is inert there. We always forward the
-        // resolved base values — they only take effect when `base = true` in the loaded `ZImageControl`.
-        let req = ZImageControlRequest {
+    ) -> GenerationRequest {
+        let mut req = GenerationRequest {
             prompt: self.prompt.clone(),
-            width: self.width,
-            height: self.height,
-            steps: self.steps as usize,
-            control_scale: self.control_scale,
-            guidance: Some(self.guidance),
-            sampler: self.sampler.clone(),
-            scheduler: self.scheduler.clone(),
-            scheduler_shift: self.scheduler_shift,
             negative_prompt: (!self.negative_prompt.trim().is_empty())
                 .then(|| self.negative_prompt.clone()),
-            seed,
-            // PiD opt-in (sc-8044): in lockstep with the `with_pid` load — `is_some()` ⇒ decoder loaded.
-            use_pid: self.load_spec.pid.is_some(),
-            // The exact declaration/provider selector owns this request-scoped lifecycle block.
-            // A refusal leaves it at the all-disabled default, preserving the historical dense path;
-            // an admitted strict-control contract threads the same value through load and request.
-            memory: self.memory,
+            width: self.width,
+            height: self.height,
+            count: 1,
+            seed: Some(seed),
+            steps: Some(self.steps),
+            guidance: Some(self.guidance),
+            sampler: self.sampler.clone().map(Into::into),
+            scheduler: self.scheduler.clone().map(Into::into),
+            scheduler_shift: self.scheduler_shift,
+            memory: Some(self.memory),
+            conditioning: vec![Conditioning::Control {
+                image: control.clone(),
+                kind: control_kind.clone(),
+                scale: Some(self.control_scale),
+            }],
             preview: preview.clone(),
             cancel: cancel.clone(),
+            ..Default::default()
         };
-        let completed = model
-            .generate_with_execution_report(&req, control, on_progress)
-            .map_err(|error| {
-                super::render::generation_error("Z-Image strict-pose generation failed", error)
-            })?;
-        completed_control_image(completed)
+        if self.load_spec.pid.is_some() {
+            req.features.pid = Some(gen_core::PidParams::enabled());
+        }
+        req
     }
 }
 

@@ -9,6 +9,8 @@ use super::events::consume_gen_events;
 use super::load_spec::candle_artifact_path_matches;
 use super::load_spec::candle_certified_hf_artifact_path;
 use super::memory::candle_resolved_tier_key;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_report;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
@@ -16,14 +18,13 @@ use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_gen_stream;
-use super::GenerationOutput;
+use super::stream::start_cached_gen_stream;
+use super::Conditioning;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::IpAdapterKolors;
 use super::IpAdapterKolorsPaths;
-use super::IpAdapterKolorsRequest;
 use crate::ensure_hf_cached_file;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
@@ -470,12 +471,9 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         }),
     );
     let memory_context = memory_evaluation.context;
-    let load_memory_context = memory_context.clone();
 
-    // Conditioning-overlay VRAM admission (sc-16069, epic 15448) — the Kolors base held co-resident with
-    // the IP-Adapter overlay. This lane loads through the UNcached `start_gen_stream` with a bespoke
-    // `IpAdapterKolorsPaths`, so it reaches neither the `generate_candle_stream` `vram_gate` nor the
-    // `generator_cache` `apply_residency_policy`; before this it allocated unchecked.
+    // Conditioning-overlay VRAM admission (sc-16069, epic 15448) — the Kolors base held co-resident
+    // with the IP-Adapter overlay.
     let mut admission_overlays = vec![ip_adapter.as_path()];
     admission_overlays.extend(adapters.iter().map(|adapter| adapter.path.as_path()));
     admit_conditioning_paths(
@@ -487,36 +485,22 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
     )
     .await?;
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let adapter_count = adapters.len();
+    let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
-        "kolors_ipadapter",
-        0,
-        move || {
-            let paths = IpAdapterKolorsPaths {
-                kolors_base,
-                ip_adapter,
-                adapters,
-            };
-            let model = IpAdapterKolors::load_with_memory_context(&paths, load_memory_context)
-                .map_err(|error| crate::generation_error("Kolors IP-Adapter load failed", error))?;
-            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
-            // included): a classified fault then forgets it instead of running its destructor.
-            let model = crate::DeviceOwned::new(model);
-            // Per-job identity-likeness scorer built ONCE here (`!Send` face stack on the blocking
-            // thread); source embedded once, reused across every output (sc-4411). `None` ⇒ non-fatal
-            // staging / construction failure ⇒ scores omitted.
+        "kolors_ip_adapter",
+        adapter_count,
+        strategy_spec,
+        "Kolors IP-Adapter load failed".to_owned(),
+        move |generator, tx, cancel| {
+            // Per-job identity-likeness scorer built ONCE here (`!Send` face stack on the owner
+            // thread); source embedded once, reused across every output (sc-4411).
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
-            Ok((model, reference, scorer))
-        },
-        move |(model, reference, scorer), tx, cancel| {
-            // `IpAdapterKolors::generate` takes `&mut self` (it sets the IP image tokens on the UNet
-            // before the denoise), so the per-item closure mutates `model`.
-            let mut model = model;
             drive_gen_items_scored(
                 tx.clone(),
                 work,
@@ -524,60 +508,40 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = IpAdapterKolorsRequest {
+                    let mut req = GenerationRequest {
                         prompt,
-                        negative: negative_prompt.clone(),
+                        negative_prompt: (!negative_prompt.is_empty())
+                            .then(|| negative_prompt.clone()),
                         width,
                         height,
-                        steps: steps as usize,
-                        guidance,
-                        ip_adapter_scale: ip_scale,
-                        seed: seed as u64,
-                        sampler: sampler.clone(),
-                        scheduler: scheduler.clone(),
+                        count: 1,
+                        seed: Some(seed as u64),
+                        steps: Some(steps),
+                        guidance: Some(guidance),
+                        sampler: sampler.clone().map(Into::into),
+                        scheduler: scheduler.clone().map(Into::into),
+                        conditioning: vec![Conditioning::Reference {
+                            image: reference.clone(),
+                            strength: Some(ip_scale),
+                        }],
                         preview,
                         cancel: cancel.clone(),
+                        ..Default::default()
                     };
-                    let completed = match model.generate_with_memory_context_with_execution_report(
-                        &memory_context,
-                        &req,
-                        &reference,
-                        &mut *on_progress,
+                    let (out, execution, _pag) = match execute_planned_or_direct_single_image(
+                        generator,
+                        &mut req,
+                        None,
+                        Some(&memory_context),
+                        "Kolors IP-Adapter",
+                        on_progress,
                     ) {
-                        Ok(completed) => completed,
-                        // A poisoned process keeps its fatal class even when cancellation raced it.
-                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
-                            return Err(super::render::generation_error(
-                                "Kolors IP-Adapter generation failed",
-                                error,
-                            ));
-                        }
+                        Ok(result) => result,
+                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(crate::generation_error(
-                                "Kolors IP-Adapter generation failed",
-                                error,
-                            ));
-                        }
+                        Err(error) => return Err(error),
                     };
-                    let out = match completed.generation.output {
-                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                            images.remove(0)
-                        }
-                        _ => {
-                            return Err(WorkerError::Engine(
-                                "Kolors IP-Adapter returned an incomplete image".into(),
-                            ))
-                        }
-                    };
-                    let mut facts = crate::JsonObject::new();
-                    facts.insert(
-                        "workerExecutionReport".into(),
-                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
-                    );
-                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
-                    // Score this finished image against the cached source embedding (sc-4411). Clone paid
-                    // ONLY when a scorer exists; non-frontal → honest detected:false N/A; `None` ⇒ omitted.
+                    let _ = send_execution_report(&tx, index, execution)?;
                     let face_likeness = scorer
                         .as_ref()
                         .map(|scorer| {

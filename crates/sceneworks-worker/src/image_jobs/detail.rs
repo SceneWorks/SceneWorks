@@ -4,18 +4,17 @@ use super::backend_label;
 use super::conditioning::load_reference_alpha;
 use super::conditioning::load_reference_image;
 use super::detail_workflow_share;
-use super::events::encode_preview_data_url;
-use super::events::PreviewSlot;
 use super::image_progress;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::load_spec::candle_certified_hf_artifact_path;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::load_spec::resolve_sdxl_components;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::memory::admit_sdxl_bespoke_memory;
 use super::mlx_model;
 use super::quantization::resolve_quant;
 use super::reattach_alpha;
+use super::render::execute_planned_or_direct_single_image;
 #[cfg(target_os = "macos")]
 use super::sdxl::engine_image_to_rgb;
 use super::workflow_source;
@@ -24,11 +23,7 @@ use super::write_workflow_chunk;
 use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::ControlKind;
-#[cfg(target_os = "macos")]
-use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -38,20 +33,22 @@ use super::Progress;
 #[cfg(target_os = "macos")]
 use super::Quant;
 use super::WeightsSource;
-use crate::cancel_requested_peek;
 use crate::first_safetensors_path;
 use crate::fresh_asset_id;
+use crate::generation_lane::consumer::{
+    consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
+};
+use crate::generation_lane::{
+    AttemptPublisher, BoxFuture, GenerationLane, GenerationRouteTarget, OutputSink, ProgressUpdate,
+    RouteResolver, StagedOutputArtifact, StagedOutputInput, TerminalReceipt, TypedGenerationOutput,
+    WatchdogPolicy,
+};
 use crate::heartbeat;
 use crate::huggingface_snapshot_dir;
 use crate::now_rfc3339;
-use crate::progress_report_interval;
-use crate::shutdown_requested;
-use crate::task_join_error;
+use crate::stream_supervision::ApiStreamControl;
 use crate::update_job;
 use crate::ApiClient;
-use crate::CancelJoinGuard;
-use crate::Duration;
-use crate::Instant;
 use crate::JobSnapshot;
 use crate::JobStatus;
 use crate::JsonObject;
@@ -67,6 +64,7 @@ use crate::WorkerError;
 use crate::WorkerResult;
 use crate::WorkerStatus;
 use serde_json::json;
+use std::sync::{Arc, Mutex};
 /// The xinsir tile ControlNet repo (parity with Python `TILE_CONTROLNET_REPO`).
 const TILE_CONTROLNET_REPO: &str = "xinsir/controlnet-tile-sdxl-1.0";
 const TILE_CONTROLNET_REVISION: &str = "1ae8d9529efe58f7362a987363ff86a7904dc84f";
@@ -93,13 +91,6 @@ pub(super) struct DetailParams {
     pub(super) prompt: String,
     pub(super) negative: String,
     pub(super) seed: i64,
-}
-
-/// Events emitted by the blocking tiled-detail pass. Tile completion is load-bearing progress;
-/// previews are decorative and use a non-blocking send so a slow API consumer cannot stall denoise.
-enum DetailEvent {
-    Tile { done: usize, total: usize },
-    Preview(gen_core::PreviewFrame),
 }
 
 fn resolve_detail_params(request: &ImageRequest) -> DetailParams {
@@ -208,9 +199,9 @@ pub(super) trait DetailTileRefiner {
     ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)>;
 }
 
-// A cached MLX generator is borrowed only for the duration of `with_cached_generator`'s callback.
-// Do not inherit the trait-object default `'static` bound here: doing so makes that valid callback
-// borrow appear to escape on macOS (E0521).
+// A cached generator (MLX `"sdxl"` or Candle `"sdxl_detail"`) is borrowed only for the duration of
+// `with_cached_generator`'s callback. Do not inherit the trait-object default `'static` bound here:
+// doing so makes that valid callback borrow appear to escape (E0521).
 impl DetailTileRefiner for dyn Generator + '_ {
     fn refine_tile(
         &self,
@@ -226,50 +217,11 @@ impl DetailTileRefiner for dyn Generator + '_ {
     }
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-impl DetailTileRefiner for runtime_cuda::calibration::sdxl::SdxlDetail {
-    fn refine_tile(
-        &self,
-        tile: Image,
-        eng_w: u32,
-        eng_h: u32,
-        params: &DetailParams,
-        seed: i64,
-        preview: &gen_core::PreviewSink,
-        cancel: &CancelFlag,
-    ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
-        let request = runtime_cuda::calibration::sdxl::SdxlDetailRequest {
-            prompt: params.prompt.clone(),
-            negative: params.negative.clone(),
-            width: eng_w,
-            height: eng_h,
-            steps: params.steps as usize,
-            guidance: params.guidance,
-            strength: params.strength,
-            control_scale: params.cn_scale,
-            seed: seed as u64,
-            cancel: cancel.clone(),
-            preview: preview.clone(),
-        };
-        let completed = self
-            .generate_with_execution_report(&request, &tile, &tile, &mut |_| {})
-            .map_err(|error| crate::generation_error("detail tile failed", error))?;
-        match completed.generation.output {
-            Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                Ok((images.remove(0).pixels, completed.execution))
-            }
-            _ => Err(WorkerError::Engine(
-                "detail tile returned an incomplete image".into(),
-            )),
-        }
-    }
-}
-
 /// Refine one tile (already sized to engine-valid `eng_w`×`eng_h`): img2img on the tile
 /// with the tile as the ControlNet image (control=same). Returns the refined RGB8 buffer.
 #[allow(clippy::too_many_arguments)]
 fn detail_refine_tile_generator(
-    generator: &(impl Generator + ?Sized),
+    generator: &dyn Generator,
     tile: Image,
     eng_w: u32,
     eng_h: u32,
@@ -279,7 +231,7 @@ fn detail_refine_tile_generator(
     cancel: &CancelFlag,
 ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
     let mut noop = |_progress: Progress| {};
-    let request = GenerationRequest {
+    let mut request = GenerationRequest {
         prompt: params.prompt.clone(),
         negative_prompt: Some(params.negative.clone()),
         width: eng_w,
@@ -304,17 +256,15 @@ fn detail_refine_tile_generator(
         cancel: cancel.clone(),
         ..Default::default()
     };
-    let completed = generator
-        .generate_with_execution_report(&request, &mut noop)
-        .map_err(|error| crate::generation_error("detail tile failed", error))?;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-            Ok((images.remove(0).pixels, completed.execution))
-        }
-        _ => Err(WorkerError::Engine(
-            "detail tile returned non-image output".to_owned(),
-        )),
-    }
+    let (image, execution, _pag) = execute_planned_or_direct_single_image(
+        generator,
+        &mut request,
+        None,
+        None,
+        "detail tile",
+        &mut noop,
+    )?;
+    Ok((image.pixels, execution))
 }
 
 /// Tiled feathered detail refine (parity with Python `_refine_tiled_detail`). Returns the
@@ -594,7 +544,180 @@ pub(crate) async fn begin_detail_cancel(
     .await;
 }
 
-/// Native MLX tile-ControlNet detail refine (`JobType::ImageDetail`) on the macOS engine.
+struct DetailRouteContext {
+    model: String,
+    backend: String,
+}
+
+struct DetailRouteResolver;
+
+impl RouteResolver<DetailRouteContext> for DetailRouteResolver {
+    fn resolve(
+        &self,
+        context: &DetailRouteContext,
+        model_spec: Option<&'static sceneworks_core::registry::ModelSpec>,
+    ) -> WorkerResult<GenerationRouteTarget> {
+        let mut input =
+            crate::generation_lane::route_resolver::ImageRouteResolutionInput::for_class(
+                context.model.clone(),
+                context.backend.clone(),
+                crate::generation_lane::route_resolver::ImageRouteClass::Detail,
+                1,
+            );
+        input.route_name_override = Some("image_detail".to_owned());
+        input.adapter_label_override = Some(if cfg!(target_os = "macos") {
+            "mlx_sdxl".to_owned()
+        } else {
+            "candle_sdxl_detail".to_owned()
+        });
+        input.uses_shared_generator_cache_override = Some(true);
+        crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime()
+            .resolve(&input, model_spec)
+    }
+}
+
+struct DetailOutputSink<'a> {
+    api: &'a ApiClient,
+    job_id: &'a str,
+    backend: &'a str,
+    cancel: CancelFlag,
+    asset_writes: Vec<Value>,
+}
+
+impl OutputSink for DetailOutputSink<'_> {
+    fn on_progress(&mut self, update: ProgressUpdate) -> BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async move {
+            let preview_result = update.preview.map(|slot| {
+                json!({
+                    "previewFrame": {
+                        "imageIndex": slot.item_index,
+                        "current": slot.current,
+                        "total": slot.total,
+                        "dataUrl": slot.data_url,
+                    }
+                })
+                .as_object()
+                .cloned()
+                .expect("detail preview result is an object")
+            });
+            update_job(
+                self.api,
+                self.job_id,
+                image_progress(
+                    update.status,
+                    update.stage,
+                    update.progress,
+                    &update.message,
+                    preview_result,
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn on_cancel_detected(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            begin_detail_cancel(self.api, self.job_id, &self.cancel, self.backend).await;
+        })
+    }
+
+    fn on_canceled(&mut self, message: &str) -> BoxFuture<'_, WorkerResult<()>> {
+        let message = message.to_owned();
+        Box::pin(async move {
+            update_job(
+                self.api,
+                self.job_id,
+                image_progress(
+                    JobStatus::Canceled,
+                    ProgressStage::Canceled,
+                    1.0,
+                    &message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn stage_output(
+        &mut self,
+        input: StagedOutputInput,
+    ) -> BoxFuture<'_, WorkerResult<StagedOutputArtifact>> {
+        Box::pin(async move {
+            match input {
+                StagedOutputInput::PrewrittenAsset {
+                    index,
+                    fact,
+                    output,
+                } => {
+                    let value = Value::Object(fact);
+                    self.asset_writes.push(value.clone());
+                    Ok(StagedOutputArtifact {
+                        index,
+                        fact: value,
+                        output,
+                    })
+                }
+                StagedOutputInput::ImagePixels { .. } => Err(WorkerError::Engine(
+                    "detail output sink expects prewritten asset facts".to_owned(),
+                )),
+            }
+        })
+    }
+
+    fn asset_writes(&self) -> &[Value] {
+        &self.asset_writes
+    }
+}
+
+struct DetailAttemptPublisher<'a> {
+    api: &'a ApiClient,
+    job_id: &'a str,
+    backend: &'a str,
+    result_payload: JsonObject,
+}
+
+impl AttemptPublisher for DetailAttemptPublisher<'_> {
+    fn build_execution_receipt<'a>(
+        &'a self,
+        _asset_writes: &'a [Value],
+    ) -> BoxFuture<
+        'a,
+        WorkerResult<Option<sceneworks_core::execution_receipt::WorkerExecutionReceipt>>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn commit_completed<'a>(
+        &'a mut self,
+        receipt: &'a TerminalReceipt,
+    ) -> BoxFuture<'a, WorkerResult<()>> {
+        Box::pin(async move {
+            update_job(
+                self.api,
+                self.job_id,
+                image_progress(
+                    JobStatus::Completed,
+                    ProgressStage::Completed,
+                    1.0,
+                    &receipt.message,
+                    Some(self.result_payload.clone()),
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+}
+
+/// Native MLX/Candle tile-ControlNet detail refine (`JobType::ImageDetail`) routed through the
+/// shared `GenerationLane`, cached `dyn Generator` (`"sdxl"` / `"sdxl_detail"`), and
+/// `StreamSupervisor`-backed consumer (`SW-7058`).
 pub(crate) async fn run_image_detail_job(
     api: &ApiClient,
     settings: &Settings,
@@ -714,21 +837,13 @@ pub(crate) async fn run_image_detail_job(
     };
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let (candle_paths, candle_provider_spec, candle_memory_context, detail_memory_receipt) = {
+    let (detail_load_spec, detail_memory_receipt) = {
         // Resolve the exact three descriptor-declared SDXL co-requisites from the Model Manager's
         // installed cache. Detail jobs must never create an ad-hoc cache or download model weights;
         // a packed fallback or missing component fails here, before provider load, with an
         // actionable error.
         let (tokenizer_clip_l, tokenizer_clip_bigg, vae_fp16_fix) =
             resolve_candle_detail_components(&request, settings, &weights_dir)?;
-        let paths = runtime_cuda::calibration::sdxl::SdxlDetailPaths {
-            sdxl_base: weights_dir.clone(),
-            tokenizer_clip_l: tokenizer_clip_l.clone(),
-            tokenizer_clip_bigg: tokenizer_clip_bigg.clone(),
-            vae_fp16_fix: vae_fp16_fix.clone(),
-            tile_controlnet: WeightsSource::File(control_file.clone()),
-            adapters: adapters.clone(),
-        };
         let provider_spec = LoadSpec::new(WeightsSource::Dir(weights_dir.clone()))
             .with_resolved_route(request.model.clone())
             .with_component("tokenizer_clip_l", tokenizer_clip_l)
@@ -761,10 +876,29 @@ pub(crate) async fn run_image_detail_job(
             evaluation.context.predicted_peak_bytes,
             evaluation.context.evidence_revision.clone(),
         );
-        (paths, provider_spec, evaluation.context, Some(receipt))
+        (provider_spec, Some(receipt))
     };
     #[cfg(target_os = "macos")]
-    let detail_memory_receipt: Option<(gen_core::MemoryStrategy, u64, String)> = None;
+    let (detail_load_spec, detail_memory_receipt): (
+        LoadSpec,
+        Option<(gen_core::MemoryStrategy, u64, String)>,
+    ) = (
+        detail_spec(weights_dir, control_file, quant, adapters),
+        None,
+    );
+
+    let watchdog = WatchdogPolicy::for_settings(settings);
+    let lane_plan = GenerationLane::plan(
+        job.id.clone(),
+        job.job_type.clone(),
+        &model,
+        &DetailRouteContext {
+            model: model.clone(),
+            backend: backend.to_owned(),
+        },
+        &DetailRouteResolver,
+        watchdog,
+    )?;
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -810,220 +944,113 @@ pub(crate) async fn run_image_detail_job(
     let media_rel = format!("assets/images/{genset_id}/{filename}");
 
     let cancel = CancelFlag::new();
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<DetailEvent>(64);
+    let (tx, rx) = tokio::sync::mpsc::channel::<StreamEvent>(64);
+    type DetailTileOutputSlot = Arc<
+        Mutex<
+            Option<(
+                image::RgbImage,
+                usize,
+                Vec<gen_core::generator::ExecutionIdentity>,
+            )>,
+        >,
+    >;
+    let detail_output: DetailTileOutputSlot = Arc::new(Mutex::new(None));
+    let detail_engine_id: &'static str = if cfg!(target_os = "macos") {
+        "sdxl"
+    } else {
+        "sdxl_detail"
+    };
+    let detail_load_error = if cfg!(target_os = "macos") {
+        "sdxl detail load failed"
+    } else {
+        "SDXL detail load failed"
+    };
     let blocking = {
         let params_ref = params.clone();
         let cancel = cancel.clone();
-        #[cfg(target_os = "macos")]
-        let blocking = {
-            let spec = detail_spec(weights_dir, control_file, quant, adapters);
-            crate::load_progress::spawn(async move {
-                crate::generator_cache::with_cached_generator(
-                    "sdxl",
-                    spec,
-                    "sdxl detail load failed",
-                    move |generator| {
-                        let preview_tx = tx.clone();
-                        let preview = gen_core::PreviewSink::new(move |frame| {
-                            let _ = preview_tx.try_send(DetailEvent::Preview(frame));
-                        });
-                        let mut on_tile = |done: usize, total: usize| {
-                            // A closed channel means the consumer loop returned early (POST failure /
-                            // 409); trip the engine flag so refinement bails instead of grinding
-                            // unheard (sc-8804, F-003 — the swallowed-closed-channel leak).
-                            if tx.blocking_send(DetailEvent::Tile { done, total }).is_err() {
-                                cancel.cancel();
-                            }
-                        };
-                        refine_tiled_detail(
-                            generator,
-                            &source,
-                            &params_ref,
-                            &preview,
-                            &cancel,
-                            &mut on_tile,
-                        )
-                    },
-                )
-                .await
-            })
-        };
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        let blocking = crate::load_progress::spawn_blocking(move || {
-            let detail = runtime_cuda::calibration::sdxl::SdxlDetail::load_admitted(
-                &candle_paths,
-                &candle_provider_spec,
-                candle_memory_context,
-            )
-            .map_err(|error| crate::generation_error("SDXL detail load failed", error))?;
-            let preview_tx = tx.clone();
-            let preview = gen_core::PreviewSink::new(move |frame| {
-                let _ = preview_tx.try_send(DetailEvent::Preview(frame));
-            });
-            let mut on_tile = |done: usize, total: usize| {
-                if tx.blocking_send(DetailEvent::Tile { done, total }).is_err() {
-                    cancel.cancel();
-                }
-            };
-            refine_tiled_detail(
-                &detail,
-                &source,
-                &params_ref,
-                &preview,
-                &cancel,
-                &mut on_tile,
-            )
-        });
-        blocking
-    };
-
-    // Bind the blocking detail-refine task to its cancel flag (sc-8804, F-003): the `update_job`/
-    // `heartbeat` `?` in the loop below returns early on a transient POST failure or a 409
-    // (stale-sweep reclaim); on that early return this guard trips the engine `CancelFlag` and
-    // aborts the still-running tiled refinement instead of leaking it alongside the next claimed
-    // job. `cancel` is kept alongside (it's `Clone`) for the in-loop poller.
-    let mut guard = CancelJoinGuard::new(cancel.clone(), blocking);
-    let mut last_cancel_check = Instant::now();
-    let mut canceled = false;
-    let mut latest_preview: Option<PreviewSlot> = None;
-    // Heartbeat + cancel-poll on a fixed interval, not only when the blocking thread
-    // finishes a tile. The cold SDXL+tile-ControlNet load and each full multi-step tile
-    // refine emit nothing, so without an interval arm the worker posts no Busy heartbeat
-    // (the API's staleness sweep would falsely mark the job `interrupted` — sc-4276 /
-    // sc-8390) and a user cancel would only be seen at a tile boundary. Mirrors
-    // `consume_gen_events` (base.rs); the shared `CancelFlag` is also inside the engine's
-    // `GenerationRequest`, so tripping it here interrupts the in-flight tile promptly
-    // rather than waiting for the tile-loop boundary check.
-    let mut interval = tokio::time::interval(progress_report_interval(settings));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Run the tile loop capturing its Result so any `?`-error path performs the explicit awaited
-    // bounded-join teardown BEFORE returning, instead of drop-and-run (sc-8804, F-003).
-    let loop_result: WorkerResult<()> = async {
-        loop {
-            tokio::select! {
-                maybe_event = rx.recv() => {
-                    let Some(event) = maybe_event else {
-                        break;
-                    };
-                    if canceled {
-                        continue; // drain so the blocking sender never blocks; terminal posts after stop.
-                    }
-                    let (done, total) = match event {
-                        DetailEvent::Tile { done, total } => (done, total),
-                        DetailEvent::Preview(frame) => {
-                            // Match the shared image stream's latest-wins preview contract. Encoding stays
-                            // off the async runtime; the data URL rides the next tile progress POST.
-                            let encoded = crate::load_progress::spawn_blocking(move || {
-                                let data_url = encode_preview_data_url(&frame)?;
-                                Some(PreviewSlot {
-                                    index: 0,
-                                    current: frame.current,
-                                    total: frame.total,
-                                    data_url,
-                                })
+        let output_slot = Arc::clone(&detail_output);
+        crate::load_progress::spawn(async move {
+            crate::generator_cache::with_cached_generator(
+                detail_engine_id,
+                detail_load_spec,
+                detail_load_error,
+                move |generator| {
+                    let preview_tx = tx.clone();
+                    let preview = gen_core::PreviewSink::new(move |frame| {
+                        let _ = preview_tx.try_send(StreamEvent::Preview { index: 0, frame });
+                    });
+                    let mut on_tile = |done: usize, total: usize| {
+                        // A closed channel means the consumer returned early (POST failure / 409);
+                        // trip the engine flag so refinement bails instead of grinding unheard.
+                        if tx
+                            .blocking_send(StreamEvent::StageProgress {
+                                index: 0,
+                                status: JobStatus::Running,
+                                stage: ProgressStage::Generating,
+                                progress: 0.45 + 0.5 * (done as f64 / total.max(1) as f64),
+                                message: format!("Refining detail tile {done}/{total}."),
                             })
-                            .await
-                            .map_err(|error| {
-                                crate::task_join_error("detail preview encode task", error)
-                            })?;
-                            if let Some(slot) = encoded {
-                                latest_preview = Some(slot);
-                            }
-                            continue;
+                            .is_err()
+                        {
+                            cancel.cancel();
                         }
                     };
-                    // sc-9618: a process shutdown is a cancel checkpoint too — short-circuit the API poll
-                    // so a quit stops the tile pass at this step, matching a user cancel.
-                    if shutdown_requested()
-                        || (last_cancel_check.elapsed() >= Duration::from_secs(2) && {
-                            last_cancel_check = Instant::now();
-                            cancel_requested_peek(api, &job.id).await
-                        })
-                    {
-                        begin_detail_cancel(api, &job.id, &cancel, backend).await;
-                        canceled = true;
-                        continue;
-                    }
-                    update_job(
-                        api,
-                        &job.id,
-                        image_progress(
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            0.45 + 0.5 * (done as f64 / total.max(1) as f64),
-                            &format!("Refining detail tile {done}/{total}."),
-                            latest_preview.as_ref().map(|slot| {
-                                json!({
-                                    "previewFrame": {
-                                        "imageIndex": slot.index,
-                                        "current": slot.current,
-                                        "total": slot.total,
-                                        "dataUrl": slot.data_url,
-                                    }
-                                })
-                                .as_object()
-                                .cloned()
-                                .expect("detail preview result is an object")
-                            }),
-                            backend,
-                        ),
-                    )
-                    .await?;
-                    heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-                }
-                _ = interval.tick() => {
-                    heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-                    // sc-9618: honor a process shutdown on every tick (local flag read, unthrottled).
-                    if !canceled && (shutdown_requested()
-                        || (last_cancel_check.elapsed() >= Duration::from_secs(2) && {
-                            last_cancel_check = Instant::now();
-                            cancel_requested_peek(api, &job.id).await
-                        }))
-                    {
-                        begin_detail_cancel(api, &job.id, &cancel, backend).await;
-                        canceled = true;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-    .await;
-    if let Err(error) = loop_result {
-        guard.cancel_and_join().await;
-        return Err(error);
-    }
+                    let refined = refine_tiled_detail(
+                        generator,
+                        &source,
+                        &params_ref,
+                        &preview,
+                        &cancel,
+                        &mut on_tile,
+                    )?;
+                    *output_slot
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner()) = Some(refined);
+                    Ok(())
+                },
+            )
+            .await
+        })
+    };
 
-    // Loop exited cleanly — reclaim the handle (disarming the drop-guard) and join the finished task.
-    let join = guard
-        .into_handle()
-        .await
-        .map_err(|error| task_join_error("detail task join", error))?;
-    if let Some(fatal) = crate::process_fault(&join) {
-        return Err(fatal);
-    }
-    if canceled {
-        // Refinement has actually stopped now — post the TERMINAL Canceled here. This terminal
-        // write frees the worker row (`jobs_store::update_job_progress`) exactly as the worker
-        // returns to its claim loop, so the next queued job waits only until the GPU is genuinely
-        // free (sc-5516). The engine's own early return (`join`) is discarded as the clean cancel.
-        let message = "Detail enhancement canceled by user.";
-        update_job(
-            api,
-            &job.id,
-            image_progress(
-                JobStatus::Canceled,
-                ProgressStage::Canceled,
-                1.0,
-                message,
-                None,
-                backend,
-            ),
-        )
-        .await?;
-        return Err(WorkerError::Canceled(message.to_owned()));
-    }
-    let (refined, tiles, tile_reports) = join?;
+    let mut sink = DetailOutputSink {
+        api,
+        job_id: &job.id,
+        backend,
+        cancel: cancel.clone(),
+        asset_writes: Vec::new(),
+    };
+    let mut control = ApiStreamControl::new(api, settings, &job.id);
+    let consumer_config = StreamConsumerConfig::for_lane(
+        1,
+        lane_plan.watchdog,
+        "Detail enhancement canceled by user.",
+    );
+    let outcome = consume_stream_events(
+        consumer_config,
+        rx,
+        cancel,
+        blocking,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?;
+    let report = match outcome {
+        StreamConsumeOutcome::Canceled { message, .. } => {
+            drop(preload_heartbeat);
+            return Err(WorkerError::Canceled(message));
+        }
+        StreamConsumeOutcome::Completed(report) => report,
+    };
+
+    let (refined, tiles, tile_reports) = detail_output
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
+        .ok_or_else(|| {
+            WorkerError::Engine("detail enhancement completed without producing an image".into())
+        })?;
     let (out_w, out_h) = (refined.width(), refined.height());
     let media_path = project_path.join(&media_rel);
     let temp_path = media_path.with_extension("tmp.png");
@@ -1067,29 +1094,48 @@ pub(crate) async fn run_image_detail_job(
         tiles,
         out_w,
         out_h,
-        if cfg!(target_os = "macos") {
-            "mlx_sdxl"
-        } else {
-            "candle_sdxl_detail"
-        },
+        &lane_plan.route.adapter_label,
         detail_memory_receipt.as_ref(),
         &tile_reports,
     );
+    let staged = sink
+        .stage_output(StagedOutputInput::PrewrittenAsset {
+            index: 0,
+            fact: result.clone(),
+            output: if source_alpha.is_some() {
+                TypedGenerationOutput::ImagesRgba {
+                    count: 1,
+                    width: out_w,
+                    height: out_h,
+                }
+            } else {
+                TypedGenerationOutput::Images {
+                    count: 1,
+                    width: out_w,
+                    height: out_h,
+                }
+            },
+        })
+        .await?;
+    let receipt = TerminalReceipt {
+        job_id: job.id.clone(),
+        attempt_id: None,
+        message: "Detail enhancement complete.".to_owned(),
+        warnings: report.warnings.clone(),
+        asset_writes: vec![staged.fact],
+        execution_receipt: None,
+        report,
+        stages: lane_plan.stages,
+    };
+    let mut publisher = DetailAttemptPublisher {
+        api,
+        job_id: &job.id,
+        backend,
+        result_payload: result,
+    };
     // Before the terminal post, so a late tick cannot re-advertise a finished worker as busy.
     drop(preload_heartbeat);
-    update_job(
-        api,
-        &job.id,
-        image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Detail enhancement complete.",
-            Some(result),
-            backend,
-        ),
-    )
-    .await?;
+    publisher.commit_completed(&receipt).await?;
     Ok(())
 }
 

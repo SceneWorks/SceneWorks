@@ -113,6 +113,22 @@ pub(crate) struct StreamConsumerConfig {
 }
 
 impl StreamConsumerConfig {
+    pub(crate) fn for_lane(
+        total: usize,
+        watchdog: WatchdogPolicy,
+        cancel_message: impl Into<String>,
+    ) -> Self {
+        Self {
+            total,
+            one_pass: false,
+            prompt_enhancement_expected: false,
+            raw_settings: JsonObject::new(),
+            auto_tier_streaming_disclosure: None,
+            watchdog,
+            cancel_message: cancel_message.into(),
+        }
+    }
+
     #[cfg(any(test, native_lane))]
     pub(crate) fn for_image(
         total: usize,
@@ -367,6 +383,9 @@ where
             let event = match signal {
                 StreamSignal::Finished => break,
                 StreamSignal::ProgressTick => {
+                    if canceled {
+                        continue;
+                    }
                     progress_ticks += 1;
                     sink.on_progress_tick().await?;
                     continue;
@@ -635,15 +654,22 @@ where
                     if started.insert(index) {
                         sink.on_item_started(index);
                     }
+                    if throttled_control.cancel_requested().await {
+                        supervisor.request_cancel();
+                        sink.on_cancel_detected().await;
+                        canceled = true;
+                        continue;
+                    }
                     sink.on_progress(ProgressUpdate {
                         status,
                         stage,
                         progress,
                         message,
                         slim_step: false,
-                        preview: None,
+                        preview: latest_preview.clone(),
                     })
                     .await?;
+                    throttled_control.heartbeat().await?;
                 }
                 StreamEvent::Warning { message } => {
                     warnings.push(message);
@@ -704,6 +730,17 @@ where
         sink.on_canceled(&config.cancel_message).await?;
         return Ok(StreamConsumeOutcome::Canceled {
             message: config.cancel_message,
+            partial_asset_writes: sink.asset_writes().to_vec(),
+        });
+    }
+
+    // A producer that honors cooperative cancel before the next consumer poll returns
+    // `WorkerError::Canceled`. Report terminal Canceled through the sink so the job never
+    // dangles non-terminal (`sc-8807` parity with `run_blocking_with_heartbeat`).
+    if let Err(WorkerError::Canceled(message)) = task_result {
+        sink.on_canceled(&message).await?;
+        return Ok(StreamConsumeOutcome::Canceled {
+            message,
             partial_asset_writes: sink.asset_writes().to_vec(),
         });
     }

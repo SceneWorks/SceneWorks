@@ -49,6 +49,7 @@ use super::{
 
 /// Input handed to [`ImageRouteResolver`] to build a [`GenerationRouteTarget`].
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // Retained for generation_lane unit tests and backward-compatible callers.
 pub(crate) struct ImageRouteContext {
     pub(crate) model_id: String,
     pub(crate) engine_id: String,
@@ -60,7 +61,9 @@ pub(crate) struct ImageRouteContext {
     pub(crate) uses_shared_generator_cache: bool,
 }
 
-/// Default route resolver for image jobs (`SW-7057`; extended by SW-7058's data-driven routing).
+/// Default route resolver for image jobs, delegating to the data-driven
+/// [`super::route_resolver::DataDrivenImageRouteResolver`] (`SW-7058` / `LANE-2`).
+#[allow(dead_code)] // Retained for generation_lane unit tests and backward-compatible callers.
 pub(crate) struct ImageRouteResolver;
 
 impl RouteResolver<ImageRouteContext> for ImageRouteResolver {
@@ -69,24 +72,22 @@ impl RouteResolver<ImageRouteContext> for ImageRouteResolver {
         request: &ImageRouteContext,
         model_spec: Option<&'static ModelSpec>,
     ) -> WorkerResult<GenerationRouteTarget> {
-        let engine_id = if !request.engine_id.is_empty() {
-            request.engine_id.clone()
-        } else {
-            model_spec
-                .and_then(|spec| spec.routes.get(&request.backend))
-                .map(|route| route.id.clone())
-                .unwrap_or_else(|| request.model_id.clone())
-        };
-        Ok(GenerationRouteTarget {
-            model_id: request.model_id.clone(),
-            engine_id,
-            backend: request.backend.clone(),
-            route_name: request.route_name.clone(),
-            adapter_label: request.adapter_label.clone(),
-            expected_outputs: request.expected_outputs,
-            render_plan_mode: request.render_plan_mode,
-            uses_shared_generator_cache: request.uses_shared_generator_cache,
-        })
+        let mut input = super::route_resolver::ImageRouteResolutionInput::for_class(
+            request.model_id.clone(),
+            request.backend.clone(),
+            super::route_resolver::ImageRouteClass::TextToImage,
+            request.expected_outputs,
+        );
+        if !request.engine_id.is_empty() {
+            input.engine_id_override = Some(request.engine_id.clone());
+        }
+        input.route_name_override = Some(request.route_name.clone());
+        input.adapter_label_override = Some(request.adapter_label.clone());
+        input.uses_shared_generator_cache_override = Some(request.uses_shared_generator_cache);
+        let mut resolved = super::route_resolver::DataDrivenImageRouteResolver::for_runtime()
+            .resolve(&input, model_spec)?;
+        resolved.render_plan_mode = request.render_plan_mode;
+        Ok(resolved)
     }
 }
 

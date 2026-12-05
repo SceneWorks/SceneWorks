@@ -15,6 +15,7 @@
 
 pub(crate) mod consumer;
 pub(crate) mod image_adapter;
+pub(crate) mod route_resolver;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -123,7 +124,6 @@ impl WatchdogPolicy {
         self
     }
 
-    #[cfg(test)]
     pub(crate) fn with_progress_tick(mut self, interval: Duration) -> Self {
         self.progress_tick_interval = Some(interval);
         self

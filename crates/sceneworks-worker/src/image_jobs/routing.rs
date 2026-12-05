@@ -387,10 +387,12 @@ fn wired_pose_family(model: &str, backend: &str) -> bool {
             .get("capabilities")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|caps| caps.iter().any(|cap| cap == "text_to_image"))
-            && spec.routes.get(backend).is_some_and(|route| {
+            && (spec.routes.get(backend).is_some_and(|route| {
                 super::strict_control::strict_control_engine(&format!("{}_control", route.id))
                     .is_some()
-            })
+            }) || crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime(
+            )
+            .has_dedicated_control_route(model, backend, Some(spec)))
     })
 }
 
@@ -458,10 +460,19 @@ fn flux1_ipadapter_pose_combination_resolved(execution: &ResolvedImageExecution)
 /// checkpoint. Only the two Dev bases route to their dedicated registry providers.
 #[cfg(target_os = "macos")]
 pub(crate) fn mlx_flux_strict_control_engine_id(model: &str) -> Option<&'static str> {
-    match model {
-        "flux_dev" => Some(FLUX1_DEV_CONTROL_ENGINE_ID),
-        "flux2_dev" => Some(FLUX2_DEV_CONTROL_ENGINE_ID),
-        _ => None,
+    if !model.starts_with("flux") {
+        return None;
+    }
+    let spec = sceneworks_core::registry::builtin_model_spec(model);
+    let resolver =
+        crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime();
+    let control_id = resolver.resolve_control_engine_id(model, "mlx", None, spec)?;
+    match control_id.as_str() {
+        FLUX1_DEV_CONTROL_ENGINE_ID => Some(FLUX1_DEV_CONTROL_ENGINE_ID),
+        FLUX2_DEV_CONTROL_ENGINE_ID => Some(FLUX2_DEV_CONTROL_ENGINE_ID),
+        id => crate::inference_runtime::media()
+            .generator_descriptor(id)
+            .map(|descriptor| descriptor.id),
     }
 }
 
@@ -913,6 +924,134 @@ impl ImageRoute {
                 .unwrap_or(STUB_ADAPTER),
         }
     }
+
+    /// Project this resolved MLX route into [`crate::generation_lane::route_resolver::ImageRouteResolutionInput`]
+    /// so [`crate::generation_lane::GenerationLane::plan`] resolves engine IDs, render-plan mode,
+    /// cache eligibility, and adapter labels through [`DataDrivenImageRouteResolver`] (`SW-7058` / `LANE-2`).
+    pub(super) fn to_route_resolution_input(
+        self,
+        request: &ImageRequest,
+        expected_outputs: u32,
+        backend: &str,
+    ) -> crate::generation_lane::route_resolver::ImageRouteResolutionInput {
+        use crate::generation_lane::route_resolver::{
+            ImageRouteClass, ImageRouteResolutionInput, ImportedCheckpointRouteHint,
+        };
+        let (route_class, engine_override, imported, uses_cache) = match self {
+            ImageRoute::ZImageControl
+            | ImageRoute::ZImageBaseControl
+            | ImageRoute::QwenControl
+            | ImageRoute::KolorsControl
+            | ImageRoute::KreaControl
+            | ImageRoute::Flux1DevControl
+            | ImageRoute::Flux2DevControl
+            | ImageRoute::SdxlControl => {
+                (ImageRouteClass::Control { kind: None }, None, None, true)
+            }
+            ImageRoute::Flux2Edit
+            | ImageRoute::QwenEdit
+            | ImageRoute::KreaEdit
+            | ImageRoute::SensenovaEdit => (ImageRouteClass::Edit, None, None, true),
+            ImageRoute::PulidFlux | ImageRoute::InstantId => {
+                (ImageRouteClass::IpAdapter, None, None, true)
+            }
+            ImageRoute::SdxlAdvanced => {
+                let class = if request.mode == "edit_image" {
+                    ImageRouteClass::Edit
+                } else {
+                    ImageRouteClass::IpAdapter
+                };
+                (class, None, None, true)
+            }
+            ImageRoute::KreaTurboOnRaw => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_turbo".to_owned()),
+                None,
+                true,
+            ),
+            ImageRoute::KreaMultiPhase => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_raw".to_owned()),
+                None,
+                true,
+            ),
+            ImageRoute::Bernini => (
+                ImageRouteClass::TextToImage,
+                Some("bernini".to_owned()),
+                None,
+                true,
+            ),
+            ImageRoute::CheckpointPlan => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: request
+                        .model_manifest_entry
+                        .get("family")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&request.model)
+                        .to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("CheckpointPlan".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::KreaImportedControl => (
+                ImageRouteClass::ImportedCheckpoint,
+                Some("krea_2_turbo_control".to_owned()),
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Pose,
+                    bound_provider: Some("krea_2_turbo_control".to_owned()),
+                    legacy_route_name: Some("KreaImportedControl".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::KreaImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("KreaImported".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::SdxlImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "sdxl".to_owned(),
+                    source: gen_core::ImportedModelSource::FusedCheckpoint,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("SdxlImported".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::FluxIpAdapterPoseReject
+            | ImageRoute::PoseControlBaseMissing
+            | ImageRoute::PoseReject => (ImageRouteClass::Refusal, None, None, false),
+            ImageRoute::Mlx => (ImageRouteClass::TextToImage, None, None, true),
+        };
+        let mut input = ImageRouteResolutionInput::for_class(
+            request.model.clone(),
+            backend,
+            route_class,
+            expected_outputs,
+        );
+        input.route_name_override = Some(format!("{self:?}"));
+        input.engine_id_override = engine_override;
+        input.adapter_label_override = Some(self.adapter_label(request).to_owned());
+        input.uses_shared_generator_cache_override = Some(uses_cache);
+        input.imported = imported;
+        input
+    }
 }
 
 /// The candle (Windows/CUDA/Linux) image engine a `run_image_generate_job` request routes to — the
@@ -1205,6 +1344,178 @@ impl CandleImageRoute {
             | CandleImageRoute::Flux3Reference
             | CandleImageRoute::CandleTxt2Img => candle_adapter_label(&request.model),
         }
+    }
+
+    /// Project this resolved Candle route into [`crate::generation_lane::route_resolver::ImageRouteResolutionInput`]
+    /// so [`crate::generation_lane::GenerationLane::plan`] resolves engine IDs, render-plan mode,
+    /// cache eligibility, and adapter labels through [`DataDrivenImageRouteResolver`] (`SW-7058` / `LANE-2`).
+    pub(super) fn to_route_resolution_input(
+        self,
+        request: &ImageRequest,
+        expected_outputs: u32,
+        backend: &str,
+    ) -> crate::generation_lane::route_resolver::ImageRouteResolutionInput {
+        use crate::generation_lane::route_resolver::{
+            ImageRouteClass, ImageRouteResolutionInput, ImportedCheckpointRouteHint,
+        };
+        let (route_class, engine_override, imported, uses_cache) = match self {
+            CandleImageRoute::SdxlControl => (
+                ImageRouteClass::Control { kind: None },
+                Some("sdxl_control".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::QwenControl
+            | CandleImageRoute::KolorsControl
+            | CandleImageRoute::ZimageControl
+            | CandleImageRoute::Flux2Control
+            | CandleImageRoute::Flux1Control
+            | CandleImageRoute::KreaControl => {
+                (ImageRouteClass::Control { kind: None }, None, None, true)
+            }
+            CandleImageRoute::SdxlEdit
+            | CandleImageRoute::Flux2Edit
+            | CandleImageRoute::QwenEdit
+            | CandleImageRoute::SenseNovaEdit
+            | CandleImageRoute::ZimageEdit
+            | CandleImageRoute::MossImageEdit
+            | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::MinimaxH3ImageEdit
+            | CandleImageRoute::KolorsEdit
+            | CandleImageRoute::KreaEdit => (ImageRouteClass::Edit, None, None, true),
+            CandleImageRoute::SdxlIpAdapter
+            | CandleImageRoute::KolorsIpAdapter
+            | CandleImageRoute::FluxIpAdapter
+            | CandleImageRoute::Pulid
+            | CandleImageRoute::InstantId
+            | CandleImageRoute::Flux3Reference => (ImageRouteClass::IpAdapter, None, None, true),
+            CandleImageRoute::KreaTurboOnRaw => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_turbo".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::KreaMultiPhase => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_raw".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::Bernini => (
+                ImageRouteClass::TextToImage,
+                Some("bernini".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::CheckpointPlan => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: request
+                        .model_manifest_entry
+                        .get("family")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&request.model)
+                        .to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("CheckpointPlan".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::KreaImportedControl => (
+                ImageRouteClass::ImportedCheckpoint,
+                Some("krea_2_turbo_control".to_owned()),
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Pose,
+                    bound_provider: Some("krea_2_turbo_control".to_owned()),
+                    legacy_route_name: Some("KreaImportedControl".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::KreaImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("KreaImported".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::SdxlImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "sdxl".to_owned(),
+                    source: gen_core::ImportedModelSource::FusedCheckpoint,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("SdxlImported".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::ZimageComfyui => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "z-image".to_owned(),
+                    source: gen_core::ImportedModelSource::ComfyUiTree,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("ZimageComfyui".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::QwenImageComfyui => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "qwen-image".to_owned(),
+                    source: gen_core::ImportedModelSource::ComfyUiTree,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("QwenImageComfyui".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::Flux2Comfyui => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "flux2".to_owned(),
+                    source: gen_core::ImportedModelSource::ComfyUiTree,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("Flux2Comfyui".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::PoseReject
+            | CandleImageRoute::PoseControlBaseMissing
+            | CandleImageRoute::FluxIpAdapterPoseReject
+            | CandleImageRoute::KolorsCompositeReject => {
+                (ImageRouteClass::Refusal, None, None, false)
+            }
+            CandleImageRoute::CandleTxt2Img => (ImageRouteClass::TextToImage, None, None, true),
+        };
+        let mut input = ImageRouteResolutionInput::for_class(
+            request.model.clone(),
+            backend,
+            route_class,
+            expected_outputs,
+        );
+        input.route_name_override = Some(format!("{self:?}"));
+        input.engine_id_override = engine_override;
+        input.adapter_label_override = Some(self.adapter_label(request).to_owned());
+        input.uses_shared_generator_cache_override = Some(uses_cache);
+        input.imported = imported;
+        input
     }
 }
 

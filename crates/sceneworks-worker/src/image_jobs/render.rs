@@ -790,6 +790,55 @@ pub(super) fn compile_prepared_render(
     }
 }
 
+/// Execute one single-image request on a cached `dyn Generator`, routing through
+/// `generate_planned_with_execution` when a pre-load [`gen_core::RenderPlan`] was compiled
+/// (`Some(plan)`) and falling back to `generate_with_execution_report` when `None`.
+///
+/// Only forwards `context` into the shared memory-strategy scope runner when the generator
+/// declares a `memory_strategy_contract()`, preventing `run_with_scope` from rejecting an
+/// optimized selection on route wrappers that do not implement `prepare_memory_execution()`.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn execute_planned_or_direct_single_image(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    plan: Option<&gen_core::RenderPlan>,
+    context: Option<&gen_core::MemoryRunContext>,
+    lane: &str,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<(
+    Image,
+    ExecutionIdentity,
+    Option<gen_core::PagExecutionReport>,
+)> {
+    let scoped_context = context.filter(|_| generator.memory_strategy_contract().is_some());
+    let completed = match plan {
+        Some(plan) => crate::memory_strategy::generate_with_scope_execution_report_planned(
+            generator,
+            request,
+            plan,
+            scoped_context,
+            on_progress,
+        ),
+        None => crate::memory_strategy::generate_with_scope_execution_report(
+            generator,
+            request,
+            scoped_context,
+            on_progress,
+        ),
+    }
+    .map_err(|error| generation_error(&format!("{lane} generation failed"), error))?;
+    let pag = completed.generation.pag;
+    match completed.generation.output {
+        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+            Ok((images.remove(0), completed.execution, pag))
+        }
+        _ => Err(WorkerError::Engine(format!(
+            "{lane} did not complete exactly one RGB image"
+        ))),
+    }
+}
+
 /// Render one image of a bespoke MLX FLUX.1 lane (ControlNet, PuLID) from its pre-load plan inside
 /// the admitted request scope, returning that image with the provider's same-attempt execution
 /// identity. A missing or extra image is an engine error, so an identity never attaches to the
@@ -828,29 +877,20 @@ pub(super) fn generate_planned_single_image_with_pag(
     ExecutionIdentity,
     Option<gen_core::PagExecutionReport>,
 )> {
-    let completed = crate::memory_strategy::generate_with_scope_execution_report_planned(
+    execute_planned_or_direct_single_image(
         generator,
         request,
-        plan,
+        Some(plan),
         context,
+        lane,
         on_progress,
     )
-    .map_err(|error| generation_error(&format!("{lane} generation failed"), error))?;
-    let pag = completed.generation.pag;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-            Ok((images.remove(0), completed.execution, pag))
-        }
-        _ => Err(WorkerError::Engine(format!(
-            "{lane} did not complete exactly one RGB image"
-        ))),
-    }
 }
 
 /// Publish one output's completed execution report as its `workerExecutionReport` image fact, the
 /// receipt slot `consume_gen_events` merges into that image. `false` means the consumer is gone.
-#[cfg(target_os = "macos")]
-#[cfg(test)]
+#[cfg(native_lane)]
+#[allow(dead_code)]
 pub(super) fn send_execution_report(
     tx: &tokio::sync::mpsc::Sender<super::stream::GenEvent>,
     index: usize,
@@ -859,7 +899,7 @@ pub(super) fn send_execution_report(
     send_execution_and_pag_report(tx, index, execution, None)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 pub(super) fn send_execution_and_pag_report(
     tx: &tokio::sync::mpsc::Sender<super::stream::GenEvent>,
     index: usize,
