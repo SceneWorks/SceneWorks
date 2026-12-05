@@ -44,6 +44,7 @@ pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Canonical stage vocabulary recorded by [`GenerationLane`] execution traces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Frozen SW-7058 / SW-7059 stage vocabulary; some variants are only produced by run_pipeline.
 pub(crate) enum GenerationStage {
     PlanValidate,
     ModelSpecSnapshot,
@@ -61,6 +62,7 @@ pub(crate) enum GenerationStage {
 /// Whether the selected route compiles a pre-load `gen_core::RenderPlan` or executes directly
 /// against its backend provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // CompileRenderPlan is only constructed on native_lane builds and tests.
 pub(crate) enum RenderPlanMode {
     CompileRenderPlan,
     Direct,
@@ -68,6 +70,7 @@ pub(crate) enum RenderPlanMode {
 
 /// Route resolution result handed into [`GenerationLane`] (`LANE-2` seam for SW-7058).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Frozen SW-7058 route-target seam fields.
 pub(crate) struct GenerationRouteTarget {
     pub(crate) model_id: String,
     pub(crate) engine_id: String,
@@ -91,6 +94,7 @@ pub(crate) trait RouteResolver<Req>: Send + Sync {
 /// Watchdog and cadence policy parameterizing the shared `StreamSupervisor`-backed consumer
 /// (`LANE-4`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Fields are consumed by consumer.rs (native_lane / tests / SW-7058).
 pub(crate) struct WatchdogPolicy {
     /// Heartbeat interval pumped by [`crate::stream_supervision::StreamSupervisor`].
     pub(crate) heartbeat_interval: Duration,
@@ -182,6 +186,7 @@ pub(crate) struct GenerationExecutionReport {
 
 /// Structured live preview frame passed to an [`OutputSink`] (`LANE-4`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Frozen SW-7059 OutputSink seam; unused in non-native Linux lib builds.
 pub(crate) struct LivePreviewFrame {
     pub(crate) item_index: usize,
     pub(crate) current: u32,
@@ -191,6 +196,7 @@ pub(crate) struct LivePreviewFrame {
 
 /// Non-terminal progress update emitted by the shared consumer to an [`OutputSink`].
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // Frozen SW-7059 OutputSink seam; unused in non-native Linux lib builds.
 pub(crate) struct ProgressUpdate {
     pub(crate) status: JobStatus,
     pub(crate) stage: ProgressStage,
@@ -204,6 +210,7 @@ pub(crate) struct ProgressUpdate {
 
 /// Item payload handed to [`OutputSink::stage_output`] before publication.
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // Frozen SW-7059 OutputSink seam; unused in non-native Linux lib builds.
 pub(crate) enum StagedOutputInput {
     ImagePixels {
         index: usize,
@@ -273,11 +280,71 @@ pub(crate) struct GenerationLanePlan {
     pub(crate) stages: Vec<GenerationStage>,
 }
 
+/// Worker-owned provenance keys that must never survive from a client/replayed `advanced`
+/// payload into persisted item `rawAdapterSettings` (`SW-7057`, sc-25681, epic 25899).
+#[allow(dead_code)] // Consumed by consumer.rs and OutputSink::prepare_item_raw_settings.
+pub(crate) const WORKER_OWNED_PROVENANCE_KEYS: &[&str] = &[
+    "generationWarnings",
+    "adapterApply",
+    crate::image_jobs::PREFIX_KV_CACHE_RESULT_KEY,
+    sceneworks_core::options::pag::PAG_REPORT_KEY,
+    sceneworks_core::options::pag::PAG_REPORT_SNAKE_KEY,
+    sceneworks_core::options::nag::NAG_REPORT_KEY,
+    sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY,
+    "flux3ReferenceEditing",
+    "flux3Layout",
+];
+
+/// Strip all worker-owned provenance keys from `raw_settings`.
+#[allow(dead_code)] // Consumed by consumer.rs and scrub_and_merge_item_raw_settings.
+pub(crate) fn scrub_worker_owned_provenance_keys(raw_settings: &mut JsonObject) {
+    for &key in WORKER_OWNED_PROVENANCE_KEYS {
+        raw_settings.remove(key);
+    }
+}
+
+/// Merge worker-authored per-item facts into `target`, appending `generationWarnings` arrays
+/// instead of overwriting earlier warnings from the same item.
+#[allow(dead_code)] // Consumed by consumer.rs and scrub_and_merge_item_raw_settings.
+pub(crate) fn merge_trusted_item_facts(target: &mut JsonObject, facts: JsonObject) {
+    for (key, value) in facts {
+        if key == "generationWarnings" {
+            if let (Some(Value::Array(existing)), Value::Array(incoming)) =
+                (target.get_mut(&key), &value)
+            {
+                existing.extend(incoming.iter().cloned());
+                continue;
+            }
+        }
+        target.insert(key, value);
+    }
+}
+
+/// Cross-platform provenance scrubber and fact merger shared by [`consumer::consume_stream_events`]
+/// and [`OutputSink::prepare_item_raw_settings`] so no [`OutputSink`] implementation can admit
+/// forged client provenance keys.
+#[allow(dead_code)] // Consumed by OutputSink::prepare_item_raw_settings; dead on non-native Linux lib builds.
+pub(crate) fn scrub_and_merge_item_raw_settings(
+    raw_settings: &mut JsonObject,
+    pending_facts: Option<JsonObject>,
+    checkpoint_facts: Option<&CheckpointWeightFactsV1>,
+) {
+    scrub_worker_owned_provenance_keys(raw_settings);
+    if let Some(facts) = pending_facts {
+        merge_trusted_item_facts(raw_settings, facts);
+    }
+    crate::checkpoint_weight_facts_host::insert_facts_into_raw_settings(
+        raw_settings,
+        checkpoint_facts,
+    );
+}
+
 /// Frozen output-sink boundary for the shared event consumer (`SW-7057` -> `SW-7059`).
 ///
 /// SW-7057 ships [`image_adapter::LegacyImageOutputSink`] preserving existing image write,
 /// preview, progress, and metrics behavior. SW-7059 swaps in attempt-owned staging without
 /// changing the shared consumer or generation lane core.
+#[allow(dead_code)] // Frozen SW-7059 OutputSink seam; unused in non-native Linux lib builds.
 pub(crate) trait OutputSink: Send {
     /// Record an item-start lifecycle marker (e.g. `image_inference_start`).
     fn on_item_started(&mut self, _index: usize) {}
@@ -303,20 +370,15 @@ pub(crate) trait OutputSink: Send {
         }))
     }
 
-    /// Merge per-item provenance facts and measured checkpoint facts into per-item raw settings.
+    /// Scrub worker-owned provenance keys, then merge trusted per-item facts and measured
+    /// checkpoint facts into per-item raw settings.
     fn prepare_item_raw_settings(
         &self,
         raw_settings: &mut JsonObject,
         pending_facts: Option<JsonObject>,
         checkpoint_facts: Option<&CheckpointWeightFactsV1>,
     ) {
-        if let Some(facts) = pending_facts {
-            raw_settings.extend(facts);
-        }
-        crate::checkpoint_weight_facts_host::insert_facts_into_raw_settings(
-            raw_settings,
-            checkpoint_facts,
-        );
+        scrub_and_merge_item_raw_settings(raw_settings, pending_facts, checkpoint_facts);
     }
 
     /// Stage and record one completed output item (image pixels or prewritten asset fact).
@@ -345,6 +407,14 @@ pub(crate) trait OutputSink: Send {
     fn asset_writes(&self) -> &[Value];
 }
 
+/// Reason an in-flight generation attempt was aborted before terminal commit (`SW-7057` / `SW-7059`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Frozen SW-7059 AttemptPublisher abort hook vocabulary.
+pub(crate) enum AttemptAbortReason {
+    Canceled { message: String },
+    Failed { error: String },
+}
+
 /// Frozen terminal publication boundary for [`GenerationLane`] (`SW-7057` -> `SW-7059`).
 ///
 /// SW-7057 provides [`image_adapter::LegacyImageAttemptPublisher`] preserving existing
@@ -367,6 +437,12 @@ pub(crate) trait AttemptPublisher: Send {
         &'a mut self,
         receipt: &'a TerminalReceipt,
     ) -> BoxFuture<'a, WorkerResult<()>>;
+
+    /// Clean up attempt-owned staged artifacts when a run is canceled or fails before terminal
+    /// commit (`SW-7059`). Legacy implementations inherit this default no-op.
+    fn on_abort<'a>(&'a mut self, _reason: &'a AttemptAbortReason) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Result of acquiring a resident generator/session through the lane's cache seam (`LANE-3`).
@@ -436,7 +512,7 @@ impl GenerationLane {
     /// admit(Run) -> StreamSupervisor-backed event consumer -> OutputSink -> terminal receipt &
     /// AttemptPublisher commit`.
     #[allow(dead_code, clippy::too_many_arguments)]
-    pub(crate) async fn run_pipeline<H, S, P, Ctrl>(
+    pub(crate) async fn run_pipeline<'a, H, S, P, Ctrl>(
         mut plan: GenerationLanePlan,
         consumer_config: StreamConsumerConfig,
         compile_render_plan: impl FnOnce(
@@ -445,7 +521,7 @@ impl GenerationLane {
         admit_plan: impl FnOnce(&GenerationLanePlan) -> WorkerResult<Option<AdmittedPlan>>,
         acquire_cache: impl FnOnce(
             &GenerationLanePlan,
-        ) -> BoxFuture<'static, WorkerResult<CacheAcquisition<H>>>,
+        ) -> BoxFuture<'a, WorkerResult<CacheAcquisition<H>>>,
         admit_run: impl FnOnce(
             &GenerationLanePlan,
             gen_core::MemoryCacheState,
@@ -461,56 +537,86 @@ impl GenerationLane {
         P: AttemptPublisher + ?Sized,
         Ctrl: StreamControl + ?Sized,
     {
-        // Stage 4: compile RenderPlan when supported, else direct.
-        match plan.route.render_plan_mode {
-            RenderPlanMode::CompileRenderPlan => {
-                plan.compiled_render_plan = compile_render_plan(&plan)?.map(Box::new);
-                plan.stages.push(GenerationStage::CompileRenderPlan);
+        let stage_result: WorkerResult<StreamConsumeOutcome> = async {
+            // Stage 4: compile RenderPlan when supported, else direct.
+            match plan.route.render_plan_mode {
+                RenderPlanMode::CompileRenderPlan => {
+                    plan.compiled_render_plan = compile_render_plan(&plan)?.map(Box::new);
+                    plan.stages.push(GenerationStage::CompileRenderPlan);
+                }
+                RenderPlanMode::Direct => {
+                    plan.stages.push(GenerationStage::DirectExecution);
+                }
             }
-            RenderPlanMode::Direct => {
-                plan.stages.push(GenerationStage::DirectExecution);
-            }
+
+            // Stage 5: Plan-phase admission before any cache/weight load.
+            plan.plan_admission = admit_plan(&plan)?;
+            plan.stages.push(GenerationStage::AdmitPlan);
+
+            // Stage 6: Cache acquisition (`generator_cache` / cache owner).
+            let acquired = acquire_cache(&plan).await?;
+            plan.stages.push(GenerationStage::AcquireCache);
+
+            // Stage 7: Run-phase admission against live cache state.
+            plan.run_admission = admit_run(&plan, acquired.cache_state)?;
+            plan.stages.push(GenerationStage::AdmitRun);
+
+            // Stage 8: Spawn producer and drive the shared StreamSupervisor-backed event consumer.
+            let spawned = spawn_stream(&plan, acquired.handle)?;
+            plan.stages.push(GenerationStage::ConsumeStream);
+            consume_stream_events(
+                consumer_config,
+                spawned.rx,
+                spawned.cancel,
+                spawned.producer,
+                control,
+                sink,
+                recovery,
+            )
+            .await
         }
+        .await;
 
-        // Stage 5: Plan-phase admission before any cache/weight load.
-        plan.plan_admission = admit_plan(&plan)?;
-        plan.stages.push(GenerationStage::AdmitPlan);
-
-        // Stage 6: Cache acquisition (`generator_cache` / cache owner).
-        let acquired = acquire_cache(&plan).await?;
-        plan.stages.push(GenerationStage::AcquireCache);
-
-        // Stage 7: Run-phase admission against live cache state.
-        plan.run_admission = admit_run(&plan, acquired.cache_state)?;
-        plan.stages.push(GenerationStage::AdmitRun);
-
-        // Stage 8: Spawn producer and drive the shared StreamSupervisor-backed event consumer.
-        let spawned = spawn_stream(&plan, acquired.handle)?;
-        plan.stages.push(GenerationStage::ConsumeStream);
-        let consumed = consume_stream_events(
-            consumer_config,
-            spawned.rx,
-            spawned.cancel,
-            spawned.producer,
-            control,
-            sink,
-            recovery,
-        )
-        .await?;
+        let consumed = match stage_result {
+            Ok(consumed) => consumed,
+            Err(err) => {
+                let reason = AttemptAbortReason::Failed {
+                    error: err.to_string(),
+                };
+                publisher.on_abort(&reason).await;
+                return Err(err);
+            }
+        };
 
         match consumed {
             StreamConsumeOutcome::Canceled {
                 message,
                 partial_asset_writes,
-            } => Ok(GenerationOutcome::Canceled {
-                message,
-                partial_asset_writes,
-                stages: plan.stages,
-            }),
+            } => {
+                let reason = AttemptAbortReason::Canceled {
+                    message: message.clone(),
+                };
+                publisher.on_abort(&reason).await;
+                Ok(GenerationOutcome::Canceled {
+                    message,
+                    partial_asset_writes,
+                    stages: plan.stages,
+                })
+            }
             StreamConsumeOutcome::Completed(report) => {
                 // Stage 9: Build terminal execution receipt over staged outputs.
                 let asset_writes = report.asset_writes.clone();
-                let execution_receipt = publisher.build_execution_receipt(&asset_writes).await?;
+                let execution_receipt = match publisher.build_execution_receipt(&asset_writes).await
+                {
+                    Ok(receipt) => receipt,
+                    Err(err) => {
+                        let reason = AttemptAbortReason::Failed {
+                            error: err.to_string(),
+                        };
+                        publisher.on_abort(&reason).await;
+                        return Err(err);
+                    }
+                };
                 plan.stages.push(GenerationStage::BuildReceipt);
 
                 let mut message = format!("Generated {} output(s).", plan.route.expected_outputs);
@@ -530,7 +636,13 @@ impl GenerationLane {
                 };
 
                 // Stage 10: Commit terminal result & receipt through AttemptPublisher.
-                publisher.commit_completed(&receipt).await?;
+                if let Err(err) = publisher.commit_completed(&receipt).await {
+                    let reason = AttemptAbortReason::Failed {
+                        error: err.to_string(),
+                    };
+                    publisher.on_abort(&reason).await;
+                    return Err(err);
+                }
                 Ok(GenerationOutcome::Completed(Box::new(receipt)))
             }
         }

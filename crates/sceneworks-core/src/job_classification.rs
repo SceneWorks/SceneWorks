@@ -96,7 +96,14 @@ pub enum CacheOwner {
     /// Shared evict-before-load text/vision LLM refine cache
     /// (`sceneworks_worker::refine_model_cache`).
     SharedRefineModelCache,
-    /// Lane-managed model/session residency (trainer, captioner, segmenter, audio, VQA, vector,
+    /// Multi-engine job type whose residency cache depends on the selected engine/route at
+    /// dispatch time:
+    /// - [`JobType::ImageUpscale`]: Real-ESRGAN (`LaneManaged`), SeedVR2 (`SharedGeneratorCache`),
+    ///   and Iris restoration (`SharedTransformCache`).
+    /// - [`JobType::TrainingCaption`]: JoyCaption (`LaneManaged`) and SenseNova-Loop-9B
+    ///   (`SharedRefineModelCache`).
+    RouteDependent,
+    /// Lane-managed model/session residency (trainer, segmenter, audio, VQA, depth,
     /// RefMod, ONNX detector, or external process).
     LaneManaged,
     /// No resident model cache (pure CPU/I/O/transfer/ffmpeg/placeholder).
@@ -109,6 +116,7 @@ impl CacheOwner {
             Self::SharedGeneratorCache => "shared_generator_cache",
             Self::SharedTransformCache => "shared_transform_cache",
             Self::SharedRefineModelCache => "shared_refine_model_cache",
+            Self::RouteDependent => "route_dependent",
             Self::LaneManaged => "lane_managed",
             Self::None => "none",
         }
@@ -163,10 +171,11 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
             SharedPipeline(F::SenseNovaDirect),
             C::LaneManaged,
         ),
+        // NativeStarVectorProvider routes through `generator_cache::with_cached_generator`.
         JobType::VectorGenerate => JobClassification::new(
             GenerationLane,
             SharedPipeline(F::VectorStarVector),
-            C::LaneManaged,
+            C::SharedGeneratorCache,
         ),
         JobType::VideoGenerate
         | JobType::VideoExtend
@@ -181,11 +190,12 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
             SharedPipeline(F::AudioYueAndYue2),
             C::LaneManaged,
         ),
-        // ImageUpscale covers Iris restoration (`transform_cache`) alongside SeedVR2/Real-ESRGAN.
+        // Route-dependent cache ownership: Real-ESRGAN (`LaneManaged`), SeedVR2
+        // (`SharedGeneratorCache`), and Iris restoration (`SharedTransformCache`).
         JobType::ImageUpscale => JobClassification::new(
             GenerationLane,
             SharedPipeline(F::IrisRestoration),
-            C::SharedTransformCache,
+            C::RouteDependent,
         ),
         JobType::ImageDetail => JobClassification::new(
             GenerationLane,
@@ -216,12 +226,14 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
             },
             C::LaneManaged,
         ),
+        // Route-dependent cache ownership: JoyCaption (`LaneManaged`) and SenseNova-Loop-9B
+        // (`SharedRefineModelCache`).
         JobType::TrainingCaption => JobClassification::new(
             LaneHooks,
             NoAdmission {
                 reason: "captioning utility job outside Qwen3.8 batch describe",
             },
-            C::LaneManaged,
+            C::RouteDependent,
         ),
         JobType::PromptRefine => JobClassification::new(
             LaneHooks,
@@ -235,11 +247,10 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
             SharedPipeline(F::DatasetBatchDescribeQwen38),
             C::SharedRefineModelCache,
         ),
-        JobType::ImageDepth => JobClassification::new(
-            LaneHooks,
-            SharedPipeline(F::IrisDepth),
-            C::SharedTransformCache,
-        ),
+        // `depth_jobs` evicts resident generator/transform engines and runs per-job uncached.
+        JobType::ImageDepth => {
+            JobClassification::new(LaneHooks, SharedPipeline(F::IrisDepth), C::LaneManaged)
+        }
         JobType::ImageSegment => JobClassification::new(
             LaneHooks,
             NoAdmission {
@@ -637,6 +648,36 @@ mod tests {
                 Some(AdmissionRouteFamily::CandleImageMain)
             );
         }
+    }
+
+    #[test]
+    fn cache_ownership_reflects_actual_worker_residency_and_route_dependent_engines() {
+        assert_eq!(
+            classify_job_type(&JobType::VectorGenerate).cache_owner,
+            CacheOwner::SharedGeneratorCache
+        );
+        assert_eq!(
+            classify_job_type(&JobType::ImageDepth).cache_owner,
+            CacheOwner::LaneManaged
+        );
+        assert_eq!(
+            classify_job_type(&JobType::ImageUpscale).cache_owner,
+            CacheOwner::RouteDependent
+        );
+        assert_eq!(
+            classify_job_type(&JobType::TrainingCaption).cache_owner,
+            CacheOwner::RouteDependent
+        );
+        assert_eq!(CacheOwner::RouteDependent.as_key(), "route_dependent");
+
+        let route_dependent_wires: BTreeSet<&str> = JOB_CLASSIFICATION_TABLE
+            .iter()
+            .filter(|(_, entry)| entry.cache_owner == CacheOwner::RouteDependent)
+            .map(|(wire, _)| *wire)
+            .collect();
+        let expected_route_dependent: BTreeSet<&str> =
+            ["image_upscale", "training_caption"].into_iter().collect();
+        assert_eq!(route_dependent_wires, expected_route_dependent);
     }
 
     #[test]

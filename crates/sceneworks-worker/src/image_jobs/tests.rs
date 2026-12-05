@@ -24657,63 +24657,229 @@ mod preview_stream_tests {
 
 /// The event ORDER the UI's placeholder bound depends on (sc-16965, epic 16948).
 ///
-/// `GenEvent::Preview` deliberately does not POST — the frame rides the *next* `Step`/`Decoding`
-/// update, so previews add zero requests to the existing per-step cadence. Combined with the
-/// sampler's own ordering (`candle-gen/src/sampler.rs` `run_curated_sampler` calls
+/// `StreamEvent::Preview` (`GenEvent::Preview`) deliberately does not POST — the frame rides the
+/// *next* `Step` update, so previews add zero requests to the existing per-step cadence. Combined
+/// with the sampler's own ordering (`candle-gen/src/sampler.rs` `run_curated_sampler` calls
 /// `on_progress(Progress::Step { … })` and only THEN `hook.emit(…)`, both delivered down the single
-/// `GenEvent` channel), that means **the first `generating` POST is always frame-less**: frame 1
-/// lands on the step-2 update.
+/// stream channel), that means **the first `generating` POST is always frame-less**: frame 1 lands
+/// on the step-2 update, while `Image` posts the full (non-slim) result with no stale preview.
 ///
 /// `apps/web/src/previewSupport.js` holds its "Preview starting…" placeholder across the first
-/// denoise step because of exactly this — without it the card blinks pending → supported → live. If
-/// someone makes the Preview arm post its own update, the frame arrives a step earlier, that bound
-/// becomes a one-step over-hold, and the comment there becomes a lie. Pin the property next to the
-/// code that owns it.
+/// denoise step because of exactly this — without it the card blinks pending → supported → live.
 ///
-/// Deliberately OUTSIDE `preview_stream_tests`: this reads source text and needs none of the
-/// engine-gated types, so it runs on every lane rather than only on macOS / `backend-candle`.
-#[test]
-fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
-    // Architecture tripwire retained: this is an event-loop/UI cadence invariant spanning the worker
-    // and web placeholder contract; no helper exposes the arm's deliberate absence of a post.
-    let base = include_str!("events.rs");
-    let arm_start = base
-        .find("GenEvent::Preview { index, frame } => {")
-        .expect("the Preview arm of consume_gen_events");
-    let arm_end = arm_start
-        + base[arm_start..]
-            .find("\n            GenEvent::")
-            .expect("the Preview arm is followed by another event arm");
-    let arm = &base[arm_start..arm_end];
+/// Deliberately OUTSIDE `preview_stream_tests`: drives the cross-platform shared consumer
+/// (`crate::generation_lane::consumer::consume_stream_events`) directly with a recording
+/// `OutputSink`, so it runs behaviorally on every lane rather than only on macOS / `backend-candle`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
+    use crate::generation_lane::consumer::{
+        consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
+    };
+    use crate::generation_lane::{
+        BoxFuture, OutputSink, ProgressUpdate, StagedOutputArtifact, StagedOutputInput,
+        TypedGenerationOutput, WatchdogPolicy,
+    };
+    use crate::mlx_worker_recovery::MlxWorkerRecovery;
+    use crate::stream_supervision::StreamControl;
+
+    struct NoopControl;
+    impl StreamControl for NoopControl {
+        fn heartbeat(&mut self) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn cancel_requested(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingSink {
+        updates: Vec<ProgressUpdate>,
+        asset_writes: Vec<Value>,
+    }
+    impl OutputSink for RecordingSink {
+        fn on_progress(&mut self, update: ProgressUpdate) -> BoxFuture<'_, WorkerResult<()>> {
+            self.updates.push(update);
+            Box::pin(async { Ok(()) })
+        }
+        fn stage_output(
+            &mut self,
+            input: StagedOutputInput,
+        ) -> BoxFuture<'_, WorkerResult<StagedOutputArtifact>> {
+            let (index, width, height) = match input {
+                StagedOutputInput::ImagePixels {
+                    index,
+                    width,
+                    height,
+                    ..
+                } => (index, width, height),
+                StagedOutputInput::PrewrittenAsset { index, .. } => (index, 0, 0),
+            };
+            let fact =
+                json!({ "assetId": format!("asset-{index}"), "width": width, "height": height });
+            self.asset_writes.push(fact.clone());
+            Box::pin(async move {
+                Ok(StagedOutputArtifact {
+                    index,
+                    fact,
+                    output: TypedGenerationOutput::Images {
+                        count: 1,
+                        width,
+                        height,
+                    },
+                })
+            })
+        }
+        fn on_cancel_detected(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+        fn on_canceled(&mut self, _message: &str) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn asset_writes(&self) -> &[Value] {
+            self.asset_writes.as_slice()
+        }
+    }
+
+    let make_preview = |current: u32, total: u32| gen_core::PreviewFrame {
+        current,
+        total,
+        image: gen_core::Image {
+            width: 4,
+            height: 4,
+            pixels: vec![96u8; 4 * 4 * 3],
+        },
+    };
+
+    let watchdog = WatchdogPolicy {
+        heartbeat_interval: Duration::from_secs(60),
+        progress_tick_interval: None,
+        cancel_poll_min_interval: Duration::from_secs(60),
+        stall_timeout: None,
+    };
+    let config = StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, watchdog);
+    let cancel = gen_core::CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let producer = tokio::spawn(async move {
+        // Step 1 arrives before Preview 1 (matching sampler ordering).
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 1,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Preview 1 must NOT post; it parks for Step 2.
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(1, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 2,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Two back-to-back Previews must neither post nor queue: latest-wins slot parks frame 3.
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(2, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(3, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 3,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Completed Image clears the parked preview and posts the full (non-slim) result.
+        tx.send(StreamEvent::Image {
+            index: 0,
+            seed: Some(42),
+            width: 4,
+            height: 4,
+            pixels: vec![180u8; 4 * 4 * 3],
+            face_likeness: None,
+        })
+        .await
+        .unwrap();
+        Ok(())
+    });
+
+    let mut control = NoopControl;
+    let mut sink = RecordingSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("preview/step/image stream completes cleanly");
+    assert!(matches!(outcome, StreamConsumeOutcome::Completed(_)));
+
+    // Exactly 4 progress updates: Step 1, Step 2, Step 3, Image 0 — ZERO updates from the 3 Preview events.
+    assert_eq!(
+        sink.updates.len(),
+        4,
+        "Preview must NEVER post its own progress update; got updates: {:?}",
+        sink.updates
+    );
+
+    // Step 1: slim step, frameless.
+    assert!(sink.updates[0].slim_step);
     assert!(
-        !arm.contains("update_job("),
-        "GenEvent::Preview must NOT post — the frame rides the next Step update, which is \
-         why the first `generating` POST carries no previewFrame and why previewSupport.js holds \
-         its placeholder across denoise step 1. Arm:\n{arm}"
+        sink.updates[0].preview.is_none(),
+        "the first generating POST must carry no previewFrame"
+    );
+
+    // Step 2: slim step, carries Preview 1.
+    assert!(sink.updates[1].slim_step);
+    let step2_preview = sink.updates[1]
+        .preview
+        .as_ref()
+        .expect("frame 1 must ride the Step 2 update");
+    assert_eq!(step2_preview.item_index, 0);
+    assert_eq!(step2_preview.current, 1);
+    assert_eq!(step2_preview.total, 4);
+    assert!(step2_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+
+    // Step 3: slim step, latest-wins slot carries Preview 3 (superseding Preview 2).
+    assert!(sink.updates[2].slim_step);
+    let step3_preview = sink.updates[2]
+        .preview
+        .as_ref()
+        .expect("latest-wins frame 3 must ride the Step 3 update");
+    assert_eq!(step3_preview.current, 3);
+    assert_eq!(step3_preview.total, 4);
+
+    // Image 0: FULL result post (slim_step == false) with cleared preview slot.
+    assert!(
+        !sink.updates[3].slim_step,
+        "the Image arm must post the FULL result (slim_step == false)"
     );
     assert!(
-        arm.contains("latest_preview = Some(slot)"),
-        "the Preview arm must park the frame in the single latest-wins slot for the next POST"
+        sink.updates[3].preview.is_none(),
+        "the completed Image update must not carry a stale interim preview"
     );
-    // The counterpart: the Step arm is what actually posts, and it attaches whatever is parked
-    // on the SLIM step result (sc-8953 follow-through — no accumulated fact sets per step).
-    let step_start = base
-        .find("GenEvent::Step {")
-        .expect("the Step arm of consume_gen_events");
-    let step_arm = &base[step_start..(step_start + 2600).min(base.len())];
-    assert!(
-        step_arm.contains("update_job(") && step_arm.contains("slim_step_result_with_preview("),
-        "the Step arm is the POST that carries the parked frame on the slim step result"
-    );
-    // And the full fact set streams on the arms where it can actually change.
-    let image_start = base
-        .find("GenEvent::Image {")
-        .expect("the Image arm of consume_gen_events");
-    let image_arm = &base[image_start..(image_start + 6000).min(base.len())];
-    assert!(
-        image_arm.contains("streaming_result(plan, asset_writes)"),
-        "the Image arm must post the FULL result (the fact set just grew by this image)"
-    );
+    assert_eq!(sink.asset_writes.len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------

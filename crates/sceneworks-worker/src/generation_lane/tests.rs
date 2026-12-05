@@ -29,10 +29,11 @@ use super::consumer::{
 };
 use super::image_adapter::{ImageRouteContext, ImageRouteResolver};
 use super::{
-    AttemptPublisher, BoxFuture, CacheAcquisition, GenerationLane, GenerationOutcome,
-    GenerationRouteTarget, GenerationStage, OutputSink, ProgressUpdate, RenderPlanMode,
-    RouteResolver, SpawnedGenerationStream, StagedOutputArtifact, StagedOutputInput,
-    TerminalReceipt, TypedGenerationOutput, WatchdogPolicy,
+    AttemptAbortReason, AttemptPublisher, BoxFuture, CacheAcquisition, GenerationLane,
+    GenerationOutcome, GenerationRouteTarget, GenerationStage, OutputSink, ProgressUpdate,
+    RenderPlanMode, RouteResolver, SpawnedGenerationStream, StagedOutputArtifact,
+    StagedOutputInput, TerminalReceipt, TypedGenerationOutput, WatchdogPolicy,
+    WORKER_OWNED_PROVENANCE_KEYS,
 };
 
 struct FakeStreamControl {
@@ -207,6 +208,9 @@ impl OutputSink for FakeOutputSink {
 struct FakeAttemptPublisher {
     attempt_id: Option<String>,
     committed: Vec<TerminalReceipt>,
+    aborted: Vec<AttemptAbortReason>,
+    fail_build_receipt: bool,
+    fail_commit: bool,
 }
 
 impl AttemptPublisher for FakeAttemptPublisher {
@@ -219,7 +223,13 @@ impl AttemptPublisher for FakeAttemptPublisher {
         asset_writes: &'a [Value],
     ) -> BoxFuture<'a, WorkerResult<Option<WorkerExecutionReceipt>>> {
         let count = asset_writes.len();
+        let fail = self.fail_build_receipt;
         Box::pin(async move {
+            if fail {
+                return Err(WorkerError::Engine(
+                    "synthetic receipt build failure".to_owned(),
+                ));
+            }
             let outputs = (0..count)
                 .map(|output_index| OutputExecutionBinding {
                     output_index,
@@ -244,8 +254,18 @@ impl AttemptPublisher for FakeAttemptPublisher {
         &'a mut self,
         receipt: &'a TerminalReceipt,
     ) -> BoxFuture<'a, WorkerResult<()>> {
+        if self.fail_commit {
+            return Box::pin(async {
+                Err(WorkerError::Engine("synthetic commit failure".to_owned()))
+            });
+        }
         self.committed.push(receipt.clone());
         Box::pin(async { Ok(()) })
+    }
+
+    fn on_abort<'a>(&'a mut self, reason: &'a AttemptAbortReason) -> BoxFuture<'a, ()> {
+        self.aborted.push(reason.clone());
+        Box::pin(async {})
     }
 }
 
@@ -421,7 +441,7 @@ async fn canonical_pipeline_runs_all_stages_with_render_plan_preview_and_receipt
     let mut sink = FakeOutputSink::default();
     let mut publisher = FakeAttemptPublisher {
         attempt_id: Some("attempt-42".to_owned()),
-        committed: Vec::new(),
+        ..Default::default()
     };
     let recovery = MlxWorkerRecovery::new();
 
@@ -923,4 +943,508 @@ async fn consumer_propagates_producer_error_and_prefers_process_poisoned_on_tear
         .progress_updates
         .iter()
         .any(|u| u.status == JobStatus::Running && u.stage == ProgressStage::Generating));
+}
+
+#[cfg(native_lane)]
+#[test]
+fn worker_owned_provenance_keys_match_lane_controls_and_flux3_constants() {
+    for canonical in [
+        crate::image_jobs::lane_controls::GENERATION_WARNINGS_KEY,
+        crate::image_jobs::lane_controls::ADAPTER_APPLY_KEY,
+        crate::image_jobs::lane_controls::PREFIX_KV_CACHE_KEY,
+        crate::image_jobs::lane_controls::PAG_EXECUTION_REPORT_KEY,
+        sceneworks_core::options::pag::PAG_REPORT_SNAKE_KEY,
+        sceneworks_core::options::nag::NAG_REPORT_KEY,
+        sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY,
+        crate::image_jobs::flux3_references::FACT_KEY,
+        "flux3Layout",
+    ] {
+        assert!(
+            WORKER_OWNED_PROVENANCE_KEYS.contains(&canonical),
+            "WORKER_OWNED_PROVENANCE_KEYS must include canonical provenance key {canonical:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forged_client_provenance_keys_are_stripped_through_minimal_output_sink() {
+    let mut forged_raw = JsonObject::new();
+    for &key in WORKER_OWNED_PROVENANCE_KEYS {
+        forged_raw.insert(key.to_owned(), json!({"forged": true}));
+    }
+    forged_raw.insert("steps".to_owned(), json!(20));
+
+    let config = StreamConsumerConfig::for_image(2, false, forged_raw, None, fast_watchdog());
+    let mut control = FakeStreamControl::new();
+    // FakeOutputSink uses the default OutputSink::prepare_item_raw_settings impl.
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+
+    let cancel = CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let producer = tokio::spawn(async move {
+        // Image 0 emits no worker facts: every forged provenance key must vanish.
+        tx.send(StreamEvent::Image {
+            index: 0,
+            seed: Some(11),
+            width: 2,
+            height: 2,
+            pixels: vec![50u8; 2 * 2 * 3],
+            face_likeness: None,
+        })
+        .await
+        .unwrap();
+
+        // Image 1 emits two separate trusted ImageFacts batches with warnings + prefixKvCache.
+        let mut facts_a = JsonObject::new();
+        facts_a.insert("generationWarnings".into(), json!(["w1"]));
+        facts_a.insert(
+            crate::image_jobs::PREFIX_KV_CACHE_RESULT_KEY.into(),
+            json!({"selected": true, "path": "warm"}),
+        );
+        tx.send(StreamEvent::ImageFacts {
+            index: 1,
+            facts: facts_a,
+        })
+        .await
+        .unwrap();
+
+        let mut facts_b = JsonObject::new();
+        facts_b.insert("generationWarnings".into(), json!(["w2"]));
+        tx.send(StreamEvent::ImageFacts {
+            index: 1,
+            facts: facts_b,
+        })
+        .await
+        .unwrap();
+
+        tx.send(StreamEvent::Image {
+            index: 1,
+            seed: Some(22),
+            width: 2,
+            height: 2,
+            pixels: vec![60u8; 2 * 2 * 3],
+            face_likeness: None,
+        })
+        .await
+        .unwrap();
+        Ok(())
+    });
+
+    let outcome = consume_stream_events(
+        config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("stream with forged provenance keys completes cleanly");
+    assert!(matches!(outcome, StreamConsumeOutcome::Completed(_)));
+    assert_eq!(sink.staged_inputs.len(), 2);
+
+    let StagedOutputInput::ImagePixels {
+        raw_settings: img0_raw,
+        ..
+    } = &sink.staged_inputs[0]
+    else {
+        panic!("expected ImagePixels for image 0");
+    };
+    assert_eq!(img0_raw.get("steps"), Some(&json!(20)));
+    for &key in WORKER_OWNED_PROVENANCE_KEYS {
+        assert!(
+            !img0_raw.contains_key(key),
+            "forged provenance key {key:?} survived into image 0 raw_settings: {img0_raw:?}"
+        );
+    }
+
+    let StagedOutputInput::ImagePixels {
+        raw_settings: img1_raw,
+        ..
+    } = &sink.staged_inputs[1]
+    else {
+        panic!("expected ImagePixels for image 1");
+    };
+    assert_eq!(img1_raw.get("steps"), Some(&json!(20)));
+    assert_eq!(
+        img1_raw.get("generationWarnings"),
+        Some(&json!(["w1", "w2"]))
+    );
+    assert_eq!(
+        img1_raw.get(crate::image_jobs::PREFIX_KV_CACHE_RESULT_KEY),
+        Some(&json!({"selected": true, "path": "warm"}))
+    );
+    for &key in WORKER_OWNED_PROVENANCE_KEYS {
+        if key != "generationWarnings" && key != crate::image_jobs::PREFIX_KV_CACHE_RESULT_KEY {
+            assert!(
+                !img1_raw.contains_key(key),
+                "forged provenance key {key:?} survived into image 1 raw_settings: {img1_raw:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_pipeline_supports_borrowed_acquire_cache_and_invokes_on_abort_on_cancel_and_errors() {
+    struct LocalBorrowContext {
+        handle_tag: String,
+    }
+    struct DirectResolver;
+    impl RouteResolver<()> for DirectResolver {
+        fn resolve(
+            &self,
+            _request: &(),
+            _model_spec: Option<&'static sceneworks_core::registry::ModelSpec>,
+        ) -> WorkerResult<GenerationRouteTarget> {
+            Ok(GenerationRouteTarget {
+                model_id: "flux_schnell".to_owned(),
+                engine_id: "flux1_schnell".to_owned(),
+                backend: "mlx".to_owned(),
+                route_name: "Mlx".to_owned(),
+                adapter_label: "flux_diffusers".to_owned(),
+                expected_outputs: 1,
+                render_plan_mode: RenderPlanMode::Direct,
+                uses_shared_generator_cache: true,
+            })
+        }
+    }
+
+    let make_plan = |job_id: &str| {
+        GenerationLane::plan(
+            job_id,
+            JobType::ImageGenerate,
+            "flux_schnell",
+            &(),
+            &DirectResolver,
+            fast_watchdog(),
+        )
+        .unwrap()
+    };
+    let make_ok_stream = || {
+        let cancel = CancelFlag::new();
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let producer = tokio::spawn(async move {
+            tx.send(StreamEvent::Image {
+                index: 0,
+                seed: Some(1),
+                width: 2,
+                height: 2,
+                pixels: vec![1u8; 2 * 2 * 3],
+                face_likeness: None,
+            })
+            .await
+            .unwrap();
+            Ok(())
+        });
+        Ok(SpawnedGenerationStream {
+            cancel,
+            rx,
+            producer,
+        })
+    };
+
+    let local_ctx = LocalBorrowContext {
+        handle_tag: "borrowed-local-handle".to_owned(),
+    };
+    let local_ref: &LocalBorrowContext = &local_ctx;
+    let recovery = MlxWorkerRecovery::new();
+
+    // 1. Clean run with non-'static borrowed reference in acquire_cache must NOT invoke on_abort.
+    {
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher::default();
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let outcome = GenerationLane::run_pipeline(
+            make_plan("job-borrowed-ok"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            move |_plan| {
+                Box::pin(async move {
+                    tokio::task::yield_now().await;
+                    Ok(CacheAcquisition {
+                        handle: local_ref.handle_tag.as_str(),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Ok(None),
+            |_plan, handle| {
+                assert_eq!(handle, "borrowed-local-handle");
+                make_ok_stream()
+            },
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect("borrowed acquire_cache completes cleanly");
+        assert!(matches!(outcome, GenerationOutcome::Completed(_)));
+        assert!(
+            publisher.aborted.is_empty(),
+            "completed run must not trigger on_abort"
+        );
+    }
+
+    // 2. Canceled run must invoke on_abort(AttemptAbortReason::Canceled).
+    {
+        let mut control = FakeStreamControl::new();
+        control.cancel_requested.store(true, Ordering::SeqCst);
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher::default();
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let outcome = GenerationLane::run_pipeline(
+            make_plan("job-cancel"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            move |_plan| {
+                Box::pin(async move {
+                    Ok(CacheAcquisition {
+                        handle: local_ref.handle_tag.as_str(),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Ok(None),
+            |_plan, _| {
+                let cancel = CancelFlag::new();
+                let producer_cancel = cancel.clone();
+                let (_tx, rx) = tokio::sync::mpsc::channel(4);
+                let producer = tokio::spawn(async move {
+                    let _keep = _tx;
+                    while !producer_cancel.is_cancelled() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    Ok(())
+                });
+                Ok(SpawnedGenerationStream {
+                    cancel,
+                    rx,
+                    producer,
+                })
+            },
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect("canceled run returns Canceled outcome");
+        assert!(matches!(outcome, GenerationOutcome::Canceled { .. }));
+        assert_eq!(
+            publisher.aborted,
+            vec![AttemptAbortReason::Canceled {
+                message: "Image generation canceled by user.".to_owned()
+            }]
+        );
+    }
+
+    // 3. Error in admit_run invokes on_abort(Failed).
+    {
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher::default();
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let err = GenerationLane::run_pipeline(
+            make_plan("job-err-admit-run"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            |_plan| {
+                Box::pin(async {
+                    Ok(CacheAcquisition {
+                        handle: (),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Err(WorkerError::Engine("admit_run refused".to_owned())),
+            |_plan, _| unreachable!(),
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect_err("admit_run error propagates");
+        assert!(err.to_string().contains("admit_run refused"));
+        assert_eq!(publisher.aborted.len(), 1);
+        assert!(matches!(
+            &publisher.aborted[0],
+            AttemptAbortReason::Failed { error } if error.contains("admit_run refused")
+        ));
+    }
+
+    // 4. Error in spawn_stream invokes on_abort(Failed).
+    {
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher::default();
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let err = GenerationLane::run_pipeline(
+            make_plan("job-err-spawn"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            |_plan| {
+                Box::pin(async {
+                    Ok(CacheAcquisition {
+                        handle: (),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Ok(None),
+            |_plan, _| Err(WorkerError::Engine("spawn_stream boom".to_owned())),
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect_err("spawn_stream error propagates");
+        assert!(err.to_string().contains("spawn_stream boom"));
+        assert_eq!(publisher.aborted.len(), 1);
+        assert!(matches!(
+            &publisher.aborted[0],
+            AttemptAbortReason::Failed { error } if error.contains("spawn_stream boom")
+        ));
+    }
+
+    // 5. Error in consume_stream_events invokes on_abort(Failed).
+    {
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher::default();
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let err = GenerationLane::run_pipeline(
+            make_plan("job-err-consume"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            |_plan| {
+                Box::pin(async {
+                    Ok(CacheAcquisition {
+                        handle: (),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Ok(None),
+            |_plan, _| {
+                let cancel = CancelFlag::new();
+                let (_tx, rx) = tokio::sync::mpsc::channel(4);
+                let producer = tokio::spawn(async move {
+                    Err(WorkerError::Engine("producer exploded".to_owned()))
+                });
+                Ok(SpawnedGenerationStream {
+                    cancel,
+                    rx,
+                    producer,
+                })
+            },
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect_err("consumer error propagates");
+        assert!(err.to_string().contains("producer exploded"));
+        assert_eq!(publisher.aborted.len(), 1);
+        assert!(matches!(
+            &publisher.aborted[0],
+            AttemptAbortReason::Failed { error } if error.contains("producer exploded")
+        ));
+    }
+
+    // 6. Error in build_execution_receipt invokes on_abort(Failed).
+    {
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher {
+            fail_build_receipt: true,
+            ..Default::default()
+        };
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let err = GenerationLane::run_pipeline(
+            make_plan("job-err-receipt"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            |_plan| {
+                Box::pin(async {
+                    Ok(CacheAcquisition {
+                        handle: (),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Ok(None),
+            |_plan, _| make_ok_stream(),
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect_err("receipt error propagates");
+        assert!(err.to_string().contains("synthetic receipt build failure"));
+        assert_eq!(publisher.aborted.len(), 1);
+        assert!(matches!(
+            &publisher.aborted[0],
+            AttemptAbortReason::Failed { error } if error.contains("synthetic receipt build failure")
+        ));
+    }
+
+    // 7. Error in commit_completed invokes on_abort(Failed).
+    {
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let mut publisher = FakeAttemptPublisher {
+            fail_commit: true,
+            ..Default::default()
+        };
+        let config =
+            StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+        let err = GenerationLane::run_pipeline(
+            make_plan("job-err-commit"),
+            config,
+            |_plan| Ok(None),
+            |_plan| Ok(None),
+            |_plan| {
+                Box::pin(async {
+                    Ok(CacheAcquisition {
+                        handle: (),
+                        cache_state: MemoryCacheState::Warm,
+                    })
+                })
+            },
+            |_plan, _| Ok(None),
+            |_plan, _| make_ok_stream(),
+            &mut control,
+            &mut sink,
+            &mut publisher,
+            &recovery,
+        )
+        .await
+        .expect_err("commit error propagates");
+        assert!(err.to_string().contains("synthetic commit failure"));
+        assert_eq!(publisher.aborted.len(), 1);
+        assert!(matches!(
+            &publisher.aborted[0],
+            AttemptAbortReason::Failed { error } if error.contains("synthetic commit failure")
+        ));
+    }
 }

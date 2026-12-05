@@ -3589,6 +3589,36 @@ fn sw7057_lane1_job_type_classification_is_exhaustive_and_matches_admission() {
         worker_unknown.family()
     );
 
+    // Cache-ownership parity for worker handlers audited in SW-7057.
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::VectorGenerate
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::SharedGeneratorCache
+    );
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::ImageDepth
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::LaneManaged
+    );
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::ImageUpscale
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::RouteDependent
+    );
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::TrainingCaption
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::RouteDependent
+    );
+
     // 3. image_jobs/events.rs no longer carries a bespoke tokio::select! / CancelJoinGuard loop.
     let events_src = std::fs::read_to_string(
         repo_root.join("crates/sceneworks-worker/src/image_jobs/events.rs"),

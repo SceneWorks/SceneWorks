@@ -37,8 +37,9 @@ use super::consumer::{
     consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
 };
 use super::{
-    AttemptPublisher, BoxFuture, GenerationExecutionReport, GenerationLanePlan, GenerationOutcome,
-    GenerationRouteTarget, GenerationStage, RenderPlanMode, RouteResolver, TerminalReceipt,
+    AttemptAbortReason, AttemptPublisher, BoxFuture, GenerationExecutionReport, GenerationLanePlan,
+    GenerationOutcome, GenerationRouteTarget, GenerationStage, RenderPlanMode, RouteResolver,
+    TerminalReceipt,
 };
 #[cfg(native_lane)]
 use super::{
@@ -203,27 +204,6 @@ impl OutputSink for LegacyImageOutputSink<'_> {
             expected_prompt,
             &self.plan.request.model,
         )
-    }
-
-    fn prepare_item_raw_settings(
-        &self,
-        raw_settings: &mut JsonObject,
-        pending_facts: Option<JsonObject>,
-        checkpoint_facts: Option<&CheckpointWeightFactsV1>,
-    ) {
-        // Worker-owned provenance keys can never be forged by a replayed `advanced` block.
-        raw_settings.remove(crate::image_jobs::lane_controls::GENERATION_WARNINGS_KEY);
-        raw_settings.remove(crate::image_jobs::lane_controls::ADAPTER_APPLY_KEY);
-        raw_settings.remove(crate::image_jobs::lane_controls::PREFIX_KV_CACHE_KEY);
-        raw_settings.remove(crate::image_jobs::lane_controls::PAG_EXECUTION_REPORT_KEY);
-        raw_settings.remove(sceneworks_core::options::pag::PAG_REPORT_SNAKE_KEY);
-        raw_settings.remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
-        raw_settings.remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
-        crate::image_jobs::flux3_references::merge_image_facts(raw_settings, pending_facts);
-        crate::checkpoint_weight_facts_host::insert_facts_into_raw_settings(
-            raw_settings,
-            checkpoint_facts,
-        );
     }
 
     fn stage_output(
@@ -549,7 +529,16 @@ pub(crate) async fn commit_image_generation_outcome<P: AttemptPublisher + ?Sized
     warnings: Vec<String>,
     publisher: &mut P,
 ) -> WorkerResult<GenerationOutcome> {
-    let execution_receipt = publisher.build_execution_receipt(&asset_writes).await?;
+    let execution_receipt = match publisher.build_execution_receipt(&asset_writes).await {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            let reason = AttemptAbortReason::Failed {
+                error: err.to_string(),
+            };
+            publisher.on_abort(&reason).await;
+            return Err(err);
+        }
+    };
     lane_plan.stages.push(GenerationStage::BuildReceipt);
 
     let mut message = format!("Generated {} output(s).", lane_plan.route.expected_outputs);
@@ -572,6 +561,12 @@ pub(crate) async fn commit_image_generation_outcome<P: AttemptPublisher + ?Sized
         report,
         stages: lane_plan.stages,
     };
-    publisher.commit_completed(&receipt).await?;
+    if let Err(err) = publisher.commit_completed(&receipt).await {
+        let reason = AttemptAbortReason::Failed {
+            error: err.to_string(),
+        };
+        publisher.on_abort(&reason).await;
+        return Err(err);
+    }
     Ok(GenerationOutcome::Completed(Box::new(receipt)))
 }

@@ -6,6 +6,10 @@
 //! on every exit path (normal completion, user cancel, shutdown, stall timeout, consumer I/O
 //! error, and fatal `ProcessPoisoned` recovery).
 
+// Frozen cross-platform SW-7057/SW-7058/SW-7059 consumer seam; non-native Linux lib builds
+// compile this module without `native_lane` callers.
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
@@ -504,7 +508,10 @@ where
                     if let Some(stages) = facts.remove("workerExecutionStages") {
                         pending_execution_stages.insert(index, stages);
                     }
-                    pending_image_facts.entry(index).or_default().extend(facts);
+                    super::merge_trusted_item_facts(
+                        pending_image_facts.entry(index).or_default(),
+                        facts,
+                    );
                 }
                 StreamEvent::AssetWritten { index, fact } => {
                     phase_timer.mark_item_done(Instant::now());
@@ -564,6 +571,9 @@ where
                     }
                     let mut image_raw_settings = config.raw_settings.clone();
                     image_raw_settings.remove(PROMPT_ENHANCEMENT_FACT_KEY);
+                    // Always scrub worker-owned provenance keys before handing raw_settings to
+                    // any OutputSink so neither default nor custom sinks can accept forged keys.
+                    super::scrub_worker_owned_provenance_keys(&mut image_raw_settings);
                     if config.prompt_enhancement_expected {
                         let (expected_prompt, report) =
                             prompt_enhancement_reports.remove(&index).ok_or_else(|| {
