@@ -298,4 +298,50 @@ describe("SW-7048 · Chained denoise passes generated controls & shared contract
       await mounted.close();
     }
   });
+
+  it("validates Low Res Start against first chained pass steps during Studio submission", async () => {
+    const catalog = currentCandidate();
+    const mounted = await mount(catalog, {
+      platform: "linux",
+      studio: "image",
+      model: "flux_dev",
+      mode: "text_to_image",
+    });
+    try {
+      // Set request-level steps to 4, pass 1 steps to 16, and Low Res Start K to 8.
+      // Because Low Res Start targets pass 1 (16 steps), Studio must allow submission.
+      const stepsLabel = [...mounted.container.querySelectorAll("label")].find((el) =>
+        /^Steps\b/i.test(el.textContent.trim()),
+      );
+      const stepsInput = stepsLabel?.querySelector("input");
+      expect(stepsInput).toBeTruthy();
+      await change(stepsInput, "4");
+
+      const chainToggle = checkboxByLabel(mounted.container, "Chained denoise passes");
+      await click(chainToggle);
+      const pass1Steps = mounted.container.querySelector('input[aria-label="Pass 1 steps"]');
+      expect(pass1Steps).toBeTruthy();
+      await change(pass1Steps, "16");
+
+      const lowResToggle = checkboxByLabel(mounted.container, "Low-res start");
+      await click(lowResToggle);
+      const lowResK = mounted.container.querySelector('input[aria-label="Low-res steps (K)"]');
+      expect(lowResK).toBeTruthy();
+      await change(lowResK, "8");
+
+      const submit = submissionButton(mounted.container, "image");
+      expect(submit.disabled).toBe(false);
+      await click(submit);
+      expect(mounted.calls).toHaveLength(1);
+      expect(mounted.calls[0].payload.advanced.steps).toBe(4);
+      expect(mounted.calls[0].payload.advanced.lowResStart).toEqual({
+        version: 1,
+        k: 8,
+        scale: 0.5,
+      });
+      expect(mounted.calls[0].payload.advanced.chainedDenoisePasses.passes[0].steps).toBe(16);
+    } finally {
+      await mounted.close();
+    }
+  });
 });

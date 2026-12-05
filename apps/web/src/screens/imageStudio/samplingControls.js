@@ -366,6 +366,8 @@ export function resolveLowResStartExecutedSteps({
   stepsOverride,
   img2imgActive = false,
   img2imgStrength = 0.5,
+  chainedPassesActive = false,
+  firstChainedPassSteps = null,
 } = {}) {
   const defaultSteps =
     Number.isInteger(Number(model?.defaults?.steps)) && Number(model?.defaults?.steps) > 0
@@ -377,6 +379,11 @@ export function resolveLowResStartExecutedSteps({
     stepsOverride !== "" && stepsOverride != null && Number.isFinite(Number(stepsOverride))
       ? Math.max(1, Math.trunc(Number(stepsOverride)))
       : defaultSteps;
+  if (chainedPassesActive) {
+    return Number.isInteger(Number(firstChainedPassSteps)) && Number(firstChainedPassSteps) > 0
+      ? Math.trunc(Number(firstChainedPassSteps))
+      : rawSteps;
+  }
   if (!img2imgActive) {
     return rawSteps;
   }

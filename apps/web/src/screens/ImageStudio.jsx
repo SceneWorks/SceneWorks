@@ -2283,6 +2283,17 @@ export function ImageStudio() {
     dimensionIntent: activeDimensionIntent,
   });
   const { width, height, constraints: dimensionConstraints } = dimensionEval;
+  const showChainedDenoisePasses = supportsChainedDenoisePasses(selectedModel, {
+    multiPhaseActive,
+  });
+  const chainedDenoisePassesResolved = resolveChainedDenoisePasses({
+    supported: showChainedDenoisePasses,
+    options: chainedDenoisePasses,
+  });
+  const {
+    block: outgoingChainedDenoisePasses,
+    error: chainedDenoisePassesError,
+  } = chainedDenoisePassesResolved;
   const showLowResStart = supportsLowResStart(selectedModel, {
     mode,
     multiPhaseActive,
@@ -2296,6 +2307,8 @@ export function ImageStudio() {
     stepsOverride: stepsFixed ? "" : stepsOverride,
     img2imgActive: lowResStartImg2imgActive,
     img2imgStrength,
+    chainedPassesActive: Boolean(outgoingChainedDenoisePasses),
+    firstChainedPassSteps: outgoingChainedDenoisePasses?.passes?.[0]?.steps ?? null,
   });
   const lowResStartResolved = resolveLowResStart({
     supported: showLowResStart,
@@ -2305,17 +2318,6 @@ export function ImageStudio() {
     height,
   });
   const { block: outgoingLowResStart, error: lowResStartError } = lowResStartResolved;
-  const showChainedDenoisePasses = supportsChainedDenoisePasses(selectedModel, {
-    multiPhaseActive,
-  });
-  const chainedDenoisePassesResolved = resolveChainedDenoisePasses({
-    supported: showChainedDenoisePasses,
-    options: chainedDenoisePasses,
-  });
-  const {
-    block: outgoingChainedDenoisePasses,
-    error: chainedDenoisePassesError,
-  } = chainedDenoisePassesResolved;
   // A bare native stride is advice for the editable controls, not an API request
   // limit. The portable owner enforces the grid only with a full declared envelope.
   const declaredMinimum = Number(selectedModel?.limits?.minDimension);
