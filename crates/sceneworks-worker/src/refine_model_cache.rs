@@ -373,7 +373,7 @@ pub(crate) async fn candle_refiner_budget(
         crate::generator_cache::evict_cached_generator,
         || async move {
             crate::load_progress::spawn_blocking(move || {
-                crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
+                crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id).ok()
             })
             .await
             .map_err(|error| crate::task_join_error("refiner VRAM probe", error))

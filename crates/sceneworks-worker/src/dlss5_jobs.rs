@@ -271,15 +271,27 @@ async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult
     let free_gb = || async {
         let gpu_id = settings.gpu_id.clone();
         crate::load_progress::spawn_blocking(move || {
-            crate::gpu::nvidia_vram_budget_gb_fresh_blocking(&gpu_id).map(|budget| budget.free_gb)
+            crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id)
+                .ok()
+                .map(|budget| budget.free_gb)
         })
         .await
         .ok()
         .flatten()
     };
     // An unreadable card is not refused: the tool reports its own failure.
-    let check =
-        |free: Option<f64>| free.map_or(Ok(()), |free| dlss5::check_free_vram(width, height, free));
+    let required = dlss5::required_vram_gb(width, height);
+    let check = |free: Option<f64>| {
+        let decision = crate::admission::utility::admit_dlss5(required, free);
+        match decision {
+            crate::admission::AdmissionDecision::Refuse(refusal) => {
+                Err(dlss5::check_free_vram(width, height, free.unwrap_or(0.0))
+                    .err()
+                    .unwrap_or(refusal.message))
+            }
+            _ => Ok(()),
+        }
+    };
     if check(free_gb().await).is_ok() {
         return Ok(());
     }

@@ -105,6 +105,17 @@ pub(crate) struct CandleMemoryEvaluation {
     /// every provider that prices none. A `Cached` plan is already written onto [`Self::memory`]
     /// and counted in `context.predicted_peak_bytes` / [`Self::predicted_peak_gb`].
     pub prefix_kv_cache: Option<crate::execution_planner::PrefixKvCachePlan>,
+    /// True when the selected candidate's peak already embeds the structural pad (`HEADROOM_GB`)
+    /// under `ReserveCharge::ExceptPadCarrying` (manifest-padded Resident or `EstimateFloor`),
+    /// so the shared `AdmissionPipeline` must not subtract `reserve_gb` a second time (`ADM-7`).
+    pub peak_includes_reserve: bool,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// the primary selected candidate, carried into `AdmissionPipeline` so Plan/Run admission
+    /// preserves the selector's uncertainty headroom without a parallel formula.
+    pub admitted_peak_bytes: u64,
+    /// Additional structurally admissible `FeatureClass::Equivalent` rungs priced by the Candle
+    /// ladder for this exact request (excluding the primary `context.selection`).
+    pub equivalent_candidates: Vec<crate::admission::image::CandleEquivalentCandidate>,
 }
 
 /// The admission figures of one selected candle strategy (sc-22664).

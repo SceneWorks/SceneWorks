@@ -738,11 +738,41 @@ pub(crate) fn decide(
     shape: &YueRenderShape,
     budget: Option<&YueBudget>,
 ) -> YueAdmission {
+    let (stage, bytes) = estimate.floor();
+    let floor_gb = gib(bytes);
+    let reserve_gb = crate::fit_gate::dedicated_vram_reserve().gb;
+    let budget_input = budget.map(|b| match b {
+        YueBudget::UnifiedWorkingSet { gb } => {
+            crate::admission::audio::YueBudgetInput::UnifiedWorkingSet { gb: *gb }
+        }
+        YueBudget::DedicatedVram {
+            free_gb,
+            total_gb,
+            reclaimable_gb,
+            ..
+        } => crate::admission::audio::YueBudgetInput::DedicatedVram {
+            free_gb: *free_gb,
+            total_gb: *total_gb,
+            reclaimable_gb: *reclaimable_gb,
+        },
+    });
+    let refusal = match crate::admission::audio::admit_yue_plan(
+        model,
+        estimate.tier.key(),
+        stage.label(),
+        floor_gb,
+        reserve_gb,
+        budget_input,
+    ) {
+        crate::admission::audio::AudioPlanDecision::Admit(_) => return YueAdmission::Admit,
+        crate::admission::audio::AudioPlanDecision::AdmitAfterEvict(_) => {
+            return YueAdmission::AdmitAfterEvict
+        }
+        crate::admission::audio::AudioPlanDecision::Refuse(refusal) => refusal,
+    };
     let Some(budget) = budget else {
         return YueAdmission::Admit;
     };
-    let (stage, bytes) = estimate.floor();
-    let floor_gb = gib(bytes);
     let fits = |available: f64, needed: f64| available + f64::EPSILON >= needed;
     // Would the render fit if the reference clip were no longer than its window? Only the LM
     // stages carry the encoder's pool, so the codec stage is unchanged by it.
@@ -761,9 +791,6 @@ pub(crate) fn decide(
     let mut shorter_clip_fits = false;
     let (needed_gb, shortfall) = match budget {
         YueBudget::UnifiedWorkingSet { gb } => {
-            if fits(*gb, floor_gb) {
-                return YueAdmission::Admit;
-            }
             shorter_clip_fits = estimate.unified_icl_clip_excess_bytes > 0
                 && fits(*gb, floor_without_clip_excess_gb);
             (
@@ -774,25 +801,10 @@ pub(crate) fn decide(
         YueBudget::DedicatedVram {
             free_gb,
             total_gb,
-            reclaimable_gb,
             gpu_id,
+            ..
         } => {
-            let needed = floor_gb + crate::fit_gate::dedicated_vram_reserve().gb;
-            if fits(*free_gb, needed) {
-                return YueAdmission::Admit;
-            }
-            // `vram_gate::with_reclaimable`: credit the pool the evict returns, clamped to total.
-            let reclaimed = crate::fit_gate::with_reclaimable(
-                crate::fit_gate::VramBudget {
-                    free_gb: *free_gb,
-                    total_gb: *total_gb,
-                },
-                *reclaimable_gb,
-            )
-            .free_gb;
-            if *reclaimable_gb > 0.0 && fits(reclaimed, needed) {
-                return YueAdmission::AdmitAfterEvict;
-            }
+            let needed = floor_gb + reserve_gb;
             let shortfall = if fits(*total_gb, needed) {
                 format!(
                     "and GPU {gpu_id} has ~{total_gb:.1} GB in total — enough — but only \
@@ -843,7 +855,7 @@ pub(crate) fn decide(
             end = icl.end_secs,
         )
     });
-    YueAdmission::Refuse(WorkerError::InvalidPayload(format!(
+    let message = format!(
         "{model} needs ~{needed_gb:.1} GB {shortfall}. YuE loads one stage at a time and the \
          largest is {stage_label} at the {tier} tier: {breakdown} ({segments} segment(s) × \
          {max_new} tokens, guidance {cfg}{icl}). {lever}",
@@ -851,7 +863,10 @@ pub(crate) fn decide(
         segments = shape.segments,
         max_new = shape.max_new_tokens,
         cfg = if shape.cfg { "on" } else { "off" },
-    )))
+    );
+    YueAdmission::Refuse(crate::admission::refusal_to_worker_error(
+        refusal.with_message(message),
+    ))
 }
 
 /// The binding stage's parts, in GB, for the refusal message.
@@ -923,38 +938,22 @@ fn note_budget_probe() {
     BUDGET_PROBES.with(|probes| probes.set(probes.get() + 1));
 }
 
-/// Read this host's budget for the candle audio lane.
+/// Read this host's budget for the candle audio lane via `admission::budget`.
 #[cfg(target_os = "macos")]
 pub(crate) async fn live_budget(_gpu_id: &str) -> Option<YueBudget> {
-    let gb = crate::fit_gate::working_set_capacity_gb(
-        working_set_ceiling_bytes().map(gib),
-        || {
-            crate::mlx_fit_gate::probe_total_unified_memory_bytes()
-                .map(gib)
-                .map(crate::fit_gate::unified_available_gb)
-        },
-        crate::mlx_fit_gate::mlx_memory_cap_gb(),
-    )?;
+    let gb = crate::admission::budget::probe_mlx_working_set_gb(!cfg!(test)).ok()?;
     Some(YueBudget::UnifiedWorkingSet { gb })
-}
-
-#[cfg(all(target_os = "macos", not(test)))]
-fn working_set_ceiling_bytes() -> Option<u64> {
-    crate::fit_gate::working_set_ceiling_bytes()
-}
-
-#[cfg(all(target_os = "macos", test))]
-fn working_set_ceiling_bytes() -> Option<u64> {
-    None
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn live_budget(gpu_id: &str) -> Option<YueBudget> {
-    let budget = crate::vram_gate::live_capped_budget(gpu_id).await?;
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok()?;
     Some(YueBudget::DedicatedVram {
         free_gb: budget.free_gb,
         total_gb: budget.total_gb,
-        reclaimable_gb: crate::vram_gate::reclaimable_pool_gb(gpu_id),
+        reclaimable_gb: crate::admission::budget::reclaimable_pool_gb(gpu_id),
         gpu_id: gpu_id.to_owned(),
     })
 }

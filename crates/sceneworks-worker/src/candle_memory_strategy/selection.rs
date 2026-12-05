@@ -1477,9 +1477,84 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
         // A Resident selection has no block; an admitted cached selection needs one to live in.
         plan.write_onto(memory.get_or_insert_with(GenerationMemory::default));
     }
+    let selected_basis = selected_estimate.map_or_else(
+        || {
+            if selection.strategy == MemoryStrategy::Resident {
+                resident_basis
+            } else {
+                crate::memory_strategy::CandidateBasis::Measured
+            }
+        },
+        |candidate| candidate.basis,
+    );
+    let peak_includes_reserve = (resident_has_manifest_pad
+        && selection.strategy == MemoryStrategy::Resident)
+        || selected_basis == crate::memory_strategy::CandidateBasis::EstimateFloor;
+    let backend_kind = contract.backend.backend_kind();
+    let selected_admitted_peak_bytes = candidates
+        .iter()
+        .find(|candidate| {
+            candidate.selection == selection
+                && crate::memory_strategy::candidate_is_eligible(
+                    request_scope,
+                    &contract,
+                    candidate,
+                )
+        })
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|candidate| candidate.selection == selection)
+        })
+        .map_or(selected_context.predicted_peak_bytes, |candidate| {
+            crate::memory_strategy::candidate_admitted_peak_bytes(
+                backend_kind,
+                candidate,
+                0,
+                prefix_kv_cache_extra,
+            )
+        });
+    let mut equivalent_candidates = Vec::new();
+    let mut seen_equivalent = vec![(selection.strategy, selection.parameters)];
+    for candidate in &candidates {
+        let key = (candidate.selection.strategy, candidate.selection.parameters);
+        if seen_equivalent.contains(&key) {
+            continue;
+        }
+        if !crate::memory_strategy::candidate_is_eligible(request_scope, &contract, candidate) {
+            continue;
+        }
+        let cand_context = context_for(
+            candidate.selection,
+            candidate.evidence,
+            candidate.basis.is_estimate(),
+        );
+        let cand_memory = memory_for_selection(&contract, candidate.selection);
+        let cand_evidence_basis = crate::admission::image::evidence_basis_from_authority(
+            cand_context.optimization_authority,
+        );
+        let cand_use_sequential = cand_memory.is_some_and(|m| m.stage_residency);
+        let cand_admitted_peak_bytes =
+            crate::memory_strategy::candidate_admitted_peak_bytes(backend_kind, candidate, 0, 0);
+        seen_equivalent.push(key);
+        equivalent_candidates.push(crate::admission::image::CandleEquivalentCandidate {
+            strategy: candidate.selection.strategy,
+            parameters: candidate.selection.parameters,
+            generation_memory: cand_memory,
+            context: Some(cand_context),
+            predicted_peak_gb: candidate.evidence.predicted_peak_bytes as f64 / BYTES_PER_GIB,
+            admitted_peak_bytes: cand_admitted_peak_bytes,
+            evidence_basis: cand_evidence_basis,
+            peak_includes_reserve: pad_carrying(candidate),
+            use_sequential: cand_use_sequential,
+        });
+    }
     Ok(Some(CandleMemoryEvaluation {
         memory,
         prefix_kv_cache,
+        peak_includes_reserve,
+        admitted_peak_bytes: selected_admitted_peak_bytes,
+        equivalent_candidates,
         measured_endpoint_peak_bytes: (selected_estimate.is_some_and(|candidate| {
             candidate.basis == crate::memory_strategy::CandidateBasis::EstimateMeasuredEndpoint
         }))
@@ -1491,16 +1566,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
             / BYTES_PER_GIB,
         context: selected_context,
         warm_staged,
-        basis: selected_estimate.map_or_else(
-            || {
-                if selection.strategy == MemoryStrategy::Resident {
-                    resident_basis
-                } else {
-                    crate::memory_strategy::CandidateBasis::Measured
-                }
-            },
-            |candidate| candidate.basis,
-        ),
+        basis: selected_basis,
         phase_peaks: selected_estimate.and_then(|candidate| candidate.phase_peaks),
         admitted: AdmittedBudget {
             needed_gb,

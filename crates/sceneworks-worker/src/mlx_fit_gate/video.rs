@@ -165,20 +165,33 @@ pub(crate) fn mochi_fit_error(
     height: u32,
     budget: Option<MlxMemoryBudget>,
 ) -> Option<WorkerError> {
-    let budget = budget?;
-    let reserve = crate::fit_gate::legacy_unified_reserve(budget.total_gb);
-    let needed_gb = mochi_needed_gb(weight_bytes, frames, width, height, reserve.gb)?;
-    crate::fit_gate::exceeds_budget(needed_gb, budget.total_gb).then(|| {
-        mochi_too_big_error(
+    let needed_gb = budget.and_then(|budget| {
+        let reserve = crate::fit_gate::legacy_unified_reserve(budget.total_gb);
+        mochi_needed_gb(weight_bytes, frames, width, height, reserve.gb)
+    });
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoStandard,
+        model_label,
+        "mlx",
+        "mochi",
+        "mochi_decode",
+        crate::admission::BudgetDomain::UnifiedMemory,
+        needed_gb,
+        budget.map(|b| b.total_gb),
+        crate::admission::EvidenceBasis::Floor,
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(_) => Some(mochi_too_big_error(
             model_label,
-            needed_gb,
-            budget.total_gb,
+            needed_gb.unwrap_or(0.0),
+            budget.map_or(0.0, |b| b.total_gb),
             frames,
             width,
             height,
             weight_bytes as f64 / BYTES_PER_GIB,
-        )
-    })
+        )),
+        _ => None,
+    }
 }
 
 /// Build Mochi's actionable over-budget rejection. Follows the [`too_big_error`] convention — name
@@ -228,7 +241,9 @@ pub(crate) fn mochi_fit_check(
     width: u32,
     height: u32,
 ) -> WorkerResult<()> {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
     match mochi_fit_error(
         model_label,
         mochi_resident_bytes(tier_dir),

@@ -306,6 +306,7 @@ pub struct ImageAdvanced {
     pub low_res_start: Option<Bound<sceneworks_options::low_res_start::LowResStartWireConfig>>,
     pub chained_denoise_passes:
         Option<Bound<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>>,
+    pub memory_strategy: Option<Bound<crate::resolved_options::RouteMemoryStrategy>>,
 }
 
 /// The `advanced.mlxQuantize` bit count of a standard tier name (`q4`, `q8`, `bf16`).
@@ -525,6 +526,7 @@ impl ImageAdvanced {
             lossy_attention: input.structured("advanced", "lossyAttention")?,
             low_res_start: input.structured("advanced", "lowResStart")?,
             chained_denoise_passes: input.structured("advanced", "chainedDenoisePasses")?,
+            memory_strategy: input.structured("advanced", "memoryStrategy")?,
         })
     }
 }
@@ -643,6 +645,15 @@ impl ImageRequest {
             .as_ref()
             .expect("image options must be resolved")
             .provider_wire()
+    }
+
+    /// Typed `OPT-6` exact-replay rung lock bound once from `advanced.memoryStrategy` during
+    /// request resolution (`ImageAdvanced::bind`), with zero raw `advanced` map reads.
+    pub fn exact_replay_memory_pin(&self) -> Option<crate::admission::ExactReplayPin> {
+        self.resolved_advanced
+            .as_ref()
+            .and_then(|options| options.memory_strategy.as_ref())
+            .and_then(|bound| bound.value.exact_replay_pin())
     }
 
     /// Access canonical scalar options only after `from_resolved`. A missing binding is a

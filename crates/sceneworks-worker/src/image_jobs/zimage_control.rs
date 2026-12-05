@@ -679,7 +679,9 @@ pub(super) async fn generate_candle_zimage_control_stream(
             Path::new(&control_file),
             &controlnet,
         );
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let needed = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
@@ -725,9 +727,12 @@ pub(super) async fn generate_candle_zimage_control_stream(
         .and_then(|evaluation| evaluation.memory)
         .unwrap_or_default();
     if let Some(evaluation) = evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
     }
 

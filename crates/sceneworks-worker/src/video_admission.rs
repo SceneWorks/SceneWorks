@@ -2904,14 +2904,31 @@ pub(crate) fn admit_video_host_bytes(
     if needed == 0 {
         return Ok(());
     }
-    match available {
-        Some(available) if needed <= available => Ok(()),
-        Some(available) => Err(crate::WorkerError::InvalidPayload(format!(
-            "planned video output needs {needed} additional host bytes, only {available} are available"
-        ))),
-        None => Err(crate::WorkerError::InvalidPayload(format!(
-            "planned video output needs {needed} additional host bytes, but available host RAM could not be verified"
-        ))),
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::video::admit_video_host_ram(
+            "video_output",
+            "planned_video_host_output",
+            needed,
+            available,
+        ),
+        |refusal| {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                format!(
+                    "planned video output needs {needed} additional host bytes, but available host RAM could not be verified"
+                )
+            } else {
+                format!(
+                    "planned video output needs {needed} additional host bytes, only {} are available",
+                    refusal.available_bytes
+                )
+            }
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -3099,98 +3116,24 @@ impl VideoRuntimeMemoryState {
     }
 }
 
-/// Capture the same post-load MLX budget snapshot the image request gate uses. The generator-cache
-/// callback supplies the fixed cold-load provider delta and cache state separately, so admission
-/// can credit only this provider's already-resident bytes while leaving unrelated live allocations
-/// charged.
+/// Capture the live runtime memory budget snapshot via `admission::budget` for video admission.
 ///
-/// `_retained_weight_bytes` is the Candle warm-set credit (see the CUDA variant); no MLX provider
-/// retains weights between requests.
-#[cfg(target_os = "macos")]
+/// The generator-cache callback supplies the fixed cold-load provider delta and cache state
+/// separately, so admission can credit only this provider's already-resident bytes while leaving
+/// unrelated live allocations charged.
 pub(crate) fn live_video_runtime_state(
     engine_id: &str,
     cache_state: MemoryCacheState,
     load_policy: OffloadPolicy,
     provider_resident_bytes: u64,
-    _retained_weight_bytes: Option<u64>,
-) -> crate::WorkerResult<Option<VideoRuntimeMemoryState>> {
-    Ok(Some(VideoRuntimeMemoryState {
-        // Keep the image lane's canonical foreign/system reserve. The caller removes this exact
-        // amount from the fallback activation allowance, yielding 16 + 2 rather than 18 + 2;
-        // fitted active-memory curves likewise retain the 2 GiB reserve exactly once.
-        budget: crate::mlx_fit_gate::live_request_budget(engine_id)?,
-        cache_state,
-        load_policy,
-        provider_resident_bytes,
-    }))
-}
-
-/// The CUDA budget from the driver's raw `total`/`free`, under an optional emulation cap, with the
-/// loaded provider's retained warm set ([`gen_core::Generator::retained_weight_bytes`]) credited as
-/// reclaimable. The provider releases that set before any request that does not reuse it and keeps
-/// it only after checking that its own warm estimate fits, so it must not count against the next
-/// request the way an unrelated allocation does.
-///
-/// The retained bytes are part of the RAW committed reading. Clipping committed to the cap already
-/// discards `raw_committed − committed` bytes, so the credit is reduced by that amount: a 32 GiB cap
-/// over 50 GiB committed with 20 GiB retained credits 2 GiB, which the 2 GiB reserve consumes, not
-/// 20 GiB. The credit also excludes `provider_resident_bytes`, which admission already credits
-/// against the predicted peak, so no byte is credited twice.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
-fn candle_budget_from_total_free(
-    raw_total_bytes: u64,
-    raw_free_bytes: u64,
-    cap_bytes: Option<u64>,
-    retained_bytes: Option<u64>,
-    provider_resident_bytes: u64,
-) -> Option<MemoryBudget> {
-    if raw_total_bytes == 0 || raw_free_bytes > raw_total_bytes {
-        return None;
-    }
-    let raw_committed = raw_total_bytes.saturating_sub(raw_free_bytes);
-    let total_bytes = cap_bytes.unwrap_or(raw_total_bytes).min(raw_total_bytes);
-    let committed_bytes = raw_committed.min(total_bytes);
-    let clipped = raw_committed - committed_bytes;
-    Some(MemoryBudget {
-        total_bytes,
-        committed_bytes,
-        reclaimable_bytes: retained_bytes
-            .unwrap_or(0)
-            .min(raw_committed.saturating_sub(provider_resident_bytes))
-            .saturating_sub(clipped),
-        reserved_headroom_bytes: (crate::fit_gate::DEDICATED_VRAM_ALLOCATOR_SLACK_GB
-            * 1024.0
-            * 1024.0
-            * 1024.0)
-            .ceil() as u64,
-    })
-}
-
-/// Candle reads CUDA's driver allocation counters synchronously after load, on the serialized
-/// generator thread. This is the same snapshot used for both live committed pressure and the fixed
-/// cold-load provider attribution; an emulation cap changes total capacity but never erases raw
-/// committed bytes.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
-pub(crate) fn live_video_runtime_state(
-    _engine_id: &str,
-    cache_state: MemoryCacheState,
-    load_policy: OffloadPolicy,
-    provider_resident_bytes: u64,
     retained_weight_bytes: Option<u64>,
 ) -> crate::WorkerResult<Option<VideoRuntimeMemoryState>> {
-    let (free, total) =
-        runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info().map_err(
-            |error| crate::WorkerError::Engine(format!("CUDA VRAM snapshot failed: {error}")),
-        )?;
-    let cap_bytes = crate::vram_gate::cuda_vram_cap_gb()
-        .map(|gb| (gb * 1024.0 * 1024.0 * 1024.0).floor() as u64);
-    Ok(candle_budget_from_total_free(
-        total as u64,
-        free as u64,
-        cap_bytes,
-        retained_weight_bytes,
+    Ok(crate::admission::budget::probe_video_runtime_memory_budget(
+        engine_id,
+        cache_state,
         provider_resident_bytes,
-    )
+        retained_weight_bytes,
+    )?
     .map(|budget| VideoRuntimeMemoryState {
         budget,
         cache_state,
@@ -3199,39 +3142,29 @@ pub(crate) fn live_video_runtime_state(
     }))
 }
 
-// Candle unit tests inject backend-neutral generators and create no CUDA context. Give those seams
-// a deterministic synthetic device budget; non-test binaries retain the physical driver snapshot
-// above, which the exact-head CUDA acceptance run exercises with real weights.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle", test))]
-pub(crate) fn live_video_runtime_state(
-    _engine_id: &str,
-    cache_state: MemoryCacheState,
-    load_policy: OffloadPolicy,
+#[cfg(test)]
+fn candle_budget_from_total_free(
+    raw_total_bytes: u64,
+    raw_free_bytes: u64,
+    cap_bytes: Option<u64>,
+    retained_bytes: Option<u64>,
     provider_resident_bytes: u64,
-    _retained_weight_bytes: Option<u64>,
-) -> crate::WorkerResult<Option<VideoRuntimeMemoryState>> {
-    const TEST_TOTAL_BYTES: u64 = 24 * 1024 * 1024 * 1024;
-    Ok(
-        candle_budget_from_total_free(TEST_TOTAL_BYTES, TEST_TOTAL_BYTES, None, None, 0).map(
-            |budget| VideoRuntimeMemoryState {
-                budget,
-                cache_state,
-                load_policy,
-                provider_resident_bytes,
-            },
-        ),
+) -> Option<MemoryBudget> {
+    let reserve_bytes = crate::admission::budget::gib_to_bytes_ceil(
+        crate::fit_gate::DEDICATED_VRAM_ALLOCATOR_SLACK_GB,
+    );
+    crate::admission::budget::candle_driver_snapshot_from_total_free(
+        raw_total_bytes,
+        raw_free_bytes,
+        cap_bytes,
+        retained_bytes,
+        provider_resident_bytes,
+        reserve_bytes,
+        MemoryCacheState::Cold,
     )
-}
-
-#[cfg(not(native_lane))]
-pub(crate) fn live_video_runtime_state(
-    _engine_id: &str,
-    _cache_state: MemoryCacheState,
-    _load_policy: OffloadPolicy,
-    _provider_resident_bytes: u64,
-    _retained_weight_bytes: Option<u64>,
-) -> crate::WorkerResult<Option<VideoRuntimeMemoryState>> {
-    Ok(None)
+    .ok()?
+    .domain(sceneworks_core::admission::BudgetDomain::DeviceVram)
+    .map(|domain| domain.to_gen_core_budget())
 }
 
 /// Which lane this build's video path executes on.
@@ -3298,9 +3231,27 @@ fn admit_with_veda_bound(
         // scalar to all phases, or applying a resident-weight gate afterward, contradicts that plan.
         let outcome = dense(generator, request);
         if outcome.refusal.is_none() && outcome.context.is_none() {
-            return Err(crate::WorkerError::InvalidPayload(
-                "H3 CUDA admission could not establish a supported device-memory strategy for this request; no tensors were loaded. Check the available GPU memory and the source's supported offload/window configurations.".into(),
-            ));
+            let decision = crate::admission::with_refusal_message(
+                crate::admission::video::admit_video_run_decision(
+                    crate::admission::AdmissionRouteFamily::VideoFailClosed,
+                    "minimax_h3",
+                    "candle",
+                    "native_cuda",
+                    crate::admission::BudgetDomain::DeviceVram,
+                    None,
+                    None,
+                    crate::admission::EvidenceBasis::Unpriced,
+                    MemoryStrategy::Resident,
+                ),
+                |_| {
+                    "H3 CUDA admission could not establish a supported device-memory strategy for this request; no tensors were loaded. Check the available GPU memory and the source's supported offload/window configurations.".to_owned()
+                },
+            );
+            let refusal = decision
+                .refusal()
+                .cloned()
+                .expect("VideoFailClosed must refuse unpriced H3 CUDA strategy");
+            return Err(crate::admission::refusal_to_worker_error(refusal));
         }
         return Ok(outcome);
     }
@@ -3342,40 +3293,72 @@ pub(crate) fn admit_veda_workspace(
             "Veda admission requires the native H3 memory contract".into(),
         )
     })?;
-    let runtime = runtime.ok_or_else(|| {
-        crate::WorkerError::InvalidPayload(
-            "Veda admission could not read the live device/unified memory budget".into(),
-        )
-    })?;
-    // H3 releases conditioning, DiT and VAE phases on both native backends even at
-    // default settings. Preserve that structural staging in the dense baseline, composed with
-    // whatever rung dense admission selected.
-    let mut engaged = selection
-        .map(|selection| contract.engaged_composition_for_selection(selection))
-        .unwrap_or_default();
-    if !engaged.contains(&MemoryStrategy::StagedResidency) {
-        engaged.push(MemoryStrategy::StagedResidency);
+    let (backend, domain) = match bound.backend {
+        gen_core_h3::veda::workspace::Backend::Cuda => {
+            ("candle", crate::admission::BudgetDomain::DeviceVram)
+        }
+        gen_core_h3::veda::workspace::Backend::Mlx => {
+            ("mlx", crate::admission::BudgetDomain::UnifiedMemory)
+        }
+    };
+    let available = runtime.map(|rt| {
+        rt.budget
+            .total_bytes
+            .saturating_sub(rt.budget.committed_bytes)
+    });
+    let need = if let Some(rt) = runtime {
+        // H3 releases conditioning, DiT and VAE phases on both native backends even at
+        // default settings. Preserve that structural staging in the dense baseline, composed with
+        // whatever rung dense admission selected.
+        let mut engaged = selection
+            .map(|selection| contract.engaged_composition_for_selection(selection))
+            .unwrap_or_default();
+        if !engaged.contains(&MemoryStrategy::StagedResidency) {
+            engaged.push(MemoryStrategy::StagedResidency);
+        }
+        let base = crate::mlx_fit_gate::estimate_floor_weights_bytes(contract, &engaged);
+        let credit = rt
+            .provider_resident_bytes
+            .min(rt.budget.committed_bytes)
+            .min(base);
+        base.checked_sub(credit)
+            .and_then(|n| n.checked_add(headroom_bytes))
+            .and_then(|n| n.checked_add(veda_device_workspace_bytes(bound)))
+            .ok_or_else(|| {
+                crate::WorkerError::InvalidPayload("Veda admission size overflow".into())
+            })?
+    } else {
+        veda_device_workspace_bytes(bound)
+    };
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::video::admit_veda_workspace_bytes(
+            backend,
+            domain,
+            "minimax_h3",
+            need,
+            available,
+        ),
+        |refusal| {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                "Veda admission could not read the live device/unified memory budget".to_owned()
+            } else {
+                format!(
+                    "Veda {:?} plan {} needs {} bytes (dense native floor plus complete sparse/fallback workspace {}), but {} bytes are available",
+                    bound.backend,
+                    bound.plan,
+                    need,
+                    veda_device_workspace_bytes(bound),
+                    refusal.available_bytes
+                )
+            }
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    let base = crate::mlx_fit_gate::estimate_floor_weights_bytes(contract, &engaged);
-    let credit = runtime
-        .provider_resident_bytes
-        .min(runtime.budget.committed_bytes)
-        .min(base);
-    let need = base
-        .checked_sub(credit)
-        .and_then(|n| n.checked_add(headroom_bytes))
-        .and_then(|n| n.checked_add(veda_device_workspace_bytes(bound)))
-        .ok_or_else(|| crate::WorkerError::InvalidPayload("Veda admission size overflow".into()))?;
-    let available = runtime
-        .budget
-        .total_bytes
-        .saturating_sub(runtime.budget.committed_bytes);
-    if available < need {
-        return Err(crate::WorkerError::InvalidPayload(format!(
-            "Veda {:?} plan {} needs {} bytes (dense native floor plus complete sparse/fallback workspace {}), but {} bytes are available",
-            bound.backend,bound.plan,need,veda_device_workspace_bytes(bound),available)));
-    }
-    Ok(())
 }
 
 /// Archived catalog baseline arithmetic, retained only to keep historical measurement fixtures
@@ -3408,13 +3391,30 @@ fn admit_veda_host_workspace(
 
 #[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
 pub(crate) fn admit_h3_host_bytes(needed: u64, available: Option<u64>) -> crate::WorkerResult<()> {
-    let available=available.ok_or_else(||crate::WorkerError::InvalidPayload(
-        "H3 host-memory admission could not read available RAM; refusing tensor/predictor preparation".into()))?;
-    if needed > available {
-        return Err(crate::WorkerError::InvalidPayload(format!(
-        "H3 host preparation/retained workspace needs {needed} bytes, but host RAM has {available} bytes available. Free host RAM or use a machine with more RAM; a larger GPU does not resolve this pool limit.")));
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::video::admit_video_host_ram(
+            "minimax_h3",
+            "h3_host_workspace",
+            needed,
+            available,
+        ),
+        |refusal| {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                "H3 host-memory admission could not read available RAM; refusing tensor/predictor preparation".to_owned()
+            } else {
+                format!(
+                    "H3 host preparation/retained workspace needs {needed} bytes, but host RAM has {} bytes available. Free host RAM or use a machine with more RAM; a larger GPU does not resolve this pool limit.",
+                    refusal.available_bytes
+                )
+            }
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -556,7 +556,9 @@ pub(super) async fn generate_candle_kolors_control_stream(
     if let Some(pid) = pid_weights.as_ref() {
         strategy_spec = strategy_spec.with_pid(pid.checkpoint.clone(), pid.gemma.clone());
     }
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier);
     let (control_repo, control_file) = kolors_control_repo_file(request)?;
     let control_revision = trusted_control_weight_revision(
@@ -614,17 +616,23 @@ pub(super) async fn generate_candle_kolors_control_stream(
         crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
     )?
     .ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "Kolors control request has no exact authoritative memory candidate; refusing before load"
-                .into(),
+        crate::admission::refusal_to_worker_error(
+            sceneworks_core::admission::AdmissionRefusal::unpriced_recipe(
+                sceneworks_core::admission::AdmissionPhase::Plan,
+                "kolors_control",
+                sceneworks_core::admission::BudgetDomain::DeviceVram,
+                vec![tier.to_owned()],
+                Vec::new(),
+                "Kolors control request has no exact authoritative memory candidate; refusing before load",
+            ),
         )
     })?;
-    raw_settings.insert(
-        "memoryStrategy".to_owned(),
-        Value::String(format!(
-            "{:?}",
-            memory_evaluation.context.selection.strategy
-        )),
+    sceneworks_core::admission::stamp_memory_strategy_rung(
+        &mut raw_settings,
+        memory_evaluation.context.selection.strategy,
+        "candle",
+        Some(tier),
+        Some(memory_evaluation.context.predicted_peak_bytes),
     );
     raw_settings.insert(
         "memoryEvidenceRevision".to_owned(),

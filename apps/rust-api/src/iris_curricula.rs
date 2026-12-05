@@ -208,10 +208,14 @@ pub(crate) async fn iris_plan_check(
     #[cfg(target_os = "macos")]
     {
         if first_refusal.is_none() {
-            if let Some(message) =
-                sceneworks_worker::iris_plan_memory_error(&target.base_model, &config)
+            if let Some(memory_refusal) =
+                sceneworks_worker::admission::training::admit_iris_training_api(
+                    &target.base_model,
+                    &config,
+                )
+                .refusal()
             {
-                first_refusal = Some(refusal("memory", message));
+                first_refusal = Some(refusal("memory", memory_refusal.message.clone()));
             }
         }
     }

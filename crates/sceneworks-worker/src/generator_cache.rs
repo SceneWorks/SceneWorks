@@ -69,13 +69,11 @@ fn capture_backend_committed_bytes() -> WorkerResult<u64> {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 fn candle_memory_snapshot() -> WorkerResult<(u64, u64)> {
-    runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-        .map(|(free, total)| (free as u64, total as u64))
-        .map_err(|error| {
-            crate::WorkerError::Engine(format!(
-                "CUDA VRAM snapshot around generator load failed: {error}"
-            ))
-        })
+    crate::admission::budget::probe_cuda_driver_mem_get_info().map_err(|error| {
+        crate::WorkerError::Engine(format!(
+            "CUDA VRAM snapshot around generator load failed: {error}"
+        ))
+    })
 }
 
 // Unit seams inject backend-neutral generators and deliberately create no Metal/CUDA context. Keep
@@ -91,37 +89,8 @@ fn capture_backend_committed_bytes() -> WorkerResult<u64> {
     Ok(0)
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
-fn adapter_reconfiguration_budget(_engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
-    let (free, total) = candle_memory_snapshot()?;
-    let gib = 1024.0 * 1024.0 * 1024.0;
-    let raw = crate::vram_gate::VramBudget {
-        free_gb: free as f64 / gib,
-        total_gb: total as f64 / gib,
-    };
-    let capped = crate::vram_gate::apply_vram_cap(Some(raw), crate::vram_gate::cuda_vram_cap_gb())
-        .expect("a live budget stays present");
-    Ok(gen_core::MemoryBudget {
-        total_bytes: (capped.total_gb * gib) as u64,
-        committed_bytes: ((capped.total_gb - capped.free_gb).max(0.0) * gib) as u64,
-        reclaimable_bytes: 0,
-        reserved_headroom_bytes: (crate::vram_gate::HEADROOM_GB * gib) as u64,
-    })
-}
-
-#[cfg(all(target_os = "macos", not(test)))]
 fn adapter_reconfiguration_budget(engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
-    crate::mlx_fit_gate::live_request_budget(engine_id)
-}
-
-#[cfg(any(test, not(native_lane)))]
-fn adapter_reconfiguration_budget(_engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
-    Ok(gen_core::MemoryBudget {
-        total_bytes: u64::MAX,
-        committed_bytes: 0,
-        reclaimable_bytes: 0,
-        reserved_headroom_bytes: 0,
-    })
+    crate::admission::budget::probe_adapter_reconfiguration_budget(engine_id)
 }
 
 static GENERATOR_WORKER: OnceLock<mpsc::Sender<GeneratorJob>> = OnceLock::new();
@@ -860,7 +829,7 @@ fn set_gpu_memory_limit_inner(requested: u64) {
     let wired_ceiling = device_wired_ceiling_bytes();
     let effective = resolve_gpu_memory_limit(
         requested,
-        crate::mlx_fit_gate::probe_total_unified_memory_bytes(),
+        crate::admission::budget::raw_unified_memory_bytes(),
     );
     APPLIED_GPU_MEMORY_LIMIT.store(requested, Ordering::SeqCst);
     if effective == 0 {
@@ -2169,11 +2138,7 @@ pub(crate) async fn mlx_tier_budget(
 ) -> WorkerResult<gen_core::MemoryBudget> {
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     let job: GeneratorJob = Box::new(move |_cache| {
-        let result = crate::mlx_fit_gate::live_request_budget(engine_id).map(|mut budget| {
-            budget.committed_bytes = 0;
-            budget.reclaimable_bytes = 0;
-            budget
-        });
+        let result = crate::admission::budget::probe_mlx_tier_budget_sync(engine_id);
         let _ = reply_tx.send(result);
     });
     generator_worker()

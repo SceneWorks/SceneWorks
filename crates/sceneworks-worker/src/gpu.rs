@@ -932,6 +932,7 @@ async fn sysctl_memsize_mb() -> Option<u64> {
 /// then no-ops rather than blocking a possibly-fine job). This helper is macOS-only because its sole
 /// caller is the MLX FLUX.2 edit path; the native Candle lane applies its own device-memory policy.
 #[cfg(target_os = "macos")]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn total_unified_memory_gb() -> Option<f64> {
     sysctl_memsize_mb().await.map(|mb| mb as f64 / 1024.0)
 }

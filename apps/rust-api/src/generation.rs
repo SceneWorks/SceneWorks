@@ -619,15 +619,23 @@ pub(crate) async fn create_image_job(
                     .get("count")
                     .and_then(Value::as_u64)
                     .unwrap_or(1);
-                if let Some(message) = sceneworks_core::admission_geometry::refuse_over_envelope(
-                    &model_id,
-                    entry,
-                    width,
-                    height,
-                    u32::try_from(reference_count).unwrap_or(u32::MAX),
-                    u32::try_from(batch).unwrap_or(u32::MAX),
-                ) {
-                    return Err(ApiError::bad_request(message));
+                let domain = if cfg!(target_os = "macos") {
+                    sceneworks_core::admission::BudgetDomain::UnifiedMemory
+                } else {
+                    sceneworks_core::admission::BudgetDomain::DeviceVram
+                };
+                if let sceneworks_core::admission::AdmissionDecision::Refuse(refusal) =
+                    sceneworks_core::admission::AdmissionPipeline::admit_geometry_envelope(
+                        &model_id,
+                        entry,
+                        width,
+                        height,
+                        u32::try_from(reference_count).unwrap_or(u32::MAX),
+                        u32::try_from(batch).unwrap_or(u32::MAX),
+                        domain,
+                    )
+                {
+                    return Err(ApiError::from(refusal));
                 }
             }
         }

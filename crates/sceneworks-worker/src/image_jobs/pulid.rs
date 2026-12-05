@@ -642,6 +642,7 @@ pub(super) async fn generate_pulid_flux_stream(
               loaded_policy,
               warm_policy,
               external_committed_bytes,
+              _provider_resident_bytes,
               render_plans,
               tx,
               cancel| {

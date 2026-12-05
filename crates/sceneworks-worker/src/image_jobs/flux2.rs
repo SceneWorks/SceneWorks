@@ -805,7 +805,7 @@ pub(super) async fn generate_flux2_edit_stream(
     // reference count (including the pose skeleton + identity-reference pair).
     let use_provider_memory_safety = flux2_edit_uses_provider_memory_safety(engine_id);
     let total_unified_memory_gb = if use_provider_memory_safety {
-        crate::gpu::total_unified_memory_gb().await
+        crate::admission::budget::probe_mlx_total_unified_gib().ok()
     } else {
         None
     };
@@ -1919,12 +1919,15 @@ mod flux2_dev_admission_tests {
     fn declared_evaluation(
         context: gen_core::MemoryRunContext,
     ) -> crate::mlx_fit_gate::MlxRequestEvaluation {
+        let admitted_peak_bytes = context.predicted_peak_bytes;
         crate::mlx_fit_gate::MlxRequestEvaluation {
             memory: gen_core::GenerationMemory::default(),
             context,
+            admitted_peak_bytes,
             decode_quality_decisions: Vec::new(),
             process_limit_bytes: None,
             prefix_kv_cache: None,
+            equivalent_candidates: Vec::new(),
         }
     }
 

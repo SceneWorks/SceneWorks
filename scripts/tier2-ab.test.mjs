@@ -16,6 +16,7 @@ import {
   cudaLeaseMinFreeMiB, scailCudaMemoryViolation, scailCudaSampler, childEnvironments, childStdio, exitCodeFor, expandSelector, readPatternEvidence, selectorProblems, assertTrustedShas, scrubSecrets, TRUSTED_REF_PATTERNS, trustedRefFor, ffprobePath, gpuInventory, hubFingerprint, memoryCell, streamShape, HUB_MUTATION_LISTING_LIMIT, hubMutationAttribution, processState, identitySubset, jobClaimed, jobDiagnostics, jobProgressDecision, lastLines, numericDifference, progressLine, removeScratch, parseTopMem, parseWav, planRoutes, readCatalog, redactPaths, referenceWav,
   renderMarkdown, reportName, requestBody, requestTemplate, resolveConfig, routeDownloadRows, routePresence, selectRoutes,
   summarize, verdictFor, uploadReference, wanClaimSource, wanObservations, stageWanSnapshots, readWanClaim, verifyWanRecipe, wanExecutionFacts,
+  workspaceMemberPackageNames, sharedTargetWorkspaceCleanArgs,
 } from "./tier2-ab.mjs";
 
 // A simulated Mac host needs a simulated home: the default Mac hubs are built from it, and the
@@ -1722,4 +1723,19 @@ test("Windows Krea keeps runtime until the registered post action verifies publi
   assert.match(cuda, /steps\.krea-evidence\.outputs\.artifact-digest/);
   assert.match(cuda, /Missing Windows Krea driver evidence[\s\S]*DEV_HOST_WORK_UPLOADS_COMPLETE=true/);
   assert.match(cuda, /DEV_HOST_WORK_UPLOADS_COMPLETE: "false"/);
+});
+
+test("shared-target head build cleans SceneWorks workspace packages without wiping external dependencies", async () => {
+  const names = workspaceMemberPackageNames({
+    packages: [{ name: "sceneworks-worker" }, { name: "sceneworks-core" }, { name: "sceneworks-core" }],
+  });
+  assert.deepEqual(names, ["sceneworks-core", "sceneworks-worker"]);
+  assert.deepEqual(
+    sharedTargetWorkspaceCleanArgs(names),
+    ["clean", "--release", "--locked", "-p", "sceneworks-core", "-p", "sceneworks-worker"],
+  );
+  assert.throws(() => workspaceMemberPackageNames({ packages: [] }), /at least one member package/);
+  assert.throws(() => sharedTargetWorkspaceCleanArgs([]), /non-empty/);
+  const source = await readFile(path.join(root, "scripts/tier2-ab.mjs"), "utf8");
+  assert.match(source, /if \(label === "head" && built\.base\)[\s\S]*sharedTargetWorkspaceCleanArgs\(workspaceMemberPackageNames/);
 });

@@ -49,10 +49,6 @@ mod video;
 #[cfg_attr(not(native_lane), allow(unused_imports))]
 pub(crate) use video::*;
 
-#[path = "mlx_fit_gate/full_finetune.rs"]
-mod full_finetune;
-pub use full_finetune::*;
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -77,7 +73,9 @@ use sceneworks_core::memory_calibration::{
 use serde::Deserialize;
 use serde_json::{Map as JsonObject, Value};
 
+#[cfg(test)]
 use crate::fit_gate::resolve_offload;
+#[cfg(test)]
 pub(crate) use crate::fit_gate::FitDecision;
 use crate::memory_strategy::memory_mode_from_mode_key;
 use crate::model_jobs::ResolvedArtifactProvenance;
@@ -440,11 +438,35 @@ pub(crate) struct ReferencePricing<'a> {
     registry: &'a gen_core::ProviderRegistry,
 }
 
+/// One structurally admissible `FeatureClass::Equivalent` MLX rung alternative priced by the
+/// ladder for this exact request (`E1`/`MEM-4`/`OPT-6`).
+#[derive(Clone, Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct MlxAdmissibleRungCandidate {
+    pub selection: MemorySelection,
+    pub memory: GenerationMemory,
+    pub predicted_peak_bytes: u64,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// this candidate, carried into `AdmissionPipeline` so Plan/Run admission preserves the
+    /// selector's uncertainty headroom.
+    pub admitted_peak_bytes: u64,
+    pub optimization_authority: MemoryOptimizationAuthority,
+    pub calibration_abi: u32,
+    pub calibration_fingerprint: String,
+    pub evidence_revision: String,
+    pub process_limit_bytes: Option<u64>,
+    pub reserved_headroom_bytes: u64,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct MlxRequestEvaluation {
     pub memory: GenerationMemory,
     pub context: MemoryRunContext,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// the primary selected candidate, carried into `AdmissionPipeline` so Plan/Run admission
+    /// preserves the selector's uncertainty headroom.
+    pub admitted_peak_bytes: u64,
     /// Typed semantic-decode admissions and refusals considered for this exact request. Kept
     /// separate from memory evidence so no quality receipt can be mistaken for a measurement.
     pub decode_quality_decisions: Vec<DecodeQualityRequestDecision>,
@@ -455,6 +477,11 @@ pub(crate) struct MlxRequestEvaluation {
     /// every provider that prices none. A `Cached` plan is already written onto [`Self::memory`]
     /// and counted in `context.predicted_peak_bytes`.
     pub prefix_kv_cache: Option<crate::execution_planner::PrefixKvCachePlan>,
+    /// Additional structurally admissible `FeatureClass::Equivalent` rungs priced by the MLX
+    /// ladder for this exact request (excluding the primary `context.selection`). Consumed by the
+    /// shared `AdmissionPipeline` for fresh-generation `Run` tightening reselection and `OPT-6`
+    /// exact-replay rung locking, and synchronized verbatim into `memory`/`context` when admitted.
+    pub equivalent_candidates: Vec<MlxAdmissibleRungCandidate>,
 }
 
 /// Live hidden-width (3072) activation buffers of ONE FLUX3 `Block::forward` (pinned BFL
