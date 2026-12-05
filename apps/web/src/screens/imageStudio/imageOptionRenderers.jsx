@@ -173,14 +173,30 @@ function ChainedDenoisePassesRenderer({ label, binding }) {
     setChain((current) => {
       const existing = Array.isArray(current?.passes) ? current.passes : [];
       if (existing.length >= CHAINED_DENOISE_PASSES_MAX_AUTHORED) return current;
-      return { ...current, passes: [...existing, defaultChainedPassEntry(existing.length)] };
+      const usedRoles = new Set(existing.map((entry) => entry?.pass_role).filter(Boolean));
+      let nextRoleIdx = existing.length;
+      while (usedRoles.has(`user_pass_${nextRoleIdx}`)) {
+        nextRoleIdx += 1;
+      }
+      const nextPass = defaultChainedPassEntry(existing.length);
+      nextPass.pass_role = `user_pass_${nextRoleIdx}`;
+      return { ...current, passes: [...existing, nextPass] };
     });
   };
   const removePass = (index) => {
     setChain((current) => {
       const existing = Array.isArray(current?.passes) ? current.passes : [];
       if (existing.length <= 1) return current;
-      return { ...current, passes: existing.filter((_, idx) => idx !== index) };
+      const next = existing.filter((_, idx) => idx !== index);
+      if (next.length > 0) {
+        next[0] = {
+          ...next[0],
+          transition: "start",
+          transition_params: null,
+          history: "reset",
+        };
+      }
+      return { ...current, passes: next };
     });
   };
   return (
@@ -241,11 +257,26 @@ function ChainedDenoisePassesRenderer({ label, binding }) {
                   Transition
                   <select
                     aria-label={`Pass ${index + 1} transition`}
-                    onChange={(event) => updatePass(index, { transition: event.target.value })}
+                    onChange={(event) => {
+                      const nextTransition = event.target.value;
+                      const patch = {
+                        transition: nextTransition,
+                        transition_params: null,
+                      };
+                      if (nextTransition !== "continue") {
+                        patch.history = "reset";
+                      }
+                      updatePass(index, patch);
+                    }}
                     value={pass.transition ?? "renoise"}
                   >
                     <option value="renoise">Re-noise</option>
                     <option value="continue">Continue</option>
+                    {pass.transition &&
+                    pass.transition !== "renoise" &&
+                    pass.transition !== "continue" ? (
+                      <option value={pass.transition}>{pass.transition}</option>
+                    ) : null}
                   </select>
                 </label>
               ) : null}

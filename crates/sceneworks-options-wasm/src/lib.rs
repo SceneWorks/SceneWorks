@@ -103,4 +103,91 @@ mod tests {
         assert_eq!(response["result"]["ok"], false);
         assert_eq!(response["result"]["refusal"]["field"], "payload");
     }
+
+    #[test]
+    fn wasm_parity_enforces_chained_pass_capabilities_and_non_chained_whole_job_limits() {
+        let schnell_entry = json!({
+            "id": "flux_schnell",
+            "defaults": { "steps": 4, "guidanceScale": 0, "resolution": "1024x1024" },
+            "image": { "supportsGuidance": false },
+            "limits": { "samplers": ["default", "euler"], "schedulers": ["default", "simple"] },
+            "features": { "chained_denoise_passes": true }
+        });
+        let bad_guidance = json!({
+            "projectId": "proj",
+            "prompt": "a cat",
+            "model": "flux_schnell",
+            "mode": "text_to_image",
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 4, "guidance": 3.5 }]
+                }
+            }
+        });
+        let resp: Value = serde_json::from_str(&validate_request_json(
+            "image",
+            &bad_guidance.to_string(),
+            &schnell_entry.to_string(),
+        ))
+        .unwrap();
+        assert_eq!(resp["result"]["ok"], false);
+        assert_eq!(
+            resp["result"]["refusal"]["field"],
+            "advanced.chainedDenoisePasses.passes[0].guidance"
+        );
+
+        let default_sampler = json!({
+            "projectId": "proj",
+            "prompt": "a cat",
+            "model": "flux_schnell",
+            "mode": "text_to_image",
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 4, "sampler": "default" }]
+                }
+            }
+        });
+        let shape_resp: Value =
+            serde_json::from_str(&validate_shape_json("image", &default_sampler.to_string()))
+                .unwrap();
+        assert_eq!(shape_resp["result"]["ok"], false);
+        assert_eq!(
+            shape_resp["result"]["refusal"]["field"],
+            "advanced.chainedDenoisePasses.passes[0].sampler"
+        );
+
+        // Non-chained WholeJobWorkLimits refusal via WASM.
+        let mut tight_entry = schnell_entry;
+        tight_entry["whole_job_work_limits"] = json!({
+            "version": 1,
+            "max_authored_passes": 16,
+            "max_total_passes_per_sample": 32,
+            "max_expanded_passes": 256,
+            "max_executed_outer_steps": 10,
+            "max_solver_evaluations": 65536,
+            "max_endpoint_evaluations": 1024,
+            "max_retained_output_bytes": 4294967296u64
+        });
+        let over_steps = json!({
+            "projectId": "proj",
+            "prompt": "a cat",
+            "model": "flux_schnell",
+            "mode": "text_to_image",
+            "count": 4,
+            "advanced": { "steps": 4 }
+        });
+        let non_chained_resp: Value = serde_json::from_str(&validate_request_json(
+            "image",
+            &over_steps.to_string(),
+            &tight_entry.to_string(),
+        ))
+        .unwrap();
+        assert_eq!(non_chained_resp["result"]["ok"], false);
+        assert_eq!(
+            non_chained_resp["result"]["refusal"]["code"],
+            "whole_job_executed_steps_exceeded"
+        );
+    }
 }

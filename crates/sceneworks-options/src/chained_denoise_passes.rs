@@ -475,18 +475,36 @@ impl ChainedDenoisePassesWireConfig {
                 }
             }
             if let Some(ref sampler) = pass.sampler {
-                if sampler.trim().is_empty() {
+                let trimmed = sampler.trim();
+                if trimmed.is_empty() {
                     return Err(ValidationRefusal::new(
                         format!("{prefix}.sampler"),
                         format!("pass {index} sampler must not be empty"),
                     ));
                 }
+                if trimmed == "default" {
+                    return Err(ValidationRefusal::new(
+                        format!("{prefix}.sampler"),
+                        format!(
+                            "pass {index} sampler must name a concrete sampler (omit sampler to inherit the request default)"
+                        ),
+                    ));
+                }
             }
             if let Some(ref scheduler) = pass.scheduler {
-                if scheduler.trim().is_empty() {
+                let trimmed = scheduler.trim();
+                if trimmed.is_empty() {
                     return Err(ValidationRefusal::new(
                         format!("{prefix}.scheduler"),
                         format!("pass {index} scheduler must not be empty"),
+                    ));
+                }
+                if trimmed == "default" {
+                    return Err(ValidationRefusal::new(
+                        format!("{prefix}.scheduler"),
+                        format!(
+                            "pass {index} scheduler must name a concrete scheduler (omit scheduler to inherit the request default)"
+                        ),
                     ));
                 }
             }
@@ -793,6 +811,12 @@ impl PassWorkSpec {
         self.retained_intermediate_bytes = retained_intermediate_bytes;
         self
     }
+
+    #[must_use]
+    pub const fn with_explicit_step_evaluations(mut self, explicit_step_evaluations: u64) -> Self {
+        self.explicit_step_evaluations = Some(explicit_step_evaluations);
+        self
+    }
 }
 
 /// Complete checked input to [`validate_whole_job_work`] (`§6.15`).
@@ -951,67 +975,56 @@ pub fn checked_evals_per_step(
 }
 
 /// Checked ComfyUI fresh-schedule step count `floor(steps / denoise)` bounded by
-/// [`MAX_FRESH_SCHEDULE_STEPS`].
+/// [`MAX_FRESH_SCHEDULE_STEPS`], matching `gen_core::checked_denoise_pass_schedule_steps` 1:1.
 pub fn checked_denoise_pass_schedule_steps(
     steps: u32,
     denoise: f32,
     limits: &WholeJobWorkLimits,
 ) -> Result<usize, WholeJobWorkRefusal> {
-    let steps_u64 = u64::from(steps.max(1));
-    if !denoise.is_finite() || denoise <= 0.0 || denoise > 1.0 {
+    if steps == 0 || !denoise.is_finite() || denoise <= 0.0 || denoise > 1.0 {
         return Err(WholeJobWorkRefusal::overflow(
             limits,
-            "fresh_schedule_steps",
-            MAX_FRESH_SCHEDULE_STEPS,
-            format!("denoise {denoise} must be finite and in (0.0, 1.0]"),
+            "executed_outer_steps",
+            limits.max_executed_outer_steps,
+            format!("invalid schedule parameters steps={steps}, denoise={denoise}"),
         ));
     }
-    if denoise > 0.9999 {
-        if steps_u64 > MAX_FRESH_SCHEDULE_STEPS {
+    let steps_u64 = u64::from(steps);
+    let expanded_u64 = if denoise > 0.9999 {
+        steps_u64
+    } else {
+        let ratio_f32 = (steps as f32) / denoise;
+        if !ratio_f32.is_finite()
+            || ratio_f32 < 0.0
+            || f64::from(ratio_f32) > (MAX_FRESH_SCHEDULE_STEPS as f64)
+        {
             return Err(WholeJobWorkRefusal::overflow(
                 limits,
-                "fresh_schedule_steps",
+                "schedule_steps",
                 MAX_FRESH_SCHEDULE_STEPS,
-                format!("schedule steps {steps_u64} exceeds ceiling {MAX_FRESH_SCHEDULE_STEPS}"),
+                format!(
+                    "fresh schedule expansion steps={steps} / denoise={denoise} overflows or exceeds schedule cap {MAX_FRESH_SCHEDULE_STEPS}"
+                ),
             ));
         }
-        return usize::try_from(steps_u64).map_err(|_| {
-            WholeJobWorkRefusal::overflow(
-                limits,
-                "fresh_schedule_steps",
-                MAX_FRESH_SCHEDULE_STEPS,
-                format!("schedule steps {steps_u64} exceeds platform usize"),
-            )
-        });
-    }
-    let ratio = f64::from(steps as f32 / denoise);
-    if !ratio.is_finite() || ratio < 0.0 || ratio > MAX_FRESH_SCHEDULE_STEPS as f64 {
+        (ratio_f32 as u64).max(steps_u64)
+    };
+    if expanded_u64 > MAX_FRESH_SCHEDULE_STEPS {
         return Err(WholeJobWorkRefusal::overflow(
             limits,
-            "fresh_schedule_steps",
+            "schedule_steps",
             MAX_FRESH_SCHEDULE_STEPS,
             format!(
-                "fresh schedule expansion steps={steps} / denoise={denoise} ({ratio}) exceeds ceiling {MAX_FRESH_SCHEDULE_STEPS}"
+                "fresh schedule expansion {expanded_u64} exceeds schedule cap {MAX_FRESH_SCHEDULE_STEPS}"
             ),
         ));
     }
-    let expanded = (ratio.floor() as u64).max(steps_u64);
-    if expanded > MAX_FRESH_SCHEDULE_STEPS {
-        return Err(WholeJobWorkRefusal::overflow(
-            limits,
-            "fresh_schedule_steps",
-            MAX_FRESH_SCHEDULE_STEPS,
-            format!(
-                "fresh schedule expansion {expanded} exceeds ceiling {MAX_FRESH_SCHEDULE_STEPS}"
-            ),
-        ));
-    }
-    usize::try_from(expanded).map_err(|_| {
+    usize::try_from(expanded_u64).map_err(|_| {
         WholeJobWorkRefusal::overflow(
             limits,
-            "fresh_schedule_steps",
+            "schedule_steps",
             MAX_FRESH_SCHEDULE_STEPS,
-            format!("schedule steps {expanded} exceeds platform usize"),
+            format!("fresh schedule expansion {expanded_u64} exceeds platform usize"),
         )
     })
 }
@@ -1895,7 +1908,13 @@ pub fn validate_chained_denoise_passes_shape(
     let request_steps = payload
         .get("advanced")
         .and_then(Value::as_object)
-        .and_then(crate::limits::requested_steps);
+        .and_then(crate::limits::requested_steps)
+        .or_else(|| {
+            payload
+                .get("steps")
+                .and_then(Value::as_u64)
+                .and_then(|s| u32::try_from(s).ok())
+        });
     let sample_count = effective_sample_count_from_payload(payload, &limits)?;
     let _ = precheck_pass_counts(sample_count, spec.passes.len() as u64, 0, &limits).map_err(
         |refusal| refusal.into_validation_refusal(format!("advanced.{CHAINED_DENOISE_PASSES_KEY}")),
@@ -1973,17 +1992,340 @@ pub fn supports_chained_denoise_passes(entry: &JsonObject) -> bool {
 }
 
 fn allowed_values(entry: &JsonObject, key: &str) -> Option<Vec<String>> {
+    let mut values = Vec::new();
+    let mut declared = false;
+    let blocks = std::iter::once(Some(entry)).chain(
+        ["mlx", "candle"]
+            .into_iter()
+            .map(|backend| entry.get(backend).and_then(Value::as_object)),
+    );
+    for block in blocks.flatten() {
+        if let Some(items) = block
+            .get("limits")
+            .and_then(Value::as_object)
+            .and_then(|limits| limits.get(key))
+            .and_then(Value::as_array)
+        {
+            declared = true;
+            for item in items.iter().filter_map(Value::as_str) {
+                if !values.iter().any(|existing| existing == item) {
+                    values.push(item.to_owned());
+                }
+            }
+        }
+    }
+    declared.then_some(values)
+}
+
+/// Determine whether a model catalog entry supports a guidance axis, honoring explicit
+/// `image.supportsGuidance` / `audio.supportsGuidance` / `video.supportsGuidance` first before
+/// falling back to `defaults.guidanceScale > 0` or `limits.guidanceScale`.
+#[must_use]
+pub fn entry_supports_guidance(kind: &str, entry: &JsonObject) -> bool {
+    let explicit = match kind {
+        "audio" => entry
+            .get("audio")
+            .and_then(|a| a.get("supportsGuidance"))
+            .and_then(Value::as_bool),
+        "video" => entry
+            .get("video")
+            .and_then(|v| v.get("supportsGuidance"))
+            .and_then(Value::as_bool),
+        _ => entry
+            .get("image")
+            .and_then(|img| img.get("supportsGuidance"))
+            .and_then(Value::as_bool),
+    }
+    .or_else(|| {
+        entry
+            .get("image")
+            .and_then(|img| img.get("supportsGuidance"))
+            .and_then(Value::as_bool)
+    })
+    .or_else(|| {
+        entry
+            .get("audio")
+            .and_then(|a| a.get("supportsGuidance"))
+            .and_then(Value::as_bool)
+    })
+    .or_else(|| {
+        entry
+            .get("video")
+            .and_then(|v| v.get("supportsGuidance"))
+            .and_then(Value::as_bool)
+    });
+    if let Some(flag) = explicit {
+        return flag;
+    }
     entry
-        .get("limits")
-        .and_then(|limits| limits.get(key))
+        .get("defaults")
+        .and_then(|d| d.get("guidanceScale"))
+        .and_then(Value::as_f64)
+        .is_some_and(|v| v > 0.0)
+        || entry
+            .get("limits")
+            .and_then(|l| l.get("guidanceScale"))
+            .is_some_and(|v| !v.is_null())
+}
+
+fn audio_sample_rate_for_entry(entry: &JsonObject) -> u32 {
+    entry
+        .get("audio")
+        .and_then(|a| a.get("sampleRates"))
         .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(Value::as_u64)
+                .filter_map(|sr| u32::try_from(sr).ok())
+                .max()
         })
+        .or_else(|| {
+            entry
+                .get("audio")
+                .and_then(|a| a.get("sampleRate"))
+                .and_then(Value::as_u64)
+                .and_then(|sr| u32::try_from(sr).ok())
+        })
+        .unwrap_or(44_100)
+}
+
+fn audio_duration_secs_for_payload(payload: &JsonObject, entry: &JsonObject) -> Option<f32> {
+    payload
+        .get("targetDurationSecs")
+        .and_then(Value::as_f64)
+        .or_else(|| payload.get("duration").and_then(Value::as_f64))
+        .or_else(|| {
+            entry
+                .get("audio")
+                .and_then(|a| a.get("maxDurationSecs"))
+                .and_then(Value::as_f64)
+        })
+        .map(|d| d as f32)
+}
+
+fn request_steps_for_kind(kind: &str, payload: &JsonObject, advanced: &JsonObject) -> Option<u32> {
+    crate::limits::requested_steps(advanced).or_else(|| {
+        (kind == "audio")
+            .then(|| {
+                payload
+                    .get("steps")
+                    .and_then(Value::as_u64)
+                    .and_then(|s| u32::try_from(s).ok())
+            })
+            .flatten()
+    })
+}
+
+fn request_guidance_for_kind(
+    kind: &str,
+    payload: &JsonObject,
+    advanced: &JsonObject,
+) -> Option<f32> {
+    advanced
+        .get("guidanceScale")
+        .and_then(crate::legacy_number)
+        .map(|g| g as f32)
+        .or_else(|| {
+            if kind == "audio" {
+                if payload.get("guidanceEnabled").and_then(Value::as_bool) == Some(false) {
+                    Some(0.0)
+                } else {
+                    payload
+                        .get("guidance")
+                        .and_then(crate::legacy_number)
+                        .map(|g| g as f32)
+                }
+            } else {
+                None
+            }
+        })
+}
+
+fn default_steps_for_entry(model: &str, entry: &JsonObject) -> u32 {
+    entry
+        .get("defaults")
+        .and_then(|d| d.get("steps"))
+        .and_then(Value::as_u64)
+        .and_then(|s| u32::try_from(s).ok())
+        .unwrap_or(match model {
+            "flux_schnell" | "flux1_schnell" => 4,
+            _ => 28,
+        })
+}
+
+fn default_sampler_for_entry(entry: &JsonObject) -> &str {
+    entry
+        .get("defaults")
+        .and_then(|d| d.get("sampler"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default")
+        .unwrap_or("euler")
+}
+
+fn low_res_start_endpoint_evals(advanced: &JsonObject) -> u64 {
+    let Some(raw) = advanced
+        .get(crate::low_res_start::LOW_RES_START_KEY)
+        .filter(|v| !v.is_null() && *v != &Value::Bool(false))
+    else {
+        return 0;
+    };
+    if raw
+        .get("estimate_source")
+        .or_else(|| raw.get("estimateSource"))
+        .and_then(Value::as_str)
+        == Some("previous_evaluation")
+    {
+        0
+    } else {
+        1
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_hires_fix_nested_pass(
+    payload: &JsonObject,
+    default_steps: u32,
+    request_steps: Option<u32>,
+    request_sampler: Option<&str>,
+    default_sampler: &str,
+    request_guidance: Option<f32>,
+    request_guidance_method: Option<&str>,
+    supports_guidance: bool,
+    pag_active: bool,
+    limits: &WholeJobWorkLimits,
+    error_field: &str,
+) -> Result<Option<PassWorkSpec>, ValidationRefusal> {
+    let hires_enabled = payload
+        .get("hiresFix")
+        .and_then(|h| h.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !hires_enabled {
+        return Ok(None);
+    }
+    let hires_steps = payload
+        .get("hiresFix")
+        .and_then(|h| h.get("steps"))
+        .and_then(Value::as_u64)
+        .filter(|s| *s > 0)
+        .unwrap_or(u64::from(request_steps.unwrap_or(default_steps)));
+    let hires_guidance = payload
+        .get("hiresFix")
+        .and_then(|h| h.get("cfgScale").or_else(|| h.get("guidanceScale")))
+        .and_then(Value::as_f64)
+        .map(|g| g as f32)
+        .or(request_guidance);
+    let hires_mult = guidance_method_eval_multiplier(
+        supports_guidance,
+        hires_guidance,
+        request_guidance_method,
+        pag_active,
+        None,
+    );
+    let hires_evals = checked_evals_per_step(
+        request_sampler.unwrap_or(default_sampler),
+        hires_mult,
+        limits,
+    )
+    .map_err(|refusal| refusal.into_validation_refusal(error_field))?;
+    Ok(Some(PassWorkSpec::nested_native(hires_steps, hires_evals)))
+}
+
+fn validate_pass_guidance_operator(
+    model: &str,
+    index: usize,
+    prefix: &str,
+    op: GuidanceOperatorWire,
+    supports_guidance: bool,
+    route_supports_pag: bool,
+    allowed_guidance_methods: Option<&[String]>,
+) -> Result<(), ValidationRefusal> {
+    if !supports_guidance {
+        return Err(ValidationRefusal::new(
+            format!("{prefix}.guidance_operator"),
+            format!(
+                "pass {index} sets guidance_operator {:?} on route '{model}' without a guidance axis",
+                op.as_str()
+            ),
+        ));
+    }
+    let methods = allowed_guidance_methods.unwrap_or(&[]);
+    let has_method = |name: &str| methods.iter().any(|m| m == name);
+    match op {
+        GuidanceOperatorWire::PlainCfg => {
+            if !methods.is_empty() && !has_method("cfg") {
+                return Err(ValidationRefusal::new(
+                    format!("{prefix}.guidance_operator"),
+                    format!(
+                        "pass {index} uses unsupported guidance_operator {:?} on route '{model}' (supported guidance methods: {})",
+                        op.as_str(),
+                        methods.join(", ")
+                    ),
+                ));
+            }
+        }
+        GuidanceOperatorWire::Pag => {
+            if !route_supports_pag {
+                return Err(ValidationRefusal::new(
+                    format!("{prefix}.guidance_operator"),
+                    format!(
+                        "pass {index} uses guidance_operator \"pag\" on route '{model}' without PAG support"
+                    ),
+                ));
+            }
+        }
+        GuidanceOperatorWire::CfgRescale => {
+            if !has_method("cfg_rescale") {
+                return Err(ValidationRefusal::new(
+                    format!("{prefix}.guidance_operator"),
+                    format!(
+                        "pass {index} uses unsupported guidance_operator {:?} on route '{model}' (supported guidance methods: {})",
+                        op.as_str(),
+                        methods.join(", ")
+                    ),
+                ));
+            }
+        }
+        GuidanceOperatorWire::Apg => {
+            if !has_method("apg") {
+                return Err(ValidationRefusal::new(
+                    format!("{prefix}.guidance_operator"),
+                    format!(
+                        "pass {index} uses unsupported guidance_operator {:?} on route '{model}' (supported guidance methods: {})",
+                        op.as_str(),
+                        methods.join(", ")
+                    ),
+                ));
+            }
+        }
+        GuidanceOperatorWire::CfgPp => {
+            if !has_method("cfg_pp") {
+                return Err(ValidationRefusal::new(
+                    format!("{prefix}.guidance_operator"),
+                    format!(
+                        "pass {index} uses unsupported guidance_operator {:?} on route '{model}' (supported guidance methods: {})",
+                        op.as_str(),
+                        methods.join(", ")
+                    ),
+                ));
+            }
+        }
+        GuidanceOperatorWire::QwenChannelL2NormRescale
+        | GuidanceOperatorWire::BooguResidualCfgNegated => {
+            if !has_method(op.as_str()) {
+                return Err(ValidationRefusal::new(
+                    format!("{prefix}.guidance_operator"),
+                    format!(
+                        "pass {index} uses route-specific guidance_operator {:?} which is not supported by route '{model}' (supported guidance methods: {})",
+                        op.as_str(),
+                        methods.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Validate `advanced.chainedDenoisePasses` against route capability (`features.chained_denoise_passes`),
@@ -2025,34 +2367,31 @@ pub fn requested_chained_denoise_passes(
 
     let allowed_samplers = allowed_values(entry, "samplers");
     let allowed_schedulers = allowed_values(entry, "schedulers");
-    let supports_guidance = entry
-        .get("defaults")
-        .and_then(|d| d.get("guidanceScale"))
-        .is_some_and(|v| !v.is_null())
-        || entry
-            .get("limits")
-            .and_then(|l| l.get("guidanceScale"))
-            .is_some_and(|v| !v.is_null())
-        || entry
-            .get("image")
-            .and_then(|img| img.get("supportsGuidance"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    let allowed_guidance_methods = allowed_values(entry, "guidanceMethods");
+    let supports_guidance = entry_supports_guidance(kind, entry);
     let route_supports_pag = entry.get("pag").is_some_and(Value::is_object);
 
     for (index, pass) in spec.passes.iter().enumerate() {
         let prefix = format!("advanced.{CHAINED_DENOISE_PASSES_KEY}.passes[{index}]");
+        if !supports_guidance && pass.guidance.is_some() {
+            return Err(ValidationRefusal::new(
+                format!("{prefix}.guidance"),
+                format!("pass {index} sets guidance on route '{model}' without a guidance axis"),
+            ));
+        }
         if let Some(ref sampler) = pass.sampler {
             if let Some(ref allowed) = allowed_samplers {
-                if !allowed.is_empty()
-                    && sampler != "default"
-                    && !allowed.iter().any(|s| s == sampler)
-                {
+                let concrete: Vec<&str> = allowed
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|s| *s != "default")
+                    .collect();
+                if !concrete.is_empty() && !concrete.contains(&sampler.as_str()) {
                     return Err(ValidationRefusal::new(
                         format!("{prefix}.sampler"),
                         format!(
                             "pass {index} sampler '{sampler}' is not supported by '{model}' (supported: {})",
-                            allowed.join(", ")
+                            concrete.join(", ")
                         ),
                     ));
                 }
@@ -2060,27 +2399,32 @@ pub fn requested_chained_denoise_passes(
         }
         if let Some(ref scheduler) = pass.scheduler {
             if let Some(ref allowed) = allowed_schedulers {
-                if !allowed.is_empty()
-                    && scheduler != "default"
-                    && !allowed.iter().any(|s| s == scheduler)
-                {
+                let concrete: Vec<&str> = allowed
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|s| *s != "default")
+                    .collect();
+                if !concrete.is_empty() && !concrete.contains(&scheduler.as_str()) {
                     return Err(ValidationRefusal::new(
                         format!("{prefix}.scheduler"),
                         format!(
                             "pass {index} scheduler '{scheduler}' is not supported by '{model}' (supported: {})",
-                            allowed.join(", ")
+                            concrete.join(", ")
                         ),
                     ));
                 }
             }
         }
-        if let Some(GuidanceOperatorWire::Pag) = pass.guidance_operator {
-            if !route_supports_pag {
-                return Err(ValidationRefusal::new(
-                    format!("{prefix}.guidance_operator"),
-                    format!("pass {index} uses guidance_operator \"pag\" on route '{model}' without PAG support"),
-                ));
-            }
+        if let Some(op) = pass.guidance_operator {
+            validate_pass_guidance_operator(
+                model,
+                index,
+                &prefix,
+                op,
+                supports_guidance,
+                route_supports_pag,
+                allowed_guidance_methods.as_deref(),
+            )?;
         }
         if kind == "audio" {
             match pass.resolved_transition(index) {
@@ -2107,36 +2451,19 @@ pub fn requested_chained_denoise_passes(
         }
     }
 
-    let default_steps = entry
-        .get("defaults")
-        .and_then(|d| d.get("steps"))
-        .and_then(Value::as_u64)
-        .and_then(|s| u32::try_from(s).ok())
-        .unwrap_or(match model {
-            "flux_schnell" | "flux1_schnell" => 4,
-            _ => 28,
-        });
-    let default_sampler = entry
-        .get("defaults")
-        .and_then(|d| d.get("sampler"))
-        .and_then(Value::as_str)
-        .unwrap_or("euler");
-    let default_guidance = entry
-        .get("defaults")
-        .and_then(|d| d.get("guidanceScale"))
-        .and_then(Value::as_f64)
-        .map(|g| g as f32);
+    let default_steps = default_steps_for_entry(model, entry);
+    let default_sampler = default_sampler_for_entry(entry);
+    // Align with `gen_core::validate_request_whole_job_work`: pass `None` as default_guidance so
+    // omitted guidance on CFG routes charges 2× CFG consistently with `gen_core`.
+    let default_guidance: Option<f32> = None;
 
-    let request_steps = crate::limits::requested_steps(advanced);
+    let request_steps = request_steps_for_kind(kind, payload, advanced);
     let request_sampler = advanced
         .get("sampler")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "default");
-    let request_guidance = advanced
-        .get("guidanceScale")
-        .and_then(crate::legacy_number)
-        .map(|g| g as f32);
+    let request_guidance = request_guidance_for_kind(kind, payload, advanced);
     let request_guidance_method = advanced
         .get("guidanceMethod")
         .and_then(Value::as_str)
@@ -2147,10 +2474,7 @@ pub fn requested_chained_denoise_passes(
         .and_then(|v| v.get("scale"))
         .and_then(Value::as_f64)
         .is_some_and(|s| s > 0.0);
-    let low_res_active = advanced
-        .get(crate::low_res_start::LOW_RES_START_KEY)
-        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
-    let extra_pass0_endpoint_evals = u64::from(low_res_active);
+    let extra_pass0_endpoint_evals = low_res_start_endpoint_evals(advanced);
 
     let sample_count = effective_sample_count_from_payload(payload, &limits)?;
     let rgba = advanced
@@ -2172,41 +2496,22 @@ pub fn requested_chained_denoise_passes(
         None
     };
 
+    let error_field = format!("advanced.{CHAINED_DENOISE_PASSES_KEY}");
     let mut nested_native_passes = Vec::new();
-    let hires_enabled = payload
-        .get("hiresFix")
-        .and_then(|h| h.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if hires_enabled {
-        let hires_steps = payload
-            .get("hiresFix")
-            .and_then(|h| h.get("steps"))
-            .and_then(Value::as_u64)
-            .unwrap_or(u64::from(default_steps));
-        let hires_guidance = payload
-            .get("hiresFix")
-            .and_then(|h| h.get("guidanceScale"))
-            .and_then(Value::as_f64)
-            .map(|g| g as f32)
-            .or(request_guidance)
-            .or(default_guidance);
-        let hires_mult = guidance_method_eval_multiplier(
-            supports_guidance,
-            hires_guidance,
-            request_guidance_method,
-            pag_active,
-            None,
-        );
-        let hires_evals = checked_evals_per_step(
-            request_sampler.unwrap_or(default_sampler),
-            hires_mult,
-            &limits,
-        )
-        .map_err(|refusal| {
-            refusal.into_validation_refusal(format!("advanced.{CHAINED_DENOISE_PASSES_KEY}"))
-        })?;
-        nested_native_passes.push(PassWorkSpec::nested_native(hires_steps, hires_evals));
+    if let Some(hires_pass) = build_hires_fix_nested_pass(
+        payload,
+        default_steps,
+        request_steps,
+        request_sampler,
+        default_sampler,
+        request_guidance,
+        request_guidance_method,
+        supports_guidance,
+        pag_active,
+        &limits,
+        &error_field,
+    )? {
+        nested_native_passes.push(hires_pass);
     }
 
     let mut accounting = validate_chained_denoise_spec_work(
@@ -2229,57 +2534,299 @@ pub fn requested_chained_denoise_passes(
         extra_pass0_endpoint_evals,
         &limits,
     )
-    .map_err(|refusal| {
-        refusal.into_validation_refusal(format!("advanced.{CHAINED_DENOISE_PASSES_KEY}"))
-    })?;
+    .map_err(|refusal| refusal.into_validation_refusal(&error_field))?;
 
     if kind == "audio" {
-        let duration_secs = payload
-            .get("duration")
-            .and_then(Value::as_f64)
-            .unwrap_or(10.0) as f32;
-        let sample_rate = entry
-            .get("audio")
-            .and_then(|a| a.get("sampleRate"))
-            .and_then(Value::as_u64)
-            .and_then(|sr| u32::try_from(sr).ok())
-            .unwrap_or(44_100);
-        let per_sample_audio_bytes =
-            checked_audio_output_bytes(duration_secs, sample_rate, 2, 4, &limits).map_err(
-                |refusal| {
-                    refusal
-                        .into_validation_refusal(format!("advanced.{CHAINED_DENOISE_PASSES_KEY}"))
-                },
-            )?;
-        let retained_audio_bytes = sample_count
-            .checked_mul(per_sample_audio_bytes)
-            .ok_or_else(|| {
-                WholeJobWorkRefusal::overflow(
-                    &limits,
-                    "retained_output_bytes",
-                    limits.max_retained_output_bytes,
-                    "audio retained_output_bytes overflowed",
-                )
-                .into_validation_refusal(format!("advanced.{CHAINED_DENOISE_PASSES_KEY}"))
-            })?;
-        if retained_audio_bytes > limits.max_retained_output_bytes {
-            return Err(WholeJobWorkRefusal::exceeded(
-                &limits,
-                WholeJobWorkIssueCode::WholeJobRetainedOutputBytesExceeded,
-                "retained_output_bytes",
-                retained_audio_bytes,
-                limits.max_retained_output_bytes,
-                format!(
-                    "retained audio output bytes {retained_audio_bytes} exceeds cap {}",
-                    limits.max_retained_output_bytes
-                ),
-            )
-            .into_validation_refusal(format!("advanced.{CHAINED_DENOISE_PASSES_KEY}")));
+        if let Some(duration_secs) = audio_duration_secs_for_payload(payload, entry) {
+            if duration_secs != 0.0 {
+                let sample_rate = audio_sample_rate_for_entry(entry);
+                let per_sample_audio_bytes =
+                    checked_audio_output_bytes(duration_secs, sample_rate, 2, 4, &limits)
+                        .map_err(|refusal| refusal.into_validation_refusal(&error_field))?;
+                let retained_audio_bytes = sample_count
+                    .checked_mul(per_sample_audio_bytes)
+                    .ok_or_else(|| {
+                        WholeJobWorkRefusal::overflow(
+                            &limits,
+                            "retained_output_bytes",
+                            limits.max_retained_output_bytes,
+                            "audio retained_output_bytes overflowed",
+                        )
+                        .into_validation_refusal(&error_field)
+                    })?;
+                if retained_audio_bytes > limits.max_retained_output_bytes {
+                    return Err(WholeJobWorkRefusal::exceeded(
+                        &limits,
+                        WholeJobWorkIssueCode::WholeJobRetainedOutputBytesExceeded,
+                        "retained_output_bytes",
+                        retained_audio_bytes,
+                        limits.max_retained_output_bytes,
+                        format!(
+                            "retained audio output bytes {retained_audio_bytes} exceeds cap {}",
+                            limits.max_retained_output_bytes
+                        ),
+                    )
+                    .into_validation_refusal(&error_field));
+                }
+                accounting.retained_output_bytes = retained_audio_bytes;
+            }
         }
-        accounting.retained_output_bytes = retained_audio_bytes;
     }
 
     Ok(Some((spec, accounting)))
+}
+
+/// Validate [`WholeJobWorkLimits`] (`§6.15`, `M10`) for non-chained image, video, and audio
+/// requests (`prompts × count`, `steps`/`phases`, `lowResStart`, `hiresFix`, and retained output
+/// bytes). Returns `Ok(None)` for kinds outside image/video/audio or when `chainedDenoisePasses`
+/// is active (which is already validated by [`requested_chained_denoise_passes`]).
+pub fn validate_non_chained_whole_job_work(
+    kind: &str,
+    model: &str,
+    payload: &JsonObject,
+    advanced: &JsonObject,
+    entry: &JsonObject,
+) -> Result<Option<WholeJobWorkAccounting>, ValidationRefusal> {
+    if !matches!(kind, "image" | "video" | "audio") {
+        return Ok(None);
+    }
+    if advanced
+        .get(CHAINED_DENOISE_PASSES_KEY)
+        .is_some_and(|v| !v.is_null())
+    {
+        return Ok(None);
+    }
+
+    let limits = whole_job_work_limits_for_entry(entry)?;
+    let sample_count = effective_sample_count_from_payload(payload, &limits)?;
+    let supports_guidance = entry_supports_guidance(kind, entry);
+    let default_steps = default_steps_for_entry(model, entry);
+    let default_sampler = default_sampler_for_entry(entry);
+    let request_steps = request_steps_for_kind(kind, payload, advanced);
+    let request_sampler = advanced
+        .get("sampler")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default");
+    let request_guidance = request_guidance_for_kind(kind, payload, advanced);
+    let request_guidance_method = advanced
+        .get("guidanceMethod")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default");
+    let pag_active = advanced
+        .get(crate::pag::PAG_KEY)
+        .and_then(|v| v.get("scale"))
+        .and_then(Value::as_f64)
+        .is_some_and(|s| s > 0.0);
+
+    let mut nested_native_passes = Vec::new();
+    if let Some(hires_pass) = build_hires_fix_nested_pass(
+        payload,
+        default_steps,
+        request_steps,
+        request_sampler,
+        default_sampler,
+        request_guidance,
+        request_guidance_method,
+        supports_guidance,
+        pag_active,
+        &limits,
+        "hiresFix",
+    )? {
+        nested_native_passes.push(hires_pass);
+    }
+
+    let nested_passes_count = nested_native_passes.len() as u64;
+    let _ = precheck_pass_counts(sample_count, 1, nested_passes_count, &limits)
+        .map_err(|refusal| refusal.into_validation_refusal("count"))?;
+
+    let sampler = request_sampler.unwrap_or(default_sampler);
+    let (base_steps, evals_per_step, explicit_step_evals) = if let Some(phases) =
+        advanced.get("phases").and_then(Value::as_array)
+    {
+        if !phases.is_empty() {
+            let mut total_phase_steps = 0u64;
+            let mut total_phase_evals = 0u64;
+            for (phase_idx, phase) in phases.iter().enumerate() {
+                let phase_steps = phase.get("steps").and_then(Value::as_u64).unwrap_or(0);
+                total_phase_steps =
+                    total_phase_steps.checked_add(phase_steps).ok_or_else(|| {
+                        WholeJobWorkRefusal::overflow(
+                            &limits,
+                            "executed_outer_steps",
+                            limits.max_executed_outer_steps,
+                            format!("multi-phase step sum overflowed at phase {phase_idx}"),
+                        )
+                        .into_validation_refusal("advanced.phases")
+                    })?;
+                let phase_guidance = phase
+                    .get("guidance")
+                    .or_else(|| phase.get("guidanceScale"))
+                    .and_then(crate::legacy_number)
+                    .map(|g| g as f32)
+                    .or(request_guidance);
+                let phase_mult = guidance_method_eval_multiplier(
+                    supports_guidance,
+                    phase_guidance,
+                    request_guidance_method,
+                    pag_active,
+                    None,
+                );
+                let phase_eps = checked_evals_per_step(sampler, phase_mult, &limits)
+                    .map_err(|r| r.into_validation_refusal("advanced.phases"))?;
+                let phase_evals = phase_steps.checked_mul(phase_eps).ok_or_else(|| {
+                        WholeJobWorkRefusal::overflow(
+                            &limits,
+                            "solver_evaluations",
+                            limits.max_solver_evaluations,
+                            format!(
+                                "multi-phase evaluations overflowed at phase {phase_idx} ({phase_steps} * {phase_eps})"
+                            ),
+                        )
+                        .into_validation_refusal("advanced.phases")
+                    })?;
+                total_phase_evals =
+                    total_phase_evals.checked_add(phase_evals).ok_or_else(|| {
+                        WholeJobWorkRefusal::overflow(
+                            &limits,
+                            "solver_evaluations",
+                            limits.max_solver_evaluations,
+                            format!("multi-phase evaluation sum overflowed at phase {phase_idx}"),
+                        )
+                        .into_validation_refusal("advanced.phases")
+                    })?;
+            }
+            (total_phase_steps, 0u64, Some(total_phase_evals))
+        } else {
+            let base_steps = u64::from(request_steps.unwrap_or(default_steps));
+            let mult = guidance_method_eval_multiplier(
+                supports_guidance,
+                request_guidance,
+                request_guidance_method,
+                pag_active,
+                None,
+            );
+            let eps = checked_evals_per_step(sampler, mult, &limits)
+                .map_err(|r| r.into_validation_refusal("advanced.steps"))?;
+            (base_steps, eps, None)
+        }
+    } else {
+        let base_steps = u64::from(request_steps.unwrap_or(default_steps));
+        let mult = guidance_method_eval_multiplier(
+            supports_guidance,
+            request_guidance,
+            request_guidance_method,
+            pag_active,
+            None,
+        );
+        let eps = checked_evals_per_step(sampler, mult, &limits)
+            .map_err(|r| r.into_validation_refusal("advanced.steps"))?;
+        (base_steps, eps, None)
+    };
+
+    let lrs_endpoints = low_res_start_endpoint_evals(advanced);
+    let mut passes = Vec::with_capacity(1 + nested_native_passes.len());
+    let mut authored =
+        PassWorkSpec::authored(base_steps, evals_per_step).with_endpoint_evaluations(lrs_endpoints);
+    if let Some(step_evals) = explicit_step_evals {
+        authored = authored.with_explicit_step_evaluations(step_evals);
+    }
+    passes.push(authored);
+    passes.extend_from_slice(&nested_native_passes);
+
+    let rgba = advanced
+        .get("transparentBackground")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let per_sample_final_output_bytes = match kind {
+        "image" => {
+            let (def_w, def_h) =
+                crate::image_request::default_resolution(entry).unwrap_or((1024, 1024));
+            let w = crate::image_request::unsigned_or(payload.get("width"), def_w);
+            let h = crate::image_request::unsigned_or(payload.get("height"), def_h);
+            if w > 0 && h > 0 {
+                checked_image_output_bytes(w, h, rgba, false, &limits)
+                    .map_err(|r| r.into_validation_refusal("width"))?
+            } else {
+                0
+            }
+        }
+        "video" => {
+            let (def_w, def_h) =
+                crate::video_request::default_resolution(entry).unwrap_or((768, 512));
+            let w = crate::image_request::unsigned_or(payload.get("width"), def_w);
+            let h = crate::image_request::unsigned_or(payload.get("height"), def_h);
+            let frames = payload
+                .get("frames")
+                .and_then(Value::as_u64)
+                .and_then(|f| u32::try_from(f).ok())
+                .or_else(|| {
+                    let duration = payload.get("duration").and_then(Value::as_f64)?;
+                    let fps = payload.get("fps").and_then(Value::as_f64)?;
+                    if duration.is_finite() && fps.is_finite() && duration > 0.0 && fps > 0.0 {
+                        let est = (duration * fps).ceil();
+                        if est.is_finite() && est >= 1.0 && est <= f64::from(u32::MAX) {
+                            Some(est as u32)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(1)
+                .max(1);
+            if w > 0 && h > 0 {
+                checked_video_output_bytes(w, h, frames, rgba, false, &limits)
+                    .map_err(|r| r.into_validation_refusal("width"))?
+            } else {
+                0
+            }
+        }
+        "audio" => match audio_duration_secs_for_payload(payload, entry) {
+            Some(duration_secs) if duration_secs != 0.0 => {
+                let sample_rate = audio_sample_rate_for_entry(entry);
+                checked_audio_output_bytes(duration_secs, sample_rate, 2, 4, &limits)
+                    .map_err(|r| r.into_validation_refusal("targetDurationSecs"))?
+            }
+            _ => 0,
+        },
+        _ => 0,
+    };
+
+    let input = WholeJobWorkInput {
+        sample_count,
+        authored_passes: 1,
+        nested_native_passes: nested_passes_count,
+        passes,
+        job_wide_evaluations: 0,
+        job_wide_endpoint_evaluations: 0,
+        per_sample_final_output_bytes,
+        job_wide_retained_output_bytes: 0,
+    };
+    let accounting = validate_whole_job_work(&input, &limits).map_err(|refusal| {
+        let field = match refusal.dimension.as_str() {
+            "retained_output_bytes" => {
+                if kind == "audio" {
+                    "targetDurationSecs"
+                } else {
+                    "width"
+                }
+            }
+            "expanded_passes" | "total_passes_per_sample" | "authored_passes" => "count",
+            "endpoint_evaluations" => "advanced.lowResStart",
+            _ => {
+                if kind == "audio" {
+                    "steps"
+                } else {
+                    "advanced.steps"
+                }
+            }
+        };
+        refusal.into_validation_refusal(field)
+    })?;
+    Ok(Some(accounting))
 }
 
 /// Sanitize `advanced.chainedDenoisePasses` for workflow sharing v2 (`OPT-6`), preserving exact
@@ -2500,5 +3047,327 @@ mod tests {
         assert_eq!(err.code, "whole_job_solver_evaluations_exceeded");
         assert_eq!(err.context["actual"], json!(39));
         assert_eq!(err.context["limit"], json!(36));
+    }
+
+    #[test]
+    fn checked_denoise_pass_schedule_steps_matches_gen_core_dimensions() {
+        let limits = WholeJobWorkLimits::v1();
+        let zero = checked_denoise_pass_schedule_steps(0, 1.0, &limits).unwrap_err();
+        assert_eq!(zero.code, WholeJobWorkIssueCode::WholeJobWorkOverflow);
+        assert_eq!(zero.dimension, "executed_outer_steps");
+        assert_eq!(zero.limit, limits.max_executed_outer_steps);
+
+        let bad_denoise = checked_denoise_pass_schedule_steps(10, 0.0, &limits).unwrap_err();
+        assert_eq!(bad_denoise.dimension, "executed_outer_steps");
+
+        let overflow = checked_denoise_pass_schedule_steps(20, 1e-6, &limits).unwrap_err();
+        assert_eq!(overflow.code, WholeJobWorkIssueCode::WholeJobWorkOverflow);
+        assert_eq!(overflow.dimension, "schedule_steps");
+        assert_eq!(overflow.limit, MAX_FRESH_SCHEDULE_STEPS);
+
+        assert_eq!(
+            checked_denoise_pass_schedule_steps(10, 0.5, &limits).unwrap(),
+            20
+        );
+    }
+
+    #[test]
+    fn parity_supports_guidance_default_guidance_and_per_pass_capabilities() {
+        // flux_schnell has defaults.guidanceScale=0 AND image.supportsGuidance=false -> supports_guidance MUST be false.
+        let schnell = json!({
+            "id": "flux_schnell",
+            "defaults": { "steps": 4, "guidanceScale": 0, "resolution": "1024x1024" },
+            "image": { "supportsGuidance": false },
+            "limits": { "samplers": ["default", "euler"], "schedulers": ["default", "simple"] },
+            "features": { "chained_denoise_passes": true },
+            "pag": { "numBlocks": 57 }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert!(!entry_supports_guidance("image", &schnell));
+
+        // Setting per-pass guidance on a non-guidance route refuses.
+        let bad_guidance = json!({
+            "model": "flux_schnell",
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 4, "guidance": 3.5 }]
+                }
+            }
+        });
+        let err = requested_chained_denoise_passes(
+            "image",
+            "flux_schnell",
+            bad_guidance.as_object().unwrap(),
+            bad_guidance["advanced"].as_object().unwrap(),
+            &schnell,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.field,
+            "advanced.chainedDenoisePasses.passes[0].guidance"
+        );
+
+        // Setting per-pass guidance_operator on a non-guidance route refuses (even plain_cfg or pag).
+        let bad_op = json!({
+            "model": "flux_schnell",
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 4, "guidance_operator": "pag" }]
+                }
+            }
+        });
+        let err = requested_chained_denoise_passes(
+            "image",
+            "flux_schnell",
+            bad_op.as_object().unwrap(),
+            bad_op["advanced"].as_object().unwrap(),
+            &schnell,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.field,
+            "advanced.chainedDenoisePasses.passes[0].guidance_operator"
+        );
+
+        // Omitted guidance on a CFG route with default guidanceScale=1.0 still charges 2× CFG
+        // matching `gen_core::validate_request_whole_job_work` (default_guidance=None).
+        let krea = json!({
+            "id": "krea_2_raw",
+            "defaults": { "steps": 10, "guidanceScale": 1.0, "sampler": "default", "resolution": "1024x1024" },
+            "limits": { "samplers": ["default", "euler"], "schedulers": ["default", "normal"] },
+            "features": { "chained_denoise_passes": true }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let omitted_cfg = json!({
+            "model": "krea_2_raw",
+            "count": 1,
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 10 }]
+                }
+            }
+        });
+        let (_, acct) = requested_chained_denoise_passes(
+            "image",
+            "krea_2_raw",
+            omitted_cfg.as_object().unwrap(),
+            omitted_cfg["advanced"].as_object().unwrap(),
+            &krea,
+        )
+        .expect("omitted guidance on krea_2_raw succeeds")
+        .expect("active");
+        assert_eq!(acct.solver_evaluations, 20);
+
+        // Route-specific / unsupported guidance_operator values refuse when not in guidanceMethods.
+        let mut sdxl = flux_dev_entry();
+        sdxl.insert(
+            "mlx".into(),
+            json!({ "limits": { "guidanceMethods": ["cfg", "cfg_pp"] } }),
+        );
+        for (op, expected_ok) in [
+            ("plain_cfg", true),
+            ("cfg_pp", true),
+            ("pag", true),
+            ("apg", false),
+            ("cfg_rescale", false),
+            ("qwen_channel_l2_norm_rescale", false),
+            ("boogu_residual_cfg_negated", false),
+        ] {
+            let p = json!({
+                "model": "sdxl",
+                "advanced": {
+                    "chainedDenoisePasses": {
+                        "version": 1,
+                        "passes": [{ "steps": 4, "guidance_operator": op }]
+                    }
+                }
+            });
+            let res = requested_chained_denoise_passes(
+                "image",
+                "sdxl",
+                p.as_object().unwrap(),
+                p["advanced"].as_object().unwrap(),
+                &sdxl,
+            );
+            assert_eq!(
+                res.is_ok(),
+                expected_ok,
+                "guidance_operator={op} expected ok={expected_ok}, got {res:?}"
+            );
+        }
+
+        // `pass.sampler == "default"` and `pass.scheduler == "default"` are rejected consistently.
+        let default_sampler = json!({
+            "version": 1,
+            "passes": [{ "steps": 4, "sampler": "default" }]
+        });
+        assert_eq!(
+            parse_chained_denoise_passes_wire_value(&default_sampler)
+                .unwrap_err()
+                .field,
+            "advanced.chainedDenoisePasses.passes[0].sampler"
+        );
+        let default_scheduler = json!({
+            "version": 1,
+            "passes": [{ "steps": 4, "scheduler": "default" }]
+        });
+        assert_eq!(
+            parse_chained_denoise_passes_wire_value(&default_scheduler)
+                .unwrap_err()
+                .field,
+            "advanced.chainedDenoisePasses.passes[0].scheduler"
+        );
+    }
+
+    #[test]
+    fn audio_chained_and_non_chained_whole_job_work_parity() {
+        let mut audio_entry = json!({
+            "id": "moss_sfx_v2",
+            "type": "audio",
+            "defaults": { "steps": 50, "guidanceScale": 4.0 },
+            "audio": { "supportsGuidance": true, "sampleRates": [24000, 48000], "maxDurationSecs": 30 },
+            "features": { "chained_denoise_passes": true }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        // Audio chained reads targetDurationSecs, max(sampleRates)=48000, top-level steps & guidance.
+        let audio_payload = json!({
+            "model": "moss_sfx_v2",
+            "steps": 12,
+            "guidance": 4.0,
+            "targetDurationSecs": 10.0,
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "denoise": 1.0 }]
+                }
+            }
+        });
+        let (_, acct) = requested_chained_denoise_passes(
+            "audio",
+            "moss_sfx_v2",
+            audio_payload.as_object().unwrap(),
+            audio_payload["advanced"].as_object().unwrap(),
+            &audio_entry,
+        )
+        .expect("valid audio chain")
+        .expect("active");
+        assert_eq!(acct.executed_outer_steps, 12);
+        assert_eq!(acct.solver_evaluations, 24);
+        assert_eq!(acct.retained_output_bytes, 10 * 48_000 * 2 * 4);
+
+        // Tight retained_output_bytes refuses oversized targetDurationSecs (with sampleRates max=48000).
+        audio_entry.insert(
+            "whole_job_work_limits".into(),
+            json!({
+                "version": 1,
+                "max_authored_passes": 16,
+                "max_total_passes_per_sample": 32,
+                "max_expanded_passes": 256,
+                "max_executed_outer_steps": 16384,
+                "max_solver_evaluations": 65536,
+                "max_endpoint_evaluations": 1024,
+                "max_retained_output_bytes": 1_000_000u64
+            }),
+        );
+        let err = requested_chained_denoise_passes(
+            "audio",
+            "moss_sfx_v2",
+            audio_payload.as_object().unwrap(),
+            audio_payload["advanced"].as_object().unwrap(),
+            &audio_entry,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "whole_job_retained_output_bytes_exceeded");
+
+        // Non-chained whole-job validation enforces prompts × count, phases, lowResStart, hiresFix, and bytes.
+        let mut entry = flux_dev_entry();
+        entry.insert(
+            "whole_job_work_limits".into(),
+            json!({
+                "version": 1,
+                "max_authored_passes": 16,
+                "max_total_passes_per_sample": 32,
+                "max_expanded_passes": 4,
+                "max_executed_outer_steps": 100,
+                "max_solver_evaluations": 200,
+                "max_endpoint_evaluations": 1,
+                "max_retained_output_bytes": 4294967296u64
+            }),
+        );
+        // 3 prompts × count 2 = 6 expanded passes > 4 -> refused.
+        let batch_over = json!({
+            "model": "flux_dev",
+            "prompts": ["a", "b", "c"],
+            "count": 2,
+            "advanced": { "steps": 4 }
+        });
+        let err = validate_non_chained_whole_job_work(
+            "image",
+            "flux_dev",
+            batch_over.as_object().unwrap(),
+            batch_over["advanced"].as_object().unwrap(),
+            &entry,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "whole_job_expanded_passes_exceeded");
+
+        // lowResStart with count=2 -> 2 endpoint evaluations > 1 -> refused.
+        let lrs_over = json!({
+            "model": "flux_dev",
+            "count": 2,
+            "advanced": { "steps": 10, "lowResStart": { "version": 1, "k": 2, "scale": 0.5 } }
+        });
+        let err = validate_non_chained_whole_job_work(
+            "image",
+            "flux_dev",
+            lrs_over.as_object().unwrap(),
+            lrs_over["advanced"].as_object().unwrap(),
+            &entry,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "whole_job_endpoint_evaluations_exceeded");
+
+        // hiresFix adds a nested native pass: 20 + 90 = 110 > 100 outer steps -> refused.
+        let hires_over = json!({
+            "model": "flux_dev",
+            "count": 1,
+            "hiresFix": { "enabled": true, "steps": 90 },
+            "advanced": { "steps": 20 }
+        });
+        let err = validate_non_chained_whole_job_work(
+            "image",
+            "flux_dev",
+            hires_over.as_object().unwrap(),
+            hires_over["advanced"].as_object().unwrap(),
+            &entry,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "whole_job_executed_steps_exceeded");
+
+        // Multi-phase sum: 60 + 50 = 110 > 100 outer steps -> refused.
+        let phases_over = json!({
+            "model": "krea_2_raw",
+            "count": 1,
+            "advanced": { "phases": [{ "steps": 60 }, { "steps": 50 }] }
+        });
+        let err = validate_non_chained_whole_job_work(
+            "image",
+            "krea_2_raw",
+            phases_over.as_object().unwrap(),
+            phases_over["advanced"].as_object().unwrap(),
+            &entry,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "whole_job_executed_steps_exceeded");
     }
 }

@@ -463,6 +463,9 @@ pub(super) async fn generate_candle_kolors_control_stream(
     request
         .reject_active_nag("Kolors pose control")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("Kolors pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let kolors_base = resolve_kolors_control_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Kolors base (Kolors-diffusers) weights not found".to_owned())
     })?;

@@ -402,6 +402,9 @@ pub(super) async fn generate_candle_pulid_stream(
     request
         .reject_low_res_start("PuLID-FLUX")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("PuLID-FLUX")
+        .map_err(WorkerError::InvalidPayload)?;
     let pag = super::sampling::resolve_bespoke_pag(request)?;
     let flux_base = resolve_pulid_candle_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())

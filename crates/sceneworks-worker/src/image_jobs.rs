@@ -3930,7 +3930,7 @@ pub(crate) mod minimax_h3_image;
 // caption-overflow policy, CFG-bound negative prompt) and the per-image provenance facts (engine
 // warnings, adapter apply reports), resolved identically by both arms (sc-25681).
 #[cfg(native_lane)]
-mod lane_controls;
+pub(crate) mod lane_controls;
 // The Candle shared-ladder selector reads the declared activation term so it never prices the same
 // batch and area twice (sc-25690, `candle_memory_strategy::law_geometry`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

@@ -692,6 +692,9 @@ pub fn validate(
             )?,
             _ => {}
         }
+        crate::chained_denoise_passes::validate_non_chained_whole_job_work(
+            kind, model, payload, advanced, entry,
+        )?;
         Ok(())
     })()
     .map_err(|error: ValidationRefusal| error.with_request(kind, payload))

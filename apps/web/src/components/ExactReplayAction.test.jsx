@@ -155,13 +155,21 @@ it("SW-7048 exact replay checks chainedDenoisePasses capability, version, passes
           {
             pass_role: "pass_0",
             steps: 10,
+            sampler: "euler",
+            scheduler: "simple",
             denoise: 1.0,
+            transition: { kind: "start" },
+            history: "reset",
             seed_policy: { kind: "explicit", seed: "18446744073709551615" },
           },
           {
             pass_role: "pass_1",
             steps: 6,
+            sampler: "heun",
+            scheduler: "karras",
             denoise: 0.45,
+            transition: { kind: "renoise" },
+            history: "reset",
           },
         ],
       },
@@ -175,8 +183,26 @@ it("SW-7048 exact replay checks chainedDenoisePasses capability, version, passes
       backend: "mlx",
       selectedRung: "resident",
       passes: [
-        { passRole: "pass_0", steps: 10, denoise: 1.0, passSeed: "18446744073709551615" },
-        { passRole: "pass_1", steps: 6, denoise: 0.45, passSeed: "42" },
+        {
+          passRole: "pass_0",
+          steps: 10,
+          sampler: "euler",
+          scheduler: "simple",
+          denoise: 1.0,
+          transition: "start",
+          history: "reset",
+          passSeed: "18446744073709551615",
+        },
+        {
+          passRole: "pass_1",
+          steps: 6,
+          sampler: "heun",
+          scheduler: "karras",
+          denoise: 0.45,
+          transition: "renoise",
+          history: "reset",
+          passSeed: "42",
+        },
       ],
     },
   };
@@ -231,4 +257,26 @@ it("SW-7048 exact replay checks chainedDenoisePasses capability, version, passes
       { receipt, host },
     ),
   ).toMatchObject({ ok: false, reason: "chained_denoise_recipe_changed" });
+
+  // Per-pass sampler, scheduler, transition, and history mismatches must refuse exact replay.
+  for (const mutatedPass1 of [
+    { ...payload.advanced.chainedDenoisePasses.passes[1], sampler: "dpmpp_2m" },
+    { ...payload.advanced.chainedDenoisePasses.passes[1], scheduler: "beta" },
+    { ...payload.advanced.chainedDenoisePasses.passes[1], transition: { kind: "continue" } },
+    { ...payload.advanced.chainedDenoisePasses.passes[1], history: "carry" },
+  ]) {
+    expect(
+      checkExactReplayHostSupport(
+        {
+          advanced: {
+            chainedDenoisePasses: {
+              version: 1,
+              passes: [payload.advanced.chainedDenoisePasses.passes[0], mutatedPass1],
+            },
+          },
+        },
+        { receipt, host },
+      ),
+    ).toMatchObject({ ok: false, reason: "chained_denoise_recipe_changed" });
+  }
 });

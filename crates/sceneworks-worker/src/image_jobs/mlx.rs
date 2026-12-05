@@ -1385,7 +1385,7 @@ pub(super) async fn generate_stream_using(
                             scheduler.as_deref().unwrap_or("default"),
                             guidance,
                             "mlx",
-                            None,
+                            Some(generator.descriptor().id.to_owned()),
                             &adapter_identities,
                             None,
                         );
@@ -1593,7 +1593,7 @@ pub(super) async fn generate_stream_using(
                         scheduler.as_deref().unwrap_or("default"),
                         guidance,
                         "mlx",
-                        None,
+                        Some(generator.descriptor().id.to_owned()),
                         &adapter_identities,
                         None,
                     );

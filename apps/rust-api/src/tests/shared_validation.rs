@@ -758,3 +758,90 @@ async fn shared_malformed_image_inputs_render_identically_over_http_and_mcp() {
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn shared_chained_denoise_passes_parity_holds_over_http_validation_and_submission() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(preview_settings(&temp)).unwrap();
+
+    // 1. flux_schnell (image.supportsGuidance=false) refuses per-pass guidance via /api/v1/options/validate.
+    let bad_schnell = json!({
+        "projectId": "p",
+        "model": "flux_schnell",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "guidance": 3.5 }]
+            }
+        }
+    });
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/options/validate",
+        json!({
+            "validatorSchemaVersion": 1,
+            "kind": "image",
+            "requests": [bad_schnell]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"][0]["ok"], false, "{body}");
+    assert_eq!(
+        body["results"][0]["refusal"]["field"], "advanced.chainedDenoisePasses.passes[0].guidance",
+        "{body}"
+    );
+
+    // 2. pass.sampler == "default" refuses with exact shared shape refusal on HTTP image job submit.
+    let bad_sampler = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "sampler": "default" }]
+            }
+        }
+    });
+    let expected = sceneworks_core::request_validation::validate_shape(
+        "image",
+        bad_sampler.as_object().unwrap(),
+    )
+    .unwrap_err();
+    let (status, body) = request(app.clone(), "POST", "/api/v1/image/jobs", bad_sampler).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["field"], expected.field, "{body}");
+    assert_eq!(body["code"], expected.code, "{body}");
+
+    // 3. Valid audio chained request on moss_sfx_v2 passes /api/v1/options/validate.
+    let valid_audio = json!({
+        "projectId": "p",
+        "model": "moss_sfx_v2",
+        "prompt": "ocean waves",
+        "steps": 12,
+        "guidance": 4.0,
+        "targetDurationSecs": 5.0,
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "denoise": 1.0 }]
+            }
+        }
+    });
+    let (status, body) = request(
+        app,
+        "POST",
+        "/api/v1/options/validate",
+        json!({
+            "validatorSchemaVersion": 1,
+            "kind": "audio",
+            "requests": [valid_audio]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"][0]["ok"], true, "{body}");
+}

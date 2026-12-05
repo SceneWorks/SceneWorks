@@ -315,8 +315,11 @@ pub fn strip_machine_decisions(payload: &mut Map<String, Value>) {
             crate::nag::NAG_REPORT_SNAKE_KEY,
             "lowResStartExecutionReport",
             "low_res_start_execution_report",
+            "workerLowResStartReport",
+            "workerLowResStartReceipt",
             crate::chained_denoise_passes::CHAINED_DENOISE_PASSES_REPORT_KEY,
             crate::chained_denoise_passes::CHAINED_DENOISE_PASSES_REPORT_SNAKE_KEY,
+            "workerChainedDenoisePassesReceipt",
             "mossImageSampleIndex",
             "promptEnhancement",
         ] {

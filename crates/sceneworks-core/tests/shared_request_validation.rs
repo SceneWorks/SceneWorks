@@ -799,4 +799,131 @@ fn chained_denoise_passes_parity_with_gen_core_and_m10_witness_across_all_bounda
     )
     .expect_err("gen_core must refuse the same solver-eval breach");
     assert_eq!(core_err.code.as_str(), heavy_err.code);
+
+    // Per-pass guidance & guidance_operator refused on flux_schnell (`image.supportsGuidance: false`),
+    // matching gen_core::Capabilities::validate_request.
+    let schnell_entry = facts("flux_schnell", "text_to_image");
+    let schnell_bad_guidance = json!({
+        "projectId": "p",
+        "model": "flux_schnell",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "guidance": 3.5 }]
+            }
+        }
+    });
+    let schnell_err = compare("image", schnell_bad_guidance, schnell_entry.clone())
+        .expect_err("flux_schnell must refuse per-pass guidance");
+    assert_eq!(
+        schnell_err.field,
+        "advanced.chainedDenoisePasses.passes[0].guidance"
+    );
+
+    let schnell_bad_op = json!({
+        "projectId": "p",
+        "model": "flux_schnell",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "guidance_operator": "plain_cfg" }]
+            }
+        }
+    });
+    let schnell_op_err = compare("image", schnell_bad_op, schnell_entry)
+        .expect_err("flux_schnell must refuse per-pass guidance_operator");
+    assert_eq!(
+        schnell_op_err.field,
+        "advanced.chainedDenoisePasses.passes[0].guidance_operator"
+    );
+
+    // Unsupported route-specific guidance_operator refused on sdxl.
+    let sdxl_entry = facts("sdxl", "text_to_image");
+    let sdxl_bad_op = json!({
+        "projectId": "p",
+        "model": "sdxl",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 8, "guidance_operator": "qwen_channel_l2_norm_rescale" }]
+            }
+        }
+    });
+    let sdxl_op_err = compare("image", sdxl_bad_op, sdxl_entry)
+        .expect_err("sdxl must refuse qwen_channel_l2_norm_rescale");
+    assert_eq!(
+        sdxl_op_err.field,
+        "advanced.chainedDenoisePasses.passes[0].guidance_operator"
+    );
+
+    // `pass.sampler == "default"` refused at shape & full validation to match gen_core.
+    let default_sampler_payload = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "sampler": "default" }]
+            }
+        }
+    });
+    let default_sampler_err = compare("image", default_sampler_payload, flux_entry.clone())
+        .expect_err("pass.sampler == 'default' must be refused");
+    assert_eq!(
+        default_sampler_err.field,
+        "advanced.chainedDenoisePasses.passes[0].sampler"
+    );
+
+    // Audio chained request reads top-level steps/guidance, targetDurationSecs, and audio.sampleRates.
+    let moss_sfx_entry = options_context::for_model(
+        builtin_model_spec("moss_sfx_v2").expect("shipped model"),
+        "candle",
+        "text_to_audio",
+        None,
+    )
+    .model;
+    let audio_chained = json!({
+        "projectId": "p",
+        "model": "moss_sfx_v2",
+        "prompt": "thunderclap",
+        "steps": 12,
+        "guidance": 4.0,
+        "targetDurationSecs": 5.0,
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "denoise": 1.0 }]
+            }
+        }
+    });
+    compare("audio", audio_chained, moss_sfx_entry)
+        .expect("moss_sfx_v2 accepts valid audio chained request");
+
+    // Non-chained WholeJobWorkLimits parity on image requests (`request_validation::validate`).
+    let mut tight_flux = flux_entry;
+    tight_flux["feature_details"]["chained_denoise_passes"]["parameter_schema"]["passes"]
+        ["whole_job_limits"] = json!({
+        "version": 1,
+        "max_authored_passes": 16,
+        "max_total_passes_per_sample": 32,
+        "max_expanded_passes": 256,
+        "max_executed_outer_steps": 10,
+        "max_solver_evaluations": 65536,
+        "max_endpoint_evaluations": 1024,
+        "max_retained_output_bytes": 4294967296u64
+    });
+    let non_chained_over = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "count": 2,
+        "advanced": { "steps": 8 }
+    });
+    let non_chained_err = compare("image", non_chained_over, tight_flux)
+        .expect_err("non-chained 2 × 8 = 16 steps > 10 must be refused");
+    assert_eq!(non_chained_err.code, "whole_job_executed_steps_exceeded");
 }

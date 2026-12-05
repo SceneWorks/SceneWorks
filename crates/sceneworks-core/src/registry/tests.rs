@@ -1106,14 +1106,18 @@ fn hook4_chained_denoise_passes_and_generic_features_propagate_and_flip_without_
     let chained_option = crate::options::by_wire("advanced", "chainedDenoisePasses")
         .expect("advanced.chainedDenoisePasses must be registered in sceneworks-options");
 
-    // 1. Live shipped catalog projects `chained_denoise_passes` across participating image and audio
-    //    routes and withholds it from non-participating routes.
+    // 1. Live shipped catalog projects `chained_denoise_passes` across participating image, audio,
+    //    and utility-typed audio diffusion routes (including `mmaudio_large_44k` and
+    //    `mmaudio_small_16k`), and withholds it from non-participating routes.
     for participating in [
         "flux_dev",
         "flux_schnell",
         "sdxl",
         "z_image_turbo",
         "acestep_v15_turbo",
+        "moss_sfx_v2",
+        "mmaudio_large_44k",
+        "mmaudio_small_16k",
     ] {
         let spec = builtin_model_spec(participating)
             .unwrap_or_else(|| panic!("{participating} must exist in builtin catalog"));
@@ -1122,6 +1126,33 @@ fn hook4_chained_denoise_passes_and_generic_features_propagate_and_flip_without_
             Some(&true),
             "{participating} must project features.chained_denoise_passes"
         );
+    }
+    // Every model whose provider_routes all export `chained_denoise_passes: applicable=true`
+    // must surface it on `ModelSpec::features` regardless of `product.model_type`.
+    for spec in builtin_model_specs() {
+        let provider_gens: Vec<_> = spec
+            .provider_routes
+            .values()
+            .flat_map(|providers| providers.iter())
+            .filter_map(|p| p.generator.as_ref())
+            .collect();
+        if !provider_gens.is_empty()
+            && provider_gens.iter().all(|g| {
+                g.features
+                    .get("chained_denoise_passes")
+                    .and_then(|d| d.get("applicable"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
+        {
+            assert_eq!(
+                spec.features.get("chained_denoise_passes"),
+                Some(&true),
+                "{} (type={}) has applicable provider_routes chained_denoise_passes and must project it",
+                spec.product.id,
+                spec.product.model_type
+            );
+        }
     }
     for non_participating in ["flux3_klein", "ideogram_4", "supra2_img", "kokoro_82m"] {
         let spec = builtin_model_spec(non_participating)

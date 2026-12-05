@@ -590,23 +590,57 @@ export function chainedDenoisePassesDefaults() {
   };
 }
 
+const CHAINED_TRANSITION_PARAM_KEYS = [
+  "spatial_factor",
+  "temporal_factor",
+  "width",
+  "height",
+  "route_key",
+];
+const CHAINED_U64_MAX = 18446744073709551615n;
+
+function transitionRequiresCleanEstimate(kind) {
+  return (
+    kind === "renoise" ||
+    kind === "latent_resample" ||
+    kind === "pixel_round_trip"
+  );
+}
+
 export function chainedDenoisePassesFromRecipe(recorded) {
   const defaults = chainedDenoisePassesDefaults();
   if (!recorded || typeof recorded !== "object" || !Array.isArray(recorded.passes) || recorded.passes.length === 0) {
     return defaults;
   }
   const passes = recorded.passes.map((entry, index) => {
+    const rawTransition =
+      entry?.transition && typeof entry.transition === "object" && !Array.isArray(entry.transition)
+        ? entry.transition
+        : null;
     const transitionKind =
-      typeof entry?.transition?.kind === "string"
-        ? entry.transition.kind
+      typeof rawTransition?.kind === "string"
+        ? rawTransition.kind
         : index === 0
           ? "start"
           : "renoise";
+    let transitionParams = null;
+    if (rawTransition) {
+      for (const key of CHAINED_TRANSITION_PARAM_KEYS) {
+        if (rawTransition[key] !== undefined) {
+          if (!transitionParams) transitionParams = {};
+          transitionParams[key] = structuredClone(rawTransition[key]);
+        }
+      }
+    }
     const explicitSeed =
       entry?.seed_policy?.kind === "explicit" && typeof entry?.seed_policy?.seed === "string"
         ? entry.seed_policy.seed
         : "";
-    return {
+    const seedPolicyKind =
+      typeof entry?.seed_policy?.kind === "string" && entry.seed_policy.kind !== "explicit"
+        ? entry.seed_policy.kind
+        : undefined;
+    const hydrated = {
       pass_role: typeof entry?.pass_role === "string" && entry.pass_role.trim()
         ? entry.pass_role
         : `user_pass_${index}`,
@@ -616,10 +650,28 @@ export function chainedDenoisePassesFromRecipe(recorded) {
       denoise: entry?.denoise != null ? String(f32Decimal(Number(entry.denoise))) : "1",
       guidance: entry?.guidance != null ? String(f32Decimal(Number(entry.guidance))) : "",
       transition: transitionKind,
-      estimate_source: typeof entry?.estimate_source === "string" ? entry.estimate_source : "endpoint_evaluation",
+      transition_params: transitionParams,
+      estimate_source:
+        typeof entry?.estimate_source === "string"
+          ? entry.estimate_source
+          : undefined,
       history: entry?.history === "carry" ? "carry" : "reset",
       explicit_seed: explicitSeed,
     };
+    if (seedPolicyKind) hydrated.seed_policy_kind = seedPolicyKind;
+    if (typeof entry?.guidance_operator === "string") {
+      hydrated.guidance_operator = entry.guidance_operator;
+    }
+    if (Array.isArray(entry?.adapters) && entry.adapters.length > 0) {
+      hydrated.adapters = structuredClone(entry.adapters);
+    }
+    if (Array.isArray(entry?.target_streams) && entry.target_streams.length > 0) {
+      hydrated.target_streams = structuredClone(entry.target_streams);
+    }
+    if (typeof entry?.legacy_pass_seed === "boolean") {
+      hydrated.legacy_pass_seed = entry.legacy_pass_seed;
+    }
+    return hydrated;
   });
   return {
     version: 1,
@@ -686,6 +738,18 @@ export function resolveChainedDenoisePasses({
       }
       pass.guidance = f32Decimal(guidance);
     }
+    if (typeof raw.guidance_operator === "string" && raw.guidance_operator.trim()) {
+      pass.guidance_operator = raw.guidance_operator.trim();
+    }
+    if (Array.isArray(raw.adapters) && raw.adapters.length > 0) {
+      pass.adapters = structuredClone(raw.adapters);
+    }
+    if (Array.isArray(raw.target_streams) && raw.target_streams.length > 0) {
+      pass.target_streams = structuredClone(raw.target_streams);
+    }
+    if (typeof raw.legacy_pass_seed === "boolean") {
+      pass.legacy_pass_seed = raw.legacy_pass_seed;
+    }
     const transitionKind = raw.transition || (i === 0 ? "start" : "renoise");
     if (i === 0 && transitionKind === "continue") {
       return { block: null, error: "Pass 1 cannot use Continue transition.", passCount: rawPasses.length };
@@ -693,9 +757,19 @@ export function resolveChainedDenoisePasses({
     if (i > 0 && transitionKind === "start") {
       return { block: null, error: `Pass ${i + 1} cannot use Start transition.`, passCount: rawPasses.length };
     }
-    pass.transition = { kind: transitionKind };
-    if (transitionKind === "renoise" && raw.estimate_source) {
-      pass.estimate_source = raw.estimate_source;
+    const transitionObj = { kind: transitionKind };
+    if (raw.transition_params && typeof raw.transition_params === "object") {
+      for (const key of CHAINED_TRANSITION_PARAM_KEYS) {
+        if (raw.transition_params[key] !== undefined) {
+          transitionObj[key] = structuredClone(raw.transition_params[key]);
+        }
+      }
+    }
+    pass.transition = transitionObj;
+    if (typeof raw.estimate_source === "string" && raw.estimate_source.trim()) {
+      if (transitionRequiresCleanEstimate(transitionKind)) {
+        pass.estimate_source = raw.estimate_source;
+      }
     }
     const history = raw.history === "carry" ? "carry" : "reset";
     if (history === "carry" && (i === 0 || transitionKind !== "continue")) {
@@ -707,7 +781,16 @@ export function resolveChainedDenoisePasses({
       if (!/^\d+$/.test(seedText)) {
         return { block: null, error: `Pass ${i + 1} explicit seed must be a non-negative integer.`, passCount: rawPasses.length };
       }
+      if (BigInt(seedText) > CHAINED_U64_MAX) {
+        return {
+          block: null,
+          error: `Pass ${i + 1} explicit seed exceeds u64::MAX (18446744073709551615).`,
+          passCount: rawPasses.length,
+        };
+      }
       pass.seed_policy = { kind: "explicit", seed: seedText };
+    } else if (typeof raw.seed_policy_kind === "string" && raw.seed_policy_kind.trim()) {
+      pass.seed_policy = { kind: raw.seed_policy_kind.trim() };
     }
     passes.push(pass);
   }

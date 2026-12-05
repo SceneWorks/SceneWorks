@@ -173,4 +173,129 @@ describe("SW-7048 · Chained denoise passes generated controls & shared contract
     expect(resolved.error).toBeNull();
     expect(resolved.block).toEqual(wire);
   });
+
+  it("handles removePass(0), history reset on transition switch, structured transition round-trip, and u64::MAX seed bound", async () => {
+    // 1. Explicit seed > u64::MAX is rejected.
+    const overSeed = resolveChainedDenoisePasses({
+      supported: true,
+      options: {
+        version: 1,
+        enabled: true,
+        passes: [
+          {
+            pass_role: "pass_0",
+            steps: "8",
+            denoise: "1",
+            transition: "start",
+            history: "reset",
+            explicit_seed: "18446744073709551616",
+          },
+        ],
+      },
+    });
+    expect(overSeed.block).toBeNull();
+    expect(overSeed.error).toContain("u64::MAX");
+
+    // 2. Structured transitions and opaque/advanced pass fields survive recipe round-trip verbatim.
+    const complexWire = {
+      version: 1,
+      passes: [
+        {
+          pass_role: "base",
+          steps: 10,
+          sampler: "euler",
+          scheduler: "simple",
+          denoise: 1,
+          guidance: 3.5,
+          guidance_operator: "cfg_rescale",
+          adapters: [{ adapter: 0, weight: 0.75 }],
+          target_streams: ["video"],
+          legacy_pass_seed: true,
+          transition: { kind: "start" },
+          history: "reset",
+          seed_policy: { kind: "legacy_pass_seed" },
+        },
+        {
+          pass_role: "upsample",
+          steps: 6,
+          denoise: 0.5,
+          transition: { kind: "latent_resample", spatial_factor: [2, 2], temporal_factor: 1 },
+          estimate_source: "previous_evaluation",
+          history: "reset",
+        },
+        {
+          pass_role: "pixel_refine",
+          steps: 4,
+          denoise: 0.35,
+          transition: { kind: "pixel_round_trip", width: 1536, height: 1536 },
+          estimate_source: "endpoint_evaluation",
+          history: "reset",
+        },
+        {
+          pass_role: "route_custom",
+          steps: 4,
+          denoise: 0.25,
+          transition: { kind: "route_supplied", route_key: "custom_handoff" },
+          history: "reset",
+        },
+      ],
+    };
+    const hydratedComplex = chainedDenoisePassesFromRecipe(complexWire);
+    const resolvedComplex = resolveChainedDenoisePasses({
+      supported: true,
+      options: hydratedComplex,
+    });
+    expect(resolvedComplex.error).toBeNull();
+    expect(resolvedComplex.block).toEqual(complexWire);
+
+    // 3. UI: removePass(0) normalizes the new pass 0 to transition="start", history="reset",
+    //    and switching transition from "continue" -> "renoise" resets history to "reset".
+    const catalog = currentCandidate();
+    const mounted = await mount(catalog, {
+      platform: "linux",
+      studio: "image",
+      model: "flux_dev",
+      mode: "text_to_image",
+    });
+    try {
+      const toggle = checkboxByLabel(mounted.container, "Chained denoise passes");
+      await click(toggle);
+      // Switch Pass 2 to "continue", then remove Pass 1 (index 0): the remaining pass becomes Pass 1
+      // and MUST be normalized to transition="start", history="reset" so submission succeeds!
+      const pass2Transition = mounted.container.querySelector('select[aria-label="Pass 2 transition"]');
+      await change(pass2Transition, "continue");
+      const removePass1 = mounted.container.querySelector('button[aria-label="Remove pass 1"]');
+      expect(removePass1).toBeTruthy();
+      await click(removePass1);
+
+      const submit = submissionButton(mounted.container, "image");
+      await click(submit);
+      expect(mounted.calls).toHaveLength(1);
+      expect(mounted.calls[0].payload.advanced.chainedDenoisePasses.passes).toHaveLength(1);
+      expect(mounted.calls[0].payload.advanced.chainedDenoisePasses.passes[0].transition).toEqual({
+        kind: "start",
+      });
+      expect(mounted.calls[0].payload.advanced.chainedDenoisePasses.passes[0].history).toBe("reset");
+
+      // Add a second pass, switch it to continue then back to renoise -> history resets cleanly.
+      const addPassBtn = [...mounted.container.querySelectorAll("button")].find(
+        (btn) => btn.textContent.trim() === "Add pass",
+      );
+      expect(addPassBtn).toBeTruthy();
+      await click(addPassBtn);
+      const nextPass2Transition = mounted.container.querySelector(
+        'select[aria-label="Pass 2 transition"]',
+      );
+      await change(nextPass2Transition, "continue");
+      await change(nextPass2Transition, "renoise");
+      await click(submit);
+      expect(mounted.calls).toHaveLength(2);
+      expect(mounted.calls[1].payload.advanced.chainedDenoisePasses.passes[1]).toMatchObject({
+        transition: { kind: "renoise" },
+        history: "reset",
+      });
+    } finally {
+      await mounted.close();
+    }
+  });
 });

@@ -524,57 +524,48 @@ pub fn assemble(
         };
         let mut features = BTreeMap::new();
         let mut feature_details = BTreeMap::new();
-        let generator_routes: Vec<&GeneratorRoute> = match product.model_type.as_str() {
-            "image" => {
-                // Prefer MLX then Candle ordering for deterministic detail selection.
-                let mut ordered = Vec::new();
-                if let Some(mlx) = routes.get("mlx") {
-                    ordered.push(mlx);
+        let mut generator_routes: Vec<&GeneratorRoute> = Vec::new();
+        if !routes.is_empty() {
+            // Prefer MLX then Candle ordering for deterministic detail selection.
+            for backend in ["mlx", "candle"] {
+                if let Some(route) = routes.get(backend) {
+                    generator_routes.push(route);
                 }
-                if let Some(candle) = routes.get("candle") {
-                    ordered.push(candle);
-                }
-                for (backend, route) in &routes {
-                    if backend != "mlx" && backend != "candle" {
-                        ordered.push(route);
-                    }
-                }
-                ordered
             }
-            "video" => {
-                let mut ordered = Vec::new();
-                for backend in ["mlx", "candle"] {
-                    if let Some(modes) = video_routes.get(backend) {
-                        for mode in modes {
-                            ordered.extend(mode.engines.iter());
-                        }
-                    }
+            for (backend, route) in &routes {
+                if backend != "mlx" && backend != "candle" {
+                    generator_routes.push(route);
                 }
-                for (backend, modes) in &video_routes {
-                    if backend != "mlx" && backend != "candle" {
-                        for mode in modes {
-                            ordered.extend(mode.engines.iter());
-                        }
-                    }
-                }
-                ordered
             }
-            "audio" => {
-                let mut ordered = Vec::new();
-                for backend in ["mlx", "candle"] {
-                    if let Some(providers) = provider_routes.get(backend) {
-                        ordered.extend(providers.iter().filter_map(|p| p.generator.as_ref()));
+        }
+        if !video_routes.is_empty() {
+            for backend in ["mlx", "candle"] {
+                if let Some(modes) = video_routes.get(backend) {
+                    for mode in modes {
+                        generator_routes.extend(mode.engines.iter());
                     }
                 }
-                for (backend, providers) in &provider_routes {
-                    if backend != "mlx" && backend != "candle" {
-                        ordered.extend(providers.iter().filter_map(|p| p.generator.as_ref()));
-                    }
-                }
-                ordered
             }
-            _ => Vec::new(),
-        };
+            for (backend, modes) in &video_routes {
+                if backend != "mlx" && backend != "candle" {
+                    for mode in modes {
+                        generator_routes.extend(mode.engines.iter());
+                    }
+                }
+            }
+        }
+        if !provider_routes.is_empty() {
+            for backend in ["mlx", "candle"] {
+                if let Some(providers) = provider_routes.get(backend) {
+                    generator_routes.extend(providers.iter().filter_map(|p| p.generator.as_ref()));
+                }
+            }
+            for (backend, providers) in &provider_routes {
+                if backend != "mlx" && backend != "candle" {
+                    generator_routes.extend(providers.iter().filter_map(|p| p.generator.as_ref()));
+                }
+            }
+        }
         if let Some(primary_route) = generator_routes.first() {
             let candidate_ids: BTreeSet<&str> =
                 primary_route.features.keys().map(String::as_str).collect();

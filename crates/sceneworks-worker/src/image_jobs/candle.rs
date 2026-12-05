@@ -2878,7 +2878,7 @@ async fn generate_candle_registry_stream_using(
                             scheduler.as_deref().unwrap_or("default"),
                             guidance,
                             "candle",
-                            None,
+                            Some(generator.descriptor().id.to_owned()),
                             &adapter_identities,
                             None,
                         );
@@ -3069,7 +3069,7 @@ async fn generate_candle_registry_stream_using(
                         scheduler.as_deref().unwrap_or("default"),
                         guidance,
                         "candle",
-                        None,
+                        Some(generator.descriptor().id.to_owned()),
                         &adapter_identities,
                         None,
                     );

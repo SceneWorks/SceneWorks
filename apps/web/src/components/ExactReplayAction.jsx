@@ -198,6 +198,8 @@ export function checkExactReplayHostSupport(payload, context = {}) {
         typeof reqPass?.pass_role === "string" && reqPass.pass_role.trim()
           ? reqPass.pass_role.trim()
           : `user_pass_${i}`;
+      const expectedTransition = reqPass?.transition?.kind ?? (i === 0 ? "start" : "renoise");
+      const expectedHistory = reqPass?.history ?? "reset";
       if (
         !reqPass ||
         !recPass ||
@@ -206,7 +208,15 @@ export function checkExactReplayHostSupport(payload, context = {}) {
         (reqPass.denoise != null &&
           (typeof reqPass.denoise !== "number" ||
             typeof recPass.denoise !== "number" ||
-            Math.fround(recPass.denoise) !== Math.fround(reqPass.denoise)))
+            Math.fround(recPass.denoise) !== Math.fround(reqPass.denoise))) ||
+        (reqPass.sampler != null &&
+          reqPass.sampler !== "default" &&
+          recPass.sampler !== reqPass.sampler) ||
+        (reqPass.scheduler != null &&
+          reqPass.scheduler !== "default" &&
+          recPass.scheduler !== reqPass.scheduler) ||
+        recPass.transition !== expectedTransition ||
+        recPass.history !== expectedHistory
       ) {
         return {
           ok: false,

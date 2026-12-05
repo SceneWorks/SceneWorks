@@ -138,6 +138,234 @@ function isValidU64DecimalString(value) {
   }
 }
 
+const CHAINED_TRANSITION_KINDS = new Set([
+  "start",
+  "continue",
+  "renoise",
+  "latent_resample",
+  "pixel_round_trip",
+  "route_supplied",
+]);
+const CHAINED_SEED_POLICY_KINDS = new Set([
+  "absolute_domain_separated",
+  "legacy_pass_seed",
+  "explicit",
+]);
+const WHOLE_JOB_LIMITS_V1 = {
+  max_authored_passes: 16,
+  max_total_passes_per_sample: 32,
+  max_expanded_passes: 256,
+  max_executed_outer_steps: 16384,
+  max_solver_evaluations: 65536,
+  max_endpoint_evaluations: 1024,
+  max_retained_output_bytes: 4 * 1024 * 1024 * 1024,
+  max_fresh_schedule_steps: 16384,
+};
+
+function validateChainedPassTransition(transition, passIndex) {
+  const field = `advanced.chainedDenoisePasses.passes[${passIndex}].transition`;
+  if (transition === undefined || transition === null) {
+    return { ok: true, kind: passIndex === 0 ? "start" : "renoise" };
+  }
+  if (typeof transition !== "object" || Array.isArray(transition)) {
+    return { ok: false, code: "Malformed", field };
+  }
+  const kind = transition.kind;
+  if (typeof kind !== "string" || !CHAINED_TRANSITION_KINDS.has(kind)) {
+    return { ok: false, code: "Malformed", field };
+  }
+  const keys = Object.keys(transition);
+  if (kind === "start" || kind === "continue" || kind === "renoise") {
+    if (keys.some((k) => k !== "kind")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    if (passIndex === 0 && kind === "continue") {
+      return { ok: false, code: "Malformed", field };
+    }
+    if (passIndex > 0 && kind === "start") {
+      return { ok: false, code: "Malformed", field };
+    }
+  } else if (kind === "latent_resample") {
+    if (keys.some((k) => k !== "kind" && k !== "spatial_factor" && k !== "temporal_factor")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    const sf = transition.spatial_factor;
+    const tf = transition.temporal_factor;
+    if (
+      !Array.isArray(sf) ||
+      sf.length !== 2 ||
+      !Number.isInteger(sf[0]) ||
+      !Number.isInteger(sf[1]) ||
+      sf[0] < 1 ||
+      sf[0] > 65535 ||
+      sf[1] < 1 ||
+      sf[1] > 65535 ||
+      !Number.isInteger(tf) ||
+      tf < 1 ||
+      tf > 65535
+    ) {
+      return { ok: false, code: "Malformed", field };
+    }
+  } else if (kind === "pixel_round_trip") {
+    if (keys.some((k) => k !== "kind" && k !== "width" && k !== "height")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    const w = transition.width;
+    const h = transition.height;
+    if (
+      !Number.isInteger(w) ||
+      !Number.isInteger(h) ||
+      w < 1 ||
+      w > 4294967295 ||
+      h < 1 ||
+      h > 4294967295
+    ) {
+      return { ok: false, code: "Malformed", field };
+    }
+  } else if (kind === "route_supplied") {
+    if (keys.some((k) => k !== "kind" && k !== "route_key")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    if (typeof transition.route_key !== "string" || !transition.route_key.trim()) {
+      return { ok: false, code: "Malformed", field };
+    }
+  }
+  return { ok: true, kind };
+}
+
+function chainedSolverStages(sampler) {
+  switch (String(sampler || "euler").trim().toLowerCase()) {
+    case "rk4":
+      return 4;
+    case "heun":
+    case "heunpp2":
+    case "dpmpp_sde":
+    case "dpmpp_2s":
+    case "dpmpp_2s_ancestral":
+    case "midpoint":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+function chainedPassWithinWholeJobLimits(share, chained, modelEntry) {
+  const rawLimits =
+    modelEntry?.feature_details?.chained_denoise_passes?.parameter_schema?.passes?.whole_job_limits ??
+    modelEntry?.whole_job_work_limits ??
+    null;
+  const limits = { ...WHOLE_JOB_LIMITS_V1 };
+  if (rawLimits && typeof rawLimits === "object") {
+    if (rawLimits.version !== 1) return false;
+    for (const key of Object.keys(WHOLE_JOB_LIMITS_V1)) {
+      if (typeof rawLimits[key] === "number" && Number.isFinite(rawLimits[key])) {
+        limits[key] = rawLimits[key];
+      }
+    }
+  }
+  const passes = chained.passes;
+  if (passes.length > limits.max_authored_passes) return false;
+  const batchLen = Array.isArray(share.prompts) && share.prompts.length > 0 ? share.prompts.length : 1;
+  const count = Number.isInteger(share.count) && share.count > 0 ? share.count : 1;
+  const sampleCount = batchLen * count;
+  const totalPasses = passes.length;
+  if (totalPasses > limits.max_total_passes_per_sample) return false;
+  if (sampleCount * totalPasses > limits.max_expanded_passes) return false;
+
+  const defaultSteps = Number(modelEntry?.defaults?.steps ?? 28) || 28;
+  const requestSteps = Number(share.advanced?.steps);
+  const reqSteps = Number.isInteger(requestSteps) && requestSteps > 0 ? requestSteps : null;
+  const defaultSampler =
+    typeof modelEntry?.defaults?.sampler === "string" &&
+    modelEntry.defaults.sampler.trim() &&
+    modelEntry.defaults.sampler !== "default"
+      ? modelEntry.defaults.sampler.trim()
+      : "euler";
+  const requestSampler =
+    typeof share.advanced?.sampler === "string" &&
+    share.advanced.sampler.trim() &&
+    share.advanced.sampler !== "default"
+      ? share.advanced.sampler.trim()
+      : null;
+  const explicitSg =
+    share.sceneworksWorkflow === "audio"
+      ? modelEntry?.audio?.supportsGuidance
+      : modelEntry?.image?.supportsGuidance;
+  const supportsGuidance =
+    typeof explicitSg === "boolean"
+      ? explicitSg
+      : Number(modelEntry?.defaults?.guidanceScale ?? 0) > 0 ||
+        modelEntry?.limits?.guidanceScale != null;
+  const pagActive = Number(share.advanced?.pag?.scale ?? 0) > 0;
+  const reqGuidance =
+    typeof share.advanced?.guidanceScale === "number" && Number.isFinite(share.advanced.guidanceScale)
+      ? share.advanced.guidanceScale
+      : null;
+
+  let perSampleSteps = 0;
+  let perSampleEvals = 0;
+  let perSampleEndpoints = 0;
+  let curW = Number.isInteger(share.width) && share.width > 0 ? share.width : 1024;
+  let curH = Number.isInteger(share.height) && share.height > 0 ? share.height : 1024;
+
+  for (let i = 0; i < passes.length; i += 1) {
+    const pass = passes[i];
+    const steps = pass.steps ?? reqSteps ?? defaultSteps;
+    const denoise = pass.denoise ?? 1.0;
+    if (denoise <= 0.9999) {
+      const expandedSchedule = Math.floor(steps / denoise);
+      if (!Number.isFinite(expandedSchedule) || expandedSchedule > limits.max_fresh_schedule_steps) {
+        return false;
+      }
+    }
+    const sampler = pass.sampler || requestSampler || defaultSampler;
+    const guidance = pass.guidance ?? reqGuidance;
+    let guidanceMult = 1;
+    if (supportsGuidance) {
+      const cfgActive = guidance == null || guidance > 1.0;
+      if (pagActive || pass.guidance_operator === "pag") {
+        guidanceMult = cfgActive ? 3 : 2;
+      } else if (pass.guidance_operator === "cfg_pp") {
+        guidanceMult = 2;
+      } else {
+        guidanceMult = cfgActive ? 2 : 1;
+      }
+    }
+    const evalsPerStep = chainedSolverStages(sampler) * guidanceMult;
+    perSampleSteps += steps;
+    perSampleEvals += steps * evalsPerStep;
+
+    const t = pass.transition;
+    if (t?.kind === "pixel_round_trip") {
+      curW = t.width;
+      curH = t.height;
+    } else if (t?.kind === "latent_resample") {
+      curW *= t.spatial_factor[0];
+      curH *= t.spatial_factor[1];
+    }
+    const next = passes[i + 1];
+    if (next) {
+      const nextKind = next.transition?.kind ?? "renoise";
+      if (nextKind === "renoise" || nextKind === "latent_resample" || nextKind === "pixel_round_trip") {
+        if (next.estimate_source !== "previous_evaluation") {
+          perSampleEndpoints += 1;
+        }
+      }
+    }
+  }
+  if (sampleCount * perSampleSteps > limits.max_executed_outer_steps) return false;
+  if (sampleCount * perSampleEndpoints > limits.max_endpoint_evaluations) return false;
+  if (sampleCount * (perSampleEvals + perSampleEndpoints) > limits.max_solver_evaluations) return false;
+  if (share.sceneworksWorkflow !== "audio") {
+    const channels = share.advanced?.transparentBackground ? 4 : 3;
+    const retainedBytes = sampleCount * curW * curH * channels;
+    if (!Number.isFinite(retainedBytes) || retainedBytes > limits.max_retained_output_bytes) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function validateChainedDenoisePassesShare(share) {
   if (!share || typeof share !== "object" || Array.isArray(share)) {
     return { ok: false, code: "NotAnObject", field: "workflow" };
@@ -227,9 +455,33 @@ export function validateChainedDenoisePassesShare(share) {
         return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].denoise` };
       }
     }
-    if (pass.seed_policy && typeof pass.seed_policy === "object" && pass.seed_policy.kind === "explicit") {
-      if (!isValidU64DecimalString(pass.seed_policy.seed)) {
-        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy.seed` };
+    const transitionCheck = validateChainedPassTransition(pass.transition, i);
+    if (!transitionCheck.ok) {
+      return transitionCheck;
+    }
+    if (pass.history !== undefined && pass.history !== null) {
+      if (pass.history !== "reset" && pass.history !== "carry") {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].history` };
+      }
+      if (pass.history === "carry" && (i === 0 || transitionCheck.kind !== "continue")) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].history` };
+      }
+    }
+    if (pass.seed_policy !== undefined && pass.seed_policy !== null) {
+      if (typeof pass.seed_policy !== "object" || Array.isArray(pass.seed_policy)) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy` };
+      }
+      const spKind = pass.seed_policy.kind;
+      if (typeof spKind !== "string" || !CHAINED_SEED_POLICY_KINDS.has(spKind)) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy` };
+      }
+      const spKeys = Object.keys(pass.seed_policy);
+      if (spKind === "explicit") {
+        if (spKeys.some((k) => k !== "kind" && k !== "seed") || !isValidU64DecimalString(pass.seed_policy.seed)) {
+          return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy.seed` };
+        }
+      } else if (spKeys.some((k) => k !== "kind")) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy` };
       }
     }
   }
@@ -319,7 +571,9 @@ export function revalidatePortableWorkflowShare(share, modelEntry = null) {
     });
     const workflowOk = !share.sceneworksWorkflow || share.sceneworksWorkflow === "image" || share.sceneworksWorkflow === "audio";
     const supportsRoute = effectiveModelEntry?.features?.chained_denoise_passes === true;
-    if (!check.ok || !workflowOk || !supportsRoute) {
+    const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
+    const withinLimits = check.ok && chainedPassWithinWholeJobLimits(share, chained, effectiveModelEntry);
+    if (!check.ok || !workflowOk || !supportsRoute || hasPhases || !withinLimits) {
       if (nextShare.advanced && typeof nextShare.advanced === "object") {
         delete nextShare.advanced.chainedDenoisePasses;
       }

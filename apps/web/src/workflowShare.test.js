@@ -1431,4 +1431,101 @@ describe("SW-7048 · chainedDenoisePasses share v2, decimal u64 seed, and portab
     expect(patch.values.chainedDenoisePasses.enabled).toBe(true);
     expect(patch.values.chainedDenoisePasses.passes[0].explicit_seed).toBe("18446744073709551615");
   });
+
+  it("validates pass transitions, history, seed_policy kinds, phases exclusion, and whole-job limits", () => {
+    const mkShare = (passes, extraAdvanced = {}, extraShare = {}) =>
+      share({
+        schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+        model: "flux_dev",
+        ...extraShare,
+        advanced: {
+          chainedDenoisePasses: { version: 1, passes },
+          ...extraAdvanced,
+        },
+      });
+
+    // Pass 0 cannot use continue; pass > 0 cannot use start.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "continue" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].transition" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "start" } }]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[1].transition" });
+
+    // Unknown transition kind, unknown key, zero factors/dims are refused.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "bogus" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "start", extra: 1 } }])),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([
+          { transition: { kind: "start" } },
+          { transition: { kind: "latent_resample", spatial_factor: [0, 2], temporal_factor: 1 } },
+        ]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([
+          { transition: { kind: "start" } },
+          { transition: { kind: "pixel_round_trip", width: 0, height: 1024 } },
+        ]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+
+    // history="carry" refused on pass 0 and across non-continue transitions; allowed on continue.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ history: "carry" }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].history" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "renoise" }, history: "carry" }]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[1].history" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "continue" }, history: "carry" }]),
+      ),
+    ).toMatchObject({ ok: true });
+
+    // Invalid seed_policy kind is refused; valid kinds pass.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ seed_policy: { kind: "random_junk" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].seed_policy" });
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ seed_policy: { kind: "absolute_domain_separated" } }])),
+    ).toMatchObject({ ok: true });
+
+    // revalidatePortableWorkflowShare strips chainedDenoisePasses when combined with active phases.
+    const withPhases = mkShare(activePasses.passes, { phases: [{ steps: 10 }] });
+    const revalPhases = revalidatePortableWorkflowShare(withPhases, {
+      id: "krea_2_raw",
+      features: { chained_denoise_passes: true },
+    });
+    expect(revalPhases.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(revalPhases.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    // revalidatePortableWorkflowShare strips chainedDenoisePasses when exceeding whole-job limits.
+    const heavyPasses = Array.from({ length: 16 }, (_, i) => ({
+      pass_role: `p_${i}`,
+      steps: 180,
+      denoise: 1.0,
+      sampler: "heun",
+      guidance: 7.0,
+      guidance_operator: "pag",
+    }));
+    const overLimits = mkShare(heavyPasses, {}, { count: 4 });
+    const revalOver = revalidatePortableWorkflowShare(overLimits, {
+      id: "flux_dev",
+      defaults: { steps: 28, guidanceScale: 3.5 },
+      features: { chained_denoise_passes: true },
+    });
+    expect(revalOver.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(revalOver.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+  });
 });
