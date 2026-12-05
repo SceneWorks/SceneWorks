@@ -73,6 +73,8 @@ export const DE_AI_RANGES = {
   highlights: { min: 0, max: 10, step: 0.1 },
   lensDistortion: { min: -1, max: 1, step: 0.01 },
   chromaticAberration: { min: 0, max: 1, step: 0.01 },
+  moire: { min: 0, max: 1, step: 0.01 },
+  sensorNoise: { min: 0, max: 1, step: 0.01 },
 };
 
 export const DE_AI_DEFAULTS = Object.freeze({
@@ -87,6 +89,9 @@ export const DE_AI_DEFAULTS = Object.freeze({
   camera: false,
   lensDistortion: 0,
   chromaticAberration: 0,
+  moire: 0,
+  noiseType: "tonal",
+  sensorNoise: 0.4,
 });
 
 // Stored settings can be missing fields or hold junk; anything unusable takes its default.
@@ -98,6 +103,7 @@ export function normalizeDeAiSettings(raw) {
   }
   if (DE_AI_PRESETS.some(({ key }) => key === raw?.preset)) settings.preset = raw.preset;
   settings.camera = raw?.camera === true;
+  settings.noiseType = raw?.noiseType === "sensor" ? "sensor" : "tonal";
   return settings;
 }
 
@@ -108,7 +114,8 @@ export function deAiScale(width, height) {
 // The values actually used on a width×height image: radius in pixels, noise in percent.
 export function resolveDeAi(settings, width, height) {
   const scale = deAiScale(width, height);
-  const noise = scale * settings.grain;
+  const sensor = settings.camera && settings.noiseType === "sensor";
+  const noise = sensor ? 0 : scale * settings.grain;
   return {
     sharpening: settings.sharpening,
     radius: settings.radius * scale,
@@ -120,6 +127,8 @@ export function resolveDeAi(settings, width, height) {
     ...(settings.camera ? {
       lensDistortion: settings.lensDistortion,
       chromaticAberration: settings.chromaticAberration,
+      moire: settings.moire,
+      ...(sensor ? { sensorNoise: settings.sensorNoise } : null),
     } : null),
   };
 }
@@ -131,8 +140,10 @@ const grades = ({ preset, presetStrength }) => preset !== "none" && presetStreng
 export const changesLens = ({ lensDistortion, chromaticAberration }) =>
   Boolean(lensDistortion || chromaticAberration);
 
+export const changesSensor = ({ moire, sensorNoise }) => Boolean(moire || sensorNoise);
+
 export const isIdentityDeAi = (resolved) =>
-  !changesLens(resolved) && !sharpens(resolved) && !addsGrain(resolved) && !grades(resolved);
+  !changesLens(resolved) && !changesSensor(resolved) && !sharpens(resolved) && !addsGrain(resolved) && !grades(resolved);
 
 // Photoshop's soft light. The canvas "soft-light" mode uses a different curve for dark
 // tones (W3C), so it cannot stand in for this. Both inputs are 0..1.
@@ -210,7 +221,7 @@ export function* highPassRows(src, width, height, radius, detail, opaque) {
 // Standard normal quantiles, so one random 16-bit index gives one Gaussian sample
 // (Acklam's approximation of the inverse normal CDF).
 let gaussianTable = null;
-function gaussianSamples() {
+export function gaussianSamples() {
   if (gaussianTable) return gaussianTable;
   const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
   const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
@@ -234,6 +245,17 @@ function gaussianSamples() {
     }
   }
   return gaussianTable;
+}
+
+export function randomUint32(seed) {
+  let state = seed | 0;
+  return () => {
+    // Mulberry32. Addition wraps to 32 bits before mixing.
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
 }
 
 // How many levels (of 255) one percent of Photoshop's Gaussian "Add Noise" spreads, as a
@@ -267,7 +289,7 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out, pre
   const { sharpening, presetStrength } = resolved;
   const sigmas = grain ? grainSigmas(resolved) : null;
   const samples = grain ? gaussianSamples() : null;
-  let state = seed | 0;
+  const random = grain ? randomUint32(seed) : null;
 
   let saturation = 1;
   let luts = null;
@@ -308,12 +330,8 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out, pre
       }
 
       if (grain) {
-        // mulberry32, taking the top 16 bits as the table index.
-        state = (state + 0x6d2b79f5) | 0;
-        let t = Math.imul(state ^ (state >>> 15), 1 | state);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         const luma = Math.round(clamp255(0.299 * r + 0.587 * g + 0.114 * b));
-        const noise = samples[(t ^ (t >>> 14)) >>> 16] * sigmas[luma];
+        const noise = samples[random() >>> 16] * sigmas[luma];
         r += noise;
         g += noise;
         b += noise;

@@ -3,6 +3,15 @@ import { srgbToLinear } from "./colorKeyMath.js";
 let toLinear;
 let toSrgb;
 
+export function cameraTransferTables() {
+  toLinear ??= Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i));
+  toSrgb ??= Uint8ClampedArray.from({ length: 65536 }, (_, i) => {
+    const value = i / 65535;
+    return 255 * (value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055);
+  });
+  return { toLinear, toSrgb };
+}
+
 // Precompute the four offsets and their premultiplied bilinear weights. Canvas
 // ImageData stores straight alpha, so interpolating RGB on its own would mix
 // invisible pixels into soft edges. The transmitted color stays in linear light
@@ -45,11 +54,7 @@ function sampleColor(src, sample, channel, alpha) {
 // Radius is normalized to the corner. A single uniform scale fits the most
 // outward channel inside the source, preserving full coverage at the same size.
 export function* lensRows(src, width, height, { lensDistortion, chromaticAberration }, out) {
-  toLinear ??= Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i));
-  toSrgb ??= Uint8ClampedArray.from({ length: 65536 }, (_, i) => {
-    const value = i / 65535;
-    return 255 * (value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055);
-  });
+  cameraTransferTables();
   const maxX = width - 1;
   const maxY = height - 1;
   const cx = maxX / 2;

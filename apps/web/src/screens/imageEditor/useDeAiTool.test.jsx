@@ -208,6 +208,34 @@ describe("useDeAiTool", () => {
     expect(field("Camera effects").checked).toBe(false);
   });
 
+  it("uses the latest combined camera preview for Apply and PNG without tonal grain", async () => {
+    window.localStorage.setItem(DE_AI_SETTINGS_KEY, JSON.stringify({
+      camera: true, lensDistortion: 0.35, chromaticAberration: 0.25, moire: 0.3,
+      noiseType: "sensor", sensorNoise: 0.5, grain: 3,
+    }));
+    await open(openDocument(128, 96));
+    await rendered();
+    const first = shownPixels();
+    expect(field("Noise type").value).toBe("sensor");
+    expect([...container.querySelectorAll("label")].some((el) => el.textContent.startsWith("Grain"))).toBe(false);
+
+    await change("Sensor noise", 0.8);
+    await change("Moiré", 0.7);
+    await change("Lens distortion", -0.4);
+    await rendered();
+    expect(editor.deAi.deAiResolved).toMatchObject({
+      moire: 0.7, sensorNoise: 0.8, lensDistortion: -0.4, shadows: 0, midtones: 0, highlights: 0,
+    });
+    const shown = shownPixels();
+    expect(shown.some((value, i) => value !== first[i])).toBe(true);
+    await apply();
+    expect(editor.edits.at(-1)).toMatchObject({
+      op: "deAi", moire: 0.7, sensorNoise: 0.8, lensDistortion: -0.4, seed: expect.any(Number),
+    });
+    expectSamePixels(documentPixels(), shown);
+    expectSamePixels(decodePng(await blobBytes(await workingToPngFile(editor.working))).data, shown);
+  });
+
   it("works from everything visible, and a second run replaces the first instead of stacking on it", async () => {
     let doc = openDocument();
     doc = addLayer(doc, createLayer({ id: "hidden", name: "Hidden", ...bitmap(24, 16), visible: false }));

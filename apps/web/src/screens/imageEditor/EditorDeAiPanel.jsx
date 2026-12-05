@@ -9,11 +9,10 @@ const distortion = (value) => value === 0
   ? "Off"
   : `${percent(Math.abs(value))} ${value > 0 ? "barrel" : "pincushion"}`;
 
-const FINE_TUNE = [
-  { key: "radius", label: "High pass radius", format: (value) => `${value.toFixed(2)} px` },
-  { key: "shadows", label: "Shadow noise", format: noise },
-  { key: "midtones", label: "Midtone noise", format: noise },
-  { key: "highlights", label: "Highlight noise", format: noise },
+const TONAL_NOISE = [
+  { key: "shadows", label: "Shadow noise" },
+  { key: "midtones", label: "Midtone noise" },
+  { key: "highlights", label: "Highlight noise" },
 ];
 
 // The De-AI tool's panel (SW-7373). Fine-tune shows `deAiResolved`, the radius and noise in
@@ -31,6 +30,7 @@ export function EditorDeAiPanel({
   applyDeAi,
   actualSize,
 }) {
+  const usesSensorNoise = deAiSettings.camera && deAiSettings.noiseType === "sensor";
   const slider = (key, label, value) => (
     <label className="ie-field" key={key}>
       <span className="ie-field-top">
@@ -52,7 +52,9 @@ export function EditorDeAiPanel({
     <>
       <div className="ie-section">
         {slider("sharpening", "Sharpening", percent(deAiSettings.sharpening))}
-        {slider("grain", "Grain", percent(deAiSettings.grain))}
+        {usesSensorNoise
+          ? slider("sensorNoise", "Sensor noise", percent(deAiSettings.sensorNoise))
+          : slider("grain", "Grain", percent(deAiSettings.grain))}
         <label className="ie-field">
           <span className="ie-field-label">Color preset</span>
           <select
@@ -84,9 +86,22 @@ export function EditorDeAiPanel({
           <>
             {slider("lensDistortion", "Lens distortion", distortion(deAiSettings.lensDistortion))}
             {slider("chromaticAberration", "Chromatic aberration", percent(deAiSettings.chromaticAberration))}
+            {slider("moire", "Moiré", percent(deAiSettings.moire))}
+            <label className="ie-field">
+              <span className="ie-field-label">Noise type</span>
+              <select
+                className="ie-select"
+                disabled={deAiApplying}
+                onChange={(event) => setDeAiValue("noiseType", event.target.value)}
+                value={deAiSettings.noiseType}
+              >
+                <option value="tonal">Tonal grain</option>
+                <option value="sensor">Bayer sensor noise</option>
+              </select>
+            </label>
           </>
         ) : null}
-        <p className="ie-note">Make this the last step: upscaling or AI edits afterward smear or remove the grain.</p>
+        <p className="ie-note">Apply at the final size. Upscaling or AI edits can soften fine texture.</p>
       </div>
       <details className="ie-section ie-finetune">
         <summary className="ie-sec-title">
@@ -98,7 +113,8 @@ export function EditorDeAiPanel({
         <p className="ie-note">
           Values in use at {working.width} × {working.height}. They scale with the image size.
         </p>
-        {FINE_TUNE.map(({ key, label, format }) => slider(key, label, format(deAiResolved[key])))}
+        {slider("radius", "High pass radius", `${deAiResolved.radius.toFixed(2)} px`)}
+        {!usesSensorNoise && TONAL_NOISE.map(({ key, label }) => slider(key, label, noise(deAiResolved[key])))}
         <button className="ie-btn block" onClick={actualSize} type="button">
           View at 100%
         </button>

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { blobToImage } from "../../imageDimensions.js";
 import { DEFAULT_BLEND_MODE, addLayer, compositeLayersToCanvas, createLayer, deAiLayers, removeLayer } from "../../imageLayers.js";
 import { canvasToPngBlob } from "./export.js";
+import { bayerRows } from "./deAiBayer.js";
 import { lensRows } from "./deAiLens.js";
 import {
   DE_AI_DEFAULTS,
   changesLens,
+  changesSensor,
   deAiRows,
   highPassRows,
   isEmpty,
@@ -110,7 +112,8 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
           buffers.out = null;
         }
         Object.assign(buffers, {
-          layers, source, replaced, data, empty: isEmpty(data), opaque: isOpaque(data), lensKey: null, detailInput: null,
+          layers, source, replaced, data, empty: isEmpty(data), opaque: isOpaque(data),
+          lensKey: null, sensorInput: null, detailInput: null,
         });
       }
       if (buffers.empty) {
@@ -127,11 +130,27 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
           if (buffers.lens?.length !== input.length) buffers.lens = new Uint8ClampedArray(input.length);
           // The new warp rewrites the buffer in place. Invalidate both caches before it starts.
           buffers.lensKey = null;
+          buffers.sensorInput = null;
           buffers.detailInput = null;
           if (!(await runRows(lensRows(input, width, height, next, buffers.lens), isCancelled))) return;
           buffers.lensKey = key;
         }
         input = buffers.lens;
+      }
+      if (changesSensor(next)) {
+        const key = `${next.moire}:${next.sensorNoise ?? 0}`;
+        if (buffers.sensorInput !== input || buffers.sensorKey !== key) {
+          if (buffers.sensor?.length !== input.length) buffers.sensor = new Uint8ClampedArray(input.length);
+          buffers.sensorInput = null;
+          buffers.detailInput = null;
+          const rows = bayerRows(input, width, height, next, {
+            seed: buffers.seed, opaque: buffers.opaque, out: buffers.sensor,
+          });
+          if (!(await runRows(rows, isCancelled))) return;
+          buffers.sensorInput = input;
+          buffers.sensorKey = key;
+        }
+        input = buffers.sensor;
       }
 
       if (sharpens(next) && (buffers.detailInput !== input || buffers.detailRadius !== next.radius)) {
