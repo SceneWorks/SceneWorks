@@ -837,7 +837,9 @@ async fn qwen38_prompt_from_image_on_cuda() {
 // image, both replies side by side with JSON validity (the job's strict parse), decode speed and the
 // proposer that ran, and per model the valid-JSON share and the mean decode speed. AT2 passes when
 // Qwen4's valid share is no lower than Qwen3.8's; AT3 when Qwen4's mean decode speed is higher. The
-// run fails after writing the evidence when either does not pass.
+// run fails after writing the evidence when either does not pass. Each model's record also cites the
+// engine's measured `auto` decision rows for its backend and tier (why its proposer is its best
+// measured one) and, on CUDA, the card's memory before the load and its high-water over the run.
 //
 // `describer_comparison_plan` is the dispatch's metadata-only dry run: it resolves and decodes the 20
 // images and prints both describers' pinned tier snapshots, the files each catalog row names and the
@@ -1073,6 +1075,8 @@ impl CompareReply {
             "raw": self.raw,
             "decodeTokensPerSecond": self.tokens_per_second(),
             "generatedTokens": self.decode["generatedTokens"],
+            "timedTokens": self.decode["timedTokens"],
+            "untimedGenerations": self.decode["untimedGenerations"],
             "decodeSeconds": self.decode["decodeSeconds"],
             "proposer": self.decode["proposer"],
             "draft": self.decode["draft"],
@@ -1088,6 +1092,12 @@ struct CompareRun {
     snapshot: Value,
     weights_dir: PathBuf,
     draft: Value,
+    /// The engine's measured `auto` decisions for this describer, backend and tier
+    /// ([`crate::block_draft::auto_decision_rows`]): why its proposer is its best measured one.
+    decisions: Vec<Value>,
+    /// CUDA: the card's memory before the load and its high-water over the run (`null` on MLX,
+    /// where the guard records the process footprint).
+    gpu_memory: Value,
     warmup_seconds: f64,
     replies: Vec<CompareReply>,
 }
@@ -1118,7 +1128,7 @@ impl CompareRun {
         let tokens: f64 = self
             .replies
             .iter()
-            .filter_map(|r| r.decode["generatedTokens"].as_f64())
+            .filter_map(|r| r.decode["timedTokens"].as_f64())
             .sum();
         let seconds: f64 = self
             .replies
@@ -1131,6 +1141,8 @@ impl CompareRun {
             "revision": self.snapshot["revision"],
             "weightsDir": self.weights_dir,
             "blockDraft": self.draft,
+            "autoDecisions": self.decisions,
+            "gpuMemory": self.gpu_memory,
             "warmupSeconds": self.warmup_seconds,
             "replies": self.replies.len(),
             "validJson": self.replies.iter().filter(|reply| reply.valid()).count(),
@@ -1173,6 +1185,8 @@ async fn describe_comparison_set(
         Some(tier),
     );
     let draft_record = draft_evidence(draft.as_ref());
+    let decisions = crate::block_draft::auto_decision_rows(describer, tier);
+    let card = CardPeak::start();
     let model = DescribeModel::Tiered(describer);
     let mut vision = VisionCaptionerDescriber::new(
         model,
@@ -1241,8 +1255,75 @@ async fn describe_comparison_set(
         snapshot,
         weights_dir,
         draft: draft_record,
+        decisions,
+        gpu_memory: card.finish(),
         warmup_seconds,
         replies,
+    }
+}
+
+/// CUDA: the job's card (`CUDA_VISIBLE_DEVICES`, a physical nvidia-smi index), its `memory.used`
+/// before a describer loads, and a sampler thread polling it every 100 ms for the high-water. The
+/// guard holds the card for this job alone, so the high-water is this run's (other non-CI
+/// processes may hold memory: the delta above the baseline is what this run added; a transient
+/// shorter than the poll can be missed). Does nothing on macOS.
+struct CardPeak {
+    #[cfg(not(target_os = "macos"))]
+    sampler: Option<(String, u64, Arc<AtomicBool>, std::thread::JoinHandle<u64>)>,
+}
+
+impl CardPeak {
+    fn start() -> Self {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let index = std::env::var("CUDA_VISIBLE_DEVICES")
+                .ok()
+                .and_then(|devices| devices.split(',').next().map(|d| d.trim().to_owned()))
+                .filter(|device| !device.is_empty())
+                .unwrap_or_else(|| "0".to_owned());
+            let sampler = crate::iris_gpu_smoke::nvidia_memory_used_mib(&index).map(|baseline| {
+                let stop = Arc::new(AtomicBool::new(false));
+                let handle = {
+                    let (stop, index) = (Arc::clone(&stop), index.clone());
+                    std::thread::spawn(move || {
+                        let mut peak = baseline;
+                        while !stop.load(Ordering::Relaxed) {
+                            if let Some(used) =
+                                crate::iris_gpu_smoke::nvidia_memory_used_mib(&index)
+                            {
+                                peak = peak.max(used);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        }
+                        peak
+                    })
+                };
+                (index, baseline, stop, handle)
+            });
+            Self { sampler }
+        }
+        #[cfg(target_os = "macos")]
+        Self {}
+    }
+
+    fn finish(self) -> Value {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let Some((index, baseline, stop, handle)) = self.sampler else {
+                return json!({ "error": "nvidia-smi memory.used did not read" });
+            };
+            stop.store(true, Ordering::Relaxed);
+            let peak = handle.join().expect("the card sampler joins");
+            json!({
+                "gpu": index,
+                "baselineMib": baseline,
+                "peakMib": peak,
+                "peakDeltaMib": peak.saturating_sub(baseline),
+                "method": "nvidia-smi memory.used on the job's card, polled every 100 ms from before the load to the last reply; card-wide high-water",
+            })
+        }
+        #[cfg(target_os = "macos")]
+        Value::Null
     }
 }
 
@@ -1275,11 +1356,41 @@ fn comparison_markdown(
          Production dataset-describe request (default instruction, JSON output contract, Fast mode, \
          `speculative: auto` with the installed block draft), one image at a time.\n\n\
          - **AT2** (Qwen4 valid-JSON share >= Qwen3.8): **{}**\n\
-         - **AT3** (Qwen4 mean decode speed > Qwen3.8): **{}**\n\n\
-         | | Qwen4-35B-A3B | Qwen3.8-27B |\n|---|---|---|\n",
+         - **AT3** (Qwen4 mean decode speed > Qwen3.8): **{}**\n\n",
         verdict["at2"]["result"].as_str().unwrap_or_default(),
         verdict["at3"]["result"].as_str().unwrap_or_default(),
     );
+    md += &format!(
+        "## How each model ran\n\n\
+         Each model runs its production `auto` choice; nothing is tuned for this comparison. \
+         Qwen3.8-27B's baseline is therefore its production `auto` choice at {tier}, which the \
+         engine takes from its measured decision rows (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) for \
+         this backend and tier, listed below: `auto` runs a block draft only where its row prefers \
+         it, and otherwise keeps the model's MTP head because the draft measured slower. A row with \
+         no reason, or whose reason says the measurement is pending, is not a measurement: there \
+         `auto` keeps MTP until one is made, so that cell is the default, not a measured best.\n\n\
+         Requests run one image at a time. A production dataset job sends a tiered describer its \
+         images in batches of 8, and a batch decodes without a proposer (both engines' batched \
+         generate runs plain continuous decoding and reports no per-request timing), so these \
+         speeds are each model's single-request speculative decode, not a dataset job's \
+         throughput.\n\n"
+    );
+    for (name, run) in [("Qwen4-35B-A3B", qwen4), ("Qwen3.8-27B", qwen38)] {
+        for row in &run.decisions {
+            md += &format!(
+                "- {name}, {} {}: {} — {}\n",
+                row["backend"].as_str().unwrap_or_default(),
+                row["format"].as_str().unwrap_or_default(),
+                if row["prefer"] == true {
+                    "auto runs the draft"
+                } else {
+                    "auto keeps MTP"
+                },
+                row["reason"].as_str().unwrap_or("no measured decision"),
+            );
+        }
+    }
+    md += "\n| | Qwen4-35B-A3B | Qwen3.8-27B |\n|---|---|---|\n";
     let row = |label: &str, a: String, b: String| {
         format!("| {label} | {} | {} |\n", md_cell(&a), md_cell(&b))
     };
@@ -1320,6 +1431,17 @@ fn comparison_markdown(
         qwen4.draft.to_string(),
         qwen38.draft.to_string(),
     );
+    if !qwen4.gpu_memory.is_null() || !qwen38.gpu_memory.is_null() {
+        let peak = |run: &CompareRun| {
+            format!(
+                "{} MiB peak, {} MiB above the {} MiB before the load",
+                run.gpu_memory["peakMib"],
+                run.gpu_memory["peakDeltaMib"],
+                run.gpu_memory["baselineMib"]
+            )
+        };
+        md += &row("GPU memory", peak(qwen4), peak(qwen38));
+    }
     for (index, image) in images.iter().enumerate() {
         let (a, b) = (&qwen4.replies[index], &qwen38.replies[index]);
         md += &format!(
@@ -1522,6 +1644,11 @@ fn the_comparison_verdict_and_side_by_side_file_read_the_replies() {
         snapshot: json!({ "model": "m", "repo": "a/b", "revision": "r" }),
         weights_dir: PathBuf::from("/hub/a"),
         draft: Value::Null,
+        decisions: vec![json!({
+            "backend": "Mlx", "format": "dflash2", "prefer": false,
+            "reason": "run 1: DFlash2 loses to MTP",
+        })],
+        gpu_memory: json!({ "baselineMib": 1000, "peakMib": 30000, "peakDeltaMib": 29000 }),
         warmup_seconds: 1.0,
         replies,
     };
@@ -1561,4 +1688,30 @@ fn the_comparison_verdict_and_side_by_side_file_read_the_replies() {
     );
     assert!(md.contains("invalid JSON: expected value — raw reply: {broken"));
     assert!(md.contains("| Mean decode speed | 100.0 tok/s | 40.0 tok/s |"));
+    // The baseline and batching notes, each model's decision rows, and the card's peak.
+    assert!(md.contains("Qwen3.8-27B's baseline is therefore its production `auto` choice at q4"));
+    assert!(md.contains("batches of 8, and a batch decodes without a proposer"));
+    assert!(md.contains("- Qwen3.8-27B, Mlx dflash2: auto keeps MTP — run 1: DFlash2 loses to MTP"));
+    assert!(md
+        .contains("| GPU memory | 30000 MiB peak, 29000 MiB above the 1000 MiB before the load |"));
+}
+
+/// The decision rows the comparison cites come from the engine's table for this backend: each
+/// describer has one row per block-draft format at every tier, and Qwen4 prefers its draft at
+/// every tier it was measured at.
+#[test]
+fn the_comparison_cites_the_engines_decision_rows() {
+    for tier in ["q4", "q8", "bf16"] {
+        for describer in COMPARED {
+            let rows = crate::block_draft::auto_decision_rows(describer, tier);
+            assert_eq!(rows.len(), 2, "{tier} {}", describer.model_id);
+        }
+        let qwen4 = crate::block_draft::auto_decision_rows(&QWEN4_35B_A3B_DESCRIBER, tier);
+        assert!(
+            qwen4.iter().any(|row| row["format"] == "dflash2"
+                && row["prefer"] == true
+                && row["reason"].is_string()),
+            "{tier}: {qwen4:?}"
+        );
+    }
 }
