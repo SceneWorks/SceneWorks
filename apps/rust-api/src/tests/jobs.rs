@@ -10932,6 +10932,40 @@ async fn prioritize_jobs_moves_selected_pending_work_ahead_for_the_next_claim() 
 }
 
 #[tokio::test]
+async fn image_editor_queue_priority_applies_to_raw_and_typed_image_jobs() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let raw = json!({
+        "type": "image_detail",
+        "projectId": "project-1",
+        "payload": { "prompt": "detail" },
+        "requestedGpu": "auto"
+    });
+    let edit = json!({
+        "projectId": "project-1",
+        "mode": "edit_image",
+        "prompt": "make it dusk",
+        "sourceAssetId": "asset-1"
+    });
+
+    let mut last_rank = 0;
+    for (path, body) in [("/api/v1/jobs", raw), ("/api/v1/image/jobs", edit)] {
+        let (status, regular) = request(app.clone(), "POST", path, body.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{regular}");
+        assert_eq!(regular["queueRank"], 0);
+
+        let mut body = body;
+        body["fromImageEditor"] = json!(true);
+        let (status, editor) = request(app.clone(), "POST", path, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{editor}");
+        let rank = editor["queueRank"].as_i64().expect("editor queue rank");
+        assert!(rank > last_rank, "{editor}");
+        assert!(editor["payload"].get("fromImageEditor").is_none());
+        last_rank = rank;
+    }
+}
+
+#[tokio::test]
 async fn clear_single_job_soft_hides_only_that_terminal_job() {
     // sc-12231 / issue #1556: POST /api/v1/jobs/:id/clear (the per-card ×) drops one
     // terminal job from the queue and leaves its siblings alone.
@@ -20861,10 +20895,14 @@ async fn image_depth_route_queues_a_typed_job_and_publishes_a_depth_asset() {
         let app = app.clone();
         async move { request(app, "POST", "/api/v1/image/depth/jobs", body).await }
     };
-    let (status, job) =
-        post_depth(json!({ "projectId": project_id, "sourceAssetId": source_id })).await;
+    let (status, job) = post_depth(json!({
+        "projectId": project_id, "sourceAssetId": source_id, "fromImageEditor": true
+    }))
+    .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["type"], "image_depth");
+    assert!(job["queueRank"].as_i64().is_some_and(|rank| rank > 0));
+    assert!(job["payload"].get("fromImageEditor").is_none());
     let job_id = job["id"].as_str().expect("job id").to_owned();
     let (status, stored) = request(
         app.clone(),
@@ -20894,6 +20932,7 @@ async fn image_depth_route_queues_a_typed_job_and_publishes_a_depth_asset() {
     }))
     .await;
     assert_eq!(status, StatusCode::CREATED, "{native}");
+    assert_eq!(native["queueRank"], 0);
     for bad in [
         json!({ "projectId": project_id, "sourceAssetId": source_id, "resolution": { "mode": "capped", "maxSide": 8 } }),
         json!({ "projectId": project_id, "sourceAssetId": source_id, "resolution": { "mode": "metric" } }),

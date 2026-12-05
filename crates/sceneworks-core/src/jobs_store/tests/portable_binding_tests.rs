@@ -38,6 +38,7 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             Some(&download),
             Some(&frozen),
             Some("durable-child"),
+            false,
         )
         .unwrap();
     store.cancel_job(&first.id).unwrap();
@@ -48,6 +49,7 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             Some(&download),
             Some(&frozen),
             Some("durable-child"),
+            false,
         )
         .unwrap();
     assert_eq!(first.id, repeated.id);
@@ -64,7 +66,8 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             None,
             Some(&download),
             Some(&frozen),
-            Some("durable-child")
+            Some("durable-child"),
+            false,
         )
         .is_err());
     assert!(store
@@ -73,7 +76,8 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             None,
             None,
             Some(&frozen),
-            Some("durable-child")
+            Some("durable-child"),
+            false,
         )
         .is_err());
     assert_eq!(store.download_binding(&first.id).unwrap(), Some(download));

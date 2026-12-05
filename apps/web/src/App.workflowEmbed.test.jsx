@@ -328,6 +328,7 @@ describe("App - the one-time embedded-workflow choice (sc-16390)", () => {
       if(requestError==='unmount'){await act(async()=>surfaceRoot.unmount());unmounted=true;await acknowledgeRecipeChoice(terminalBrowserDom(document.body),[]);await settle();expect(posts()).toHaveLength(0);expect(ctx.importAsset).not.toHaveBeenCalled();expect(ctx.trackEditorScratchOp).not.toHaveBeenCalled();return;}
       const actions=[];expect(await acknowledgeRecipeChoice(terminalBrowserDom(document.body),actions)).toBe(true);await settle();
       expect(modalIsShowing()).toBe(false);expect(posts()).toHaveLength(1);const posted=JSON.parse(posts()[0][1].body);expect(posted).toMatchObject({model:model.id,prompt:expected.prompt,width:768,height:512,seed:173,count:1,projectId:'project-default',mode:'edit_image',referenceAssetIds:[kind==='editor'?'scratch-owned':image.id],advanced:{steps:30,guidanceScale:4,schedulerShift:5}});expect(posted.advanced.mossImageAdvanced?.positive).toBeUndefined();
+      expect(posted.fromImageEditor).toBe(kind === 'editor' ? true : undefined);
       expect(workflowDecisionWrites()).toContainEqual({embedWorkflowInImages:true,workflowEmbedNoticeSeen:true});
       expect(actions).toEqual([expect.objectContaining({action:'click',control:'Include recipe in generated images: Ok, got it'})]);
       expect(await acknowledgeRecipeChoice(terminalBrowserDom(document.body),actions)).toBe(false);expect(posts()).toHaveLength(1);

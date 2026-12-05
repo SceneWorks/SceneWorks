@@ -1,37 +1,29 @@
 use super::*;
 use crate::dto::VectorSampling;
 
-pub(super) async fn create_generation_job_with_binding(
-    state: AppState,
-    job_type: JobType,
-    project_id: Option<String>,
-    project_name: Option<String>,
-    payload: JsonObject,
-    requested_gpu: String,
-    admission: (Option<JobStatus>, Option<Value>),
-) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_binding_once(
-        state,
-        job_type,
-        project_id,
-        project_name,
-        payload,
-        requested_gpu,
-        (admission.0, admission.1, None),
-    )
-    .await
+#[derive(Default)]
+pub(crate) struct GenerationJobAdmission {
+    pub(crate) initial_status: Option<JobStatus>,
+    pub(crate) download_binding: Option<Value>,
+    pub(crate) job_id: Option<String>,
+    pub(crate) from_image_editor: bool,
 }
 
-pub(crate) async fn create_generation_job_with_binding_once(
+pub(crate) async fn create_generation_job_with_binding(
     state: AppState,
     job_type: JobType,
     project_id: Option<String>,
     project_name: Option<String>,
     mut payload: JsonObject,
     requested_gpu: String,
-    admission: (Option<JobStatus>, Option<Value>, Option<String>),
+    admission: GenerationJobAdmission,
 ) -> Result<JobSnapshot, ApiError> {
-    let (initial_status, mut download_binding, job_id) = admission;
+    let GenerationJobAdmission {
+        initial_status,
+        mut download_binding,
+        job_id,
+        from_image_editor,
+    } = admission;
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
     // admitted, in the SAME transaction that enqueues it, so a later re-import or rescan cannot
@@ -130,6 +122,7 @@ pub(crate) async fn create_generation_job_with_binding_once(
             download_binding.as_ref(),
             portable_binding.as_ref(),
             job_id.as_deref(),
+            from_image_editor,
         )
     })
     .await?;
@@ -216,7 +209,7 @@ pub(crate) fn lossy_attention_enqueue_backend(state: &AppState) -> &'static str 
 }
 
 /// SW-6132: THE enqueue guard for `advanced.lossyAttention`, called by every path that writes a job
-/// (generation creates through [`create_generation_job_with_binding_once`], the generic
+/// (generation creates through [`create_generation_job_with_binding`], the generic
 /// `POST /api/v1/jobs`, retry and duplicate, the replayed vector raster child): no worker on an MLX
 /// host can claim the option, and a standalone engine-named job (upscale / restoration) is judged by
 /// its engine (`sceneworks_core::lossy_attention`). Model-catalog admission stays in the shared
@@ -323,6 +316,7 @@ pub(crate) async fn create_image_job(
     sceneworks_core::moss_image_advanced::normalize_carrier(&mut job_payload)
         .map_err(ApiError::bad_request)?;
     job_payload.remove("requestedGpu");
+    job_payload.remove("fromImageEditor");
     if payload.recipe_preset_id.is_none() {
         job_payload.remove("recipePresetId");
     }
@@ -735,14 +729,18 @@ pub(crate) async fn create_image_job(
     // Create in `pending_caption` when an async caption is pending, else the default `queued`. The
     // POST returns 201 immediately either way — it never waits on the expansion (sc-9120).
     let initial_status = caption_request.as_ref().map(|_| JobStatus::PendingCaption);
-    let job = create_generation_job_with_status(
+    let job = create_generation_job_with_binding(
         state.clone(),
         job_type,
         project_id,
         project_name,
         job_payload,
         requested_gpu,
-        initial_status,
+        GenerationJobAdmission {
+            initial_status,
+            from_image_editor: payload.from_image_editor.unwrap_or_default(),
+            ..Default::default()
+        },
     )
     .await?;
     // Kick off the async expansion + promotion AFTER the job row exists. The watcher always leaves the

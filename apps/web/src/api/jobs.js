@@ -17,6 +17,12 @@ export const JOB_PATHS = Object.freeze({
 export function submitJobRequest(path, token, options) {
   return apiFetch(path, token, options);
 }
+export function submitImageEditorJob(path, token, body) {
+  return submitJobRequest(path, token, {
+    method: "POST",
+    body: JSON.stringify({ ...body, fromImageEditor: true }),
+  });
+}
 export function jobActionRequest(jobId, action, token, options) {
   if (action === "continue-training") {
     return apiFetch(`/api/v1/training/jobs/${encodeURIComponent(jobId)}/continue`, token, options);

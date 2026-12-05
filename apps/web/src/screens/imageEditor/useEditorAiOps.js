@@ -1,7 +1,7 @@
 import { editReferenceIds } from "./references.js";
 import { editOutputDims } from "./geometry.js";
 import { workingToPngFile, blobToEditorImage, resultAsTopLayer } from "./export.js";
-import { JOB_PATHS, submitJobRequest } from "../../api/jobs.js";
+import { JOB_PATHS, submitImageEditorJob } from "../../api/jobs.js";
 import { mediaResponseWithTicketRetry } from "../../api/media.js";
 import { useInsertionEffect, useCallback, useEffect } from "react";
 import { nonCanvasJobOutputs } from "../../editorScratch.js";
@@ -131,10 +131,7 @@ export function useEditorAiOps({
         return false;
       }
       try {
-        const job = await submitJobRequest(endpoint, token, {
-          method: "POST",
-          body: JSON.stringify(buildBody(scratch, maskScratch)),
-        });
+        const job = await submitImageEditorJob(endpoint, token, buildBody(scratch, maskScratch));
         if (!job?.id) throw new Error("The job was not created.");
         // Register the scratch op with App so its scratch/mask (and later result) assets
         // are purged even if the user navigates away mid-job and this editor unmounts

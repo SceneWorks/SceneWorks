@@ -913,6 +913,8 @@ pub struct JobCreateRequest {
     pub project_name: Option<String>,
     pub payload: JsonObject,
     pub requested_gpu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_image_editor: Option<bool>,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
