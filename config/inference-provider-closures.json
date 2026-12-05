@@ -1,12 +1,12 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "bc3f1d9abfcb6cf403eaf1fb3ef39fe167f593aa",
+  "inferenceRevision": "cbea45078f034937765c617f0fdbaa420a2a97a7",
   "providers": {
     "candle:bernini": {
       "crate": "crates/media/candle-gen/candle-gen-bernini",
-      "digest": "d76c6846b533780ffb9fe15d1af3de5806ee6c22dd7ddd473b629fbfa666f161",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "76fe8e788757b4a908695cf4a13fba9ccd436f196ad034c8626b162f949aa8d6",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -47,13 +47,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 822,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 261
     },
     "candle:chroma1_base": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "5c7b6da47fc7dfaaa899b576a6cd7a3318cbdd7479d2227a40f81461f7dc5f5e",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "d2e3303c30b8a5ab81a9fa4412277bd3ae30961f015f1734057440ced2843583",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -96,13 +96,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 857,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 271
     },
     "candle:chroma1_flash": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "3874ce34d15203ff6e5d47590704375a96da2222c10930d45b97d389bbfb432e",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "c85bda8894c2eae2bcdf5898c9e6845ecb062bb7775c0615ac24327c891535b2",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -145,13 +145,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 857,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 271
     },
     "candle:chroma1_hd": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "4fb2f25117fe0db5ef29aba07c6d7ed57fffbb0a4ba555f5f592862f23724100",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "114be99559c9e9ccf409e78a4c5be2b696a666a058fbbf2e212da6ac137c519e",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -194,13 +194,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 857,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 271
     },
     "candle:flux1_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "44e24b865cdc3e1809aca33b243dde6e0348ea29810c624b7566d85c88143743",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "29057e1962c18f399294cfb2dc72f4b0ae2810b5950d27226875b9db1cd271dc",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -242,13 +242,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 844,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 270
     },
     "candle:flux1_schnell": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "9db9dc94ba50502a4fe37860eab8948180bd40926d563422816b413483079f76",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "65caedaf103089016c0f48da252b0e688438c2ff2777783095bce438ea0b9312",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -290,13 +290,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 844,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 270
     },
     "candle:flux2_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux2",
-      "digest": "238fe17483b4a4dc8d668224efef0ba90aafbe51de45045848d4f47cd7af20f7",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "ebaa4ab309f81ea3e709f88666a743f2e59d2c2df0e414b8df0bc6fb7c6f8709",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -332,13 +332,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 760,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 264
     },
     "candle:flux2_klein_9b": {
       "crate": "crates/media/candle-gen/candle-gen-flux2",
-      "digest": "33ddb9feef3aaca466288ca802c5fac37d5baf93c00e38c9a9f7e12c45a323cb",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "6f50d633a736d02bd81bdb4f95d142fbfca273f57f56341a7cbf2a42be53b29d",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -374,13 +374,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 760,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 264
     },
     "candle:flux3_klein": {
       "crate": "crates/media/candle-gen/candle-gen-flux3",
-      "digest": "97e6ab6a613fa63ac7c6d8f2de751d607a0b727533c5282f6c3382a6d4119ad0",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "60455b06f12bded3067757cde9afcdfa102fd159333f07799703bcabb99ae60c",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -417,13 +417,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 780,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 257
     },
     "candle:flux3_klein_base": {
       "crate": "crates/media/candle-gen/candle-gen-flux3",
-      "digest": "5f62003d38368a843f4d6fe85ce675f46995a52e200ae4435d6dcb046aa3c20c",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "0f583c6cdd1a4cf1d9c98a1b4fbf5c7773ec27c4b8f222c8972e8f67094d5bdd",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -460,13 +460,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 780,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 257
     },
     "candle:ideogram_4": {
       "crate": "crates/media/candle-gen/candle-gen-ideogram",
-      "digest": "304b3c3ec697942c4b262187c3f929d8b65a74e2d81b967d8c098b67118b026c",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "ee4b4cad8efa4314d3cb928a91f11a48ca297e7117bd59e25c5a2b1aaeb64227",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -504,13 +504,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 797,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 266
     },
     "candle:ideogram_4_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-ideogram",
-      "digest": "054c7f380d17cef936f8d1c022acc136047f5ff4dd596fe2f1430b55aca62e84",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "edce106eed92b65951af346f463407569ba0b61cb15e4fb14e90c6ec94f304d9",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -548,13 +548,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 797,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 266
     },
     "candle:instantid": {
       "crate": "crates/media/candle-gen/candle-gen-instantid",
-      "digest": "e6fae07b5bd37c692c30eeff9f762ef373ba4f00c50f66aa34253b5774ae479a",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "2afa6f2396676e6656c3416245b281c779bbdb5606051766405ee6204f703edc",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -596,13 +596,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 834,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 270
     },
     "candle:iris_3b": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "d8397ac78b4e84da77d0b2248546abf92f13bc8f970e5ee8ea0621420077e627",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "43781dd86b479f8e8bfc2fc7b57e06dfe8e49eb76554d5593d203d6c13de5fbc",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -639,13 +639,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 771,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 257
     },
     "candle:iris_3b_depth": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "0233a826d109c66ea7ed0d2ec3951c34f168212296214e3d11be3fe274b3465d",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3383c53df864fdbb197fb570549ceba346b94c9c3a23e7c02cda39b334375644",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -682,13 +682,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 771,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 257
     },
     "candle:iris_3b_restore": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "312ffdd05c1af28cb4e38e8e55adb9e49621347b03b2d95639d92f1633e29bdc",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "f015f8d4d9c2139688cc4828b2143ca26cff1ebeec42e91267273165781e9d35",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -725,13 +725,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 771,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 257
     },
     "candle:kolors": {
       "crate": "crates/media/candle-gen/candle-gen-kolors",
-      "digest": "7d3b192556eb5071e6e0924c35ecc1f2b930a2245d8e1350e68eaba1f23ab1ad",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "917aeb85a8822afeca94c318184a2848fdec421cb484114cb7c1fab554574a12",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -773,13 +773,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 842,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 270
     },
     "candle:krea_2_raw": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "de88660e1a43e8c7febd2c1e83954018f3bd79760bc8c7c19aa2fd3eca90e93e",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "442620878922fddb657e77a46e69b13437397ba50481e0aecee8f2c372478d04",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -821,13 +821,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 843,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 262
     },
     "candle:krea_2_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "e87a952ce03ea7a9c4e0d10a7082d494931fcf1bda2727378a3d211c616fef90",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "0c3c22e2be1f8328471832ea9a880888d230420505f30dcad11862198b9af7f0",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -869,13 +869,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 843,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 262
     },
     "candle:krea_2_turbo_control": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "18b466ffb457c06f4f17be5f2241e6a36f4cf201945207883e6118a765761bed",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "8e67418f31434ead6a2280e6093488038343ccd687c5769cded2db266587f4cc",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -917,13 +917,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 843,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 262
     },
     "candle:ltx_2_3_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "649f05d227d32854ad5b947a404485a8ea6182a3dcc86c451e59ad0f3abd8188",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "f5f9ddce310aaa5b409f20027b2ebf2eb7a812c942d5cf29dae72ce430bf07ee",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -964,13 +964,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 818,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 261
     },
     "candle:ltx_2_5_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "7a375b023b4b42fb980cce8355737520c8ee96a14220b6da424eb33e14962d92",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "ba3bf49bcd9ea2ce0aad8d996b7ffb8b1498ee10498e13d46bf0368da9f5d4be",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1011,13 +1011,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 818,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 261
     },
     "candle:minimax_h3": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "d857ac3801f860133e9be217f3acf88e85dbd07e7907a8cbecbf8eef05670b2d",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "26ae8653581e252a0a19e2b746cae53010263a7184cc9c9e276e87796182ff5c",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1053,13 +1053,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 803,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 259
     },
     "candle:minimax_h3_image": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "99acfe2f34c801c183e4d639894582c1c46bfce52fe43e9df536c71ebdaf3d28",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "8d1eee8d6035a8337916460c6c281f2a8a4085e023d69bd286a8c9a4672c0dbb",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1095,13 +1095,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 803,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 259
     },
     "candle:pulid_flux": {
       "crate": "crates/media/candle-gen/candle-gen-pulid",
-      "digest": "65449a53e885acacd7335f38f6233147faaab57a8727b85c0202df74c3941906",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "363551fd03633f1533c2d775ed5683e91fdc6de59e76fbe8290ac27daa45ba35",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1144,13 +1144,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 861,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 271
     },
     "candle:qwen_image": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image",
-      "digest": "86bc0ddab391819993b9d6382bcf5fa3f75ccf0685f55ff0c2357f1808b391d3",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "853cb7c6fbd560e8b8f068b0a5c9f652f29376ce6239e820c2dbd34af55cf669",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1186,13 +1186,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 763,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 256
     },
     "candle:qwen_image_2_1": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image-2-1",
-      "digest": "9f1e946bbfe28075398d26e96740717345f03598278a93e38b0671110a2b4a88",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "8e9aa650fa780f7b0cdbb76940225307a2b3dfee4eb713374d811198d71783f4",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1232,13 +1232,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 785,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 260
     },
     "candle:qwen_image_2_1_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image-2-1",
-      "digest": "2dab36688129be77d60f71f18ea928de650f38e58a853f2d0a4dc11fc5762cf4",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "7b2f64f8b33c1ba7ff0b28f8a251ca85eef7b14355e9816d58a25472e3a7dbcc",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1278,13 +1278,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 785,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 260
     },
     "candle:qwen_image_edit": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image",
-      "digest": "9b3f6a0913f4dca8cc3cdbcc0e55954f37bb79adfb74fd2be3d529a6e1817cfa",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "a3e9b72e1b8fef870ee74a3146c8d4cc845f010a4d648e492c754f47b88dc02d",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1320,13 +1320,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 763,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 256
     },
     "candle:sana_1600m": {
       "crate": "crates/media/candle-gen/candle-gen-sana",
-      "digest": "b81e603333a87dcd5550ae5957c1a7acba5268ccb7b1ee5e54262b8630e792f6",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "9a4175f03709e9a57c58e83f75bd1883f0a2f7a7bae028a64da46329507a4820",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1362,13 +1362,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 750,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 256
     },
     "candle:sana_sprint_1600m": {
       "crate": "crates/media/candle-gen/candle-gen-sana",
-      "digest": "ff2b845069b84d90a7552d371e538463114e5ffe231b3c8152d49fb35ebd8430",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "8a086ed4e86d6de6185e5f3dfbfcced4cf8b8f0ab5f4dbcc7140b468857546d3",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1404,13 +1404,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 750,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 256
     },
     "candle:scail2_14b": {
       "crate": "crates/media/candle-gen/candle-gen-scail2",
-      "digest": "1e88bc109239eb83cebce6ed3c3575ad6a8542a7c7119ed1e8d44253304cff90",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "c6514e967e6a64015ff742b1a2c1ed49e135323ff81301e6a521031616d7e427",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1450,13 +1450,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 711,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 259
     },
     "candle:sd3_5_large": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "1bd0c093cb78c105950e215140b29e6155c87bebff3a037f0acc327c19b7b8d7",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "6ba10fac5d6105f24dce364fa2f42cae1b582d7c48de3700548d5ead37ef8a66",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1494,13 +1494,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 683,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 265
     },
     "candle:sd3_5_large_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "ea140add8c123ca87372709207953c8c23c3a64c9d7cd00d3ce395fc2f07a23c",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3d2d3f985e8995b83a2748a068b971a7082f05f4b7f3be55d4ccaa5b097b2130",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1538,13 +1538,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 683,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 265
     },
     "candle:sd3_5_medium": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "520a8f6d13932ae6e2f44dbc7e739e2d2418e8dfa6a44f8fa83ac4ebd59be75c",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "5f78b314a073b5ead9a391ad4e9b8c1efb4e8aff8230265b723d2a8e2778667e",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1582,13 +1582,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 683,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 265
     },
     "candle:sdxl": {
       "crate": "crates/media/candle-gen/candle-gen-sdxl",
-      "digest": "194142d76ff357d45bcf1dfcc5c20152fc3166f42b5dd7b6e1a38c7ba00552ec",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "878d486cad56cb2e292f3aa72ceb3019b13ccce5e47b5439fed42f6fd7c75a48",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1629,13 +1629,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 824,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 269
     },
     "candle:sensenova_u1_8b": {
       "crate": "crates/media/candle-gen/candle-gen-sensenova",
-      "digest": "e5eba87ecd6241307457cb34e891db116c32fc9bbc63e8c31734e7982e20f85c",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "c0f09eb15745934ea8f8b75403e782fd4db88dc059a8b16cfa4008fc0545f0cf",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1669,13 +1669,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 731,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 254
     },
     "candle:sensenova_u1_8b_fast": {
       "crate": "crates/media/candle-gen/candle-gen-sensenova",
-      "digest": "5778aa9e0f9e5d1f6f220024eff06e98f6fc5c95c390d1be42982ea303b34e6a",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "dfcd22ea58a7b899f3d1399e42a0a38f9ca0c93e4a5d605798e4dc8d8f0a97dd",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1709,13 +1709,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 731,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 254
     },
     "candle:supra2_img": {
       "crate": "crates/media/candle-gen/candle-gen-supra2",
-      "digest": "728ef92c5d5007bb37146db8546f9f56e0edbafc7e0bc715b821764fc422c53e",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "a23bb97087faa1b419d6cc7befffe0b85c268cfdf7a9c0120feb8c0618712a72",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1760,13 +1760,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 841,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 273
     },
     "candle:wan2_2_i2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "43a5269921a10fc510890d093a05686f88fb225e0a66bd78ef07be30406f8e90",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "9e0c96824c220e249d5fce03070a5de97fc5ecf2d676658c0dfb44d523ac2868",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1805,13 +1805,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 697,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 258
     },
     "candle:wan2_2_t2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "fb77bcbcb66c91f67b846edf716c80b44b2fb768ca95f69b21ca895207aba864",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "22b31d0ee0428a7b15324a11a58344cdf62179d4b42e05f20ed95aa007c0f357",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1850,13 +1850,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 697,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 258
     },
     "candle:wan2_2_ti2v_5b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "eb75410a5f494cb3f58e52ad173f4c462cbd9ab86cff8bdbb2c5ec24a96b4d7a",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "a606ef2a8f537f5b985c40a0b7b5ffacf82776a34eb83d6dd28d1b7f50f06e0a",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1895,13 +1895,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 697,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 258
     },
     "candle:yue2": {
       "crate": "crates/audio/candle-audio-yue2",
-      "digest": "16ab24ae18c6d10ddac40b7095f7f3ab9bc88e339d18ccbd635b91e190bdf5b9",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "ac573bca30ea2ec8c1225d2849863e9c706d0d84cd487c67562bb061871866ba",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/audio/candle-audio",
         "crates/audio/candle-audio-yue2",
@@ -1929,13 +1929,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 601,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 257
     },
     "candle:z_image": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "4d1a497a2db92ba8b087420ccf169e3a8dacde8d00268298bc4b868334293e66",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "1d0e54cd9988e7d92a215e0b80becf51149dd97ed4cb1bb12a340497f0fd583b",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -1976,13 +1976,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 811,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 269
     },
     "candle:z_image_control": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "b564a0cd6160898c1957c1bd8b180a207af8be7d97b41079ceec89ca81d67dd7",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "526da91d574a949e49876d0ec5a883ab6c5a8a7d7beb67d34af80d7fdaea1b12",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2023,13 +2023,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 811,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 269
     },
     "candle:z_image_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "df9bc5bc6ee00910b6d2db00892ee958e16447a940616a846ffdd57759425337",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "6411282e60fcfd8f85dc6b287b38edee1cc39c53de099ab997847eb50ab26e29",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2070,13 +2070,13 @@
         "crates/contracts/gen-core"
       ],
       "sourceFileCount": 811,
-      "sharedContractFileCount": 283,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 269
     },
     "mlx:bernini": {
       "crate": "crates/media/mlx-gen/mlx-gen-bernini",
-      "digest": "0b2816e3153eca4058a7735de1096d52d8b52d357278a25fad091d0ae05c8546",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "00ff4e10b9d87e8e7020a16198e03b1444088683e46f58b11f4954b603a11624",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2112,14 +2112,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 671,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 672,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:chroma1_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "9aea79d011a5f774c25e00d8c8013534d3030f10eeeabe7091c6475e937ef75f",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "8c4a8eaa5e9ace63cfb2deb5148bf782bdc65665f7f77d98a04653326052aca4",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2158,14 +2158,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 759,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 760,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:chroma1_flash": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "1cea32acabf432ef34383a857e1cd05773da7f9dd8d710b05721d4872a3b0645",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "6563e7adb5727ae6c80aaf39e0f983de7335dc6f787c132710081e74aa1118a0",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2204,14 +2204,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 759,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 760,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:chroma1_hd": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "f951e52ffeb157bb559f1f32b3388cc130bf71eea32f91a3ea4273438378cd96",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "075a574b3cb116f817147cae78d97edc8d7d1fb2865e4bdc964a7d47569c9a20",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2250,14 +2250,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 759,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 760,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:flux1_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux",
-      "digest": "e0248f15223401049dcf5702be29f55df7b0f4b3a1d0de79f5850357201eafaa",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "9e9383153885c15c51e592c69f92305e18f41cf315cd53b78f4830b928cc4b8f",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2295,14 +2295,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 745,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 746,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:flux1_schnell": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux",
-      "digest": "ff6def7e019a411573994c484ad3ff3fa0ffb56e6283e2722edb014231acdc70",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "24bfa742b7211359b7cbd918dbb2eed01b03cce779ed8b44659d7c07bc2430c2",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2340,14 +2340,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 745,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 746,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:flux2_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "463e903893e90344ee378b5db086943cf601bbf720d99799f5fdfed87201d049",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "fc05d51da70cd947c13116463244c2ddd241ea60f4c2d36bb8bce4522129f2b3",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2378,14 +2378,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 593,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 594,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:flux2_klein_9b": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "c6ac3cab0d30b17394642dca9e902979f6e3eda6de99be1579ad7ca1f303e498",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "85c0b5b9a56b7918862cb31139f8792dcbd7290cb318396f5f6aaa3922e70c94",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2416,14 +2416,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 593,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 594,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:flux3_klein": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux3",
-      "digest": "41927412c7db254b1cc635526bae541846f0d5d67704942e8b6ec3e27d004118",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "0c6b7b0e483c7a79cefeab1d5c58f8b7f98704927ff9ab270530cae327307614",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2455,14 +2455,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 595,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 596,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 200
     },
     "mlx:flux3_klein_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux3",
-      "digest": "3025b013cd1f0013a1879496707ffe9363fba101f6da4fbbd50e409dd4efeb72",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "cb9caab51e8981df0fefb3d2e1c6dba31520780f388889ad61c56fde9257321f",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2494,14 +2494,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 595,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 596,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 200
     },
     "mlx:ideogram_4": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "5cb6c71f39a0ff3eae50799acb63e64e36e3221d942fe82707509df9ba8a39e3",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3e493a940e96dfe8743f7958bea4242b0eb3288c3d3dfad90fbb26d17c819556",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2534,14 +2534,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 632,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 633,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 201
     },
     "mlx:ideogram_4_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "32309d88fc7088497ce2827a97d87067c564cf0528b2f60b32b38d895cbff85c",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "32f521df4665bb2a0b14731dad2897d027612bfe6ff63c8b7dcbe0f785b472f1",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2574,14 +2574,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 632,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 633,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 201
     },
     "mlx:instantid": {
       "crate": "crates/media/mlx-gen/mlx-gen-instantid",
-      "digest": "b3687046e17f9cf1f87f67ea21668e690dffabe6418dd5460ecb1c3af324a054",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "11eaf92ed3b14cef3376057774215b135ee588f221e7af08ea206cd7ffeb65b0",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2618,14 +2618,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 673,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 674,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 205
     },
     "mlx:iris_3b": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "68b174a15b5f6b01fed86f34c3637d53d8d235eb67bc5f4fec439d7bdf564283",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3bd549140dfe79e4aefc2569afd84133f12aa606946b1a7cf103a2306a919df4",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2656,14 +2656,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 581,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 582,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:iris_3b_depth": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "51f60927f1a8d1ac8c0935e2c868e104f775e4c84f236468695478dea283a325",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "b665256bd8778f38fc7f497afc8a0c36dce85ca0da756d6a7a59b9ead693bfd1",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2694,14 +2694,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 581,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 582,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:iris_3b_restore": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "c84e0ed75f542d6674927d4662d769ca3d3e82934fa35fab6ffadd86755b90fd",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "33fd6afb15fe7249fa5b5685665839f0f7804d79169e0f05010e50987c0000b3",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2732,14 +2732,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 581,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 582,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:kolors": {
       "crate": "crates/media/mlx-gen/mlx-gen-kolors",
-      "digest": "28024deb40a9f7afed7143847d9634c9a20bd02b43b336b7e1d93c1cc0aa55b2",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "29689e4647ea5b82b28dfd9f913dda7f341dae36f34684a9ed8e570cc2f366b4",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2776,14 +2776,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 679,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 680,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 205
     },
     "mlx:krea_2_raw": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "d0433cd8fd004c9a70267516ed86eea59d7f5dc28f485aa7486113429784522e",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "9812500e36beeb154190a5d163ffed07ff4a3d033883c249c3b4699486104832",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2821,14 +2821,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 728,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 729,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 209
     },
     "mlx:krea_2_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "06002b3fade27bc3d4798fa8dddb541fdd113785a7ea7c41673b0f7744fab3f1",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "6e8504b6637619d316a4e219f3f050068eaec196ad5aa4539f13f797dd7d5b6e",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2866,14 +2866,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 728,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 729,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 209
     },
     "mlx:krea_2_turbo_control": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "63b166c7b30445a82867f18567ecb050295dbad985ff761d93a7df6aa9500951",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "882863da2981363ded3e68c9f67cf21ffd905b62221127463c13bec20c807ba7",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2911,14 +2911,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 728,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 729,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 209
     },
     "mlx:krea_realtime_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea-realtime",
-      "digest": "ed4f454cb6d525b9e978b3347f0e335939559d495e8eb51d0fe671d4aef501ae",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "dc09e52c01979e14d0c9a317b5767c854e1d87a7473a01ca9137de872861d679",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2954,14 +2954,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 662,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 663,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:ltx_2_3": {
       "crate": "crates/media/mlx-gen/mlx-gen-ltx",
-      "digest": "e28845bead5e87acf3aa6a6cd1e7fcd0b306f4cc1d32499f9ec9dd584650203b",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "4fda9f67205945a8862e71aad92dff8f4dd27b1bb7c2ddf533b4c2c213c44fa2",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -2997,14 +2997,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 678,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 679,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 204
     },
     "mlx:ltx_2_5": {
       "crate": "crates/media/mlx-gen/mlx-gen-ltx",
-      "digest": "e221b4abdb1f317a5d77262ab5d811aad9b516256ef62939515690ca2381ecd2",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "9d8b4668489969c27c96e5acc267cb8e493279a46c6b0d2b89e47bfc538c91a2",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3040,14 +3040,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 678,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 679,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 204
     },
     "mlx:minimax_h3": {
       "crate": "crates/media/mlx-gen/mlx-gen-minimax-h3",
-      "digest": "e771a1037bae123a159ae73ed1d7bfabf7942fa7f470754aa1d25ec09039577a",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "286d66d3d766b2b8ee7a294bab55f5d8de5fd54858bebaac6ea5efd900b31567",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3078,14 +3078,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 627,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 628,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 201
     },
     "mlx:minimax_h3_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-minimax-h3",
-      "digest": "1da591855b00a0ea0b339f9fb4311e2dc9af03dc47e926c0a8b5ea852425e7b6",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "82b261b71a83f88ffbd537eef9efd2dd1be7dfccd33d5da814ef7f7247c1cecf",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3116,14 +3116,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 627,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 628,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 201
     },
     "mlx:pulid_flux": {
       "crate": "crates/media/mlx-gen/mlx-gen-pulid",
-      "digest": "2a60c3650d226d9d8262ef10479653419319ab7753552c0708816981bd88303d",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "107e8c46e0d4c990c80353bd85fd53bfe9bb3082b755179a9289e9893394dfd1",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3162,14 +3162,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 760,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 761,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:qwen_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image",
-      "digest": "41fa1264ce11fc8a319cf9e1f2dc3bd91e92fd4e17a5056bf092ae8968edc500",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "5aa1a259d8324189045e03a26d5c9d1ff07691103e8a0232b1b8a310345048fd",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3206,14 +3206,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 701,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 702,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 208
     },
     "mlx:qwen_image_2_1": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image-2-1",
-      "digest": "0b24c0230980e076402395006fadc4d93a91d2c305cb7e6edab04da7d0356610",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "0f01d028131c47ba581ad1fc27da897b92b6a8e9e3b0e6864016ce1322abba42",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3248,14 +3248,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 618,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 619,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 203
     },
     "mlx:qwen_image_2_1_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image-2-1",
-      "digest": "6ee55190038004d0507546ff49647f5f7060fec10990a84b8841436133fb6512",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "6e9aed7c241db0ed2e802ad0522f60a5c345a527a1a07575c8a00aea4901ebf0",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3290,14 +3290,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 618,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 619,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 203
     },
     "mlx:qwen_image_edit": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image",
-      "digest": "198f549e7fd69628e2692fc52ca4cc54682838273b04bb10af6f8f665cf539dd",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "7b6ad328ed7abfce42b81c20cb946a11eb4a999762bc90e9111c1c320f1213c7",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3334,14 +3334,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 701,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 702,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 208
     },
     "mlx:sana_1600m": {
       "crate": "crates/media/mlx-gen/mlx-gen-sana",
-      "digest": "394acfd5922f558c1616ea319a9eb8e90eda713b48c60121a0f916fd2c1f4a69",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "fdbb738e30ef872cfe19331b9bae2cee53ec4108796da435de912165c103013e",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3372,14 +3372,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 594,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 595,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:sana_sprint_1600m": {
       "crate": "crates/media/mlx-gen/mlx-gen-sana",
-      "digest": "15c290cad7c19bb1fa25ccbf1cc05683f55462c315102ee7ac68b7a8cd7f00b7",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "41280a5ffe787a8f3c1c8bb2760354c065bf5479e334db9814a5b51a51dea896",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3410,14 +3410,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 594,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 595,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 199
     },
     "mlx:scail2_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-scail2",
-      "digest": "bb9db2900479e3bba030a0ca74adc44ff32b52c65f447838bd85c805aba151d5",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "aab8620bdc661f16f888cf1a6be324795ab2b0f6c8eec37b0fad1dc24bf8c810",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3453,14 +3453,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 662,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 663,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 207
     },
     "mlx:sd3_5_large": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "8435d554487345247715bb26a429d10e2583f176cbfd51d84768ce7e7e45d407",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "1ec4df52ec5764e3c28ab56fde3501b603a3232ff065b9fd47a3b5e5fd582a02",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3498,14 +3498,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 743,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 744,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:sd3_5_large_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "52d6457c1c9aaaae0711fdbdf3f02cc2719dadb16eea2cd4dca8d56090977114",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "8a9fd56dc0ff813a684870f9eed148e344e9c053e3de08d4ae4f455e5eeb0985",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3543,14 +3543,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 743,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 744,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:sd3_5_medium": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "2bd72f8e17614957173ee485c19830f14a11f48c1739ffbe6e9337da15bc0926",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "bde5ac4cd3d47e095dab834a29040d46a95c29ff05d94166bb8789a1b5856b67",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3588,14 +3588,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 743,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 744,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:sdxl": {
       "crate": "crates/media/mlx-gen/mlx-gen-sdxl",
-      "digest": "e95fdd634494cb0fe0006f3c3aade012229a44958efba8c5b65f7c3442f77776",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3f954bee754da7c296463eb7a837fa93a8363f00d3cde8cb0cac04a9c103449f",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3631,14 +3631,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 664,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 665,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 204
     },
     "mlx:sensenova_u1_8b": {
       "crate": "crates/media/mlx-gen/mlx-gen-sensenova",
-      "digest": "6075f6c5bbfe37da01d4b9e67f5711a660538bfade237cf1a52b120bc76222ba",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "094cd4d723f593ea2aa1bcdbb42b2542562a768187f5c9a617ebeab176cbd467",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3668,14 +3668,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 555,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 556,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 198
     },
     "mlx:sensenova_u1_8b_fast": {
       "crate": "crates/media/mlx-gen/mlx-gen-sensenova",
-      "digest": "e47bd3a2d915685361f072193129e9c93b231d30c06040bcccae11a55838ddc5",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "4effeeef6cea7db61dbe73df3498454592dbb0a5086475029f5704a165b12fb8",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3705,14 +3705,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 555,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 556,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 198
     },
     "mlx:supra2_img": {
       "crate": "crates/media/mlx-gen/mlx-gen-supra2",
-      "digest": "fe0ff8f8e90bc74840f9920e555d5d3f9c8a22953552cf162ee087003d4fc216",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "40a1631139a55990d43f7d33a083571da26ced562ae8e6efc07ff0a74f6fd77a",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3750,14 +3750,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 675,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 676,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:wan2_2_i2v_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "278695337c08f5b3e7a5d7c52eb7ab483dab73a62e3370bc05d10d03c0a52734",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3d73457a242f184bbcfd7f461003a9528d874d90d30d6639986ccc59790c0b27",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3792,14 +3792,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 647,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 648,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:wan2_2_t2v_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "fbd01bb5f5e0208f513ab7ab2e5624c3d45d3432193ce228fefedb50e5fda77b",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "9c8aad8eb23cc3c21cbf78f831fb708f3159c481f297bdb9f66d8931f336afc0",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3834,14 +3834,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 647,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 648,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:wan2_2_ti2v_5b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "afba2c8d472baae145438e2133cc03a620cd7fb05df2fdf636b6360f2489091d",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "385c4be0fa33343ef33188034e10190de304056898b88fd8d4d9d9f9d4051d0a",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3876,14 +3876,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 647,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 648,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 206
     },
     "mlx:z_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "56a9d578575532ab9e40d5e91cf7e4f1a9869dc3ae38590b325ed657ceb40081",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "edf6cf4aead43cea534aeff1d783652cff53ad65e635a61673c0dc94e3ab24db",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3919,14 +3919,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 673,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 674,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 204
     },
     "mlx:z_image_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "daaa8b2e0a201ed1c683e95a6bdecff9ee28138c8c9b3fc88ff7ef5c7bfae581",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "131a1d88f21d048ea8310c37f88bbd76b3a43059818569d9caa07916de64a210",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -3962,14 +3962,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 673,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 674,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 204
     },
     "mlx:z_image_turbo_control": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "7c4d60e28312649c83abd05c6604f94a12c7564a60240151c28c9526dad96134",
-      "sharedContractDigest": "f69209af8054b71f22d6edb715cded39598dd0151d0a7224592c110211937e01",
+      "digest": "3f0345184871b69b6de4fa5ff9d9bb51f9cbd5cd0d5b29aaee6408b33917d781",
+      "sharedContractDigest": "aa8535d1c12cf4b30d372b9c1efcfc33bb52ae0b26eb102fbb4f7026fb5db365",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-backend",
@@ -4005,8 +4005,8 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 673,
-      "sharedContractFileCount": 283,
+      "sourceFileCount": 674,
+      "sharedContractFileCount": 285,
       "lockedPackageCount": 204
     }
   }
