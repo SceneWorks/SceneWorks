@@ -49,6 +49,12 @@ pub struct CandidateFeature {
     pub alters_quantization_tier: bool,
     pub pricing_plan: PricingPlan,
     pub parameter_summary: String,
+    /// Optional per-candidate operational reserve override (in bytes) for the request's default
+    /// domain. Preserves candidate-specific reserve semantics when equivalent candidates carry
+    /// different reserves (for example MLX Evidence records with differing captured foreign
+    /// reserves, or Candle pad-carrying vs reserve-free rungs) without distorting reported peak
+    /// bytes.
+    pub reserve_bytes_override: Option<u64>,
 }
 
 impl CandidateFeature {
@@ -68,7 +74,14 @@ impl CandidateFeature {
             alters_quantization_tier: false,
             pricing_plan,
             parameter_summary: parameter_summary.into(),
+            reserve_bytes_override: None,
         }
+    }
+
+    /// Override the default-domain reserve bytes used when grading this candidate.
+    pub fn with_reserve_bytes_override(mut self, reserve_bytes: u64) -> Self {
+        self.reserve_bytes_override = Some(reserve_bytes);
+        self
     }
 
     /// Whether this candidate is eligible for admission selection under `MEM-4` / `DEC-8`.

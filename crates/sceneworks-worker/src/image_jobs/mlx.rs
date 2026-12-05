@@ -909,8 +909,7 @@ pub(super) async fn generate_stream_using(
             plan_admitted: None,
         })
     };
-    let exact_replay_pin =
-        crate::admission::image::exact_replay_pin_from_advanced(&request.advanced);
+    let exact_replay_pin = request.exact_replay_memory_pin();
     let default_tier = tier_key_for_resolved_dir(&request.model_manifest_entry, &weights_dir);
     let explicit_pick = flux3_plan.is_some() || mlx_resolved_tier_pick_is_exact(request);
     let tiers = default_tier

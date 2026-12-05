@@ -733,6 +733,7 @@ fn mem4_dec8_selects_only_equivalent_features_never_recipe_diagnostic_or_quant_c
             EvidenceBasis::Measured,
         ),
         parameter_summary: "recipe".to_owned(),
+        reserve_bytes_override: None,
     };
     // Diagnostic feature would fit (3 GiB) — MUST be skipped.
     let diagnostic_feature = CandidateFeature {
@@ -750,6 +751,7 @@ fn mem4_dec8_selects_only_equivalent_features_never_recipe_diagnostic_or_quant_c
             EvidenceBasis::Measured,
         ),
         parameter_summary: "diagnostic".to_owned(),
+        reserve_bytes_override: None,
     };
     // Quant-changing candidate would fit (5 GiB) — MUST be skipped.
     let quant_downgrade = CandidateFeature {
@@ -767,6 +769,7 @@ fn mem4_dec8_selects_only_equivalent_features_never_recipe_diagnostic_or_quant_c
             EvidenceBasis::Measured,
         ),
         parameter_summary: "quant_downgrade".to_owned(),
+        reserve_bytes_override: None,
     };
     // Equivalent bounded-decode feature fits at 9 GiB <= 10 GiB effective — MUST be selected.
     let equivalent_tiled = CandidateFeature::equivalent(
@@ -1194,6 +1197,7 @@ fn adm5_opt8_stamp_memory_decision_preserves_route_options_and_replay_contract()
         facts.memory_strategy,
         crate::resolved_options::RouteField::Valid(crate::resolved_options::RouteMemoryStrategy {
             rung: Some("bounded_decode".to_owned()),
+            selected_feature_id: Some("tiled_vae_decode".to_owned()),
         })
     );
     let stamped = advanced[MEMORY_STRATEGY_KEY]
@@ -1889,4 +1893,103 @@ fn sw7054_with_profile_honors_distinct_host_ram_probe_unavailable_posture() {
         .expect("VideoFailClosed must refuse when HostRam probe is unavailable");
     assert_eq!(refusal.reason_code, "budget_probe_unavailable");
     assert_eq!(refusal.domain_kind(), BudgetDomain::HostRam);
+}
+
+#[test]
+fn candidate_reserve_bytes_override_applies_symmetrically_in_both_directions() {
+    // 15 GiB total, 0 committed, primary snapshot reserve = 4 GiB -> 11 GiB default effective.
+    let snapshot = MemoryBudgetSnapshot::single_domain(
+        DomainBudget::new(BudgetDomain::UnifiedMemory, 15 * GIB, 0, 0, 4 * GIB),
+        MemoryCacheState::Warm,
+    );
+    let budget = MockBackendBudget::uniform("mlx", snapshot, MarginPolicy::ZERO);
+
+    let primary = CandidateFeature::equivalent(
+        None,
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        PricingPlan::single_stage(
+            "image_request",
+            MemoryPhase::Denoise,
+            BudgetDomain::UnifiedMemory,
+            10 * GIB,
+            EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            EvidenceBasis::Measured,
+        ),
+        "resident",
+    );
+    // Smaller candidate reserve (1 GiB): 12 GiB <= (15 - 1 = 14 GiB) -> MUST admit.
+    let smaller_reserve = CandidateFeature::equivalent(
+        None,
+        MemoryStrategy::StagedResidency,
+        MemoryStrategyParameters::default(),
+        PricingPlan::single_stage(
+            "image_request",
+            MemoryPhase::Denoise,
+            BudgetDomain::UnifiedMemory,
+            12 * GIB,
+            EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            EvidenceBasis::Measured,
+        ),
+        "staged_residency",
+    )
+    .with_reserve_bytes_override(GIB);
+    // Larger candidate reserve (6 GiB): 10 GiB > (15 - 6 = 9 GiB) -> MUST refuse.
+    let larger_reserve = CandidateFeature::equivalent(
+        None,
+        MemoryStrategy::BoundedDecode,
+        MemoryStrategyParameters::default(),
+        PricingPlan::single_stage(
+            "image_request",
+            MemoryPhase::Denoise,
+            BudgetDomain::UnifiedMemory,
+            10 * GIB,
+            EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            EvidenceBasis::Measured,
+        ),
+        "bounded_decode",
+    )
+    .with_reserve_bytes_override(6 * GIB);
+
+    let admit_req = AdmissionRequest::new(
+        "flux1_dev",
+        "mlx",
+        "q4",
+        BudgetDomain::UnifiedMemory,
+        vec![primary.clone(), smaller_reserve, larger_reserve.clone()],
+    )
+    .with_exact_replay(ExactReplayPin::for_strategy(
+        MemoryStrategy::StagedResidency,
+    ));
+    let admitted = AdmissionPipeline::admit_plan(&admit_req, &budget)
+        .admitted()
+        .expect("smaller candidate reserve (1 GiB) must admit 12 GiB against 15 GiB total")
+        .clone();
+    assert_eq!(admitted.strategy, MemoryStrategy::StagedResidency);
+    assert_eq!(admitted.priced_peak_bytes, 12 * GIB);
+    assert_eq!(
+        admitted
+            .budget_snapshot
+            .as_ref()
+            .and_then(|s| s.domain(BudgetDomain::UnifiedMemory))
+            .map(|d| d.reserve_bytes),
+        Some(GIB)
+    );
+
+    let refuse_req = AdmissionRequest::new(
+        "flux1_dev",
+        "mlx",
+        "q4",
+        BudgetDomain::UnifiedMemory,
+        vec![primary, larger_reserve],
+    )
+    .with_exact_replay(ExactReplayPin::for_strategy(MemoryStrategy::BoundedDecode));
+    let refusal = AdmissionPipeline::admit_plan(&refuse_req, &budget)
+        .refusal()
+        .expect("larger candidate reserve (6 GiB) must refuse 10 GiB against 15 GiB total")
+        .clone();
+    assert_eq!(refusal.reason_code, "replay_unavailable");
+    assert_eq!(refusal.needed_bytes, 10 * GIB);
+    assert_eq!(refusal.available_bytes, 9 * GIB);
+    assert_eq!(refusal.reserve_bytes, 6 * GIB);
 }

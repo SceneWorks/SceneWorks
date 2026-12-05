@@ -618,19 +618,27 @@ fn write_memory_strategy_value(target: &mut JsonObject, value: Value) {
     target.insert(MEMORY_STRATEGY_KEY.to_owned(), value);
 }
 
-/// Read the canonical `rung` stamped inside `advanced.memoryStrategy` (accepting both the
-/// canonical object form `{ "rung": "..." }` and legacy string spellings).
-pub fn memory_decision_rung(advanced: &JsonObject) -> Option<String> {
-    let value = advanced.get(MEMORY_STRATEGY_KEY)?;
-    match value {
-        Value::Object(map) => map
-            .get("rung")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        Value::String(raw) => super::parse_strategy_rung_key(raw)
-            .map(|strategy| strategy_rung_key(strategy).to_owned()),
-        _ => None,
-    }
+/// Read the canonical `rung` stamped inside a receipt/settings object through the typed
+/// [`crate::resolved_options::RouteOptionFacts`] projection (accepting both the canonical object
+/// form `{ "rung": "..." }` and legacy string spellings without reading raw `advanced` maps at
+/// execution time).
+pub fn memory_decision_rung(stamped: &JsonObject) -> Option<String> {
+    let mut envelope = JsonObject::new();
+    envelope.insert("advanced".to_owned(), Value::Object(stamped.clone()));
+    let strategy = match crate::resolved_options::RouteOptionFacts::from_payload_syntax(&envelope)
+        .memory_strategy
+    {
+        crate::resolved_options::RouteField::Valid(strategy) => strategy,
+        _ => return None,
+    };
+    let raw = strategy
+        .rung
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some(
+        super::parse_strategy_rung_key(raw)
+            .map(|parsed| strategy_rung_key(parsed).to_owned())
+            .unwrap_or_else(|| raw.to_owned()),
+    )
 }

@@ -955,12 +955,19 @@ impl AdmissionPipeline {
                     };
 
                     let margin = budget_provider.margins(domain);
-                    let effective_budget =
-                        if domain_budget.reserve_bytes == 0 && margin.reserve_bytes > 0 {
+                    let effective_budget = if domain == request.default_domain {
+                        if let Some(override_reserve) = candidate.reserve_bytes_override {
+                            domain_budget.with_reserve_bytes(override_reserve)
+                        } else if domain_budget.reserve_bytes == 0 && margin.reserve_bytes > 0 {
                             domain_budget.with_reserve_bytes(margin.reserve_bytes)
                         } else {
                             *domain_budget
-                        };
+                        }
+                    } else if domain_budget.reserve_bytes == 0 && margin.reserve_bytes > 0 {
+                        domain_budget.with_reserve_bytes(margin.reserve_bytes)
+                    } else {
+                        *domain_budget
+                    };
 
                     if !effective_budget.fits(required_bytes) {
                         let binding_phase = plan
@@ -975,6 +982,15 @@ impl AdmissionPipeline {
                             available_bytes: effective_budget.effective_bytes(),
                             reserve_bytes: effective_budget.reserve_bytes,
                         };
+                    }
+                }
+
+                let mut admitted_snapshot = snapshot.clone();
+                if let Some(override_reserve) = candidate.reserve_bytes_override {
+                    if let Some(domain_budget) =
+                        admitted_snapshot.domains.get_mut(&request.default_domain)
+                    {
+                        *domain_budget = domain_budget.with_reserve_bytes(override_reserve);
                     }
                 }
 
@@ -1003,7 +1019,7 @@ impl AdmissionPipeline {
                     binding_stage_id: plan.binding_stage_id,
                     priced_peak_bytes: plan.binding_peak_bytes,
                     domain_peaks: plan.effective_required_by_domain,
-                    budget_snapshot: Some(snapshot.clone()),
+                    budget_snapshot: Some(admitted_snapshot),
                     unpriced_legacy_admitted: false,
                     reselected_at_run,
                     skipped_non_equivalent,

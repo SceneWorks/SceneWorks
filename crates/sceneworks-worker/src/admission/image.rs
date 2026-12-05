@@ -176,37 +176,16 @@ pub const fn evidence_basis_from_authority(
     }
 }
 
-/// Extract an `OPT-6` exact-replay rung lock from `advanced.memoryStrategy`.
+/// Extract an `OPT-6` exact-replay rung lock from a typed
+/// [`sceneworks_core::resolved_options::RouteMemoryStrategy`] bound at request resolution.
 ///
 /// Preserves unrecognized or legacy rung strings verbatim via [`ExactReplayPin::from_rung`] so
 /// `AdmissionPipeline` fails closed with typed `ReplayUnavailable` instead of silently disabling
-/// the lock, and preserves optional `"selectedFeatureId"` stamped by `stamp_memory_decision`.
-pub fn exact_replay_pin_from_advanced(advanced: &JsonObject) -> Option<ExactReplayPin> {
-    let value = advanced.get(sceneworks_core::admission::MEMORY_STRATEGY_KEY)?;
-    match value {
-        serde_json::Value::Object(map) => {
-            let rung = map
-                .get("rung")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())?;
-            let mut pin = ExactReplayPin::from_rung(rung);
-            if let Some(feature_id) = map
-                .get("selectedFeatureId")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                pin = pin.with_feature_id(feature_id);
-            }
-            Some(pin)
-        }
-        serde_json::Value::String(raw) => {
-            let rung = raw.trim();
-            (!rung.is_empty()).then(|| ExactReplayPin::from_rung(rung))
-        }
-        _ => None,
-    }
+/// the lock, and preserves optional `selected_feature_id` stamped by `stamp_memory_decision`.
+pub fn exact_replay_pin_from_memory_strategy(
+    strategy: Option<&sceneworks_core::resolved_options::RouteMemoryStrategy>,
+) -> Option<ExactReplayPin> {
+    strategy.and_then(sceneworks_core::resolved_options::RouteMemoryStrategy::exact_replay_pin)
 }
 
 fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
@@ -381,18 +360,14 @@ fn mlx_admission_input_and_budget(
         })
         .map(|cand| {
             // Preserve the shared selector's allowance-charged demand (`admitted_peak_bytes`) and
-            // any stricter per-candidate foreign reserve on the Evidence path so an alternative
-            // rung never under-charges its uncertainty headroom or captured reserve relative to
-            // the primary snapshot's `reserved_headroom_bytes`.
-            let extra_reserve = cand
-                .reserved_headroom_bytes
-                .saturating_sub(ctx.budget.reserved_headroom_bytes);
+            // each candidate's own captured foreign reserve (`reserved_headroom_bytes`) via
+            // `with_reserve_bytes_override` so both smaller and larger per-candidate reserves match
+            // `mlx_fit_gate/request.rs::select_request_with_budget_using_bundle` symmetrically.
             let admitted_bytes = if cand.admitted_peak_bytes > 0 {
                 cand.admitted_peak_bytes
             } else {
                 cand.predicted_peak_bytes
             };
-            let normalized_peak_bytes = admitted_bytes.saturating_add(extra_reserve);
             CandidateFeature::equivalent(
                 None,
                 cand.selection.strategy,
@@ -401,12 +376,13 @@ fn mlx_admission_input_and_budget(
                     "image_request",
                     MemoryPhase::Denoise,
                     BudgetDomain::UnifiedMemory,
-                    normalized_peak_bytes,
+                    admitted_bytes,
                     EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
                     evidence_basis_from_authority(cand.optimization_authority),
                 ),
                 strategy_rung_key(cand.selection.strategy),
             )
+            .with_reserve_bytes_override(cand.reserved_headroom_bytes)
         })
         .collect();
     let primary_admitted_bytes = if evaluation.admitted_peak_bytes > 0 {
@@ -784,9 +760,10 @@ fn candle_admission_input_and_budget(
         .iter()
         .filter(|cand| !(cand.strategy == strategy && cand.parameters == parameters))
         .map(|cand| {
-            // Preserve the shared selector's allowance-charged demand (`admitted_peak_bytes`) so
-            // estimate-backed fallback rungs never lose their uncertainty headroom on Plan/Run
-            // reselection.
+            // Preserve the shared selector's allowance-charged demand (`admitted_peak_bytes`) and
+            // per-candidate pad-carrying reserve semantics (`ReserveCharge::ExceptPadCarrying`)
+            // via `with_reserve_bytes_override` so mixed pad-carrying vs reserve-free candidates
+            // grade symmetrically in both directions without distorting reported peak bytes.
             let demand_bytes = if cand.admitted_peak_bytes > 0 {
                 cand.admitted_peak_bytes
             } else {
@@ -795,14 +772,11 @@ fn candle_admission_input_and_budget(
                     .map(|ctx| ctx.predicted_peak_bytes)
                     .unwrap_or_else(|| gb_to_bytes(cand.predicted_peak_gb))
             };
-            // Align mixed pad-carrying vs reserve-free candidates to the snapshot's single
-            // `reserve_bytes` domain so every candidate obeys `ReserveCharge::ExceptPadCarrying`.
-            let normalized_peak_bytes =
-                match (params.peak_includes_reserve, cand.peak_includes_reserve) {
-                    (true, false) => demand_bytes.saturating_add(full_reserve_bytes),
-                    (false, true) => demand_bytes.saturating_sub(full_reserve_bytes),
-                    _ => demand_bytes,
-                };
+            let candidate_reserve_bytes = if cand.peak_includes_reserve {
+                0
+            } else {
+                full_reserve_bytes
+            };
             CandidateFeature::equivalent(
                 None,
                 cand.strategy,
@@ -811,12 +785,13 @@ fn candle_admission_input_and_budget(
                     "image_request",
                     MemoryPhase::Denoise,
                     BudgetDomain::DeviceVram,
-                    normalized_peak_bytes,
+                    demand_bytes,
                     EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
                     cand.evidence_basis,
                 ),
                 strategy_rung_key(cand.strategy),
             )
+            .with_reserve_bytes_override(candidate_reserve_bytes)
         })
         .collect();
 
@@ -969,6 +944,66 @@ pub(crate) fn admit_candle_image_run(
         params,
         admitted_plan,
     ))
+}
+
+/// Execution payloads returned by Candle `Plan` / `Run` admission when a Hires.fix request carries
+/// both a refinement (or single) pass and an optional independently priced first pass.
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) struct AdmittedCandleImagePasses {
+    pub(crate) refinement: AdmittedCandleImageExecution,
+    pub(crate) first_pass: Option<AdmittedCandleImageExecution>,
+}
+
+/// Admit a Candle image job's refinement (or single) pass and, when present, its independently
+/// priced Hires.fix first pass at `Plan` phase before loading weights.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn admit_candle_image_plan_passes(
+    refinement_params: &CandleImageAdmissionParams<'_>,
+    first_pass_params: Option<&CandleImageAdmissionParams<'_>>,
+) -> WorkerResult<AdmittedCandleImagePasses> {
+    let refinement = admit_candle_image_plan(refinement_params)?;
+    let first_pass = match first_pass_params {
+        Some(params) => Some(admit_candle_image_plan(params)?),
+        None => None,
+    };
+    Ok(AdmittedCandleImagePasses {
+        refinement,
+        first_pass,
+    })
+}
+
+/// Revalidate a Candle image job's refinement (or single) pass and, when present, its
+/// independently priced Hires.fix first pass against the live `Run` VRAM budget via
+/// [`admit_candle_image_run`].
+///
+/// Ensures Plan-to-Run tightening cannot admit a cheaper refinement rung while leaving an
+/// independently selected first-pass rung stale and over-budget: both passes are revalidated and
+/// synchronized, or either pass refuses cleanly before rendering begins.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn admit_candle_image_run_passes(
+    refinement_plan: &AdmittedPlan,
+    refinement_params: &CandleImageAdmissionParams<'_>,
+    first_pass: Option<(&AdmittedPlan, &CandleImageAdmissionParams<'_>)>,
+) -> WorkerResult<AdmittedCandleImagePasses> {
+    let refinement = admit_candle_image_run(refinement_plan, refinement_params)?;
+    let first_pass = match first_pass {
+        Some((plan, params)) => Some(admit_candle_image_run(plan, params)?),
+        None => None,
+    };
+    Ok(AdmittedCandleImagePasses {
+        refinement,
+        first_pass,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

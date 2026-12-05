@@ -1806,6 +1806,14 @@ async fn generate_candle_registry_stream_using(
     let mut candle_admitted_peak_bytes: Option<u64> = None;
     let mut candle_equivalent_candidates: Vec<crate::admission::image::CandleEquivalentCandidate> =
         Vec::new();
+    let mut has_independent_hires_first_pass = false;
+    let mut hires_first_pass_use_sequential = false;
+    let mut hires_first_pass_predicted_peak_gb: Option<f64> = None;
+    let mut hires_first_pass_admitted_peak_bytes: Option<u64> = None;
+    let mut hires_first_pass_peak_includes_reserve = true;
+    let mut hires_first_pass_equivalent_candidates: Vec<
+        crate::admission::image::CandleEquivalentCandidate,
+    > = Vec::new();
     if let Some(evaluation) = shared_memory {
         if receipt_priced_route {
             receipt_priced_selection = Some(evaluation.context.selection.strategy);
@@ -1875,7 +1883,24 @@ async fn generate_candle_registry_stream_using(
         };
     }
     if let Some(evaluation) = first_pass_shared_memory {
+        has_independent_hires_first_pass = true;
         hires_first_pass_generation_memory = evaluation.memory;
+        hires_first_pass_use_sequential = evaluation
+            .memory
+            .is_some_and(|memory| memory.stage_residency);
+        hires_first_pass_predicted_peak_gb = Some(evaluation.predicted_peak_gb);
+        hires_first_pass_admitted_peak_bytes = Some(evaluation.admitted_peak_bytes);
+        hires_first_pass_peak_includes_reserve = evaluation.peak_includes_reserve;
+        hires_first_pass_equivalent_candidates = evaluation
+            .equivalent_candidates
+            .into_iter()
+            .map(|mut candidate| {
+                if let Some(ctx) = candidate.context.take() {
+                    candidate.context = optimized_shared_memory_context(engine_id, ctx);
+                }
+                candidate
+            })
+            .collect();
         ideogram_hires_first_warm_staged = evaluation.warm_staged;
         hires_first_pass_memory_context =
             optimized_shared_memory_context(engine_id, evaluation.context);
@@ -2450,32 +2475,53 @@ async fn generate_candle_registry_stream_using(
     // `AdmissionPipeline` (`Plan` phase) before loading weights, then recheck against live
     // worker-local cache/budget state (`Run` phase) inside the cache closure immediately before
     // execution.
-    let exact_replay_pin =
-        crate::admission::image::exact_replay_pin_from_advanced(&request.advanced);
+    let exact_replay_pin = request.exact_replay_memory_pin();
     let plan_cache_state = if reclaimable_gb > 0.0 {
         gen_core::MemoryCacheState::Warm
     } else {
         gen_core::MemoryCacheState::Cold
     };
-    let candle_plan_execution = crate::admission::image::admit_candle_image_plan(
-        &crate::admission::image::CandleImageAdmissionParams {
+    let refinement_plan_params = crate::admission::image::CandleImageAdmissionParams {
+        engine_id,
+        tier,
+        use_sequential,
+        generation_memory,
+        context: memory_strategy_context.as_ref(),
+        predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
+        admitted_peak_bytes: candle_admitted_peak_bytes,
+        peak_includes_reserve: candle_peak_includes_reserve,
+        raw_budget,
+        credited_budget: budget,
+        reclaimable_gb,
+        reserve_gb: shared_reserve_gb,
+        cache_state: plan_cache_state,
+        exact_replay: exact_replay_pin.as_ref(),
+        equivalent_candidates: &candle_equivalent_candidates,
+    };
+    let hires_first_pass_plan_params = has_independent_hires_first_pass.then(|| {
+        crate::admission::image::CandleImageAdmissionParams {
             engine_id,
             tier,
-            use_sequential,
-            generation_memory,
-            context: memory_strategy_context.as_ref(),
-            predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
-            admitted_peak_bytes: candle_admitted_peak_bytes,
-            peak_includes_reserve: candle_peak_includes_reserve,
+            use_sequential: hires_first_pass_use_sequential,
+            generation_memory: hires_first_pass_generation_memory,
+            context: hires_first_pass_memory_context.as_ref(),
+            predicted_peak_gb: hires_first_pass_predicted_peak_gb,
+            admitted_peak_bytes: hires_first_pass_admitted_peak_bytes,
+            peak_includes_reserve: hires_first_pass_peak_includes_reserve,
             raw_budget,
             credited_budget: budget,
             reclaimable_gb,
             reserve_gb: shared_reserve_gb,
             cache_state: plan_cache_state,
             exact_replay: exact_replay_pin.as_ref(),
-            equivalent_candidates: &candle_equivalent_candidates,
-        },
+            equivalent_candidates: &hires_first_pass_equivalent_candidates,
+        }
+    });
+    let candle_plan_passes = crate::admission::image::admit_candle_image_plan_passes(
+        &refinement_plan_params,
+        hires_first_pass_plan_params.as_ref(),
     )?;
+    let candle_plan_execution = candle_plan_passes.refinement;
     let candle_plan_admitted = candle_plan_execution.admitted_plan;
     generation_memory = candle_plan_execution.generation_memory;
     memory_strategy_context = candle_plan_execution.context;
@@ -2483,6 +2529,18 @@ async fn generate_candle_registry_stream_using(
     adapted_peak_gb = candle_plan_execution.predicted_peak_gb;
     candle_admitted_peak_bytes = candle_plan_execution.admitted_peak_bytes;
     candle_peak_includes_reserve = candle_plan_execution.peak_includes_reserve;
+    let candle_hires_first_pass_plan_admitted =
+        if let Some(first_plan_exec) = candle_plan_passes.first_pass {
+            hires_first_pass_generation_memory = first_plan_exec.generation_memory;
+            hires_first_pass_memory_context = first_plan_exec.context;
+            hires_first_pass_use_sequential = first_plan_exec.use_sequential;
+            hires_first_pass_predicted_peak_gb = first_plan_exec.predicted_peak_gb;
+            hires_first_pass_admitted_peak_bytes = first_plan_exec.admitted_peak_bytes;
+            hires_first_pass_peak_includes_reserve = first_plan_exec.peak_includes_reserve;
+            Some(first_plan_exec.admitted_plan)
+        } else {
+            None
+        };
     if let Some(peak_gb) = adapted_peak_gb {
         incurred_peak = Some(peak_gb);
     }
@@ -2922,6 +2980,17 @@ async fn generate_candle_registry_stream_using(
                 candle_peak_includes_reserve = matched.peak_includes_reserve;
                 candle_admitted_peak_bytes = Some(matched.admitted_peak_bytes);
             }
+            if let Some(matched) = hires_first_pass_memory_context.as_ref().and_then(|ctx| {
+                hires_first_pass_equivalent_candidates.iter().find(|cand| {
+                    cand.strategy == ctx.selection.strategy
+                        && cand.parameters == ctx.selection.parameters
+                })
+            }) {
+                hires_first_pass_peak_includes_reserve = matched.peak_includes_reserve;
+                hires_first_pass_admitted_peak_bytes = Some(matched.admitted_peak_bytes);
+                hires_first_pass_predicted_peak_gb = Some(matched.predicted_peak_gb);
+                hires_first_pass_use_sequential = matched.use_sequential;
+            }
             let live_raw_budget =
                 crate::admission::budget::probe_candle_vram_fresh_blocking(&run_gpu_id).ok();
             let run_reserve_fallback = if shared_reserve_gb > 0.0 {
@@ -2945,29 +3014,70 @@ async fn generate_candle_registry_stream_using(
                 })
                 .cloned()
                 .collect();
-            let admitted_run = crate::admission::image::admit_candle_image_run(
+            let hires_first_pass_run_candidates: Vec<_> = hires_first_pass_equivalent_candidates
+                .iter()
+                .filter(|candidate| {
+                    !receipt_selector_authoritative || candidate.use_sequential == loaded_staged
+                })
+                .cloned()
+                .collect();
+            let refinement_run_params = crate::admission::image::CandleImageAdmissionParams {
+                engine_id,
+                tier,
+                use_sequential,
+                generation_memory,
+                context: memory_strategy_context.as_ref(),
+                predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
+                admitted_peak_bytes: candle_admitted_peak_bytes,
+                peak_includes_reserve: candle_peak_includes_reserve,
+                raw_budget: run_budget.raw_budget,
+                credited_budget: run_budget.credited_budget,
+                reclaimable_gb: run_budget.reclaimable_gb,
+                reserve_gb: run_budget.reserve_gb,
+                cache_state,
+                exact_replay: exact_replay_pin.as_ref(),
+                equivalent_candidates: &run_equivalent_candidates,
+            };
+            let hires_first_pass_run_params =
+                candle_hires_first_pass_plan_admitted
+                    .as_ref()
+                    .map(|first_plan| {
+                        (
+                            first_plan,
+                            crate::admission::image::CandleImageAdmissionParams {
+                                engine_id,
+                                tier,
+                                use_sequential: hires_first_pass_use_sequential,
+                                generation_memory: hires_first_pass_generation_memory,
+                                context: hires_first_pass_memory_context.as_ref(),
+                                predicted_peak_gb: hires_first_pass_predicted_peak_gb,
+                                admitted_peak_bytes: hires_first_pass_admitted_peak_bytes,
+                                peak_includes_reserve: hires_first_pass_peak_includes_reserve,
+                                raw_budget: run_budget.raw_budget,
+                                credited_budget: run_budget.credited_budget,
+                                reclaimable_gb: run_budget.reclaimable_gb,
+                                reserve_gb: run_budget.reserve_gb,
+                                cache_state,
+                                exact_replay: exact_replay_pin.as_ref(),
+                                equivalent_candidates: &hires_first_pass_run_candidates,
+                            },
+                        )
+                    });
+            let admitted_passes = crate::admission::image::admit_candle_image_run_passes(
                 &candle_plan_admitted,
-                &crate::admission::image::CandleImageAdmissionParams {
-                    engine_id,
-                    tier,
-                    use_sequential,
-                    generation_memory,
-                    context: memory_strategy_context.as_ref(),
-                    predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
-                    admitted_peak_bytes: candle_admitted_peak_bytes,
-                    peak_includes_reserve: candle_peak_includes_reserve,
-                    raw_budget: run_budget.raw_budget,
-                    credited_budget: run_budget.credited_budget,
-                    reclaimable_gb: run_budget.reclaimable_gb,
-                    reserve_gb: run_budget.reserve_gb,
-                    cache_state,
-                    exact_replay: exact_replay_pin.as_ref(),
-                    equivalent_candidates: &run_equivalent_candidates,
-                },
+                &refinement_run_params,
+                hires_first_pass_run_params
+                    .as_ref()
+                    .map(|(plan, params)| (*plan, params)),
             )?;
+            let admitted_run = admitted_passes.refinement;
             let run_admitted_plan = admitted_run.admitted_plan;
             generation_memory = admitted_run.generation_memory;
             memory_strategy_context = admitted_run.context;
+            if let Some(first_pass_run) = admitted_passes.first_pass {
+                hires_first_pass_generation_memory = first_pass_run.generation_memory;
+                hires_first_pass_memory_context = first_pass_run.context;
+            }
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
