@@ -15657,10 +15657,8 @@
       //     bf16 66 — UNMEASURED, DERIVED: 51.76 GiB of files plus the 7.54 GiB the measured q4
       //               peak holds above its 16.38 GiB of files (q8: 7.50 above 27.91) = 59.30;
       //               / 0.9 = 65.9.
-      //   These floors are what the worker admits from. The Model Manager's host-size quote for
-      //   this entry does NOT use them: it still comes from the catalog's image-generation estimate
-      //   (the tier's files plus a 14 GiB decode transient), so it is higher than the worker's
-      //   floor on MLX (about 34 GB quoted for q4, where the worker admits from 27).
+      //   These floors are what the worker admits from, and the Model Manager quotes and suggests
+      //   each tier from the same floor (SW-7384).
       //
       // Each row names every file the loader reads rather than a `<tier>/*` glob (which one file
       // satisfies), so a tier counts as installed only when every listed file is present in the
@@ -15853,8 +15851,9 @@
       // MEMORY (registry evidence.json). Both lanes' floors are measured on the published tiers.
       //   weights kept in memory (`footprint.residentMemoryBytes` on the MLX rows): what MLX holds
       //   between requests with the MTP head loaded, so not the lookup table: q4 20.74 GiB (run
-      //   47467767276), q8 36.79 (run 47473842733), bf16 67.76 (run 47492161701). The Model Manager's
-      //   host-size quote starts from these, not from the download.
+      //   47467767276), q8 36.79 (run 47473842733), bf16 67.76 (run 47492161701). The Model Manager
+      //   does not quote from these: it quotes and suggests each tier from the floor below, the one
+      //   the worker admits against.
       //   mlx floors: the worker refuses a tier whose floor is above the Mac's total memory (GiB), and
       //   Macs come in fixed sizes, so each floor is the smallest Mac size the tier passed on. The runs
       //   played a Mac of each size: macOS and other programs keep 8 GiB, and MLX may use only the

@@ -115,6 +115,9 @@ struct Entry<'a> {
     model: &'a Value,
     variants: Vec<Variant<'a>>,
     has_variant_matrix: bool,
+    /// A tiered describer (`dataset_batch_describe::TIERED_DESCRIBERS`): every host size it is
+    /// quoted is the floor its worker admits against ([`Entry::describer_floor_gb`]).
+    tiered_describer: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -160,11 +163,37 @@ impl<'a> Entry<'a> {
                 })
             })
             .collect();
+        let tiered_describer = model
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(crate::dataset_batch_describe::tiered_describer_by_id)
+            .is_some();
         Self {
             model,
             variants,
             has_variant_matrix,
+            tiered_describer,
         }
+    }
+
+    /// The floor (GB) a tiered describer's worker admits `tier` against on `lane`, the number every
+    /// host size it is quoted follows. MLX: `mlx.minMemoryGbByTier[tier]`, else `mlx.minMemoryGb`,
+    /// against the Mac's total memory. Candle: the CUDA fit gate's reading, a measured
+    /// `candle.vramGbByTier[tier]` plus the allocator slack, else `candle.minMemoryGbByTier[tier]`,
+    /// else `candle.minMemoryGb`, against the card's free memory. The image models' rule (resident
+    /// weights plus the fixed image transient, over the unified-memory budget) does not describe a
+    /// language model's working memory.
+    fn describer_floor_gb(&self, lane: Lane, tier: &str) -> Option<f64> {
+        let measured = match lane {
+            Lane::Mlx => None,
+            Lane::Candle => self
+                .measured_peaks_gb(Lane::Candle)
+                .into_iter()
+                .find(|(candidate, _)| candidate == tier)
+                .and_then(|(_, gb)| gb)
+                .map(|peak| peak + DEDICATED_VRAM_ALLOCATOR_SLACK_GB),
+        };
+        measured.or_else(|| self.blanket_floor_gb(lane, Some(tier)))
     }
 
     fn block(&self, lane: Lane) -> Option<&'a Value> {
@@ -485,6 +514,9 @@ impl<'a> Entry<'a> {
         endpoint: Option<&EndpointEstimate>,
     ) -> Option<f64> {
         let tier = self.variants[index].tier.as_str();
+        if self.tiered_describer {
+            return self.describer_floor_gb(lane, tier);
+        }
         if let Some(endpoint) =
             endpoint.filter(|endpoint| lane == Lane::Candle && endpoint.tier == tier)
         {
@@ -570,22 +602,24 @@ impl<'a> Entry<'a> {
                     json!(self.tier_fit_min_host_gb(lane, index, endpoint)),
                 );
             }
-            let (declared, exact) = Self::declared_peak_gb(&peaks, lane, &tier);
-            let (installed_peak, estimated) = match declared {
-                Some(gb) => (Some(gb), !exact),
-                None => match lane {
-                    Lane::Mlx => (self.mlx_estimated_peak_gb(&tier), true),
-                    Lane::Candle => (None, false),
-                },
+            let (installed_host, installed_estimated) = if self.tiered_describer {
+                (self.describer_floor_gb(lane, &tier), false)
+            } else {
+                let (declared, exact) = Self::declared_peak_gb(&peaks, lane, &tier);
+                let (installed_peak, estimated) = match declared {
+                    Some(gb) => (Some(gb), !exact),
+                    None => match lane {
+                        Lane::Mlx => (self.mlx_estimated_peak_gb(&tier), true),
+                        Lane::Candle => (None, false),
+                    },
+                };
+                (
+                    installed_peak.and_then(|peak| host_gb_for_peak_gb(peak, lane)),
+                    installed_peak.is_some() && estimated,
+                )
             };
-            row.insert(
-                "installedHostGb".to_owned(),
-                json!(installed_peak.and_then(|peak| host_gb_for_peak_gb(peak, lane))),
-            );
-            row.insert(
-                "installedEstimated".to_owned(),
-                json!(installed_peak.is_some() && estimated),
-            );
+            row.insert("installedHostGb".to_owned(), json!(installed_host));
+            row.insert("installedEstimated".to_owned(), json!(installed_estimated));
             row.insert(
                 "floorGb".to_owned(),
                 json!(self.blanket_floor_gb(lane, Some(&tier))),

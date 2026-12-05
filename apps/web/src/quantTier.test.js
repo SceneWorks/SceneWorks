@@ -994,6 +994,57 @@ describe("qwen_image_2_1 tier surface", () => {
   });
 });
 
+// SW-7384 — a tiered describer is offered the tiers its worker accepts: each threshold is the floor
+// the worker admits against (a Mac's total memory, a card's free memory), not the image models'
+// resident-plus-transient estimate. Driven off the served catalog fixture.
+describe("tiered describer tiers in the Model Manager", () => {
+  function catalogModel(id) {
+    const entry = manifestById.get(id);
+    return {
+      id,
+      hasVariantMatrix: true,
+      installState: "missing",
+      memoryGuidance: candidateById.get(id).memoryGuidance,
+      variants: [
+        ...new Set(
+          entry.downloads
+            .filter((download) => download.coRequisite !== true && download.variant)
+            .map((download) => download.variant),
+        ),
+      ].map((variant) => ({ variant, installState: "missing", cacheState: "missing" })),
+    };
+  }
+  const variantOf = (model, tier) => model.variants.find((variant) => variant.variant === tier);
+
+  // *Mutation that reds this:* quoting Qwen4 q4 from its resident weights plus the image transient
+  // (about 39 GB), which flags q4 over budget on the 32 GB Mac its worker accepts it on.
+  it("offers Qwen4 q4 and not q8 on a 32 GB Mac, q8 on a 64 GB Mac and q4 on a 24 GB card", () => {
+    const model = catalogModel("vision_describe_qwen4_35b_a3b");
+    const mac = { model, backend: "mlx" };
+    expect(suggestTier(model, 32, mac)).toBe("q4");
+    expect(tierFits(variantOf(model, "q4"), 32, mac)).toBe(true);
+    expect(tierFits(variantOf(model, "q8"), 32, mac)).toBe(false);
+    expect(suggestTier(model, 48, mac)).toBe("q4");
+    expect(suggestTier(model, 64, mac)).toBe("q8");
+    expect(suggestTier(model, 96, mac)).toBe("bf16");
+    const card = { model, backend: "candle" };
+    expect(suggestTier(model, 23.99, card)).toBe("q4");
+    expect(tierFits(variantOf(model, "q4"), 23.99, card)).toBe(true);
+    expect(tierFits(variantOf(model, "q8"), 23.99, card)).toBe(false);
+  });
+
+  it("offers Qwen3.8 each tier from its own floor", () => {
+    const model = catalogModel("vision_describe_qwen3_8_27b");
+    const mac = { model, backend: "mlx" };
+    expect(tierFits(variantOf(model, "q4"), 32, mac)).toBe(true);
+    expect(suggestTier(model, 32, mac)).toBe("q4");
+    expect(suggestTier(model, 48, mac)).toBe("q8");
+    expect(suggestTier(model, 64, mac)).toBe("q8");
+    expect(suggestTier(model, 96, mac)).toBe("bf16");
+    expect(suggestTier(model, 23.99, { model, backend: "candle" })).toBe("q4");
+  });
+});
+
 // sc-24112 review — the per-tier floors reach the Model Manager's fit questions, driven off the
 // SHIPPED catalog rather than hand-typed numbers. Since SW-7032 every memory number is the API's
 // served `memoryGuidance` (here the native catalog fixture the Rust dump emits); the web only reads it.
