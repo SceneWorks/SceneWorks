@@ -241,4 +241,66 @@ fn cfg_zero_star_request_validation_and_chained_operator_enforce_hook4_and_hook5
         unguided_err.field,
         "advanced.chainedDenoisePasses.passes[0].guidance_operator"
     );
+
+    // 6. Simultaneous `advanced.cfgZeroStar: true` + conflicting explicit per-pass
+    //    `guidance_operator` (not `cfg_zero_star`) is refused with a typed `ValidationRefusal`
+    //    in both `validate_shape` and `validate`, while matching/omitted passes are accepted.
+    let conflicting_payload = base_image_payload(json!({
+        "cfgZeroStar": true,
+        "chainedDenoisePasses": {
+            "version": 1,
+            "passes": [
+                { "steps": 6, "denoise": 1.0 },
+                { "steps": 4, "denoise": 0.4, "guidance_operator": "plain_cfg" }
+            ]
+        }
+    }));
+    let conflict_shape_err = validate_shape("image", &conflicting_payload)
+        .expect_err("simultaneous cfgZeroStar=true and plain_cfg pass must fail shape validation");
+    assert_eq!(conflict_shape_err.code, "invalid_generation_option");
+    assert_eq!(
+        conflict_shape_err.field,
+        "advanced.chainedDenoisePasses.passes[1].guidance_operator"
+    );
+    assert!(
+        conflict_shape_err.detail.contains(
+            "advanced.cfgZeroStar conflicts with explicit pass 1 guidance_operator 'plain_cfg'"
+        ),
+        "detail: {}",
+        conflict_shape_err.detail
+    );
+    let conflict_val_err = validate("image", &conflicting_payload, &guided_with_feature)
+        .expect_err("simultaneous cfgZeroStar=true and plain_cfg pass must fail validate");
+    assert_eq!(conflict_val_err.code, "invalid_generation_option");
+    assert_eq!(
+        conflict_val_err.field,
+        "advanced.chainedDenoisePasses.passes[1].guidance_operator"
+    );
+
+    // Matching explicit `cfg_zero_star` + omitted `guidance_operator` passes succeed when enabled.
+    let compatible_payload = base_image_payload(json!({
+        "cfgZeroStar": true,
+        "chainedDenoisePasses": {
+            "version": 1,
+            "passes": [
+                { "steps": 6, "denoise": 1.0 },
+                { "steps": 4, "denoise": 0.4, "guidance_operator": "cfg_zero_star" }
+            ]
+        }
+    }));
+    validate("image", &compatible_payload, &guided_with_feature)
+        .expect("cfgZeroStar=true with omitted or matching cfg_zero_star passes must succeed");
+
+    // When `cfgZeroStar: false`, explicit `plain_cfg` on a chained pass is not conflicted.
+    let inert_with_explicit = base_image_payload(json!({
+        "cfgZeroStar": false,
+        "chainedDenoisePasses": {
+            "version": 1,
+            "passes": [
+                { "steps": 6, "denoise": 1.0, "guidance_operator": "plain_cfg" }
+            ]
+        }
+    }));
+    validate("image", &inert_with_explicit, &guided_with_feature)
+        .expect("cfgZeroStar=false must not conflict with explicit per-pass guidance_operator");
 }
