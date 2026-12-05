@@ -279,6 +279,11 @@ string_enum! {
         // derived preview PNG). Native MLX on macOS and Candle/CUDA off-Mac; GPU-required like
         // generation.
         ImageDepth => "image_depth",
+        // DLSS 5 neural rendering of an existing image (Image Editor, SW-F396): runs the user's own
+        // `video2dlssnr` program on the visible picture; the result becomes a new layer. Windows with a
+        // Blackwell NVIDIA card only, and only on a worker whose desktop shell passed the setup check
+        // (`crate::dlss5`). GPU-required.
+        ImageDlss5 => "image_dlss5",
         // Standalone upscale of an existing VIDEO asset (Video Studio, epic 4811 /
         // sc-4816) — SceneWorks' first video upscaler. Native-MLX SeedVR2 one-step
         // super-resolution on the macOS Rust worker (zero-Python, epic 3482): decode
@@ -551,6 +556,9 @@ string_enum! {
         // worker on macOS and the Candle worker off-Mac when the Iris depth provider is linked.
         // See jobs_store::job_requires_gpu.
         ImageDepth => "image_depth",
+        // DLSS 5 neural rendering (Image Editor, SW-F396). Advertised only by a Windows Candle worker
+        // whose desktop shell passed the DLSS 5 setup check for that worker's GPU. See `crate::dlss5`.
+        ImageDlss5 => "image_dlss5",
         // Standalone VIDEO upscale (Video Studio, epic 4811 / sc-4816). Advertised by
         // the macOS Rust/MLX worker and the off-Mac candle/CUDA worker (native
         // SeedVR2, zero-Python). GPU-required. See jobs_store::worker_supports_job.

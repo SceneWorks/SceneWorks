@@ -3107,6 +3107,10 @@ async fn validate_raw_job_payload(
     if matches!(job_type, JobType::ImageDepth) {
         crate::depth_jobs::validate_raw_image_depth_payload(payload)?;
     }
+    if matches!(job_type, JobType::ImageDlss5) {
+        sceneworks_core::dlss5::ImageDlss5JobPayload::from_job_payload(payload)
+            .map_err(ApiError::bad_request)?;
+    }
     // A trained Iris depth / restoration model named by `irisModel` (sc-25687 / sc-25688) must be a
     // registered model of that task.
     let trained = match job_type {

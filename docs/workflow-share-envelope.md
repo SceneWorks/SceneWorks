@@ -920,6 +920,7 @@ deferred.
 | `crates/sceneworks-worker/src/video_jobs/mod.rs` | `video_workflow_metadata` | Embeds — the funnel every *generated* clip is encoded through, whatever engine or studio produced it. |
 | `crates/sceneworks-worker/src/video_jobs/seedvr2.rs` | `seedvr2_workflow_metadata` | Embeds — the SeedVR2 video upscale's own clip. macOS + candle-gated; the scan is textual, so it is read on every platform. |
 | `crates/sceneworks-worker/src/segment_jobs.rs` | `run_image_segment_job` | Declines — a smart-select mask has no generation recipe to replay, and is grayscale. |
+| `crates/sceneworks-worker/src/dlss5_jobs.rs` | `run_image_dlss5_job_using` | Declines — an Image Editor DLSS 5 layer is a pass over whatever the document showed, so there is no generation recipe to replay. The editor records the edit and its settings on the image it saves. |
 
 <!-- END PINNED: write-seams -->
 

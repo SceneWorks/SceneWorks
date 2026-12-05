@@ -234,6 +234,13 @@ pub(crate) fn with_candle_capabilities(
             // A job-type capability (the depth task is not a registry modality), advertised
             // explicitly like smart-select.
             extend_capabilities_unique(&mut gpu.capabilities, [WorkerCapability::ImageDepth]);
+            // DLSS 5 (SW-F396): only when the desktop shell's setup check passed for THIS GPU. The
+            // card floor is checked again here so the spawn environment alone can't advertise it.
+            if compute_cap.is_some_and(|cap| cap >= sceneworks_core::dlss5::MIN_COMPUTE_CAP)
+                && crate::dlss5_jobs::Dlss5Tool::for_gpu(&gpu.id).is_some()
+            {
+                extend_capabilities_unique(&mut gpu.capabilities, [WorkerCapability::ImageDlss5]);
+            }
             // DWPose whole-body pose detection (sc-5496, epic 5482): the off-Mac sibling of the macOS
             // `ort`/CoreML path (sc-3487) — the same RTMW detector via `pose_jobs::run_pose_detect_job`
             // with the CUDA execution provider, serving `pose_detect` for the Pose Library "create from

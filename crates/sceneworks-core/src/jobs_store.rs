@@ -8009,6 +8009,7 @@ fn job_requires_gpu(job_type: &JobType) -> bool {
             | JobType::ImageDetail
             | JobType::ImageSegment
             | JobType::ImageDepth
+            | JobType::ImageDlss5
             | JobType::VideoGenerate
             | JobType::VideoExtend
             | JobType::VideoBridge

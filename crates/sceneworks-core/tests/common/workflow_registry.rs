@@ -634,6 +634,16 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
              change its colour type.",
         ),
     },
+    WorkflowWriteSeam {
+        path: "crates/sceneworks-worker/src/dlss5_jobs.rs",
+        function: "run_image_dlss5_job_using",
+        lane: "POST /api/v1/jobs type=image_dlss5 — the Image Editor's DLSS 5 layer",
+        disposition: SeamDisposition::Declines(
+            "The job's PNG is an editor layer, not a generated image: it is a pass over whatever the \
+             document showed, so there is no generation recipe to replay. The edit and its settings \
+             are recorded on the image the editor saves.",
+        ),
+    },
 ];
 
 /// The builder behind an upscaled clip (sc-15956 review).
