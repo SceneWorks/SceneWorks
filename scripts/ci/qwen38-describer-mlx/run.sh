@@ -6,9 +6,8 @@
 # derived from (floor = ceil(peak GiB / 0.9), the catalog's MLX fit rule).
 #
 # Safety, in order, before any GPU work:
-#   * the runner must be the one QWEN38_MAC_RUNNER selects: nax-macos-2 (the default), or nax-macos
-#     (Michael's dev Mac) only on a loan he approved for that run; on nax-macos the hub and the build
-#     target live on /Volumes/Models, never the internal disk;
+#   * the workflow routes by label (cv-validation, carried only by nax-macos-2); this script never
+#     asserts the runner's name. QWEN38_MAC_RUNNER must be cv-validation or the legacy nax-macos-2;
 #   * >= 128 GiB unified memory, and `memory_pressure` free GiB >= the cap + 10 GiB right before the run;
 #   * the test binary runs under the external phys_footprint guard (iris-mlx-real-weights/tree_guard.py)
 #     that SIGTERMs it at the cap or the wall limit (MLX is never SIGKILLed mid-buffer from here), and
@@ -40,7 +39,7 @@
 # Inputs (env): QWEN38_JOB = describer | expander | compare, QWEN38_DRY_RUN = true | false, QWEN38_FRESH_HUB = true | false (default false),
 # QWEN38_EXPANDER_MODEL = minimax | abliterated (default minimax),
 # QWEN38_TIER = q4 | q8 | bf16,
-# QWEN38_IMAGE_SIDE = default | 1536, QWEN38_EVIDENCE_DIR, QWEN38_MAC_RUNNER = nax-macos | nax-macos-2.
+# QWEN38_IMAGE_SIDE = default | 1536, QWEN38_EVIDENCE_DIR, QWEN38_MAC_RUNNER = cv-validation | nax-macos-2.
 set -euo pipefail
 
 out="${QWEN38_EVIDENCE_DIR:?}"
@@ -101,16 +100,9 @@ mem_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 } | tee "$out/host.txt"
 selected="${QWEN38_MAC_RUNNER:?}"
 case "$selected" in
-  nax-macos-2) weights_root="$HOME/sceneworks-rw-weights" ;;
-  nax-macos)
-    [[ -d /Volumes/Models && -w /Volumes/Models ]] || { echo "::error::/Volumes/Models is not writable"; exit 1; }
-    weights_root="/Volumes/Models/sceneworks-rw-weights" ;;
-  *) echo "::error::QWEN38_MAC_RUNNER must be nax-macos or nax-macos-2, got $selected"; exit 1 ;;
+  cv-validation|nax-macos-2) weights_root="$HOME/sceneworks-rw-weights" ;;
+  *) echo "::error::QWEN38_MAC_RUNNER must be cv-validation or nax-macos-2, got $selected"; exit 1 ;;
 esac
-if [[ "${RUNNER_NAME:-}" != "$selected" ]]; then
-  echo "::error::refusing: selected $selected, landed on ${RUNNER_NAME:-unknown}; no GPU work was started"
-  exit 1
-fi
 if (( mem_gib < 128 )); then
   echo "::error::refusing: $mem_gib GiB unified memory (< 128 GiB)"
   exit 1

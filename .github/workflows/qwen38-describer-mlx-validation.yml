@@ -2,8 +2,7 @@ name: Qwen3.8 27B describer MLX validation
 
 # Real model inference is opt-in, never ordinary PR/main CI (SW-7202). The MLX twin of
 # qwen38-describer-validation.yml: describes one synthetic scene with the worker's Qwen3.8 27B
-# describer on the catalog's pinned MLX tier, on the Mac `mac_runner` names (the script refuses any
-# other runner), and records the process's exact peak footprint under the
+# describer on the catalog's pinned MLX tier, on the Mac that carries label `cv-validation`, and records the process's exact peak footprint under the
 # external phys_footprint guard. That peak is the MLX floor's measured anchor
 # (floor = ceil(peak GiB / 0.9)). Fetches the tier into the task-owned hub when it is not resident.
 #
@@ -19,11 +18,11 @@ name: Qwen3.8 27B describer MLX validation
 # dispatch it through qwen38-describer-validation.yml (`-f backend=mlx`), which calls this file as a
 # reusable workflow from the ref it was dispatched on. Direct `workflow_dispatch` works once on main.
 #
-# `nax-macos-2` (label `rw-llm`) is the default Mac. Its drive was replaced on 2026-11-19 and its hub
-# starts empty: run.sh downloads the pinned tier, the prompt files (expander job only) and the selected block drafts into the
-# hub when they are missing (it refuses a download that would leave under 25 GB free). `nax-macos`
-# (label `rw-starvector`) is Michael's dev Mac: choose it only on a loan he approved for that run; its
-# hub and build target live on /Volumes/Models.
+# The job runs on label `cv-validation`, which only `nax-macos-2` carries (never Michael's dev Mac,
+# `nax-macos`); it asserts nothing about the runner's name. `mac_runner` accepts `cv-validation` (the
+# default) and the legacy `nax-macos-2`, which means the same. nax-macos-2's drive was replaced on
+# 2026-11-19 and its hub starts empty: run.sh downloads the pinned tier, the prompt files (expander job only) and the selected block drafts into the
+# hub when they are missing (it refuses a download that would leave under 25 GB free).
 #
 # `block_draft` (SW-7204) picks what the run checks about the Qwen3.8-27B block drafter. Every
 # request sends `speculative: auto`, checked linearly; both jobs load an installed draft (DFlash2 /
@@ -82,10 +81,10 @@ on:
         type: string
         default: "1536"
       mac_runner:
-        description: nax-macos-2 (default; run.sh downloads missing weights into its empty hub) or nax-macos (Michael's dev Mac, only on a loan he approved)
+        description: cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. The job routes by label, never by runner name; Michael's dev Mac is not selectable
         required: false
         type: string
-        default: nax-macos-2
+        default: cv-validation
   workflow_dispatch:
     inputs:
       job:
@@ -129,18 +128,20 @@ on:
         options: ["1536", default]
         default: "1536"
       mac_runner:
-        description: nax-macos-2 (default; run.sh downloads missing weights into its empty hub) or nax-macos (Michael's dev Mac, only on a loan he approved)
+        description: cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. Michael's dev Mac is not selectable
         required: true
         type: choice
-        options: [nax-macos, nax-macos-2]
-        default: nax-macos-2
+        options: [cv-validation, nax-macos-2]
+        default: cv-validation
 
 permissions:
   contents: read
 
 jobs:
   qwen38-describer-mlx:
-    runs-on: [self-hosted, macOS, ARM64, "${{ inputs.mac_runner == 'nax-macos' && 'rw-starvector' || 'rw-llm' }}"]
+    # Routed by label only: cv-validation is carried by nax-macos-2 alone, never by Michael's dev Mac.
+    # `mac_runner` (cv-validation, or the legacy nax-macos-2) is checked by run.sh before any work.
+    runs-on: [self-hosted, macOS, ARM64, real-weights, cv-validation]
     # compare: two loads, 40 describes and, the first time, the download of both tiers.
     timeout-minutes: ${{ inputs.job == 'compare' && 360 || 120 }}
     concurrency:
@@ -162,10 +163,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Refuse any runner but the selected Mac before build
-        run: |
-          echo "runner: $RUNNER_NAME (selected: $QWEN38_MAC_RUNNER)"
-          [[ "$RUNNER_NAME" == "$QWEN38_MAC_RUNNER" ]] || { echo "::error::selected $QWEN38_MAC_RUNNER but landed on $RUNNER_NAME"; exit 1; }
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
