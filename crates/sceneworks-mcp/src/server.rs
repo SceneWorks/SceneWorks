@@ -914,16 +914,15 @@ pub struct SubmitVideoJobArgs {
     )]
     pub reference_audio_asset_ids: Option<Vec<String>>,
     /// SW-6056. Saved MiniMax-H3 RefMods (stored reference latents). Only a model declaring
-    /// `limits.maxRefMods` (both MiniMax-H3 entries) accepts them; every other model refuses a
-    /// non-empty list at enqueue.
+    /// `limits.maxRefMods` accepts them, including imported MiniMax-H3 fine-tunes.
     #[schemars(
-        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other video model rejects a non-empty list (generate_image takes them on minimax_h3_image). On minimax_h3_ref a contributing RefMod (strength > 0) is a visual partner for an audio reference; audio beside only zero-strength RefMods is refused."
+        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). MiniMax-H3 (minimax_h3: generate and extend), MiniMax-H3 References (minimax_h3_ref: reference and extend), and imported FL2VA, Ref2VA and hybrid fine-tunes (their declared modes) accept them. Use the selected model ID, including the import's own ID. On reference-capable checkpoints a contributing RefMod counts as a visual reference, including when paired with audio."
     )]
     pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
     /// SW-6059. The request-level RefMod composition, passed to the API unchanged (typed and
     /// resolved there by the engine).
     #[schemars(
-        description = "Optional MiniMax-H3 RefMod composition: {\"retention\": 0..1 master strength multiplied into every RefMod (or fully_preserved=1, partially_preserved=0.7, attribute_transfer=0.4, weak_reference=0.15), \"axes\": [{\"id\", \"value\": -1..1}] signed A/B axes the RefMods' options.axis refer to (negative selects side a, positive side b, the magnitude scales strength, 0 selects neither), \"scrambleSeed\": 0..2147483647 deterministically shuffles the expanded RefMods and keeps a seeded subset (-1 or omit = off), \"stepCurve\": {\"direction\", \"shape\", \"value\"} re-mixes every condition latent per denoising step}. Only the MiniMax-H3 entries accept it."
+        description = "Optional MiniMax-H3 RefMod composition: {\"retention\": 0..1 master strength multiplied into every RefMod (or fully_preserved=1, partially_preserved=0.7, attribute_transfer=0.4, weak_reference=0.15), \"axes\": [{\"id\", \"value\": -1..1}] signed A/B axes the RefMods' options.axis refer to (negative selects side a, positive side b, the magnitude scales strength, 0 selects neither), \"scrambleSeed\": 0..2147483647 deterministically shuffles the expanded RefMods and keeps a seeded subset (-1 or omit = off), \"stepCurve\": {\"direction\", \"shape\", \"value\"} re-mixes every condition latent per denoising step}. MiniMax-H3 video models accept it in their supported modes, including imported fine-tunes."
     )]
     pub ref_mod_composition: Option<Map<String, Value>>,
     /// SW-6060. MiniMax-H3 continuation guide length, carried in `advanced.motionAnchorFrames`.
@@ -1113,7 +1112,7 @@ pub struct ComposeRefModsArgs {
     )]
     pub project_id: Option<String>,
     #[schemars(
-        description = "The model the draft targets (minimax_h3 or minimax_h3_ref for video, minimax_h3_image for an image): its limits.maxRefMods and composition admission are checked exactly as at submission. Omit to preview a video draft without a model."
+        description = "The model ID the draft targets: a MiniMax-H3 video model (including imported fine-tunes), or minimax_h3_image. Its limits.maxRefMods and composition rules apply. Omit to preview a video draft without a model."
     )]
     pub model: Option<String>,
     #[schemars(
@@ -1141,9 +1140,13 @@ pub struct ComposeRefModsArgs {
     #[schemars(description = "Native reference image asset ids (priced by their size).")]
     pub reference_asset_ids: Option<Vec<String>>,
     #[schemars(
-        description = "An image draft's source image asset id: the first native reference."
+        description = "First keyframe for a video draft, or first native reference for an image draft."
     )]
     pub source_asset_id: Option<String>,
+    #[schemars(description = "Last keyframe asset id for a video draft.")]
+    pub last_frame_asset_id: Option<String>,
+    #[schemars(description = "Native audio reference asset ids for a video draft.")]
+    pub reference_audio_asset_ids: Option<Vec<String>>,
     #[schemars(description = "An image draft's mask asset id: the next native reference.")]
     pub mask_asset_id: Option<String>,
     #[schemars(
@@ -1307,7 +1310,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "List saved MiniMax-H3 RefMods (stored reference latents built from project stills, videos, GIFs, datasets and folders). Returns compact entries: id (use in submit_video_job or generate_image refModIds), name, description, conceptType, tags, kind (image/video), mode, tokenCount, latentShape (the actual saved geometry), installState, artifactSha256 (pin it in refModIds), scope (global or project) with projectId, baseModel and createdAt. RefMods condition both MiniMax-H3 video entries, minimax_h3 (generate, extend) and minimax_h3_ref (reference, extend), and the image model minimax_h3_image. Create one with create_ref_mod."
+        description = "List saved MiniMax-H3 RefMods (stored reference latents built from project stills, videos, GIFs, datasets and folders). Returns compact entries: id (use in submit_video_job or generate_image refModIds), name, description, conceptType, tags, kind (image/video), mode, tokenCount, latentShape (the actual saved geometry), installState, artifactSha256 (pin it in refModIds), scope (global or project) with projectId, baseModel and createdAt. RefMods condition MiniMax-H3 video models, including imported fine-tunes, and minimax_h3_image. Create one with create_ref_mod."
     )]
     async fn list_ref_mods(
         &self,
@@ -1558,7 +1561,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "Create a MiniMax-H3 RefMod WITHOUT waiting from an ordered mix of project stills, videos, GIFs, training datasets and folders, with optional subject masks (the H3 video VAE encodes the sources; no DiT or text encoder). Recipe fields default to the identity preset: encode mode, short edge 1024, token budget 8192, concept identity; mode training gives pooled (refineSteps 0) or refined RefMods. Returns the job id, the new refModId and the estimated token count; poll get_job_status, then list_ref_mods once completed. Use the RefMod with submit_video_job on minimax_h3 (generate, extend) or minimax_h3_ref (reference, extend)."
+        description = "Create a MiniMax-H3 RefMod WITHOUT waiting from an ordered mix of project stills, videos, GIFs, training datasets and folders, with optional subject masks (the H3 video VAE encodes the sources; no DiT or text encoder). Recipe fields default to the identity preset: encode mode, short edge 1024, token budget 8192, concept identity; mode training gives pooled (refineSteps 0) or refined RefMods. Returns the job id, the new refModId and the estimated token count; poll get_job_status, then list_ref_mods once completed. Use the RefMod with submit_video_job on a MiniMax-H3 video model in a supported mode, or with generate_image on minimax_h3_image."
     )]
     async fn create_ref_mod(
         &self,
@@ -3858,6 +3861,14 @@ pub(crate) fn compose_ref_mods_body(args: &ComposeRefModsArgs) -> Value {
             "sourceAssetId",
             args.source_asset_id.clone().map(Value::String),
         ),
+        (
+            "lastFrameAssetId",
+            args.last_frame_asset_id.clone().map(Value::String),
+        ),
+        (
+            "referenceAudioAssetIds",
+            args.reference_audio_asset_ids.clone().map(|ids| json!(ids)),
+        ),
         ("maskAssetId", args.mask_asset_id.clone().map(Value::String)),
     ];
     let mut advanced = Map::new();
@@ -6102,6 +6113,32 @@ mod tests {
             verdict.is_some(),
             "the base entry has no reference_to_video mode"
         );
+    }
+
+    #[test]
+    fn compose_ref_mods_forwards_imported_h3_conditioning() {
+        for (mode, conditioning) in [
+            (
+                "first_last_frame",
+                json!({"sourceAssetId": "first", "lastFrameAssetId": "last"}),
+            ),
+            ("reference", json!({"referenceAudioAssetIds": ["audio_1"]})),
+        ] {
+            let mut draft = json!({
+                "model": "imported_h3", "mode": mode, "refModIds": [{"id": "refmod_a"}]
+            });
+            draft
+                .as_object_mut()
+                .unwrap()
+                .extend(conditioning.as_object().unwrap().clone());
+            let args = serde_json::from_value(draft).unwrap();
+            let body = compose_ref_mods_body(&args);
+            assert_eq!(body["model"], "imported_h3");
+            assert_eq!(body["mode"], compose_api_mode(mode));
+            for (key, value) in conditioning.as_object().unwrap() {
+                assert_eq!(&body[key], value, "{key}");
+            }
+        }
     }
 }
 

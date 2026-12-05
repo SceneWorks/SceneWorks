@@ -125,8 +125,6 @@ pub struct MinimaxH3Composition {
     pub audio: usize,
     /// RefMods that contribute (strength > 0); zero-strength selections inject nothing.
     pub ref_mods: usize,
-    /// Every RefMod selection, zero-strength included.
-    pub ref_mod_entries: usize,
     /// `advanced.motionAnchorFrames` as authored (`None` = default).
     pub anchor_frames: Option<Value>,
     /// `advanced.trimOverlap` as authored (`None` = default on).
@@ -185,7 +183,6 @@ impl MinimaxH3Composition {
                 &ref_mods,
                 payload.get(crate::ref_mods::REF_MOD_COMPOSITION_FIELD),
             ),
-            ref_mod_entries: ref_mods.len(),
             anchor_frames: advanced.and_then(|a| a.get("motionAnchorFrames")).cloned(),
             trim_overlap: advanced.and_then(|a| a.get("trimOverlap")).cloned(),
             frames,
@@ -389,13 +386,12 @@ pub fn minimax_h3_guide_aspect_error(
 }
 
 /// The refusal for an IMPORTED H3 checkpoint bound to `c.model`'s partition (SW-6060 review), or
-/// `None`. An imported checkpoint serves only the audited pre-SW-6060 shapes of its declared
-/// partition: the catalog rule first, then
+/// `None`. Apply the catalog conditioning rule and then the imported partition's task limits:
 ///
 /// * the reference partition: `reference_to_video` with at least one CONTRIBUTING reference — a
 ///   native one or a RefMod with strength > 0 — and no keyframe or continuation, because a
 ///   text-only or zero-strength-only request is not part of its declared task;
-/// * the base partition: no RefMods and no continuation.
+/// * the base partition: text or keyframe generation with optional RefMods.
 pub fn minimax_h3_imported_composition_error(c: &MinimaxH3Composition) -> Option<String> {
     if let Some(error) = minimax_h3_composition_error(c) {
         return Some(error);
@@ -416,10 +412,10 @@ pub fn minimax_h3_imported_composition_error(c: &MinimaxH3Composition) -> Option
                     .to_owned(),
             );
         }
-    } else if c.mode == "extend_clip" || c.ref_mod_entries > 0 {
+    } else if c.mode == "extend_clip" {
         return Some(
             "an imported base-partition checkpoint serves text, image and first/last-frame \
-             renders only — no RefMods and no clip continuation."
+             renders, with optional RefMods."
                 .to_owned(),
         );
     }
@@ -514,12 +510,12 @@ mod tests {
             json!({"model":"minimax_h3_ref","mode":"reference_to_video","refModIds":[{"id":"a","strength":0}]}),
             json!({"model":"minimax_h3_ref","mode":"reference_to_video","referenceAssetIds":["i"],"sourceAssetId":"k"}),
             json!({"model":"minimax_h3_ref","mode":"extend_clip","sourceClipAssetId":"c","referenceAssetIds":["i"]}),
-            json!({"model":"minimax_h3","mode":"text_to_video","refModIds":[{"id":"a","strength":0}]}),
             json!({"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"c"}),
         ] {
             assert!(imported(refused.clone()).is_some(), "{refused}");
         }
-        assert!(imported(json!({"model":"minimax_h3","mode":"first_last_frame","sourceAssetId":"a","lastFrameAssetId":"b"})).is_none());
+        assert!(imported(json!({"model":"minimax_h3","mode":"first_last_frame","sourceAssetId":"a","lastFrameAssetId":"b","refModIds":[{"id":"a"}]})).is_none());
+        assert!(imported(json!({"model":"minimax_h3","mode":"text_to_video","refModIds":[{"id":"a","strength":0}]})).is_none());
     }
 
     #[test]

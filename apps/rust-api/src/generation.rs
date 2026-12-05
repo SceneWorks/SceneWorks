@@ -3060,7 +3060,7 @@ pub(crate) async fn create_video_job(
         ) {
             return Err(ApiError::bad_request(message));
         }
-        // SW-6056: RefMods reach only a model declaring `limits.maxRefMods` (the Ref2VA partition).
+        // RefMods follow the resolved model's declared cap, including imported H3 checkpoints.
         if let Some(message) = sceneworks_core::refmod::ref_mod_limit_error(
             &model_id,
             payload.ref_mod_ids.len(),
@@ -3962,10 +3962,11 @@ mod imported_minimax_h3_video_tests {
             .expect("worker advertises all imported bytes");
     }
 
-    async fn create_project(app: &axum::Router) {
+    async fn create_project(app: &axum::Router) -> String {
         let (status, project) =
             crate::tests::support::create_project(app.clone(), &"Imported H3").await;
         assert_eq!(status, StatusCode::CREATED, "project create: {project}");
+        project["id"].as_str().expect("project id").to_owned()
     }
 
     async fn catalog_row(app: &axum::Router) -> Value {
@@ -3980,13 +3981,13 @@ mod imported_minimax_h3_video_tests {
             .expect("the imported entry is listed")
     }
 
-    async fn enqueue_t2v(app: &axum::Router) -> (StatusCode, Value) {
+    async fn enqueue_t2v(app: &axum::Router, project_id: &str) -> (StatusCode, Value) {
         request(
             app.clone(),
             "POST",
             "/api/v1/video/jobs",
             json!({
-                "projectId": "project-1",
+                "projectId": project_id,
                 "model": IMPORTED_ID,
                 "mode": "text_to_video",
                 "prompt": "a courier crosses a rain-lit square"
@@ -4004,6 +4005,7 @@ mod imported_minimax_h3_video_tests {
 
         assert_eq!(row["type"], "video");
         assert_eq!(row["catalogScope"], "user");
+        assert_eq!(row["limits"]["maxRefMods"], 8);
         assert_eq!(
             row["capabilities"],
             json!(["text_to_video", "image_to_video", "first_last_frame"])
@@ -4051,20 +4053,71 @@ mod imported_minimax_h3_video_tests {
     }
 
     #[tokio::test]
-    async fn a_public_request_for_the_imported_h3_entry_enqueues_with_its_binding() {
+    async fn an_imported_h3_request_with_ref_mods_enqueues_with_its_binding() {
+        use base64::Engine as _;
+        use sceneworks_core::refmod::fixtures::{small_meta, small_refmod};
+
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let imported = imported_entry(&temp_dir, true);
         let (app, state) = app_and_state_with(&temp_dir, Value::Object(imported.entry.clone()));
         register_imported_h3_worker(&state, &Value::Object(imported.entry.clone()));
-        create_project(&app).await;
+        let project_id = create_project(&app).await;
 
-        let (status, job) = enqueue_t2v(&app).await;
+        let bytes = small_refmod(Some(&small_meta("Rain", "a raincoat")), [1, 2, 4], "F16", 0);
+        let (status, ref_mod) = request(app.clone(), "POST", "/api/v1/ref-mods/import", json!({
+            "sources": [{"fileName": "rain.safetensors", "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes)}]
+        })).await;
+        assert_eq!(status, StatusCode::CREATED, "{ref_mod}");
+        let id = ref_mod["imported"][0]["id"]
+            .as_str()
+            .expect("imported RefMod");
+        let artifact_hash = ref_mod["imported"][0]["artifactSha256"]
+            .as_str()
+            .expect("published RefMod digest");
+        let body = json!({
+            "projectId": project_id, "model": IMPORTED_ID, "mode": "text_to_video",
+            "prompt": "a courier crosses a rain-lit square",
+            "refModIds": [{"id": id, "strength": 0.8, "options": {"copies": 2}}],
+            "refModComposition": {"retention": 0.7}
+        });
+        let mut keyframe_draft = body.clone();
+        keyframe_draft["mode"] = json!("image_to_video");
+        keyframe_draft["sourceAssetId"] = json!("first");
+        keyframe_draft["width"] = json!(1344);
+        keyframe_draft["height"] = json!(768);
+        keyframe_draft["duration"] = json!(5.1667);
+        keyframe_draft["fps"] = json!(24);
+        let (status, preview) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/ref-mods/compose",
+            keyframe_draft,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["refModTokens"], 4);
+        assert_eq!(
+            preview["totalTokens"], 1012,
+            "42 × 24 keyframe tokens and 4 RefMod tokens"
+        );
+
+        let (status, job) = request(app, "POST", "/api/v1/video/jobs", body.clone()).await;
         assert_eq!(status, StatusCode::CREATED, "enqueue answered: {job}");
         assert_eq!(job["type"], "video_generate");
         assert_eq!(job["status"], "queued", "{job}");
         // The request names the IMPORTED id — no builtin id anywhere — and the worker receives the
         // plan identity and binding it resolves through.
         assert_eq!(job["payload"]["model"], IMPORTED_ID);
+        assert_eq!(job["payload"]["refModIds"][0]["id"], id);
+        assert_eq!(
+            job["payload"]["refModIds"][0]["artifactSha256"],
+            artifact_hash
+        );
+        assert_eq!(job["payload"]["refModIds"][0]["options"]["copies"], 2);
+        assert_eq!(
+            job["payload"]["refModComposition"],
+            body["refModComposition"]
+        );
         let entry = &job["payload"]["modelManifestEntry"];
         assert_eq!(
             entry["importPlan"]["checkpointId"],
@@ -4121,9 +4174,9 @@ mod imported_minimax_h3_video_tests {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let imported = imported_entry(&temp_dir, false);
         let app = app_with(&temp_dir, Value::Object(imported.entry.clone()));
-        create_project(&app).await;
+        let project_id = create_project(&app).await;
 
-        let (status, error) = enqueue_t2v(&app).await;
+        let (status, error) = enqueue_t2v(&app, &project_id).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "answered: {error}");
         assert!(
             error.to_string().contains("no backend implements it"),

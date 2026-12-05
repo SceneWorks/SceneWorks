@@ -3035,7 +3035,9 @@ fn verify_imported_h3_pruning_directory_with_check(
 /// frame lattice, sampling defaults, resident tier order). The imported request itself is what
 /// every identity-bearing record is written from.
 #[cfg(native_lane)]
-fn imported_minimax_h3_partition_request(request: &VideoRequest) -> WorkerResult<VideoRequest> {
+pub(super) fn imported_minimax_h3_partition_request(
+    request: &VideoRequest,
+) -> WorkerResult<VideoRequest> {
     let mut partition = request.clone();
     partition.model = sceneworks_core::minimax_h3_import::entry_partition_model(
         &request.model_manifest_entry,
