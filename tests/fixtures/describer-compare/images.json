@@ -1,0 +1,130 @@
+{
+  "_comment": [
+    "The 20 images the Qwen4 / Qwen3.8-27B describer comparison describes (SW-F394 AT2, AT3).",
+    "Every image is already in this repository and was made by SceneWorks itself: renders of its own model runs and screenshots of its own app.",
+    "No image is downloaded. The comparison checks each file's sha256 before describing it."
+  ],
+  "schemaVersion": 1,
+  "images": [
+    {
+      "id": "sdxl-apple-resident",
+      "path": "config/sdxl-cuda-memory-endpoint-evidence/resident.png",
+      "sha256": "d6ebc54591cd4c0cccd60bcdd25d378cd1e88f52164cef4a019b0a59d749f1ba",
+      "source": "SDXL output of SceneWorks' own CUDA memory-endpoint run, recorded with its sha256 in config/sdxl-cuda-memory-endpoint-evidence/sdxl-cuda-endpoints.json (commit 3b7375b86e)"
+    },
+    {
+      "id": "sdxl-sequential",
+      "path": "config/sdxl-cuda-memory-endpoint-evidence/sequential.png",
+      "sha256": "7f4514450ef8d8fd2c7d84fa8a0e23e4b7383cc2ba0c4ef52bf383f3bde79d9e",
+      "source": "SDXL output of SceneWorks' own CUDA memory-endpoint run, recorded with its sha256 in config/sdxl-cuda-memory-endpoint-evidence/sdxl-cuda-endpoints.json (commit 3b7375b86e)"
+    },
+    {
+      "id": "flux2-dev-control",
+      "path": "docs/calibration/sc-15833/flux2_dev_control_candle.png",
+      "sha256": "926038aaa404b70e47c54991d77c831db5b88826bf52784d3bb40a0c2eeb7088",
+      "source": "FLUX.2 Dev control output of SceneWorks' flux2_dev_gpu_smoke (docs/calibration/sc-15833/capture.json, commit 0dee3feeaf)"
+    },
+    {
+      "id": "flux2-dev-edit",
+      "path": "docs/calibration/sc-15833/flux2_dev_edit_candle.png",
+      "sha256": "51500fa92ba68f72f366ab8f82e170164a12bf79336d858568f917e55138eb03",
+      "source": "FLUX.2 Dev edit output of SceneWorks' flux2_dev_gpu_smoke (docs/calibration/sc-15833/capture.json, commit 0dee3feeaf)"
+    },
+    {
+      "id": "pulid-face",
+      "path": "crates/sceneworks-memory-adapter/fixtures/pulid-reference.png",
+      "sha256": "3995f2e856346748588e76a5557516d0218f44f5663701c5a50139d50c86a7be",
+      "source": "FLUX.1-dev-generated face from SceneWorks/inference e11fd9f0 (crates/sceneworks-memory-adapter/fixtures/README.md)"
+    },
+    {
+      "id": "app-screenshot",
+      "path": "screenshot.png",
+      "sha256": "65d06e9c5694e9fff05b2582f43e575c9b8d2e808a0701d3ab43e8d63ce4d61d",
+      "source": "SceneWorks app screenshot in the README (commit 1c7c4fa8d5)"
+    },
+    {
+      "id": "app-desktop-advanced",
+      "path": "screenshot-desktop-advanced.png",
+      "sha256": "ff862540dedff1a5708527ac9d8f0af938ed98b03deed0cb5a4a0ca37aea6491",
+      "source": "SceneWorks app screenshot in the README (commit ffd792405f)"
+    },
+    {
+      "id": "app-desktop-simple",
+      "path": "screenshot-desktop-simple.png",
+      "sha256": "db3cfb46984b3bb87df77ba6788fa7d18ef2757e77eb9207b7bd6101825d8e69",
+      "source": "SceneWorks app screenshot in the README (commit ffd792405f)"
+    },
+    {
+      "id": "app-phone-simple",
+      "path": "screenshot-phone-simple.png",
+      "sha256": "b566df6026138643700fb22b8452082af01e183b373ce04f468a1de3f88fd54f",
+      "source": "SceneWorks app screenshot in the README (commit ffd792405f)"
+    },
+    {
+      "id": "style-35mm-photography",
+      "path": "apps/web/public/style-thumbs/35mm-photography.png",
+      "sha256": "78897fb07a33f10a7f2dd8ffe74d5ce1ff97910eaf5f654d33060b7f0bdf91f3",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-3d-render",
+      "path": "apps/web/public/style-thumbs/3d-render.png",
+      "sha256": "123eafe5efa62d57f70fd57b5a28ffccd30e264068b4a2acd137546c2e5a03ac",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-8-bit-style",
+      "path": "apps/web/public/style-thumbs/8-bit-style.png",
+      "sha256": "3defbccc79e284f44181dada831bd9cc7347378b2c56c6d91020303b57ddb363",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-anime-illustration",
+      "path": "apps/web/public/style-thumbs/anime-illustration.png",
+      "sha256": "2e5cc0585b12fbedeca28ee59fec2a4cdba92745affa4939b38a451756149fff",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-watercolor-painting",
+      "path": "apps/web/public/style-thumbs/watercolor-painting.png",
+      "sha256": "7aa0e160191bc9fd9ec4c82ef079b29c099782e00fbc2f15c53a0903572196be",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-charcoal-rendering",
+      "path": "apps/web/public/style-thumbs/charcoal-rendering.png",
+      "sha256": "e233a1c2032a7f34ceb2f5209846971cdfcd487d1144c68ccee4b02b48e2694e",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-low-poly",
+      "path": "apps/web/public/style-thumbs/low-poly.png",
+      "sha256": "735bce20d013e5420224bcced5cb12ed1ffa726b766c4652a3b54b97f8c000fc",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-stained-glass-flat-art",
+      "path": "apps/web/public/style-thumbs/stained-glass-flat-art.png",
+      "sha256": "5dc3b7110564280949bac64770d302adcbeb86be811382191eb4c677fa0008ea",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-woodcut",
+      "path": "apps/web/public/style-thumbs/woodcut.png",
+      "sha256": "5cb4d62b3d15c7081cabf1c0c0c6928a8b6bfbff3f0041d32d8e9b9802bbd648",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-claymation",
+      "path": "apps/web/public/style-thumbs/claymation.png",
+      "sha256": "9d9268da7c19d6617b83397f551ba23c3d31c1a8a77874d3fe5eaa17e969e487",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    },
+    {
+      "id": "style-pop-art",
+      "path": "apps/web/public/style-thumbs/pop-art.png",
+      "sha256": "7228bf3a120df5edba68631943727291e907b3b08bb833ecb1d87669f090eff1",
+      "source": "Style picker thumbnail (128x128): z_image_turbo render of 'a red fox in a snowy forest' in this style, made by SceneWorks' thumbnail generator (sc-13135, commit a57ee6850a)"
+    }
+  ]
+}

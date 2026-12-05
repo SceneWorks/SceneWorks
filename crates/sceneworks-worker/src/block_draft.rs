@@ -251,6 +251,10 @@ pub(crate) struct DecodeTally {
     demotions: u64,
     draft_fallback: Option<String>,
     fallbacks: Vec<String>,
+    /// Tokens the phase's timed generations produced, and the decode time they took (prefill
+    /// excluded): the phase's decode speed.
+    generated_tokens: u64,
+    decode_seconds: f64,
 }
 
 /// Which phase of a describe job a generation belongs to: the image describe, or the text-only
@@ -289,11 +293,25 @@ impl DescribeDecode {
         load: Option<&LoadReport>,
         draft: Option<&BlockDraftChoice>,
     ) {
+        self.phase(phase).note(decode, load, draft);
+    }
+
+    /// Add one generation's decode speed to `phase` ([`DecodeTally::note_speed`]).
+    pub(crate) fn note_speed(
+        &mut self,
+        phase: DecodePhase,
+        generated_tokens: u32,
+        decode_seconds: Option<f64>,
+    ) {
+        self.phase(phase)
+            .note_speed(generated_tokens, decode_seconds);
+    }
+
+    fn phase(&mut self, phase: DecodePhase) -> &mut DecodeTally {
         match phase {
             DecodePhase::Describe => &mut self.describe,
             DecodePhase::Condense => &mut self.condense,
         }
-        .note(decode, load, draft);
     }
 
     /// The job record's `decode` block: `{describe, condense}`, each a [`DecodeTally::record`].
@@ -366,11 +384,23 @@ impl DecodeTally {
         }
     }
 
+    /// Add one generation's decode speed: the tokens it produced and its decode time. A generation
+    /// whose engine reported no timing adds nothing, so it cannot dilute the speed.
+    pub(crate) fn note_speed(&mut self, generated_tokens: u32, decode_seconds: Option<f64>) {
+        if let Some(seconds) =
+            decode_seconds.filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+        {
+            self.generated_tokens += u64::from(generated_tokens);
+            self.decode_seconds += seconds;
+        }
+    }
+
     /// The `decode` block: proposer, draft (repo, revision, format, precision), verify (`tree`,
     /// `linear`, or `mixed` when the phase's generations differ), target passes, rows checked and
-    /// tokens accepted (totals and per pass), demotions, the decode fallbacks, and why the draft
-    /// did not run when it did not. `proposer` is `mixed` when the generations ran different
-    /// proposers (all are in `proposers`).
+    /// tokens accepted (totals and per pass), demotions, the decode fallbacks, why the draft did
+    /// not run when it did not, and the decode speed (generated tokens over decode seconds of the
+    /// timed generations; `null` when none was timed). `proposer` is `mixed` when the generations
+    /// ran different proposers (all are in `proposers`).
     pub(crate) fn record(&self) -> Value {
         let per_pass =
             |count: u64| (self.target_passes > 0).then(|| count as f64 / self.target_passes as f64);
@@ -400,6 +430,10 @@ impl DecodeTally {
             "demotions": self.demotions,
             "draftFallback": self.draft_fallback,
             "fallbacks": self.fallbacks,
+            "generatedTokens": self.generated_tokens,
+            "decodeSeconds": self.decode_seconds,
+            "decodeTokensPerSecond": (self.decode_seconds > 0.0)
+                .then(|| self.generated_tokens as f64 / self.decode_seconds),
         })
     }
 }

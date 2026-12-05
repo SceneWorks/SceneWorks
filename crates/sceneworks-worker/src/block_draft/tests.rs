@@ -650,6 +650,26 @@ fn a_describer_without_an_installed_draft_records_its_own_rows_reason() {
     }
 }
 
+/// SW-F394 AT3: each phase records its decode speed over its timed generations only.
+#[test]
+fn each_phase_records_its_decode_speed() {
+    let mut job = DescribeDecode::default();
+    assert_eq!(
+        job.record()["describe"]["decodeTokensPerSecond"],
+        Value::Null
+    );
+    job.note_speed(DecodePhase::Describe, 300, Some(2.0));
+    job.note_speed(DecodePhase::Describe, 100, Some(2.0));
+    // A generation without a timing neither adds tokens nor dilutes the speed.
+    job.note_speed(DecodePhase::Describe, 500, None);
+    job.note_speed(DecodePhase::Condense, 90, Some(1.5));
+    let record = job.record();
+    assert_eq!(record["describe"]["generatedTokens"], 400);
+    assert_eq!(record["describe"]["decodeSeconds"], 4.0);
+    assert_eq!(record["describe"]["decodeTokensPerSecond"], 100.0);
+    assert_eq!(record["condense"]["decodeTokensPerSecond"], 60.0);
+}
+
 #[test]
 fn the_no_fit_probe_reads_the_targets_load_estimate() {
     let error = "Qwen3.8 27B describer load failed: invalid request: load admission: loading \

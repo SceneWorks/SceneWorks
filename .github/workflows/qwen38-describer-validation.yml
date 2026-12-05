@@ -39,15 +39,33 @@ name: Qwen3.8 27B describer CUDA validation
 # so the draft cannot fit beside the target and requires the job to complete without it, its
 # record naming why. Only `on` / `no_fit` fetch the drafts (a fresh hub here, the MLX hub in
 # run.sh); the CUDA shared hub takes them from qwen38-describer-provision.yml `tiers: drafts`.
+#
+# `job: compare` (SW-F394 AT2, AT3) describes the 20 repository images of
+# tests/fixtures/describer-compare/images.json with Qwen4-35B-A3B and then Qwen3.8-27B at the
+# selected tier, one request per image with the production dataset-describe request and each
+# describer's own `speculative: auto` choice (Qwen4: RadixArk's DFlash2 draft). It uploads
+# comparison.md (both replies side by side) and comparison.json (JSON validity, decode tok/s and
+# the proposer per reply; valid-JSON share and mean decode speed per model; AT2 and AT3 verdicts)
+# and fails when AT2 or AT3 does not pass. Both tiers and both entries' block drafts are downloaded
+# into the runner's hub when missing (scripts/ci/describer_compare_provision.py). CUDA runs on the
+# physical card `cuda_gpu` names, admitted by the guard on its free memory; MLX on `mac_runner`.
+# `dry_run: true` (compare only) lists both snapshots on Hugging Face and resolves the 20 images and
+# what is installed, downloading nothing and loading no model. `block_draft` stays `record`;
+# `image_side`, `fresh_hub` and `expander_model` do not apply.
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: describer (Qwen3.8 27B describer smoke) or expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only)
+        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only) or compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3)
         required: true
         type: choice
-        options: [describer, expander]
+        options: [describer, expander, compare]
         default: describer
+      dry_run:
+        description: compare only - list both snapshots and resolve the 20 images; download nothing, load no model
+        required: false
+        type: boolean
+        default: false
       fresh_hub:
         description: expander only - run against a fresh run-scoped hub holding only the selected tier (proves tier isolation; downloads the tier)
         required: false
@@ -71,6 +89,12 @@ on:
         type: choice
         options: [cuda, mlx]
         default: cuda
+      cuda_gpu:
+        description: Physical GPU (nvidia-smi index) for backend=cuda; pick the quiet card
+        required: false
+        type: choice
+        options: ["0", "1"]
+        default: "1"
       mac_runner:
         description: Mac for backend=mlx (ignored for cuda). nax-macos-2 is the default; nax-macos is Michael's dev Mac, only on a loan he approved
         required: true
@@ -98,41 +122,44 @@ jobs:
   # prompt expander's bf16 tier is unpublished (pendingArtifact), and a fresh hub is an expander-only
   # option (the describer keeps its provisioned cache), and so is the expander's model choice.
   refuse-invalid-request:
-    if: ${{ (inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job == 'describer' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) }}
+    if: ${{ (inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || (inputs.job == 'compare' && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "::error::job=expander needs tier q4 or q8 (its bf16 tier is unpublished), and fresh_hub and expander_model=abliterated apply only to job=expander"
+          echo "::error::job=expander needs tier q4 or q8 (its bf16 tier is unpublished), fresh_hub and expander_model=abliterated apply only to job=expander, job=compare needs block_draft=record, and dry_run applies only to job=compare"
           exit 1
 
   qwen38-describer-mlx:
-    if: ${{ inputs.backend == 'mlx' && !(inputs.job == 'expander' && inputs.tier == 'bf16') && !(inputs.job == 'describer' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) }}
+    if: ${{ inputs.backend == 'mlx' && !((inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || (inputs.job == 'compare' && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.dry_run)) }}
     uses: ./.github/workflows/qwen38-describer-mlx-validation.yml
     with:
       job: ${{ inputs.job }}
       fresh_hub: ${{ inputs.fresh_hub }}
       expander_model: ${{ inputs.expander_model }}
       block_draft: ${{ inputs.block_draft || 'record' }}
+      dry_run: ${{ inputs.dry_run }}
       tier: ${{ inputs.tier }}
       image_side: ${{ inputs.image_side }}
       mac_runner: ${{ inputs.mac_runner }}
 
   qwen38-describer-smoke:
-    if: ${{ inputs.backend == 'cuda' && !(inputs.job == 'expander' && inputs.tier == 'bf16') && !(inputs.job == 'describer' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) }}
+    if: ${{ inputs.backend == 'cuda' && !((inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || (inputs.job == 'compare' && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.dry_run)) }}
     # Per-run Actions keys preserve requests; the UUID guard owns physical exclusion.
     concurrency:
       group: qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
     runs-on: [self-hosted, Windows, X64, cuda, real-weights]
-    timeout-minutes: 180
+    # compare: two loads, 40 describes and, the first time, the download of both tiers.
+    timeout-minutes: ${{ inputs.job == 'compare' && 360 || 180 }}
     env:
       CUDA_DEVICE_ORDER: PCI_BUS_ID
-      CUDA_VISIBLE_DEVICES: "1"
-      # Physical GPU1 as load-progress-acceptance names it; the wrapper's --require-physical-index 1
-      # refuses any other card. The smoke does not read SCENEWORKS_GPU_ID (its Settings are a test stub), and candle-llm
-      # always opens CUDA ordinal 0, which CUDA_VISIBLE_DEVICES maps to physical GPU1.
-      SCENEWORKS_GPU_ID: "1"
-      NVIDIA_VISIBLE_DEVICES: "1"
+      CUDA_VISIBLE_DEVICES: ${{ inputs.cuda_gpu || '1' }}
+      # The physical GPU `cuda_gpu` names (GPU1 by default, as load-progress-acceptance names it); the
+      # wrapper's --require-physical-index refuses any other card. The smoke does not read
+      # SCENEWORKS_GPU_ID (its Settings are a test stub), and candle-llm always opens CUDA ordinal 0,
+      # which CUDA_VISIBLE_DEVICES maps to that physical GPU.
+      SCENEWORKS_GPU_ID: ${{ inputs.cuda_gpu || '1' }}
+      NVIDIA_VISIBLE_DEVICES: ${{ inputs.cuda_gpu || '1' }}
       CUDA_COMPUTE_CAP: "120"
       CARGO_NET_OFFLINE: "true"
       HF_HUB_CACHE: 'E:\huggingface\hub'
@@ -148,14 +175,18 @@ jobs:
       SCENEWORKS_QWEN38_VALIDATION_JOB: ${{ inputs.job }}
       # SW-7204: what the smoke and the validator check about the block drafter.
       SCENEWORKS_QWEN38_BLOCK_DRAFT: ${{ inputs.block_draft || 'record' }}
-      SCENEWORKS_QWEN38_SMOKE_TEST: ${{ inputs.job == 'expander' && 'h3_prompt_expander_gpu_smoke::h3_prompt_expander_expands_a_prompt_on_cuda' || 'qwen38_describer_gpu_smoke::qwen38_describer_describes_a_synthetic_scene_on_cuda' }}
+      SCENEWORKS_QWEN38_SMOKE_TEST: ${{ inputs.job == 'expander' && 'h3_prompt_expander_gpu_smoke::h3_prompt_expander_expands_a_prompt_on_cuda' || inputs.job == 'compare' && 'qwen38_describer_gpu_smoke::describer_comparison_on_cuda' || 'qwen38_describer_gpu_smoke::qwen38_describer_describes_a_synthetic_scene_on_cuda' }}
+      # The wrapper's budget: one model run, or (compare) two loads and 40 describes.
+      SCENEWORKS_QWEN38_BUDGET_MINUTES: ${{ inputs.job == 'compare' && '150' || '60' }}
       # Free memory the run needs on the card before it starts: at least candle-llm's own load
       # requirement for the tier (21,248 / 33,657 / 66,300 MiB for q4 / q8 / bf16) and its measured
       # peak above baseline (21,995 / 34,409 / 57,319 MiB), plus room for this process's CUDA
       # context. The catalog's Candle floors are 22 / 34 / 65 GiB, set from the same two numbers.
       # The expander's tiers are the same 27B model at the same bit widths (folders within 0.3 GB
       # of the describer's), so the run takes the same free-memory need.
-      SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB: ${{ inputs.tier == 'bf16' && '70000' || inputs.tier == 'q8' && '40000' || '28000' }}
+      # compare: Qwen4's Candle floors (22 / 38 / 76 GiB) plus the same margin set the need; the two
+      # models run one after the other, never together.
+      SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB: ${{ inputs.job == 'compare' && (inputs.tier == 'bf16' && '82000' || inputs.tier == 'q8' && '44000' || '28000') || (inputs.tier == 'bf16' && '70000' || inputs.tier == 'q8' && '40000' || '28000') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,7 +245,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'failed to install the pinned huggingface_hub client' }
           & $python -I -B scripts/ci/qwen38_describer_provision.py
           if ($LASTEXITCODE -ne 0) { throw "fresh-hub provisioning failed with exit code $LASTEXITCODE" }
+      # compare: download what is missing of both describers' tiers and both entries' block drafts
+      # into the job's hub (dry_run: list them only).
+      - name: Download the comparison's missing weights
+        if: ${{ inputs.job == 'compare' }}
+        shell: powershell
+        env:
+          HF_HUB_OFFLINE: "0"
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          HF_HUB_VERBOSITY: "error"
+          DESCRIBER_COMPARE_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          python -I -B scripts/ci/describer_compare_provision_test.py
+          if ($LASTEXITCODE -ne 0) { throw 'the comparison provisioning checks failed' }
+          $venv = Join-Path $env:RUNNER_TEMP "describer-compare-venv-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'failed to create the job-local provisioning venv' }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check --no-input -r .github/requirements-hf.txt
+          if ($LASTEXITCODE -ne 0) { throw 'failed to install the pinned huggingface_hub client' }
+          $dry = @()
+          if ($env:DESCRIBER_COMPARE_DRY_RUN -eq 'true') { $dry = @('--dry-run') }
+          & $python -I -B scripts/ci/describer_compare_provision.py --tier $env:SCENEWORKS_QWEN38_DESCRIBER_TIER --platform windows --hub $env:HF_HUB_CACHE @dry
+          if ($LASTEXITCODE -ne 0) { throw "comparison provisioning failed with exit code $LASTEXITCODE" }
+      # compare dry_run: resolve and decode the 20 images and print both pinned snapshots and what is
+      # installed. Loads no model, so it takes no GPU lease.
+      - name: Dry-run the comparison plan without a model
+        if: ${{ inputs.job == 'compare' && inputs.dry_run }}
+        shell: cmd
+        env:
+          MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+          set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
+          if exist "%MODEL_PROOF_OUTPUT_DIR%" exit /b 1
+          mkdir "%MODEL_PROOF_OUTPUT_DIR%"
+          cargo test --locked -p sceneworks-worker --features backend-candle --release --lib qwen38_describer_gpu_smoke::describer_comparison_plan -- --exact --ignored --nocapture --test-threads=1
+          if errorlevel 1 exit /b 1
       - name: Run the describer smoke under the CUDA guard
+        if: ${{ !(inputs.job == 'compare' && inputs.dry_run) }}
         shell: cmd
         env:
           MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
@@ -230,21 +301,32 @@ jobs:
           rem per-GPU lock and the owned child, and with the lock held admits on the card's FREE memory
           rem (the tier's need) and a stable window. The smoke still samples the card and reports the
           rem peak above its own baseline.
-          python -I scripts/ci/windows_cuda_execution.py --actor qwen38-describer --budget-minutes 60 --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 --min-free-mib %SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB% -- cargo test --locked -p sceneworks-worker --features backend-candle --release --lib %SCENEWORKS_QWEN38_SMOKE_TEST% -- --exact --ignored --nocapture --test-threads=1
+          python -I scripts/ci/windows_cuda_execution.py --actor qwen38-describer --budget-minutes %SCENEWORKS_QWEN38_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible %SCENEWORKS_GPU_ID% --require-physical-index %SCENEWORKS_GPU_ID% --min-free-mib %SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB% -- cargo test --locked -p sceneworks-worker --features backend-candle --release --lib %SCENEWORKS_QWEN38_SMOKE_TEST% -- --exact --ignored --nocapture --test-threads=1
           if errorlevel 1 exit /b 1
       # Runs even when the smoke failed, so the receipt and the reason are uploaded. An exact-filter
       # mismatch (zero tests run, exit 0) also fails here: only the completed smoke body writes the result.
       - name: Validate and stage bounded describer evidence
-        if: ${{ always() }}
+        if: ${{ always() && inputs.job != 'compare' }}
         env:
           MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
         run: node scripts/ci/qwen38-describer-evidence.mjs
       - name: Upload only bounded describer evidence
-        if: ${{ always() }}
+        if: ${{ always() && inputs.job != 'compare' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-proof-{0}', inputs.tier) || format('h3-expander-proof-{0}', inputs.tier)) || format('qwen38-describer-proof-{0}-{1}', inputs.tier, inputs.image_side) }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\artifact
+          if-no-files-found: error
+      # compare: the side-by-side descriptions, the per-reply record and the verdicts (or, dry_run, the plan).
+      - name: Upload the describer comparison
+        if: ${{ always() && inputs.job == 'compare' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: describer-compare-cuda-${{ inputs.tier }}${{ inputs.dry_run && '-dry-run' || '' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\comparison.md
+            ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\comparison.json
+            ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\comparison-plan.json
           if-no-files-found: error
       # Only this run's own hub, by its exact run-scoped path.
       - name: Remove the fresh run-scoped hub
