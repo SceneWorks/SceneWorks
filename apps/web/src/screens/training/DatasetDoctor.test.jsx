@@ -53,6 +53,18 @@ describe("DatasetDoctorReadout gating states", () => {
     expect(container.textContent).toContain("Checking dataset");
   });
 
+  it("counts the images checked so far while a large dataset is measured", () => {
+    mount(<DatasetDoctorReadout report={null} loading progress={{ checked: 120, total: 520 }} />);
+    expect(container.textContent).toContain("120 of 520 images");
+    mount(<DatasetDoctorReadout report={null} loading progress={{ checked: 0, total: 0 }} />);
+    expect(container.textContent.trim()).toBe("Checking dataset…");
+    // Images added to an already-checked dataset are counted above its older report.
+    mount(<DatasetDoctorReadout report={report()} loading progress={{ checked: 7, total: 40 }} />);
+    expect(container.textContent).toContain("7 of 40 images");
+    mount(<DatasetDoctorReadout report={report()} progress={{ checked: 40, total: 40 }} />);
+    expect(container.textContent).not.toContain("40 images");
+  });
+
   it("renders the gate headline, meter, and summary for a warnable set", () => {
     mount(
       <DatasetDoctorReadout

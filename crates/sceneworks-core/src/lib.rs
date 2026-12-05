@@ -24,6 +24,7 @@ pub mod decoder_support;
 pub mod depth_map;
 pub mod disk;
 pub mod display_util;
+pub mod dlss5;
 pub mod download_receipt;
 pub mod env_util;
 pub mod execution_receipt;

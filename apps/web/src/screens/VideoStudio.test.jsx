@@ -2443,6 +2443,9 @@ describe("VideoStudio Lightning toggle (sc-10048)", () => {
   // story names.
   const DISTILLED_LTX = {
     ...NON_WAN,
+    recommended: true,
+    loraCompatibility: { generation: "2.3" },
+    resources: { distilledCheckpoint: { variants: { "1.0": "1.0", "1.1": "1.1" } } },
     defaults: { duration: 6, resolution: "768x512", fps: 25, steps: 8 },
     limits: { steps: [8] },
     ui: { label: "LTX-2.3" },
@@ -2452,6 +2455,8 @@ describe("VideoStudio Lightning toggle (sc-10048)", () => {
     id: "ltx_2_5",
     name: "LTX-2.5",
     adapter: "ltx_video",
+    recommended: false,
+    loraCompatibility: { generation: "2.5" },
     video: { supportsGuidance: false, supportsNegativePrompt: false, supportsSchedulerShift: false },
     defaults: { duration: 6, resolution: "768x512", fps: 25, steps: 8 },
     limits: { steps: [8, 30] },
@@ -2531,6 +2536,24 @@ describe("VideoStudio Lightning toggle (sc-10048)", () => {
     expect(container.querySelector('[aria-label="LTX-2.5 VAE decoder"]')).toBeNull();
     expect(container.querySelector('[aria-label="LTX-2.5 auto duration"]')).toBeNull();
     expect(container.querySelector('[aria-label="LTX-2.5 temporal upsampling"]')).toBeNull();
+  });
+
+  it("settles on LTX-2.3 when the video catalog loads asynchronously after an empty mount", async () => {
+    await render(
+      baseContext({
+        videoModels: [],
+        macCapabilities: LTX25_MAC_CAPS,
+      }),
+    );
+
+    await render(
+      baseContext({
+        videoModels: [LTX25, DISTILLED_LTX],
+        macCapabilities: LTX25_MAC_CAPS,
+      }),
+    );
+
+    expect(container.querySelector(".settings-field-model select").value).toBe("ltx_2_3");
   });
 
   it("submits LTX-2.5 decoder, duration-head bounds, and temporal upsampling without a manual duration", async () => {

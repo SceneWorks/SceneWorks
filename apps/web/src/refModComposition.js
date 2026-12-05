@@ -1,4 +1,4 @@
-// MiniMax-H3 RefMod composition in the Video Studio (SW-6059).
+// MiniMax-H3 RefMod composition in Video Studio (SW-6059) and Image Studio (SW-7368).
 //
 // The studio owns the EDITING state only. The wire objects are the engine's own types —
 // `refModIds[i].options` is `RefModEntryOptions` ({ copies?, axis?: { axis, side }, frameCurve? }),
@@ -274,4 +274,28 @@ export function arrayBufferBase64(buffer) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+const FRAME_CURVE_LABELS = { envelope: "Envelope curve", controlPoints: "Control-point curve", perFrame: "Per-frame curve" };
+
+/** One line for a RefMod's own options, so its closed card says what is set: "2 copies · mood B". */
+export function describeRefModOptions(options, axes = []) {
+  const parts = [];
+  if ((options?.copies ?? 1) > 1) parts.push(`${options.copies} copies`);
+  if (options?.axis) {
+    const axis = axes[refModAxisIndex(options.axis, axes)];
+    parts.push(`${axis?.id.trim() || options.axis.axis || "unnamed axis"} ${options.axis.side.toUpperCase()}`);
+  }
+  if (options?.frameCurve) parts.push(FRAME_CURVE_LABELS[options.frameCurve.type]);
+  return parts.join(" · ") || "Default";
+}
+
+/** One line for the request-level composition: "Retention 0.40 · Step curve · 1 axis · Scramble 42". */
+export function describeRefModComposition(composition) {
+  const parts = [];
+  if (composition?.retention !== undefined) parts.push(`Retention ${retentionValue(composition).toFixed(2)}`);
+  if (composition?.stepCurve) parts.push("Step curve");
+  if (composition?.axes?.length) parts.push(composition.axes.length === 1 ? "1 axis" : `${composition.axes.length} axes`);
+  if (Number.isInteger(composition?.scrambleSeed)) parts.push(`Scramble ${composition.scrambleSeed}`);
+  return parts.join(" · ") || "Default";
 }

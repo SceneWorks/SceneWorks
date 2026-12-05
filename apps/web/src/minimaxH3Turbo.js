@@ -73,14 +73,29 @@ export function modelIsMinimaxH3(selectedModel) {
 /// Returns `null` — not a variant — when nothing is installed. Selecting an uninstalled adapter
 /// would 400 at enqueue, so "no turbo" is the honest default state on a fresh install, and the
 /// control says so rather than pretending.
+/// Whether `selectedModel` serves ONLY the reference-conditioned H3 partition (derived from served
+/// `minimaxH3Partition` / `capabilities`, never from a hardcoded model-id literal).
+function isReferenceOnlyPartition(selectedModel) {
+  if (selectedModel?.minimaxH3Partition === "ref2va") return true;
+  if (
+    selectedModel?.minimaxH3Partition === "fl2va" ||
+    selectedModel?.minimaxH3Partition === "hybrid"
+  ) {
+    return false;
+  }
+  const capabilities = Array.isArray(selectedModel?.capabilities) ? selectedModel.capabilities : [];
+  return (
+    capabilities.includes("reference_to_video") &&
+    !capabilities.includes("text_to_video") &&
+    !capabilities.includes("image_to_video")
+  );
+}
+
 export function defaultTurboVariant(selectedModel, variants = []) {
   if (!variants.length) return null;
-  // An imported Ref2VA finetune runs the reference partition, so it takes the ref2v adapter too. A
-  // hybrid import serves both and defaults like the base partition, its non-reference modes.
-  const partitions = selectedModel?.adapterPartitionModels;
-  const referencePartition =
-    selectedModel?.id === "minimax_h3_ref" ||
-    (Array.isArray(partitions) && partitions.length === 1 && partitions[0] === "minimax_h3_ref");
+  // An imported Ref2VA finetune or the reference-only partition takes the ref2v adapter. A hybrid
+  // or base partition defaults to the validated 768p 4-step adapter for non-reference modes.
+  const referencePartition = isReferenceOnlyPartition(selectedModel);
   const preferred =
     referencePartition
       ? ["minimax_h3_ref2v_turbo_4step"]

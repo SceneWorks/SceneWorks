@@ -369,13 +369,33 @@ pub fn resolve_executed_steps(
             "flux_schnell" | "flux1_schnell" => 4,
             _ => 28,
         });
-    let num_steps = crate::limits::requested_steps(advanced).unwrap_or(default_steps);
+    let first_chained_pass = advanced
+        .get(crate::chained_denoise_passes::CHAINED_DENOISE_PASSES_KEY)
+        .filter(|v| !v.is_null())
+        .and_then(|v| v.get("passes"))
+        .and_then(Value::as_array)
+        .and_then(|passes| passes.first())
+        .and_then(Value::as_object);
+    let first_chained_pass_steps = first_chained_pass
+        .and_then(|pass| pass.get("steps"))
+        .and_then(Value::as_u64)
+        .filter(|steps| *steps > 0)
+        .and_then(|steps| u32::try_from(steps).ok());
+    let num_steps = first_chained_pass_steps
+        .or_else(|| crate::limits::requested_steps(advanced))
+        .unwrap_or(default_steps);
 
     let has_source = (has_nonempty_str(payload, "sourceAssetId")
         && route_admits_source_asset_for_plain_img2img(model))
         || (has_nonempty_str(payload, "referenceAssetId")
             && route_uses_reference_asset_for_plain_img2img(model, payload, advanced, entry));
     let authored_strength = resolve_raw_img2img_strength(payload, advanced)?;
+    if first_chained_pass.is_some() {
+        // Under chained_denoise_passes, pass 0 executes `pass.steps` (or the request/default
+        // steps when pass 0 omits `steps`) via ComfyUI fresh-schedule expansion rather than
+        // truncating `num_steps` by top-level img2img `strength`.
+        return Ok(num_steps);
+    }
     Ok(executed_steps_after_img2img_strength(
         num_steps,
         has_source,

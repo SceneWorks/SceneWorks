@@ -33,6 +33,8 @@ pub(crate) const PAG_EXECUTION_REPORT_KEY: &str = sceneworks_core::options::pag:
 /// `rawAdapterSettings` key of the completed Low-Resolution Start execution receipt (SW-6942).
 pub(crate) const LOW_RES_START_EXECUTION_REPORT_KEY: &str =
     sceneworks_core::options::low_res_start::LOW_RES_START_REPORT_KEY;
+/// `rawAdapterSettings` key of the completed Chained Denoise Passes execution receipt (SW-7048).
+pub(crate) use super::{whole_job_work_limits_for_manifest, CHAINED_DENOISE_PASSES_RECEIPT_KEY};
 
 /// The resolved request controls one generic-lane render carries onto its `GenerationRequest`.
 /// `Default` is "the engine's own" for every field — what every model that declares none sends.
@@ -47,6 +49,11 @@ pub(crate) struct LaneRequestControls {
     pub(crate) nag: Option<gen_core::NagConfig>,
     /// Two-phase Low-Resolution Start trajectory policy (SW-6942), from `advanced.lowResStart`.
     pub(crate) low_res_start: Option<gen_core::LowResStartSpec>,
+    /// Versioned user-authored Chained Denoise Passes policy (SW-7048 / ENG-16), from
+    /// `advanced.chainedDenoisePasses`.
+    pub(crate) chained_denoise_passes: Option<gen_core::ChainedDenoisePassesSpec>,
+    /// CFG-Zero* optimal-projection guidance opt-in (SW-7050 / PAT-1), from `advanced.cfgZeroStar`.
+    pub(crate) cfg_zero_star: bool,
 }
 
 pub(crate) fn record_nag_execution_report(
@@ -112,6 +119,134 @@ pub(crate) fn record_low_res_start_execution_report(
     };
     if let Ok(receipt_value) = serde_json::to_value(receipt) {
         facts.insert("workerLowResStartReceipt".to_owned(), receipt_value);
+    }
+}
+
+/// Build and record a canonical [`sceneworks_core::execution_receipt::ChainedDenoisePassesReceipt`]
+/// into per-image facts under `workerChainedDenoisePassesReceipt` (`SW-7048`: `OPT-6`, `ADM-3`).
+/// Nothing is written when `chained_denoise_passes` is `None`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_chained_denoise_passes_receipt(
+    facts: &mut JsonObject,
+    spec: Option<&gen_core::ChainedDenoisePassesSpec>,
+    base_seed: u64,
+    sample_index: u32,
+    default_steps: u32,
+    default_sampler: &str,
+    default_scheduler: &str,
+    default_guidance: Option<f32>,
+    backend: &str,
+    source_identity: Option<String>,
+    adapter_identities: &[AdapterIdentity],
+    selected_rung: Option<String>,
+) {
+    let Some(spec) = spec else {
+        return;
+    };
+    let passes = spec
+        .passes
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let steps = entry.steps.unwrap_or(default_steps);
+            let sampler = entry
+                .sampler
+                .clone()
+                .unwrap_or_else(|| default_sampler.to_owned());
+            let scheduler = entry
+                .scheduler
+                .clone()
+                .unwrap_or_else(|| default_scheduler.to_owned());
+            let denoise = sceneworks_core::execution_receipt::normalize_low_res_start_scale(
+                f64::from(entry.denoise.unwrap_or(gen_core::DEFAULT_PASS_DENOISE)),
+            );
+            let guidance = entry.guidance.or(default_guidance).map(|g| {
+                sceneworks_core::execution_receipt::normalize_low_res_start_scale(f64::from(g))
+            });
+            let transition_mode = entry.resolved_transition(index);
+            let transition = match transition_mode {
+                gen_core::ChainedDenoiseTransitionMode::Start => "start",
+                gen_core::ChainedDenoiseTransitionMode::Continue => "continue",
+                gen_core::ChainedDenoiseTransitionMode::Renoise => "renoise",
+                gen_core::ChainedDenoiseTransitionMode::LatentResample { .. } => "latent_resample",
+                gen_core::ChainedDenoiseTransitionMode::PixelRoundTrip { .. } => "pixel_round_trip",
+                gen_core::ChainedDenoiseTransitionMode::RouteSupplied { .. } => "route_supplied",
+            }
+            .to_owned();
+            let estimate_source = transition_mode.requires_clean_estimate().then(|| {
+                entry
+                    .estimate_source
+                    .unwrap_or_default()
+                    .as_str()
+                    .to_owned()
+            });
+            let history = match entry
+                .history
+                .unwrap_or(gen_core::ChainedDenoiseHistoryPolicy::Reset)
+            {
+                gen_core::ChainedDenoiseHistoryPolicy::Reset => "reset",
+                gen_core::ChainedDenoiseHistoryPolicy::Carry => "carry",
+            }
+            .to_owned();
+            let seed_policy = entry.seed_policy.unwrap_or_default();
+            let pass_seed =
+                gen_core::chained_pass_seed(base_seed, sample_index, index, seed_policy);
+            let renoise_seed = transition_mode
+                .requires_clean_estimate()
+                .then(|| gen_core::denoise_pass_renoise_seed(pass_seed).to_string());
+            sceneworks_core::execution_receipt::ChainedDenoisePassReceiptEntry {
+                pass_role: entry.resolved_role(index),
+                steps,
+                sampler,
+                scheduler,
+                denoise,
+                guidance,
+                transition,
+                estimate_source,
+                history,
+                pass_seed: pass_seed.to_string(),
+                renoise_seed,
+            }
+        })
+        .collect();
+    let adapter_ids = adapter_identities
+        .iter()
+        .map(|a| {
+            a.sha256
+                .clone()
+                .or_else(|| a.id.clone())
+                .unwrap_or_else(|| {
+                    a.path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("adapter")
+                        .to_owned()
+                })
+        })
+        .collect();
+    let resolved_rung = selected_rung.or_else(|| {
+        facts
+            .get("workerExecutionReport")
+            .and_then(|v| v.pointer("/identity/quality_policy/value/rung"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let resolved_source_identity = facts
+        .get("workerExecutionReport")
+        .and_then(|v| v.pointer("/identity/provider_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or(source_identity);
+    let receipt = sceneworks_core::execution_receipt::ChainedDenoisePassesReceipt {
+        version: spec.version,
+        passes,
+        backend: backend.to_owned(),
+        source_identity: resolved_source_identity,
+        adapter_identities: adapter_ids,
+        selected_rung: resolved_rung,
+    };
+    if let Ok(value) = serde_json::to_value(receipt) {
+        facts.insert(CHAINED_DENOISE_PASSES_RECEIPT_KEY.to_owned(), value);
     }
 }
 
@@ -298,6 +433,40 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
         .advanced_i64("steps")
         .and_then(|s| u32::try_from(s).ok())
         .unwrap_or(default_steps);
+    let chained_denoise_passes_supported = request
+        .model_manifest_entry
+        .get("features")
+        .and_then(|f| f.get("chained_denoise_passes"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let chained_denoise_passes = request
+        .resolved_chained_denoise_passes_spec(chained_denoise_passes_supported)
+        .map_err(WorkerError::InvalidPayload)?;
+    let cfg_zero_star_supported = caps.supports_guidance
+        && request
+            .model_manifest_entry
+            .get("features")
+            .and_then(|f| f.get("cfg_zero_star"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let cfg_zero_star = request
+        .resolved_cfg_zero_star(cfg_zero_star_supported)
+        .map_err(WorkerError::InvalidPayload)?;
+    if cfg_zero_star {
+        if let Some(ref spec) = chained_denoise_passes {
+            for (index, pass) in spec.passes.iter().enumerate() {
+                if let Some(op) = pass.guidance_operator {
+                    if op != gen_core::guidance::GuidanceOperator::CfgZeroStar {
+                        return Err(WorkerError::InvalidPayload(format!(
+                            "{}: advanced.cfgZeroStar conflicts with explicit pass {index} guidance_operator '{}'",
+                            request.model,
+                            op.name()
+                        )));
+                    }
+                }
+            }
+        }
+    }
     let low_res_start_supported = !caps.supports_phases
         && (caps.supports_low_res_start
             || caps.conditioning != [gen_core::ConditioningKind::Control])
@@ -309,9 +478,178 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
             .unwrap_or_else(|| {
                 crate::execution_planner::eng2_low_res_architecture_params(&request.model).is_some()
             });
+    // When chained_denoise_passes is active, Low Res Start targets pass 0 rather than the
+    // request-level step count (`SW-7048` / PR #3604).
+    let low_res_start_steps = chained_denoise_passes
+        .as_ref()
+        .and_then(|spec| spec.passes.first())
+        .and_then(|pass| pass.steps)
+        .unwrap_or(resolved_steps);
     let low_res_start = request
-        .resolved_low_res_start_spec_with_pid(low_res_start_supported, resolved_steps, pid_active)
+        .resolved_low_res_start_spec_with_pid(
+            low_res_start_supported,
+            low_res_start_steps,
+            pid_active,
+        )
         .map_err(WorkerError::InvalidPayload)?;
+    if let Some(ref spec) = chained_denoise_passes {
+        let limits =
+            whole_job_work_limits_for_manifest(&request.model, &request.model_manifest_entry)?;
+        let default_sampler = request
+            .model_manifest_entry
+            .get("defaults")
+            .and_then(|d| d.get("sampler"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default")
+            .unwrap_or("euler");
+        let request_sampler = request
+            .advanced_text("sampler")
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default");
+        let sample_count = (request.prompts.len().max(1) as u64)
+            .checked_mul(u64::from(request.count.max(1)))
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    gen_core::WholeJobWorkRefusal::overflow(
+                        &limits,
+                        "expanded_passes",
+                        limits.max_expanded_passes,
+                        "sample_count overflowed",
+                    )
+                    .to_string(),
+                )
+            })?;
+        let output_channels = if request
+            .advanced_bool("transparentBackground")
+            .unwrap_or(false)
+        {
+            gen_core::OutputChannels::Rgba
+        } else {
+            gen_core::OutputChannels::Rgb
+        };
+        let mut nested_native_passes = Vec::new();
+        if request.hires_fix.enabled {
+            let hires_steps = if request.hires_fix.steps > 0 {
+                u64::from(request.hires_fix.steps)
+            } else {
+                u64::from(resolved_steps)
+            };
+            let hires_guidance = request.hires_fix.cfg_scale.map(|g| g as f32).or(guidance);
+            let hires_mult = gen_core::guidance_method_eval_multiplier(
+                caps.supports_guidance,
+                hires_guidance,
+                request.advanced_text("guidanceMethod"),
+                pag.is_some(),
+                None,
+            );
+            let hires_evals = gen_core::checked_evals_per_step(
+                request_sampler.unwrap_or(default_sampler),
+                hires_mult,
+                &limits,
+            )
+            .map_err(|refusal| WorkerError::InvalidPayload(refusal.to_string()))?;
+            nested_native_passes.push(gen_core::PassWorkSpec::nested_native(
+                hires_steps,
+                hires_evals,
+            ));
+        }
+        let accounting = gen_core::validate_chained_denoise_spec_work(
+            spec,
+            sample_count,
+            Some(resolved_steps),
+            request_sampler,
+            guidance,
+            default_steps,
+            default_sampler,
+            None,
+            caps.supports_guidance,
+            pag.is_some(),
+            Some((request.width, request.height)),
+            output_channels,
+            false,
+            1,
+            &nested_native_passes,
+            &limits,
+        )
+        .map_err(|refusal| WorkerError::InvalidPayload(refusal.to_string()))?;
+        if let Some(ref lrs) = low_res_start {
+            let lrs_per_sample = u64::from(lrs.estimate_source.boundary_evaluations());
+            if lrs_per_sample > 0 {
+                let lrs_endpoints = sample_count.checked_mul(lrs_per_sample).ok_or_else(|| {
+                    WorkerError::InvalidPayload(
+                        gen_core::WholeJobWorkRefusal::overflow(
+                            &limits,
+                            "endpoint_evaluations",
+                            limits.max_endpoint_evaluations,
+                            "low_res_start endpoint evaluations overflowed",
+                        )
+                        .to_string(),
+                    )
+                })?;
+                let total_endpoints = accounting
+                    .endpoint_evaluations
+                    .checked_add(lrs_endpoints)
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(
+                            gen_core::WholeJobWorkRefusal::overflow(
+                                &limits,
+                                "endpoint_evaluations",
+                                limits.max_endpoint_evaluations,
+                                "low_res_start endpoint evaluations overflowed",
+                            )
+                            .to_string(),
+                        )
+                    })?;
+                if total_endpoints > limits.max_endpoint_evaluations {
+                    return Err(WorkerError::InvalidPayload(
+                        gen_core::WholeJobWorkRefusal::exceeded(
+                            &limits,
+                            gen_core::WholeJobWorkIssueCode::WholeJobEndpointEvaluationsExceeded,
+                            "endpoint_evaluations",
+                            total_endpoints,
+                            limits.max_endpoint_evaluations,
+                            format!(
+                                "endpoint evaluations {total_endpoints} (including low_res_start) exceeds cap {}",
+                                limits.max_endpoint_evaluations
+                            ),
+                        )
+                        .to_string(),
+                    ));
+                }
+                let total_evals = accounting
+                    .solver_evaluations
+                    .checked_add(lrs_endpoints)
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(
+                            gen_core::WholeJobWorkRefusal::overflow(
+                                &limits,
+                                "solver_evaluations",
+                                limits.max_solver_evaluations,
+                                "low_res_start solver evaluations overflowed",
+                            )
+                            .to_string(),
+                        )
+                    })?;
+                if total_evals > limits.max_solver_evaluations {
+                    return Err(WorkerError::InvalidPayload(
+                        gen_core::WholeJobWorkRefusal::exceeded(
+                            &limits,
+                            gen_core::WholeJobWorkIssueCode::WholeJobSolverEvaluationsExceeded,
+                            "solver_evaluations",
+                            total_evals,
+                            limits.max_solver_evaluations,
+                            format!(
+                                "solver evaluations {total_evals} (including low_res_start) exceeds cap {}",
+                                limits.max_solver_evaluations
+                            ),
+                        )
+                        .to_string(),
+                    ));
+                }
+            }
+        }
+    }
     Ok(LaneRequestControls {
         cfg_interval,
         caption_overflow: caption_overflow.map(engine_policy),
@@ -319,6 +657,8 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
         pag,
         nag,
         low_res_start,
+        chained_denoise_passes,
+        cfg_zero_star,
     })
 }
 
@@ -739,6 +1079,8 @@ mod tests {
                 pag: None,
                 nag: None,
                 low_res_start: None,
+                chained_denoise_passes: None,
+                cfg_zero_star: false,
             }
         );
         let none = resolve_lane_request_controls(
@@ -1686,5 +2028,657 @@ mod tests {
             fallback_controls.low_res_start,
             Some(gen_core::LowResStartSpec::new(3, Some(0.25)))
         );
+    }
+
+    #[test]
+    fn sw_7048_chained_denoise_passes_lane_controls_and_receipt() {
+        let entry = json!({
+            "id": "flux_dev",
+            "family": "flux",
+            "type": "image",
+            "defaults": {
+                "steps": 28,
+                "guidanceScale": 3.5,
+                "resolution": "1024x1024"
+            },
+            "features": {
+                "chained_denoise_passes": true
+            }
+        });
+        let valid_payload = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse",
+            "width": 1024,
+            "height": 1024,
+            "seed": 42,
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        {
+                            "pass_role": "pass_0",
+                            "steps": 10,
+                            "denoise": 1.0,
+                            "seed_policy": { "kind": "explicit", "seed": "18446744073709551615" }
+                        },
+                        {
+                            "pass_role": "pass_1",
+                            "steps": 6,
+                            "denoise": 0.45,
+                            "transition": { "kind": "renoise" },
+                            "history": "reset"
+                        }
+                    ]
+                }
+            },
+            "modelManifestEntry": entry.clone()
+        });
+        let authored = valid_payload.as_object().unwrap();
+        let req = ImageRequest::from_resolved(authored, authored).unwrap();
+        let mut caps = honouring();
+        caps.supports_guidance = true;
+
+        // 1. Valid chained passes resolve onto LaneRequestControls and emit a valid receipt.
+        let controls = resolve_lane_request_controls_with_pid(&req, &caps, Some(3.5), None, false)
+            .expect("valid chainedDenoisePasses resolves onto lane controls");
+        let spec = controls
+            .chained_denoise_passes
+            .as_ref()
+            .expect("chained_denoise_passes populated");
+        assert_eq!(spec.passes.len(), 2);
+        assert_eq!(
+            spec.passes[0].seed_policy,
+            Some(gen_core::ChainedDenoiseSeedPolicy::Explicit { seed: u64::MAX })
+        );
+
+        let mut raw_adapter = serde_json::Map::new();
+        record_chained_denoise_passes_receipt(
+            &mut raw_adapter,
+            controls.chained_denoise_passes.as_ref(),
+            42,
+            0,
+            28,
+            "euler",
+            "simple",
+            Some(3.5),
+            "mlx",
+            Some("flux1_dev".into()),
+            &[],
+            Some("resident".into()),
+        );
+        let receipt_val = raw_adapter
+            .get(CHAINED_DENOISE_PASSES_RECEIPT_KEY)
+            .expect("receipt recorded");
+        let receipt: sceneworks_core::execution_receipt::ChainedDenoisePassesReceipt =
+            serde_json::from_value(receipt_val.clone()).expect("receipt deserializes");
+        assert!(receipt.validate().is_ok());
+        assert_eq!(receipt.passes[0].pass_seed, "18446744073709551615");
+        assert_eq!(receipt.passes[1].transition, "renoise");
+        assert!(receipt.passes[1].renoise_seed.is_some());
+
+        // 2. Exceeding 65,536 solver evaluations fails pre-load with the exact typed issue code.
+        let heavy_passes: Vec<Value> = (0..16)
+            .map(|i| {
+                json!({
+                    "pass_role": format!("pass_{i}"),
+                    "steps": 180,
+                    "denoise": 1.0,
+                    "sampler": "heun",
+                    "guidance": 7.0,
+                    "guidance_operator": "pag"
+                })
+            })
+            .collect();
+        let heavy_payload = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse",
+            "width": 1024,
+            "height": 1024,
+            "count": 4,
+            "advanced": {
+                "chainedDenoisePasses": { "version": 1, "passes": heavy_passes }
+            },
+            "modelManifestEntry": entry
+        });
+        let heavy_authored = heavy_payload.as_object().unwrap();
+        let heavy_req = ImageRequest::from_resolved(heavy_authored, heavy_authored).unwrap();
+        let err = resolve_lane_request_controls_with_pid(&heavy_req, &caps, Some(3.5), None, false)
+            .expect_err("worker must refuse whole-job solver eval breach before load");
+        assert!(
+            err.to_string()
+                .contains("whole_job_solver_evaluations_exceeded"),
+            "expected typed issue code whole_job_solver_evaluations_exceeded, got: {err}"
+        );
+    }
+
+    #[test]
+    fn krea_2_raw_accepts_chained_denoise_passes_without_phases_and_refuses_with_phases() {
+        let entry = json!({
+            "id": "krea_2_raw",
+            "family": "krea",
+            "type": "image",
+            "defaults": { "steps": 52, "guidanceScale": 1.0, "resolution": "1024x1024" },
+            "features": { "chained_denoise_passes": true, "krea_multiphase": true }
+        });
+        let mut caps = honouring();
+        caps.supports_phases = true;
+        caps.supports_guidance = true;
+
+        // Without active `advanced.phases`, krea_2_raw MUST accept chainedDenoisePasses.
+        let without_phases = json!({
+            "projectId": "p",
+            "model": "krea_2_raw",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 8, "denoise": 1.0 },
+                        { "steps": 4, "denoise": 0.5, "transition": { "kind": "renoise" } }
+                    ]
+                }
+            },
+            "modelManifestEntry": entry.clone()
+        });
+        let authored = without_phases.as_object().unwrap();
+        let req = ImageRequest::from_resolved(authored, authored).unwrap();
+        let controls = resolve_lane_request_controls_with_pid(&req, &caps, None, None, false)
+            .expect("krea_2_raw must accept chainedDenoisePasses when advanced.phases is absent");
+        assert!(controls.chained_denoise_passes.is_some());
+
+        // With active `advanced.phases`, krea_2_raw MUST refuse mutual exclusion.
+        let mut with_phases = without_phases;
+        with_phases["advanced"]["phases"] = json!([{ "steps": 10, "guidance": 3.5 }]);
+        let authored_phases = with_phases.as_object().unwrap();
+        let req_phases = ImageRequest::from_resolved(authored_phases, authored_phases).unwrap();
+        let err = resolve_lane_request_controls_with_pid(&req_phases, &caps, None, None, false)
+            .expect_err("krea_2_raw must refuse chainedDenoisePasses combined with active phases");
+        assert!(err.to_string().contains("phases"), "{err}");
+    }
+
+    #[test]
+    fn lane_controls_accounts_for_hires_fix_low_res_start_and_fails_closed_on_bad_limits() {
+        let mut caps = honouring();
+        caps.supports_guidance = true;
+        caps.supports_low_res_start = true;
+
+        // 1. Malformed whole_job_limits fails closed instead of silently falling back to v1.
+        let bad_limits_entry = json!({
+            "id": "flux_dev",
+            "family": "flux",
+            "type": "image",
+            "defaults": { "steps": 10, "guidanceScale": 3.5, "resolution": "1024x1024" },
+            "features": { "chained_denoise_passes": true, "low_res_start": true },
+            "feature_details": {
+                "chained_denoise_passes": {
+                    "parameter_schema": {
+                        "passes": {
+                            "whole_job_limits": { "version": 99 }
+                        }
+                    }
+                }
+            }
+        });
+        let bad_payload = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "test",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 4 }] }
+            },
+            "modelManifestEntry": bad_limits_entry
+        });
+        let authored = bad_payload.as_object().unwrap();
+        let req = ImageRequest::from_resolved(authored, authored).unwrap();
+        let err = resolve_lane_request_controls_with_pid(&req, &caps, Some(3.5), None, false)
+            .expect_err("malformed whole_job_limits must fail closed");
+        assert!(err.to_string().contains("whole_job_limits"), "{err}");
+
+        // 2. hiresFix nested pass counts against max_executed_outer_steps & max_total_passes_per_sample.
+        let tight_hires_entry = json!({
+            "id": "flux_dev",
+            "family": "flux",
+            "type": "image",
+            "defaults": { "steps": 10, "guidanceScale": 3.5, "resolution": "1024x1024" },
+            "features": { "chained_denoise_passes": true, "low_res_start": true },
+            "feature_details": {
+                "chained_denoise_passes": {
+                    "parameter_schema": {
+                        "passes": {
+                            "whole_job_limits": {
+                                "version": 1,
+                                "max_authored_passes": 16,
+                                "max_total_passes_per_sample": 32,
+                                "max_expanded_passes": 256,
+                                "max_executed_outer_steps": 12,
+                                "max_solver_evaluations": 65536,
+                                "max_endpoint_evaluations": 1,
+                                "max_retained_output_bytes": 4294967296u64
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let hires_payload = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "test",
+            "width": 1024,
+            "height": 1024,
+            "count": 1,
+            "hiresFix": { "enabled": true, "steps": 10 },
+            "advanced": {
+                "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 4 }] }
+            },
+            "modelManifestEntry": tight_hires_entry.clone()
+        });
+        let hires_authored = hires_payload.as_object().unwrap();
+        let hires_req = ImageRequest::from_resolved(hires_authored, hires_authored).unwrap();
+        let err = resolve_lane_request_controls_with_pid(&hires_req, &caps, Some(3.5), None, false)
+            .expect_err("hiresFix nested pass (4 + 10 = 14 > 12) must refuse pre-load");
+        assert!(
+            err.to_string()
+                .contains("whole_job_executed_steps_exceeded"),
+            "{err}"
+        );
+
+        // 3. low_res_start endpoint evaluations count against max_endpoint_evaluations (1 pass renoise + 1 lrs = 2 > 1).
+        let lrs_payload = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "test",
+            "width": 1024,
+            "height": 1024,
+            "count": 1,
+            "advanced": {
+                "steps": 6,
+                "lowResStart": { "version": 1, "k": 2, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 4 },
+                        { "steps": 4, "transition": { "kind": "renoise" }, "estimate_source": "endpoint_evaluation" }
+                    ]
+                }
+            },
+            "modelManifestEntry": tight_hires_entry
+        });
+        let lrs_authored = lrs_payload.as_object().unwrap();
+        let lrs_req = ImageRequest::from_resolved(lrs_authored, lrs_authored).unwrap();
+        let err = resolve_lane_request_controls_with_pid(&lrs_req, &caps, Some(3.5), None, false)
+            .expect_err("low_res_start + renoise endpoint evals (2 > 1) must refuse pre-load");
+        assert!(
+            err.to_string()
+                .contains("whole_job_endpoint_evaluations_exceeded"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn receipt_extracts_selected_rung_and_source_identity_and_round_trips_exact_replay() {
+        use sceneworks_core::execution_receipt::{
+            require_chained_denoise_passes_replay_binding, require_exact_replay_host_support,
+            ChainedDenoisePassesReceipt, ReplayHostCapabilities, TrustedExecutionReceipt,
+        };
+        use std::collections::BTreeSet;
+        let spec =
+            gen_core::ChainedDenoisePassesSpec::new(vec![gen_core::ChainedDenoisePassEntry {
+                pass_role: Some("base".into()),
+                steps: Some(8),
+                sampler: Some("euler".into()),
+                scheduler: Some("simple".into()),
+                denoise: Some(1.0),
+                guidance: Some(3.5),
+                ..Default::default()
+            }]);
+        let mut facts = serde_json::Map::new();
+        facts.insert(
+            "workerExecutionReport".into(),
+            json!({
+                "state": "verified",
+                "identity": {
+                    "provider_id": "flux1_dev",
+                    "quality_policy": { "value": { "rung": "q8_resident" } }
+                }
+            }),
+        );
+        record_chained_denoise_passes_receipt(
+            &mut facts,
+            Some(&spec),
+            42,
+            0,
+            28,
+            "euler",
+            "simple",
+            Some(3.5),
+            "mlx",
+            None,
+            &[],
+            None,
+        );
+        let receipt_val = facts
+            .get(CHAINED_DENOISE_PASSES_RECEIPT_KEY)
+            .expect("receipt recorded");
+        let chained_receipt: ChainedDenoisePassesReceipt =
+            serde_json::from_value(receipt_val.clone()).expect("receipt deserializes");
+        assert_eq!(
+            chained_receipt.selected_rung.as_deref(),
+            Some("q8_resident")
+        );
+        assert_eq!(
+            chained_receipt.source_identity.as_deref(),
+            Some("flux1_dev")
+        );
+
+        let replay_payload = json!({
+            "model": "flux_dev",
+            "advanced": {
+                "memoryStrategy": { "rung": "q8_resident" },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{
+                        "pass_role": "base",
+                        "steps": 8,
+                        "sampler": "euler",
+                        "scheduler": "simple",
+                        "denoise": 1.0,
+                        "guidance": 3.5
+                    }]
+                }
+            }
+        });
+        let receipt = TrustedExecutionReceipt {
+            version: 1,
+            job_id: "j1".into(),
+            job_type: "image_generate".into(),
+            worker_id: "w1".into(),
+            attempt_id: "a1".into(),
+            accepted_backend: "mlx".into(),
+            accepted_device: "apple_silicon".into(),
+            accepted_source_route: None,
+            inference_revision: "rev1".into(),
+            accepted_binding_sha256: "b1".into(),
+            accepted_result_sha256: "r1".into(),
+            execution: facts["workerExecutionReport"].clone(),
+            outputs: vec![],
+            stages: vec![],
+            low_res_start: None,
+            chained_denoise_passes: Some(chained_receipt),
+        };
+        require_chained_denoise_passes_replay_binding(
+            &receipt,
+            replay_payload.as_object().unwrap(),
+        )
+        .expect("matching rung & recipe must pass replay binding");
+
+        let matching_host = ReplayHostCapabilities {
+            backend: "mlx".into(),
+            supports_low_res_start: true,
+            supports_chained_denoise_passes: true,
+            available_estimators: BTreeSet::new(),
+            available_quality_rungs: BTreeSet::from(["q8_resident".to_owned()]),
+        };
+        require_exact_replay_host_support(
+            &receipt,
+            replay_payload.as_object().unwrap(),
+            &matching_host,
+        )
+        .expect("host supporting q8_resident must allow exact replay");
+
+        let missing_rung_host = ReplayHostCapabilities {
+            backend: "mlx".into(),
+            supports_low_res_start: true,
+            supports_chained_denoise_passes: true,
+            available_estimators: BTreeSet::new(),
+            available_quality_rungs: BTreeSet::from(["bf16_resident".to_owned()]),
+        };
+        let err = require_exact_replay_host_support(
+            &receipt,
+            replay_payload.as_object().unwrap(),
+            &missing_rung_host,
+        )
+        .expect_err("host missing q8_resident must refuse exact replay");
+        assert_eq!(err.reason, "quality_rung_unavailable");
+    }
+
+    #[test]
+    fn bespoke_lanes_reject_chained_denoise_passes_and_accept_when_absent() {
+        let with_chain = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 6, "denoise": 1.0 }]
+                }
+            },
+            "modelManifestEntry": {
+                "id": "flux_dev",
+                "features": { "chained_denoise_passes": true }
+            }
+        });
+        let req = ImageRequest::from_resolved(
+            with_chain.as_object().unwrap(),
+            with_chain.as_object().unwrap(),
+        )
+        .unwrap();
+        for lane in [
+            "FLUX.1-dev strict-control",
+            "FLUX.1 XLabs IP-Adapter",
+            "PuLID-FLUX",
+            "FLUX.2 edit",
+            "FLUX.2-dev strict-control",
+            "InstantID",
+            "Kolors pose control",
+            "Krea imported checkpoint",
+        ] {
+            let err = req
+                .reject_chained_denoise_passes(lane)
+                .expect_err("bespoke lane must refuse active chainedDenoisePasses");
+            assert!(err.contains(lane), "expected lane label '{lane}' in: {err}");
+            assert!(
+                err.contains("advanced.chainedDenoisePasses"),
+                "expected field reference in: {err}"
+            );
+        }
+
+        let without_chain = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {},
+            "modelManifestEntry": { "id": "flux_dev" }
+        });
+        let clean_req = ImageRequest::from_resolved(
+            without_chain.as_object().unwrap(),
+            without_chain.as_object().unwrap(),
+        )
+        .unwrap();
+        clean_req
+            .reject_chained_denoise_passes("PuLID-FLUX")
+            .expect("bespoke lane accepts requests without chainedDenoisePasses");
+    }
+
+    #[test]
+    fn cfg_zero_star_reaches_engine_request_and_low_res_start_uses_pass_zero_steps() {
+        let mut caps = honouring();
+        caps.supports_guidance = true;
+        caps.supports_low_res_start = true;
+        let entry = json!({
+            "id": "flux_dev",
+            "defaults": { "steps": 28, "sampler": "euler" },
+            "features": {
+                "chained_denoise_passes": true,
+                "cfg_zero_star": true,
+                "low_res_start": true
+            }
+        });
+        // 1. Standalone cfgZeroStar=true resolves into LaneRequestControls and reaches
+        // GenerationRequest.features through build_render_request.
+        let standalone = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": { "cfgZeroStar": true },
+            "modelManifestEntry": entry.clone()
+        });
+        let req = ImageRequest::from_resolved(
+            standalone.as_object().unwrap(),
+            standalone.as_object().unwrap(),
+        )
+        .unwrap();
+        let controls =
+            resolve_lane_request_controls(&req, &caps, Some(3.5), None).expect("cfgZeroStar valid");
+        assert!(controls.cfg_zero_star);
+        assert!(
+            controls.chained_denoise_passes.is_none(),
+            "controls keep user-authored chained_denoise_passes separate from cfgZeroStar"
+        );
+        let surface = super::super::render::LaneRgbaSurface {
+            controls: controls.clone(),
+            ..Default::default()
+        };
+        let cancel = gen_core::CancelFlag::new();
+        let engine_req = super::super::render::build_render_request(
+            "portrait",
+            1024,
+            1024,
+            42,
+            20,
+            Some(3.5),
+            None,
+            None,
+            &[],
+            None,
+            None,
+            Some("euler"),
+            Some("simple"),
+            None,
+            None,
+            false,
+            None,
+            None,
+            &super::super::PromptEnhance::default(),
+            gen_core::PromptEnhancementSink::default(),
+            gen_core::PreviewSink::default(),
+            &surface,
+            &cancel,
+        )
+        .expect("build_render_request must succeed");
+        assert_eq!(
+            engine_req
+                .features
+                .extra
+                .get(gen_core::CfgZeroStarFeature::ID),
+            Some(&json!(true))
+        );
+        let passes = &engine_req
+            .features
+            .chained_denoise_passes
+            .as_ref()
+            .expect("single-pass CfgZeroStar dispatch must populate pass guidance_operator")
+            .passes;
+        assert_eq!(passes.len(), 1);
+        assert_eq!(
+            passes[0].guidance_operator,
+            Some(gen_core::guidance::GuidanceOperator::CfgZeroStar)
+        );
+
+        // 2. Unsupported route fails closed.
+        let unsupported = json!({
+            "projectId": "p",
+            "model": "flux_schnell",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": { "cfgZeroStar": true },
+            "modelManifestEntry": { "id": "flux_schnell", "features": { "cfg_zero_star": false } }
+        });
+        let unsup_req = ImageRequest::from_resolved(
+            unsupported.as_object().unwrap(),
+            unsupported.as_object().unwrap(),
+        )
+        .unwrap();
+        resolve_lane_request_controls(&unsup_req, &caps, None, None)
+            .expect_err("unsupported route must refuse cfgZeroStar=true");
+
+        // 3. Low Res Start validates against first chained pass steps rather than request steps.
+        let longer_pass0 = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 4,
+                "lowResStart": { "version": 1, "k": 8, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 16, "denoise": 1.0 },
+                        { "steps": 6, "denoise": 0.5, "transition": { "kind": "renoise" } }
+                    ]
+                }
+            },
+            "modelManifestEntry": entry.clone()
+        });
+        let longer_req = ImageRequest::from_resolved(
+            longer_pass0.as_object().unwrap(),
+            longer_pass0.as_object().unwrap(),
+        )
+        .unwrap();
+        let resolved_longer = resolve_lane_request_controls(&longer_req, &caps, Some(3.5), None)
+            .expect("pass 0 steps=16 must admit lowResStart k=8 even when request steps=4");
+        assert!(resolved_longer.low_res_start.is_some());
+
+        let shorter_pass0 = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 28,
+                "lowResStart": { "version": 1, "k": 8, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 6, "denoise": 1.0 }]
+                }
+            },
+            "modelManifestEntry": entry
+        });
+        let shorter_req = ImageRequest::from_resolved(
+            shorter_pass0.as_object().unwrap(),
+            shorter_pass0.as_object().unwrap(),
+        )
+        .unwrap();
+        resolve_lane_request_controls(&shorter_req, &caps, Some(3.5), None)
+            .expect_err("pass 0 steps=6 must refuse lowResStart k=8 even when request steps=28");
     }
 }

@@ -12,6 +12,17 @@ pub fn adapter(family: &str) -> Option<&'static gen_core::CheckpointAdapterRegis
     })
 }
 
+/// The base provider this imported checkpoint names, among those its loader accepts. `None` runs the
+/// family's default: tensors cannot tell fine-tunes of one architecture apart, so nothing else is
+/// ever inferred.
+pub fn bound_provider(entry: &Map<String, Value>) -> Option<&'static str> {
+    let named = entry.get("baseModel").and_then(Value::as_str)?;
+    adapter(entry.get("family").and_then(Value::as_str)?)?
+        .loader_reuse?
+        .provider_ids()
+        .find(|id| *id == named)
+}
+
 pub fn bound_base(entry: &Map<String, Value>) -> Result<Option<Value>, String> {
     let Some(family) = entry.get("family").and_then(Value::as_str) else {
         return Ok(None);
@@ -33,11 +44,11 @@ pub fn bound_base(entry: &Map<String, Value>) -> Result<Option<Value>, String> {
         ));
     }
     // A binding to a different provider can select a different numerical/configuration policy even
-    // within one architecture. Require the provider declared by the adapter rather than guessing.
-    if id != reuse.provider_id {
+    // within one architecture. Accept only the providers the adapter declares.
+    if !reuse.provider_ids().any(|accepted| accepted == id) {
         return Err(format!(
             "This checkpoint loader requires compatible base {:?}, not {id:?}",
-            reuse.provider_id
+            reuse.provider_ids().collect::<Vec<_>>()
         ));
     }
     if entry
@@ -91,6 +102,12 @@ pub fn apply_bound_base_defaults(entry: &mut Map<String, Value>) -> Result<(), S
         "downloads".into(),
         Value::Array(component_downloads(&Value::Object(base.clone()))),
     );
+    let conditional = crate::moss_image::import_conditional_components(base);
+    if conditional.is_empty() {
+        entry.remove("conditionalComponents");
+    } else {
+        entry.insert("conditionalComponents".into(), Value::Array(conditional));
+    }
     Ok(())
 }
 
@@ -155,6 +172,42 @@ mod tests {
             .unwrap()
             .iter()
             .all(|row| row["coRequisite"] == true));
+    }
+    #[test]
+    fn an_import_can_name_sft_and_gets_its_sampling_and_unmerged_step_modes() {
+        let mut entry = json!({"id":"sft-int8","family":"moss-image","baseModel":"moss_image_sft"})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(bound_provider(&entry), Some("moss_image_sft"));
+        apply_bound_base_defaults(&mut entry).unwrap();
+        assert_eq!(entry["policyModel"], "moss_image_sft");
+        assert!(entry["limits"]["samplers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("er_sde")));
+        let purposes: std::collections::BTreeSet<_> = entry["conditionalComponents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|row| row["requiredFor"].as_array().unwrap())
+            .map(|purpose| purpose.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            purposes.into_iter().collect::<Vec<_>>(),
+            [
+                "moss_dmd_unmerged_bf16",
+                "moss_turbo4_bf16",
+                "moss_turbo8_bf16"
+            ]
+        );
+        // An unnamed base keeps the family default; tensors cannot tell the two apart.
+        let unnamed = json!({"id":"x","family":"moss-image"});
+        assert_eq!(bound_provider(unnamed.as_object().unwrap()), None);
+        let mut base = unnamed.as_object().unwrap().clone();
+        apply_bound_base_defaults(&mut base).unwrap();
+        assert_eq!(base["policyModel"], "moss_image_base");
+        assert!(!base.contains_key("conditionalComponents"));
     }
     #[test]
     fn incompatible_base_cannot_supply_components_or_policy() {

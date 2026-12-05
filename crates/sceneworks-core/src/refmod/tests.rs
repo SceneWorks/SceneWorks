@@ -632,6 +632,7 @@ fn the_sources_spec_is_checked_before_any_filesystem_access() {
         "inputs": [
             {"kind": "asset", "assetId": "asset_a"},
             {"kind": "dataset", "datasetId": "ds_1"},
+            {"kind": "dataset", "datasetId": "ds_2", "itemIds": ["item_3", "item_1"]},
             {"kind": "folder", "path": "refs/ada"},
         ],
         "mask": {"kind": "perSource", "assetIds": ["m1", "m2"]},
@@ -669,6 +670,19 @@ fn the_sources_spec_is_checked_before_any_filesystem_access() {
         (json!({"inputs": []}), "inputs"),
         (
             json!({"inputs": [{"kind": "asset", "assetId": " "}]}),
+            "inputs",
+        ),
+        // No chosen item is not "every item"; a repeated one would not be encoded twice.
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_1", "itemIds": []}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_1", "itemIds": [" "]}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_1", "itemIds": ["a", "a"]}]}),
             "inputs",
         ),
         (
@@ -782,6 +796,79 @@ fn vae_identity_reads_the_video_vae_corequisite_row() {
         })
     );
     assert_eq!(refmod_vae_identity_from_manifest_entry(&json!({})), None);
+}
+
+/// SW-7370: RefMods record the H3 video VAE whichever model's encoder made them. That holds only for
+/// the two revisions whose encoder tensors were compared byte for byte (118 tensors, 721,351,552
+/// bytes, aggregate sha256 3625ad766d2c…b239e90 on both sides). A pin that moves needs the comparison
+/// again: the inference proof `real_weight_refmod_extraction_is_identical_from_the_h3_image_encoder`.
+#[test]
+fn the_catalog_pins_the_two_encoders_that_were_compared() {
+    let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let compared = [
+        (
+            "MiniMaxAI/MiniMax-H3",
+            "939557dc319dd91227e30195a763f272ba7f8765",
+        ),
+        (
+            "MiniMaxAI/MiniMax-H3-Image",
+            "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+        ),
+    ];
+    for (source, (repo, revision)) in REFMOD_ENCODER_SOURCES.iter().zip(compared) {
+        let entry = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == source.model_id)
+            .unwrap();
+        let rows: Vec<_> = entry["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["componentId"] == source.component_id)
+            .collect();
+        assert!(!rows.is_empty(), "{}", source.model_id);
+        for row in rows {
+            assert_eq!(row["repo"], repo, "{}", source.model_id);
+            assert_eq!(
+                row["revision"], revision,
+                "{}: compare the encoder tensors of the new revision before moving this pin",
+                source.model_id
+            );
+        }
+    }
+}
+
+/// SW-7370: a payload without `encoder` loads the H3 video VAE itself (every job queued before this
+/// choice existed); an `encoder` must be one of the catalog's encoder sources.
+#[test]
+fn the_payload_names_the_encoder_it_loads() {
+    let vae = RefModVaeIdentity {
+        repo: "MiniMaxAI/MiniMax-H3".into(),
+        revision: "939557dc".into(),
+    };
+    let encoder = |payload: Value| refmod_encoder_from_payload(payload.as_object().unwrap(), &vae);
+    let video = RefModEncoder {
+        model: REFMOD_MODEL_ID.into(),
+        repo: vae.repo.clone(),
+        revision: vae.revision.clone(),
+    };
+    assert_eq!(encoder(json!({})).unwrap(), video);
+    assert_eq!(encoder(json!({"encoder": null})).unwrap(), video);
+    let image = RefModEncoder {
+        model: "minimax_h3_image".into(),
+        repo: "MiniMaxAI/MiniMax-H3-Image".into(),
+        revision: "492fd8c4".into(),
+    };
+    assert_eq!(encoder(json!({"encoder": image})).unwrap(), image);
+    for refused in [
+        json!({"encoder": {"model": "krea_2_turbo", "repo": "a/b", "revision": "c"}}),
+        json!({"encoder": {"model": "minimax_h3_image"}}),
+        json!({"encoder": "minimax_h3_image"}),
+    ] {
+        assert_eq!(encoder(refused).unwrap_err().field, "encoder");
+    }
 }
 
 // ---- the linked inference engine (SW-6056 B2) -------------------------------------------------
@@ -990,6 +1077,11 @@ fn extract_request() -> RefModExtractRequest {
         recipe,
         plan,
         vae: RefModVaeIdentity {
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "939557dc".to_owned(),
+        },
+        encoder: RefModEncoder {
+            model: REFMOD_MODEL_ID.to_owned(),
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "939557dc".to_owned(),
         },

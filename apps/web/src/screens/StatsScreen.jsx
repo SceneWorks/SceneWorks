@@ -50,6 +50,7 @@ const TYPE_LABELS = {
   image_generate: "Image",
   image_edit: "Image edit",
   image_detail: "Detail",
+  image_dlss5: "DLSS 5",
   image_vqa: "VQA",
   image_interleave: "Interleave",
   video_generate: "Video",

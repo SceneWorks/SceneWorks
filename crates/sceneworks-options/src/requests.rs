@@ -139,8 +139,12 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     .limits(&[
         "apps/rust-api/src/validators.rs: validate_image_prompt_extras text length and family contract",
     ])
-    .applies(Predicate::Modality("image"))
-    .ui("Negative prompt", "text"),
+    .applies(Predicate::All(&[
+        Predicate::Modality("image"),
+        Predicate::ModelNotFalse("image.supportsNegativePrompt"),
+    ]))
+    .ui("Negative prompt", "textarea")
+    .ui_group("sampling"),
     // apps/rust-api/src/dto.rs:843
     OptionSpec::new(
         "image.model",
@@ -155,7 +159,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: validate_model_id: non-empty plain path component; resolved catalog/provider must support the request",
     ])
     .applies(Predicate::Modality("image"))
-    .ui("Model", "text"),
+    .ui("Model", "select")
+    .ui_group("model"),
     // apps/rust-api/src/dto.rs:850
     OptionSpec::new(
         "image.count",
@@ -170,7 +175,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/image_request.rs: image_count_error: 1..8; selected model output count limits",
     ])
     .applies(Predicate::Modality("image"))
-    .ui("Count", "number"),
+    .ui("Variations", "number")
+    .ui_group("model")
+    .ui_bounds(Some("1"), Some("8"), None),
     // apps/rust-api/src/dto.rs:852
     OptionSpec::new(
         "image.seed",
@@ -182,7 +189,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "ImageRequest.seed",
     )
     .applies(Predicate::Modality("image"))
-    .ui("Seed", "number"),
+    .ui("Seed", "number")
+    .ui_group("sampling")
+    .ui_placeholder("Random"),
     // apps/rust-api/src/dto.rs:861
     OptionSpec::new(
         "image.width",
@@ -198,7 +207,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: outer named dimension 16..4096; selected model floor remains binding",
     ])
     .applies(Predicate::Modality("image"))
-    .ui("Width", "number"),
+    .ui("Width override", "number")
+    .ui_group("sampling"),
     // apps/rust-api/src/dto.rs:863
     OptionSpec::new(
         "image.height",
@@ -214,7 +224,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: outer named dimension 16..4096; selected model floor remains binding",
     ])
     .applies(Predicate::Modality("image"))
-    .ui("Height", "number"),
+    .ui("Height override", "number")
+    .ui_group("sampling"),
     // apps/rust-api/src/dto.rs:865
     OptionSpec::new(
         "image.stylePreset",
@@ -368,6 +379,39 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         Effect { when: "non-empty FLUX.2 reference list", action: "prefer multi-reference list over sourceAssetId", target: "Conditioning::MultiReference" },
     ])
     .ui("Reference asset ids", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs ImageJobRequest::ref_mod_ids (SW-7367)
+    OptionSpec::new(
+        "image.refModIds",
+        "image",
+        "refModIds",
+        Shape::List("RefMod selection { id, strength }"),
+        DefaultRule::Literal("[]"),
+        IntentClass::WhatToMake,
+        "Conditioning::RefModLatent",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: unique nonblank ids (payload-sanity ceiling 64); strength 0..=1 (default 1.0)",
+        "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation; crates/sceneworks-core/src/refmod/image_slots.rs: one reference slot per latent frame per copy, after the native references, within gen_core::h3_image::MAX_REFERENCES",
+    ])
+    .applies(Predicate::Modality("image"))
+    .ui("RefMods", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs ImageJobRequest::ref_mod_composition
+    // (SW-7367)
+    OptionSpec::new(
+        "image.refModComposition",
+        "image",
+        "refModComposition",
+        Shape::Object("RefModComposition { retention, axes, scrambleSeed, stepCurve }"),
+        DefaultRule::Absent,
+        IntentClass::WhatToMake,
+        "H3Extension::refmods",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 entries only)",
+        "crates/sceneworks-core/src/refmod/compose.rs: the engine RefModComposition type and resolver (retention 0..=1 or a preset name, <= 16 unique axes in -1..=1, scrambleSeed -1..=2147483647, stepCurve envelope)",
+    ])
+    .applies(Predicate::Modality("image"))
+    .ui("RefMod composition", "object"),
     // apps/rust-api/src/dto.rs:914
     OptionSpec::new(
         "image.strength",
@@ -1093,7 +1137,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: validate_model_id: non-empty plain path component; resolved catalog/provider must support the request",
     ])
     .applies(Predicate::Capability("interleave"))
-    .ui("Model", "text"),
+    .ui("Model", "select")
+    .ui_group("document"),
     // apps/rust-api/src/dto.rs:1118
     OptionSpec::new(
         "interleave.maxImages",
@@ -1109,7 +1154,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     ])
     .compat("Legacy integer reader falls back to default; advanced.maxImages takes precedence; shared clamp")
     .applies(Predicate::Capability("interleave"))
-    .ui("Max images", "number"),
+    .ui("Max images", "number")
+    .ui_group("document")
+    .ui_bounds(Some("1"), Some("10"), None),
     // apps/rust-api/src/dto.rs:1120
     OptionSpec::new(
         "interleave.width",
@@ -1168,7 +1215,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     .effects(&[
         Effect { when: "explicit device", action: "route to requested worker/device", target: "Job.requested_gpu" },
     ])
-    .ui("Requested gpu", "text"),
+    .ui("GPU", "select")
+    .ui_group("document"),
     // apps/rust-api/src/dto.rs:1128
     OptionSpec::new(
         "interleave.advanced",
@@ -1277,7 +1325,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: validate_prompt_extras length guard",
     ])
     .applies(Predicate::Modality("video"))
-    .ui("Negative prompt", "text"),
+    .ui("Negative prompt", "textarea")
+    .ui_group("sampling"),
     // apps/rust-api/src/dto.rs:1153
     OptionSpec::new(
         "video.model",
@@ -1292,7 +1341,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: validate_model_id: non-empty plain path component; resolved catalog/provider must support the request",
     ])
     .applies(Predicate::Modality("video"))
-    .ui("Model", "text"),
+    .ui("Model", "select")
+    .ui_group("model"),
     // apps/rust-api/src/dto.rs:1157
     OptionSpec::new(
         "video.expectedImportedModelRef",
@@ -1323,7 +1373,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/video_request.rs: limits.hardMaxDuration and model duration contract",
     ])
     .applies(Predicate::Modality("video"))
-    .ui("Duration", "number"),
+    .ui("Duration", "number")
+    .ui_group("simpleVideo"),
     // apps/rust-api/src/dto.rs:1179
     OptionSpec::new(
         "video.fps",
@@ -1339,7 +1390,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/video_request.rs: limits.fps declared choices",
     ])
     .applies(Predicate::Modality("video"))
-    .ui("Fps", "number"),
+    .ui("Frames", "select")
+    .ui_group("model"),
     // apps/rust-api/src/dto.rs:1185
     OptionSpec::new(
         "video.width",
@@ -1672,7 +1724,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "H3Extension::refmods",
     )
     .limits(&[
-        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 video entries only)",
+        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 entries only)",
         "crates/sceneworks-core/src/refmod/compose.rs: the engine RefModComposition type and resolver (retention 0..=1 or a preset name, <= 16 unique axes in -1..=1, scrambleSeed -1..=2147483647, stepCurve envelope)",
     ])
     .applies(Predicate::Modality("video"))
@@ -1813,7 +1865,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: validate_model_id: non-empty plain path component; resolved catalog/provider must support the request",
     ])
     .applies(Predicate::Modality("audio"))
-    .ui("Model", "text"),
+    .ui("Model", "select")
+    .ui_group("simpleAudio"),
     // apps/rust-api/src/dto.rs:1304
     OptionSpec::new(
         "audio.voice",
@@ -1828,7 +1881,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: advertised audio.voices; omitted uses model default voice",
     ])
     .applies(Predicate::ModelField("audio.voices"))
-    .ui("Voice", "text"),
+    .ui("Voice", "select")
+    .ui_group("simpleAudio"),
     // apps/rust-api/src/dto.rs:1309
     OptionSpec::new(
         "audio.language",
@@ -1846,7 +1900,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     .effects(&[
         Effect { when: "language supplied", action: "lowercase for generator", target: "AudioParams.language" },
     ])
-    .ui("Language", "text"),
+    .ui("Language", "select")
+    .ui_group("audio"),
     // apps/rust-api/src/dto.rs:1313
     OptionSpec::new(
         "audio.targetDurationSecs",
@@ -1862,7 +1917,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected model audio.maxDurationSecs; absent uses natural length",
     ])
     .applies(Predicate::ModelField("audio.maxDurationSecs"))
-    .ui("Target duration secs", "number"),
+    .ui("Duration", "number")
+    .ui_group("simpleAudio"),
     // apps/rust-api/src/dto.rs:1323
     OptionSpec::new(
         "audio.script",
@@ -1893,7 +1949,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.supportsGuidance"))
-    .ui("Guidance", "number"),
+    .ui("Guidance (CFG)", "number")
+    .ui_group("audioAdvanced")
+    .ui_bounds(None, None, Some("any"))
+    .ui_placeholder("Model default"),
     // apps/rust-api/src/dto.rs:1332
     OptionSpec::new(
         "audio.schedulerShift",
@@ -1909,7 +1968,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.supportsSchedulerShift"))
-    .ui("Scheduler shift", "number"),
+    .ui("Schedule shift", "number")
+    .ui_group("audioAdvanced")
+    .ui_bounds(Some("0"), None, Some("any")),
     // apps/rust-api/src/dto.rs:1338
     OptionSpec::new(
         "audio.steps",
@@ -1925,7 +1986,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::Modality("audio"))
-    .ui("Steps", "number"),
+    .ui("Steps", "number")
+    .ui_group("audioAdvanced")
+    .ui_bounds(Some("1"), None, Some("1"))
+    .ui_placeholder("Model default"),
     // apps/rust-api/src/dto.rs:1345
     OptionSpec::new(
         "audio.negativePrompt",
@@ -1941,7 +2005,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.supportsNegativePrompt"))
-    .ui("Negative prompt", "text"),
+    .ui("Negative prompt", "textarea")
+    .ui_group("audioAdvanced")
+    .ui_placeholder("Traits to avoid"),
     // apps/rust-api/src/dto.rs:1349
     OptionSpec::new(
         "audio.bpm",
@@ -1957,7 +2023,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::Modality("audio"))
-    .ui("Bpm", "number"),
+    .ui("BPM", "number")
+    .ui_group("audio")
+    .ui_bounds(Some("1"), None, Some("1"))
+    .ui_placeholder("Optional"),
     // apps/rust-api/src/dto.rs:1353
     OptionSpec::new(
         "audio.musicalKey",
@@ -1973,7 +2042,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::Modality("audio"))
-    .ui("Musical key", "text"),
+    .ui("Key", "text")
+    .ui_group("audio")
+    .ui_placeholder("e.g. C minor"),
     // apps/rust-api/src/dto.rs:1357
     OptionSpec::new(
         "audio.lyrics",
@@ -1989,7 +2060,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::Modality("audio"))
-    .ui("Lyrics", "text"),
+    .ui("Lyrics", "textarea")
+    .ui_group("audio")
+    .ui_placeholder("Optional — [verse] / [chorus] tags supported; leave empty for instrumental"),
     // apps/rust-api/src/dto.rs:1362
     OptionSpec::new(
         "audio.sourceAudioAssetId",
@@ -2034,7 +2107,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: finite 0..3600 seconds; end > start when both supplied; worker validates source clip range",
     ])
     .applies(Predicate::ModelField("audio.editModes"))
-    .ui("Edit region start secs", "number"),
+    .ui("Region start (s)", "number")
+    .ui_group("audio")
+    .ui_bounds(Some("0"), None, Some("0.1")),
     // apps/rust-api/src/dto.rs:1375
     OptionSpec::new(
         "audio.editRegionEndSecs",
@@ -2049,7 +2124,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "apps/rust-api/src/validators.rs: finite 0..3600 seconds; end > start when both supplied; worker validates source clip range",
     ])
     .applies(Predicate::ModelField("audio.editModes"))
-    .ui("Edit region end secs", "number"),
+    .ui("Region end (s)", "number")
+    .ui_group("audio")
+    .ui_bounds(Some("0"), None, Some("0.1"))
+    .ui_placeholder("To clip end"),
     // apps/rust-api/src/dto.rs:1378
     OptionSpec::new(
         "audio.editStrength",
@@ -2065,7 +2143,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.editModes"))
-    .ui("Edit strength", "number"),
+    .ui("Edit strength", "number")
+    .ui_group("audio")
+    .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+    .ui_placeholder("Model default"),
     // apps/rust-api/src/dto.rs:1385
     OptionSpec::new(
         "audio.referenceAudioAssetId",
@@ -2138,7 +2219,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.supportsSegmentedLyrics"))
-    .ui("Segments", "number"),
+    .ui("Sections", "number")
+    .ui_group("audio")
+    .ui_bounds(Some("1"), Some("100"), Some("1"))
+    .ui_placeholder("2 (default)"),
     // apps/rust-api/src/dto.rs:1404
     OptionSpec::new(
         "audio.maxNewTokensPerSegment",
@@ -2154,7 +2238,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.supportsSegmentedLyrics"))
-    .ui("Max new tokens per segment", "number"),
+    .ui("Max tokens per section", "number")
+    .ui_group("audioAdvanced")
+    .ui_bounds(Some("1"), Some("16382"), Some("100"))
+    .ui_placeholder("3000 (default)"),
     // apps/rust-api/src/dto.rs:1406
     OptionSpec::new(
         "audio.repetitionPenalty",
@@ -2170,7 +2257,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-worker/src/audio_jobs.rs: selected provider capability/validation remains binding",
     ])
     .applies(Predicate::ModelField("audio.supportsRepetitionPenalty"))
-    .ui("Repetition penalty", "number"),
+    .ui("Repetition penalty", "number")
+    .ui_group("audioAdvanced")
+    .ui_bounds(Some("0.05"), Some("10"), Some("any"))
+    .ui_placeholder("1.1 (default)"),
     // apps/rust-api/src/dto.rs:1411
     OptionSpec::new(
         "audio.guidanceEnabled",
@@ -2185,7 +2275,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     .effects(&[
         Effect { when: "false", action: "set guidance to 0.0; refuse simultaneous explicit guidance", target: "GenerationRequest.guidance" },
     ])
-    .ui("Guidance enabled", "toggle"),
+    .ui("Guidance (CFG)", "checkbox")
+    .ui_group("audioAdvanced"),
     // apps/rust-api/src/dto.rs:1417
     OptionSpec::new(
         "audio.iclMode",
@@ -2308,7 +2399,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "AudioParams.output_limiter",
     )
     .applies(Predicate::ModelField("audio.supportsOutputLimiter"))
-    .ui("Output limiter", "select"),
+    .ui("Output limiter", "select")
+    .ui_group("audioAdvanced"),
     // apps/rust-api/src/dto.rs:1441
     OptionSpec::new(
         "audio.seed",
@@ -2320,7 +2412,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "GenerationRequest.seed",
     )
     .applies(Predicate::Modality("audio"))
-    .ui("Seed", "number"),
+    .ui("Seed", "number")
+    .ui_group("audioAdvanced")
+    .ui_placeholder("Random"),
     // apps/rust-api/src/dto.rs:1443
     OptionSpec::new(
         "audio.requestedGpu",
@@ -2369,7 +2463,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         Effect { when: "enabled", action: "clear", target: "advanced.usePid" },
         Effect { when: "enabled", action: "clear", target: "image.hiresFix.enabled" },
     ])
-    .ui("Enabled", "toggle"),
+    .ui("Upscale", "checkbox")
+    .ui_group("finish"),
     // crates/sceneworks-core/src/contracts.rs:817
     OptionSpec::new(
         "image.upscale.factor",
@@ -2384,7 +2479,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/contracts.rs: enabled non-Iris engines require factor 2 or 4; Iris refuses non-default factor (use scale)",
     ])
     .applies(Predicate::Modality("image"))
-    .ui("Factor", "select"),
+    .ui("Scale", "select")
+    .ui_group("finish"),
     // crates/sceneworks-core/src/contracts.rs:819
     OptionSpec::new(
         "image.upscale.engine",
@@ -2399,7 +2495,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/contracts.rs: enabled engine must not be empty; registered image transformer must support request",
     ])
     .applies(Predicate::Modality("image"))
-    .ui("Engine", "text"),
+    .ui("Engine", "select")
+    .ui_group("finish"),
 
     // image.hiresFix
     // crates/sceneworks-core/src/contracts.rs:928
@@ -2421,7 +2518,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         Effect { when: "enabled", action: "clear", target: "advanced.usePid" },
         Effect { when: "enabled", action: "clear", target: "image.upscale.enabled" },
     ])
-    .ui("Enabled", "toggle"),
+    .ui("Hires.fix", "checkbox")
+    .ui_group("finish"),
     // crates/sceneworks-core/src/contracts.rs:930
     OptionSpec::new(
         "image.hiresFix.steps",
@@ -2439,7 +2537,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     .effects(&[
         Effect { when: "0", action: "inherit first-pass steps", target: "GenerationRequest.steps" },
     ])
-    .ui("Steps", "number"),
+    .ui("Hires Steps", "number")
+    .ui_group("finish")
+    .ui_bounds(Some("0"), Some("150"), Some("1"))
+    .ui_tooltip("0 inherits the first-pass step count."),
     // crates/sceneworks-core/src/contracts.rs:932
     OptionSpec::new(
         "image.hiresFix.denoisingStrength",
@@ -2454,7 +2555,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/contracts.rs: effective_denoising_strength: clamp 0..1",
     ])
     .applies(HIRES_FIX)
-    .ui("Denoising strength", "number"),
+    .ui("Denoising Strength", "range")
+    .ui_group("finish")
+    .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+    .ui_tooltip("How strongly the high-resolution pass may redraw the upscaled first pass."),
     // crates/sceneworks-core/src/contracts.rs:934
     OptionSpec::new(
         "image.hiresFix.upscaleBy",
@@ -2469,7 +2573,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/contracts.rs: effective_upscale_by: clamp 1..4",
     ])
     .applies(HIRES_FIX)
-    .ui("Upscale by", "number"),
+    .ui("Upscale by", "select")
+    .ui_group("finish"),
     // crates/sceneworks-core/src/contracts.rs:936
     OptionSpec::new(
         "image.hiresFix.cfgScale",
@@ -2484,7 +2589,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/contracts.rs: effective_cfg_scale: finite values clamp 0..60; absent/non-finite inherits first-pass guidance",
     ])
     .applies(HIRES_FIX)
-    .ui("Cfg scale", "number"),
+    .ui("Hires CFG Scale", "number")
+    .ui_group("finish")
+    .ui_bounds(Some("0"), Some("60"), Some("0.1"))
+    .ui_placeholder("Inherit"),
 
     // videoUpscale
     // crates/sceneworks-core/src/contracts.rs:1000
@@ -2601,7 +2709,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/contracts.rs: VideoUpscaleRequest; crates/sceneworks-worker/src/video_jobs/seedvr2.rs: native upscale validation",
     ])
     .applies(Predicate::Modality("video"))
-    .ui("Softness", "number"),
+    .ui("Softness", "range")
+    .ui_group("upscale")
+    .ui_bounds(Some("0"), Some("1"), Some("0.05")),
     // crates/sceneworks-core/src/contracts.rs:1022
     OptionSpec::new(
         "videoUpscale.seed",
@@ -2939,7 +3049,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/image_restoration.rs: clamp 0..1; Iris refuses this control",
     ])
     .applies(Predicate::Family("seedvr2"))
-    .ui("Softness", "number"),
+    .ui("Detail", "range")
+    .ui_group("finish")
+    .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+    .ui_tooltip("Higher restores more detail from a degraded source; 0 keeps it faithful."),
     // crates/sceneworks-core/src/contracts.rs:833
     OptionSpec::new(
         "image.upscale.scale",
@@ -2971,7 +3084,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/image_restoration.rs: Iris only; trim and lowercase",
     ])
     .applies(Predicate::Family("iris"))
-    .ui("Input sizing", "select"),
+    .ui("Iris input sizing", "radioGroup"),
     // crates/sceneworks-core/src/contracts.rs:833
     OptionSpec::new(
         "image.upscale.colorFix",
@@ -2987,7 +3100,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/image_restoration.rs: Iris only",
     ])
     .applies(Predicate::Family("iris"))
-    .ui("Color fix", "toggle"),
+    .ui("Colour correction", "checkbox"),
     // crates/sceneworks-core/src/contracts.rs:833
     OptionSpec::new(
         "image.upscale.irisModel",

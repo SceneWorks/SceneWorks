@@ -1051,15 +1051,13 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
     {
         return;
     }
-    let Some(family) = object
+    if object
         .get("family")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .map(str::to_owned)
-    else {
+        .is_none_or(|family| family.trim().is_empty())
+    {
         return;
-    };
+    }
     let Some(source) = object
         .get("importSourceShape")
         .and_then(Value::as_str)
@@ -1077,9 +1075,11 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
 
     let native_nvfp4 = sceneworks_core::jobs_store::imported_entry_source_codec(object)
         == Some(sceneworks_core::checkpoint_weight_facts::NVFP4_CODEC_ID);
-    let mlx_routes = sceneworks_core::jobs_store::imported_provider_routes("mlx", &family)
-        .filter(|route| !native_nvfp4 && route.source == source)
-        .collect::<Vec<_>>();
+    let mlx_routes = if native_nvfp4 {
+        Vec::new()
+    } else {
+        sceneworks_core::jobs_store::imported_entry_routes("mlx", object)
+    };
     let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
     let mac_support = if mlx_routes.is_empty() {
         serde_json::to_value(sceneworks_core::jobs_store::model_mac_support(
@@ -1117,10 +1117,7 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
     ]
     .into_iter()
     .filter(|(backend, available)| *available && (!native_nvfp4 || *backend == "candle"))
-    .flat_map(|(backend, _)| {
-        sceneworks_core::jobs_store::imported_provider_routes(backend, &family)
-    })
-    .filter(|route| route.source == source)
+    .flat_map(|(backend, _)| sceneworks_core::jobs_store::imported_entry_routes(backend, object))
     .collect::<Vec<_>>();
     for (backend, available) in [
         ("mlx", mlx_lane_available),
@@ -1128,9 +1125,7 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
     ] {
         if available && (!native_nvfp4 || backend == "candle") {
             let backend_routes =
-                sceneworks_core::jobs_store::imported_provider_routes(backend, &family)
-                    .filter(|route| route.source == source)
-                    .collect::<Vec<_>>();
+                sceneworks_core::jobs_store::imported_entry_routes(backend, object);
             apply_imported_sampling_surface(object, backend, &backend_routes);
         }
     }

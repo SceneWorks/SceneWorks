@@ -387,6 +387,17 @@ pub const DEFERRED_ADVANCED_BUILDERS: &[DeferredAdvancedBuilder] = &[
                  this helper feeding a job submission that reaches an embedding write seam; then, \
                  and only then, this entry moves into `ADVANCED_BUILDERS`.",
     },
+    DeferredAdvancedBuilder {
+        path: "apps/web/src/screens/imageStudio/useImageRefMods.js",
+        function: "useImageRefMods",
+        reason: "PERMANENT EXEMPTION: the draft Image Studio sends to the RefMod composition \
+                 preview (`POST /api/v1/video/ref-mods/compose`), whose `{ advanced: { scheduler } \
+                 }` sets the steps the preview reports. The route queues nothing and feeds no \
+                 embedding write seam (`scheduler` is already classified under the Studio \
+                 builder). What would have to change is this draft becoming a job submission that \
+                 reaches an embedding write seam; then, and only then, this entry moves into \
+                 `ADVANCED_BUILDERS`.",
+    },
 ];
 
 /// A (file, function) reference to one entry in [`ADVANCED_BUILDERS`] or
@@ -621,6 +632,16 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
              box prompt and a concept string, with no generation recipe to replay. It is also \
              grayscale, and the chunk writer encodes RGB8, so embedding would triple its size and \
              change its colour type.",
+        ),
+    },
+    WorkflowWriteSeam {
+        path: "crates/sceneworks-worker/src/dlss5_jobs.rs",
+        function: "run_image_dlss5_job_using",
+        lane: "POST /api/v1/jobs type=image_dlss5 — the Image Editor's DLSS 5 layer",
+        disposition: SeamDisposition::Declines(
+            "The job's PNG is an editor layer, not a generated image: it is a pass over whatever the \
+             document showed, so there is no generation recipe to replay. The edit and its settings \
+             are recorded on the image the editor saves.",
         ),
     },
 ];

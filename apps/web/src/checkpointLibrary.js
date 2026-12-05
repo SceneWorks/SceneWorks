@@ -169,6 +169,10 @@ export function managedImportBody(input = {}) {
   return body;
 }
 
+// MOSS-Image Base and SFT share one tensor layout and differ only in how they are sampled.
+export const MOSS_IMPORT_BASES = ["moss_image_base", "moss_image_sft"];
+export const isMossFamily = (family) => ["moss-image", "moss_image"].includes(family);
+
 // Both ownerships require explicit H3 compatibility; architecture is not a partition declaration.
 export function modelCompatibilityProblem(input = {}) {
   if (input.family === "minimax-h3" || input.minimaxH3Partition || ["minimax_h3", "minimax_h3_ref"].includes(input.baseModel)) {
@@ -179,6 +183,9 @@ export function modelCompatibilityProblem(input = {}) {
     if (input.baseModel !== expectedBase) {
       return `minimaxH3Partition ${input.minimaxH3Partition} requires baseModel ${expectedBase}.`;
     }
+  }
+  if (isMossFamily(input.family) && !MOSS_IMPORT_BASES.includes(input.baseModel)) {
+    return "Choose MOSS-Image Base or SFT. The file itself does not say which one it is.";
   }
   return "";
 }

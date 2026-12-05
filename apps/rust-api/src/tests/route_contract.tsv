@@ -83,6 +83,8 @@ HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 PATCH	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness	token
+GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress	token
+HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/quality-ack	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/ltx-prepared-bundle	token
 DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/iris-sidecar/:kind	token

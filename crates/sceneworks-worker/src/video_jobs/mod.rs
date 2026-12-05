@@ -640,45 +640,12 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
 /// `refModComposition` only on a model that takes RefMods, and every per-RefMod `options` object and
 /// the composition parsed into the engine types (geometry-dependent rules run where the artifacts
 /// are loaded). The artifacts themselves are loaded and validated where they are consumed
-/// (`minimax_h3::load_minimax_h3_ref_mods`).
+/// (`crate::ref_mod_conditioning`).
 pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
-    // SW-6062: a stored or replayed payload whose `refModIds` cannot be read whole is refused, never
-    // rendered without the entries the tolerant parse left out.
-    if let Some(message) = &request.ref_mod_ids_error {
-        return Err(WorkerError::InvalidPayload(message.clone()));
+    match sceneworks_core::refmod::RefModRequest::from(request).error() {
+        Some(message) => Err(WorkerError::InvalidPayload(message)),
+        None => Ok(()),
     }
-    let composition = request
-        .ref_mod_composition
-        .clone()
-        .map(serde_json::Value::Object);
-    if let Some(message) = sceneworks_core::refmod::ref_mod_selections_error(&request.ref_mod_ids)
-        .or_else(|| {
-            sceneworks_core::refmod::ref_mod_limit_error(
-                &request.model,
-                request.ref_mod_ids.len(),
-                &request.model_manifest_entry,
-            )
-        })
-        .or_else(|| {
-            sceneworks_core::refmod::ref_mod_composition_limit_error(
-                &request.model,
-                composition.as_ref(),
-                &request.model_manifest_entry,
-            )
-        })
-        .or_else(|| {
-            sceneworks_core::refmod::compose::request_entry_options(&request.ref_mod_ids).err()
-        })
-        .or_else(|| {
-            sceneworks_core::refmod::compose::request_composition(
-                request.ref_mod_composition.as_ref(),
-            )
-            .err()
-        })
-    {
-        return Err(WorkerError::InvalidPayload(message));
-    }
-    Ok(())
 }
 
 /// The MiniMax-H3 RefMod half of an engine request exactly as both H3 arms build it (SW-6059):

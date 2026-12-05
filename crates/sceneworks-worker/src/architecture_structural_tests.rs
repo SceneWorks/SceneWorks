@@ -185,6 +185,7 @@ fn dispatch_and_both_routing_oracles_decide_every_known_job_kind() {
         "DatasetUpscale",
         "ImageSegment",
         "ImageDepth",
+        "ImageDlss5",
         "VideoUpscale",
     ]
     .into_iter()

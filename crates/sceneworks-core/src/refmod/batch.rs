@@ -79,13 +79,15 @@ impl RefModBatchItemStatus {
     }
 }
 
-/// One dataset of a batch, as the API queued it: the RefMod id it publishes under, the dataset and
-/// the full recipe (the shared recipe under this item's name).
+/// One dataset of a batch, as the API queued it: the RefMod id it publishes under, the dataset (and
+/// its chosen items, when not every one) and the full recipe (the shared recipe under this item's name).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModBatchItem {
     pub ref_mod_id: String,
     pub dataset_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_ids: Option<Vec<String>>,
     #[serde(default)]
     pub dataset_name: String,
     pub recipe: RefModRecipe,

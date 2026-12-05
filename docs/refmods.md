@@ -1,10 +1,11 @@
 # MiniMax-H3 RefMods
 
 A **RefMod** is a saved MiniMax-H3 reference: SceneWorks runs your stills, videos,
-GIFs, training datasets or project folders through the H3 video VAE once, stores the
+GIFs, training datasets or project folders through the H3 VAE once, stores the
 result as a small latent file, and reuses that file as reference conditioning on later
-MiniMax-H3 renders. You build RefMods in **Training Studio → RefMod**, keep them in a
-RefMod library, and select them in **Video Studio** beside the prompt.
+MiniMax-H3 renders. You build RefMods in **Training Studio → RefMod**, keep them on the
+**Models** page beside your LoRAs, and select them in the **RefMods** settings tab of
+**Video Studio** or **Image Studio**.
 
 This guide covers what a RefMod is, every creation setting, how to choose between
 the three extraction methods, batch creation, importing and exporting files, the
@@ -31,9 +32,12 @@ RefMods never appear in the LoRA picker, and LoRAs never appear in the RefMod pi
 
 ### Which models accept RefMods
 
-Both MiniMax-H3 catalog entries accept RefMods: up to **8 RefMods per request**
+Both MiniMax-H3 video entries accept RefMods: up to **8 RefMods per request**
 (`limits.maxRefMods`). These do not count toward the 12-file native reference limit.
-Each entry keeps its own checkpoint, and a request never moves to the other one.
+**MiniMax-H3-Image** (`minimax_h3_image`) accepts the same files for still images,
+within its 16 reference slots: see [Using RefMods in Image
+Studio](#using-refmods-in-image-studio). The rest of this section is about video.
+Each video entry keeps its own checkpoint, and a request never moves to the other one.
 
 | Entry | Checkpoint | Modes that take RefMods | Native references |
 | --- | --- | --- | --- |
@@ -63,40 +67,70 @@ Each entry keeps its own checkpoint, and a request never moves to the other one.
   above strength 0), and takes no keyframes or continuation.
 
 Every other model refuses a request that carries RefMods. The refusal names the model
-and lists the two MiniMax-H3 entries.
+and lists the MiniMax-H3 entries that take them.
 
 ## Creating a RefMod
 
-Open **Training Studio**, choose **RefMod**, then choose **One RefMod from ordered
-sources** or **Batch: one RefMod per training dataset** ([Batch creation and
-recovery](#batch-creation-and-recovery)). Add sources, choose a preset or edit the
-recipe, check the preview, then **Create RefMod**. Creation is an ordinary
+Open **Training Studio**, choose **RefMod**, then choose **One RefMod** or **Batch from
+datasets** ([Batch creation and recovery](#batch-creation-and-recovery)). Add sources,
+name the RefMod, check the **Plan**, then **Create RefMod**. The settings sit in tabs
+under the form: **Preset**, **Method & size**, **Video frames**, **Mask** and
+**Loading**. Each tab shows what is set, and a dot marks one that differs from the
+selected preset. Creation is an ordinary
 `ref_mod_create` job in the Queue. Its card shows "Extracting the RefMod: step N of
 M", where the steps are the VAE encoder clips across the plan plus any refinement
-steps. When it completes, the RefMod appears under **Saved RefMods** and in Video
-Studio's picker.
+steps. When it completes, the form says the RefMod is ready, with **Use in Video Studio**
+and **Use in Image Studio**. It is also on the **Models** page under **RefMods**, and in
+both studios' pickers.
+
+### Which model you need
+
+Every way of creating a RefMod (one or a batch; encode, pooled or refined; stills or
+video) needs one of these models, not both:
+
+| Installed model | What creation loads | Download if it is missing |
+| --- | --- | --- |
+| **MiniMax-H3** or **MiniMax-H3 References** | the encoder of the H3 video VAE | about 10.4 GB |
+| **MiniMax-H3-Image** | the encoder of the H3 image VAE | about 2.3 GB |
+
+The two encoders are the same weights, byte for byte, so the RefMod is the same
+whichever model made it: the same latent, the same recorded VAE and the same file
+format. You can create RefMods with only MiniMax-H3-Image installed and use them in
+MiniMax-H3 later.
+
+SceneWorks uses the video VAE when both are installed. When neither is, the form says
+so, and the job downloads the video VAE before it encodes. To download the smaller
+one, install MiniMax-H3-Image in the Model Manager first; its license must be accepted
+there before any job can use it. The form says so when that model supplies the encoder
+and its license is not accepted. A model counts as installed only when every file of its
+VAE is there, so an interrupted download of one does not hide the other. A queued job,
+and any retry of it, keeps the model it was queued with.
 
 ### Sources and their order
 
-Sources are encoded in the order listed. Use ↑ and ↓ to reorder them and ✕ to remove
-one. Order matters: with several sources, encode mode fits every source onto the first
+Sources are encoded in the order listed. The buttons on each row move it earlier or
+later, or remove it. The row also shows what the engine plans for that source. Order matters: with several sources, encode mode fits every source onto the first
 source's canvas, and training mode takes its pool grid from the first source's aspect.
 The latents are then stacked along time in source order.
 
-- **Images / GIFs** and **Videos** come from the project library. A GIF is a still
+- **Add images or GIFs** and **Add videos** pick from the project library. A GIF is a still
   (its first frame) unless **GIFs → Every frame (a video)** is set under Loading.
-- **Training dataset** adds every item of a project dataset in the dataset's item
-  order.
-- **Project folder** adds the top-level media files of a folder under `assets/` or
+- **Add dataset** opens the dataset's images. Click the ones to use, or **Select all**.
+  They are used in the dataset's item order. **Choose images** on the row opens them
+  again to add or remove some. With every image selected the RefMod uses the whole
+  dataset, including images you add to it before the RefMod is made. With some selected
+  it uses exactly those; if one is deleted from the dataset first, the RefMod is refused
+  until you choose again.
+- **Add folder** adds the top-level media files of a folder under `assets/` or
   `training/datasets/`. Images come first, then videos, each sorted by name. This
-  matches upstream's folder loader. A file that cannot be read is skipped, and the
-  preview lists it with the reason.
+  matches upstream's folder loader. A file that cannot be read is skipped. The row says
+  how many files are used; open it for each file's plan or reason.
 
 A request takes up to 256 sources.
 
 ### Loading caps
 
-The Loading section bounds what is decoded:
+The **Loading** tab bounds what is decoded:
 
 | Setting | Default | Range | Effect |
 | --- | --- | --- | --- |
@@ -246,13 +280,13 @@ preset** to keep the current recipe and load caps. **Update preset**, **Rename
 preset** and **Delete preset** act on a saved preset. Saved presets live in
 `<config>/manifests/user.refmod_presets.jsonc` and round-trip every option. **Reset
 to identity preset** puts the recipe back without touching the name, description
-or tags. **Reuse recipe** on a saved RefMod loads the recipe and load caps it was
-made with.
+or tags. **Reuse recipe**, in a saved RefMod's **More** menu on the **Models** page,
+opens this form with the recipe and load caps it was made with.
 
 ### The preview
 
 As you edit, SceneWorks plans the extraction from the sources' headers. Nothing is
-encoded, and no model is loaded. The preview shows:
+encoded, and no model is loaded. **Plan**, beside the form, and each source's row show:
 
 - the estimated tokens, latent frames and size, tokens per frame, and the budget that
   applies;
@@ -282,8 +316,8 @@ encoded, and no model is loaded. The preview shows:
 | Render cost | Highest per frame, so fewer frames fit a budget | Lowest | Lowest |
 | Good for | Faces and specific characters (the identity preset) | Motion, style, background and loose concepts over many frames | The same, when pooled loses too much detail |
 
-All three load only the H3 video VAE. No DiT or text encoder is loaded, and no
-diffusion runs. SceneWorks has not published measured timings for these modes; the
+All three load only the encoder of the H3 VAE (see [Which model you
+need](#which-model-you-need)). No DiT or text encoder is loaded, and no diffusion runs. SceneWorks has not published measured timings for these modes; the
 times above follow from the work each mode does.
 
 **Video and GIF sampling.** Encode samples *latent frames per video* pixel frames
@@ -301,16 +335,16 @@ budget, or switch to pooled.
 
 ## Batch creation and recovery
 
-**Batch: one RefMod per training dataset** makes one RefMod from each selected
-dataset (1–64), all with the recipe, mask, load caps and library shown below the
-list. Each RefMod is named after its dataset unless you type a name. Each dataset
-can appear once; a repeated dataset is refused. Per-source masks are not offered. The
-batch preview plans every dataset; if any dataset is refused, remove it before
-**Create N RefMods** is enabled.
+**Batch from datasets** makes one RefMod from each selected dataset (1–64), all with the
+same details, settings tabs and library. Each RefMod is named after its dataset unless you type a name. Each dataset
+can appear once; a repeated dataset is refused. A selected dataset uses every image;
+**Choose images** on its row picks some of them. Per-source masks are not offered. The
+plan of each dataset, or why it is refused, is on its row; remove every refused dataset
+to enable **Create N RefMods**.
 
 A batch is one `ref_mod_batch_create` job. Its card lists each item as Waiting,
 Running (with progress), Created, Failed, Canceled or Interrupted, with
-**Use {name} in Video Studio** on each created RefMod.
+**Use in Video Studio** and **Use in Image Studio** on each created RefMod.
 
 - **Per-item outcomes.** Each created RefMod is saved to the library as soon as it
   finishes. A failed item does not stop the others; an item whose extraction does not
@@ -344,20 +378,22 @@ queued or running render uses it.
 
 ## Importing and exporting
 
-Saved RefMods live in their own catalog, separate from LoRAs:
+Manage saved RefMods on the **Models** page, in the **RefMods** tab next to **LoRAs**.
+The page's search and family filter cover them too. **Manage RefMods** in either studio
+opens that tab. They live in their own catalog, separate from LoRAs:
 
 - The **global library** (every project) is `<config>/manifests/user.refmods.jsonc`,
   with files under `<data>/refmods/<id>/`.
 - A **project library** is `<project>/refmods/manifest.jsonc`, with files under
   `<project>/refmods/`.
 
-**Save to** (when creating) and **Import into library** (when importing) choose the
+**Save to** (when creating) and **Import into** (when importing) choose the
 library. Both studios list the global library plus the active project's. A
 project RefMod is badged **This project**, and an imported one **Imported**. API and
 MCP list results carry `scope` (`global` / `project`) on every entry, and
 `projectId` on project entries only.
 
-Each saved RefMod also offers **Details**, which reads the file and shows every
+A saved RefMod's other actions are in its **More** menu. They include **Details**, which reads the file and shows every
 metadata field (name in the file, concept, description, prompt hint, mode, kind,
 latent, tokens, tags, source, pool, refinement steps, format version, unknown keys,
 recipe, import records and SceneWorks provenance), and **Rename** (up to 120
@@ -365,23 +401,24 @@ characters, unique within its library; exports carry the new name).
 
 ### Importing files
 
-In **Saved RefMods** (Training Studio) or **Manage RefMods** (Video Studio):
+Use **Import RefMods** on the **Models** page's **RefMods** tab, or in the list that
+**Add RefMod** opens in either studio. Choose where the files come from:
 
-- **Import RefMod files…** uploads `.safetensors` files. A legacy `<stem>.json`
+- **Files** uploads `.safetensors` files. A legacy `<stem>.json`
   sidecar is paired with the `<stem>.safetensors` in the same import; a sidecar with
   no matching file, a file over 32 MiB or a sidecar over 1 MiB is refused before
   upload.
-- **Import from path** takes a file, or a folder whose top-level `.safetensors` files
+- **Path** takes a file, or a folder whose top-level `.safetensors` files
   are imported in name order. The path must be inside the RefMod data folder or a
   configured models folder (otherwise `refmod_path_refused`). A `<stem>.json` sidecar
   next to a file is read automatically. A folder holding more than 64 `.safetensors`
   files is refused up front; import it in parts.
-- **Download and import → Hugging Face** takes `owner/repo`, an optional revision
+- **Hugging Face** takes `owner/repo`, an optional revision
   (default `main`), and the repo's RefMod files listed explicitly, one per line or
   separated by commas. Whole-repo downloads, globs and `..` are refused. Each file's
   `<stem>.json` sidecar is fetched automatically when the repo has one and it is at
   most 1 MiB; a larger sidecar is skipped.
-- **Download and import → URL** takes the URL of one `.safetensors` file; the
+- **URL** takes the URL of one `.safetensors` file; the
   `<stem>.json` beside it is tried too, and ignored if it is missing. Private and
   loopback hosts are refused.
 
@@ -451,7 +488,7 @@ validation, HTTP 409).
 
 ### Exporting
 
-Each saved RefMod offers:
+Each saved RefMod's **More** menu offers:
 
 - **Export**: `<name>.safetensors` with one `latent` in its stored dtype and
   `refmod_meta` format 2 in the header, named after the library name. Upstream's
@@ -484,18 +521,28 @@ while an unfinished job renders the RefMod or is creating or importing it.
 ## Using RefMods in Video Studio
 
 Choose **MiniMax-H3** or **MiniMax-H3 References** and a mode that takes RefMods (see
-[Which models accept RefMods](#which-models-accept-refmods)). Then add saved RefMods
-from the **RefMods** picker, or use **Use in Video Studio** on a saved RefMod, which
-opens MiniMax-H3 References in Reference to Video with it selected; when the
-selection is already at the model's limit, the launch adds nothing. The picker lists
+[Which models accept RefMods](#which-models-accept-refmods)). Open the **RefMods**
+settings tab, next to **Character & LoRAs**; its header says how many are selected and
+what they cost. Add saved RefMods with **Add RefMod**, or use **Use in Video Studio** on a
+saved RefMod, which
+opens MiniMax-H3 References in Reference to Video with it selected. A launch, preset or
+saved request that goes over the model's limit keeps every RefMod, and Render stays off
+until you remove the number the message names. The list holds
 only installed RefMods; a project RefMod is marked "This project".
 
-Each RefMod row in **RefMod composition** says how many blocks it packs ("2 blocks
-packed") or "not packed (zero strength, or off its axis side)".
+Each added RefMod has its own row with its strength. The row's **Options** hold what
+belongs to that RefMod: [copies](#copies), its side of an [A/B axis](#ab-axes) and its
+[frame curve](#frame-curves). **Composition**, under the rows, holds what acts on all of
+them: [master retention](#master-retention), the
+[denoising-step curve](#denoising-step-curve), the axes and [scramble](#scramble). Both
+start closed and say what is set.
 
-Each request records the file digest (`artifactSha256`) of every RefMod it used.
-Drafts, history and **Use this recipe** restore the RefMods, those pins and every
-composition setting; a restored row says "Pinned to file …" with the first 12
+A row shows the RefMod's tokens, "× 2 copies" when it is stacked, or "not packed (zero
+strength, or off its axis side)".
+
+Each request records the file digest (`artifactSha256`), the latent digest and the name of
+every RefMod it used. Drafts, history and **Use this recipe** restore the RefMods, those
+pins and every composition setting; a restored row says "Pinned to file …" with the first 12
 characters of the digest. A saved request whose RefMod was re-created since is
 refused until you choose **Use its current file**. Presets never keep pins: a preset
 restores the RefMods by id, and RefMods the catalog no longer lists are left out with
@@ -524,15 +571,15 @@ the [RefMod token limit](#tokens-capacity-and-refusals).
 
 ### A/B axes
 
-An **axis** (up to 16, value −1 to 1) blends between two RefMods or sets. Put a
-RefMod on an axis and choose side **A (negative values)** or **B (positive
+An **axis** (up to 16, value −1 to 1) blends between two RefMods or sets. Add one under
+**Composition**. Then, in a RefMod's **Options**, choose the axis and side **A (negative values)** or **B (positive
 values)**. A RefMod on an axis is used only on the side the value points to. Its
 strength is multiplied by the size of the value, and a value of 0 uses neither side.
 Renaming an axis keeps its RefMods on it. While a RefMod sits on an axis with no
 name, Generate is blocked with a message naming the RefMod and the axis number —
 name the axis, or set that RefMod's axis to **No axis**. (Sent as it is, the unnamed
 axis would be dropped and the RefMod would render at full strength, off its axis.)
-**Remove axis** deletes the axis and takes every RefMod on it off any axis, so they
+Removing an axis takes every RefMod on it off any axis, so they
 render at their own strength again.
 
 ### Scramble
@@ -562,7 +609,7 @@ curve**. An image RefMod ignores it, and the preview says so.
 - **Per frame**: one multiplier per latent frame. The count must equal the RefMod's
   latent frames.
 
-The panel draws each resolved curve.
+The editor draws each resolved curve.
 
 ### Denoising-step curve
 
@@ -577,16 +624,16 @@ to a request without RefMods, and its controls stay visible until you turn it of
 
 ### Curve presets
 
-Each envelope editor can **Import preset…** an upstream graph preset (a PNG whose
-`graph` text chunk holds the curve, or a legacy `.json`). It can also pick a
-**Legacy curve** — `flat`, `fade_in`, `fade_out`, `bump`, `dip` — which maps to its
-envelope. **Export PNG** writes a curve graph with the preset embedded, which upstream
+Each envelope editor has a **Curve presets** menu. **Import PNG or JSON…** reads an
+upstream graph preset (a PNG whose `graph` text chunk holds the curve, or a legacy
+`.json`). **Use legacy curve** — `flat`, `fade_in`, `fade_out`, `bump`, `dip` — sets the
+matching envelope. **Export PNG** writes a curve graph with the preset embedded, which upstream
 reads. **Export JSON** writes the legacy file. An import sets exactly the curve the
 server parsed.
 
 ### Prompt hints
 
-The panel shows upstream's **prompt hint**: `concept: description` for each active
+The picker shows upstream's **prompt hint**: `concept: description` for each active
 RefMod that has a description, joined with `; `. It is never added to the prompt
 automatically. Choose **Apply hint to prompt** when you want the prompt to name what
 the RefMods carry. This helps most for concepts the image alone does not convey, such
@@ -594,13 +641,125 @@ as a style or a pose, and when the prompt does not already describe them.
 
 ### Token total
 
-The panel shows the **reference tokens** this request packs, as one line: the total,
+Under the cards, one line shows the **reference tokens** this request packs: the total,
 then "RefMods N (B blocks, copies included)", then the keyframes, guide clip and
 reference media — or "counted once their size is known" until their size is known —
 and "scrambled" when scrambling applies. The RefMod part counts the blocks after
 axes, copies, scramble and zero strengths, copies counted in full. The engine computes the same number that admission charges.
 A draft whose RefMod tokens exceed the 429,408-token limit is refused here, before
 Generate.
+
+## Using RefMods in Image Studio
+
+Choose **MiniMax-H3-Image**, then open the **RefMods** settings tab. It is separate from
+the LoRAs tab and appears for no other image model. Every installed RefMod works: encode,
+pooled or refined, from stills or from video. Each one has its own **Strength**.
+
+MiniMax-H3-Image has **16 reference slots**, shared by two things:
+
+- each reference image takes one slot;
+- each RefMod takes one slot per latent frame. A RefMod made from a still has one
+  frame. A video RefMod has several, so a long one can fill every slot by itself.
+
+Each RefMod shows its slots, and the panel shows the total with the reference tokens they
+pack. Over 16, Generate is off
+until you remove reference images or RefMods; the message names the RefMod that does not
+fit. A RefMod at strength **0** takes no slots, and a request whose RefMods are all at 0
+is the same as text to image.
+
+**When likeness matters, use an encode RefMod.** In our tests with synthetic characters, an
+encode RefMod kept the likeness as well as the reference image itself. Refined kept less,
+and pooled little more than no reference at all. We have not measured human faces.
+
+RefMods need no reference image. The output size is always the one you set, never the
+RefMod's. RefMods combine with reference images and with MiniMax-H3-Image LoRAs.
+
+If you switch to another image model, the draft keeps your RefMods but does not send
+them; they return when you switch back.
+
+**From a saved RefMod.** **Use in Image Studio**, on the Models page or in Training Studio, adds it to the Image
+Studio draft at full strength and opens the RefMods tab. The rest of the draft stays as it
+is, with two exceptions:
+
+- If the selected model takes no RefMods, MiniMax-H3-Image is selected. If it is not
+  installed, the RefMod still joins the draft and a message says what to download.
+- If the draft's mode is one MiniMax-H3-Image does not have, the mode becomes text to image.
+
+A RefMod already in the draft keeps its strength and settings. One that does not fit in the 16 slots is added anyway. Generate stays off, and the
+message names it, until you remove something.
+
+**Reusing an image's recipe.** **Use this recipe** on an image, from its details, the
+fullscreen preview or the gallery, replaces the draft's RefMods with the image's: the same
+RefMods, strengths, options, composition and pinned files. An image made without RefMods
+clears them. Replay reads the saved RefMod file only, never the pictures it was made from.
+
+Nothing replaces a RefMod that is gone or different. Generate stays off, and the message
+names the RefMod, when it is **no longer saved** (remove it) or **has changed since this
+image was made** (choose **Use its current file**, or remove it). Images made before
+RefMod names were recorded show the id of a deleted RefMod.
+
+### Composition on a still image
+
+Each RefMod's **Options** and the **Composition** under them have the controls Video
+Studio has: [copies](#copies),
+[A/B axes](#ab-axes), [master retention](#master-retention), [scramble](#scramble),
+[frame curves](#frame-curves), the [denoising-step curve](#denoising-step-curve) and
+[prompt hints](#prompt-hints). They work the same way, with these differences:
+
+- **Slots.** Each copy takes the RefMod's slots again. A RefMod that is off (strength 0,
+  the inactive side of its axis, dropped by scramble, retention 0, or a frame curve that
+  is zero everywhere) takes none. The slot count and tokens come from the same engine
+  code as the render.
+- **Frame curves** weight a video RefMod's slots, first frame to last. A RefMod with one
+  latent frame has no frame curve control, and one saved in a preset is not sent. A curve
+  that came with a replayed image or a shared workflow is sent: if it is zero everywhere,
+  that RefMod stays off. **Remove the curve** turns it back on.
+- **The denoising-step curve also changes your reference images**, not only the RefMods:
+  every slot is mixed toward its blurred form by the same amount at each step. It
+  works with reference images and no RefMod, and the panel lists the strength of every
+  step. It never frees a slot.
+
+In our test renders with a character RefMod, a linear step curve that fades from 1 to 0
+(**Concept at end**) kept the likeness. The reverse, 0 to 1 (**Concept at start**), lost
+most of it.
+
+**Composition** shows every setting that is set, also with no RefMod selected, and says when it is
+not sent. **Reset composition** clears them all.
+
+Presets carry over between the studios. Image Studio lists a Video Studio preset that has
+RefMods or a composition as "(RefMods only)", and the reverse: choosing it applies those
+and leaves the size, steps, prompt and LoRAs as they are. A preset with RefMods and no
+composition sets the default composition.
+
+A saved image's or video's details list its RefMods and their composition, and mark a RefMod
+that is no longer saved or has changed since.
+
+## Sharing a workflow with RefMods
+
+An image or video that carries its workflow records each RefMod's strength, options and
+two digests, and the composition. One digest is of the RefMod file; the other is of the
+latent inside it. The workflow never records the RefMod's name, its id, the file itself, a
+path, or anything about the pictures it was made from.
+
+When someone opens that workflow, SceneWorks looks in the active project and the global
+library for a saved RefMod with the same file, then for one with the same latent. Export
+and import rewrite the file's metadata, so on another machine it is the latent that
+matches. That is enough: a render reads nothing else from the file. A match is restored
+and pinned to the file saved on that machine.
+
+To pass a RefMod on, **Export** it and send the file. Once it is imported, the workflow
+finds it, also when it was renamed or exported without provenance.
+
+Nothing is used in place of a RefMod that is not found. It is listed as missing and the
+rest of the recipe loads without it. If none of the recipe's RefMods is found, its
+retention, axes and scrambling are left out too, so they cannot change a RefMod you add
+later. Two cases need a step from you:
+
+- The recipe uses the same content twice and you have one copy. A render can use each
+  saved RefMod once, so export yours and import it again.
+- The workflow was saved by a version that recorded only the file digest. It finds the
+  RefMod only on the machine that made it. Elsewhere, import the RefMod and select it
+  yourself.
 
 ## Tokens, capacity and refusals
 
@@ -625,8 +784,11 @@ smaller token budget.
 Before anything is queued, a render is refused when:
 
 - its RefMod tokens exceed the 429,408-token limit (above);
-- it carries more RefMods than the model takes (8). Remove some;
-- the model takes no RefMods. Choose MiniMax-H3 or MiniMax-H3 References;
+- it carries more RefMods than the model takes (8 for video, 16 for MiniMax-H3-Image).
+  Remove some;
+- on MiniMax-H3-Image, its reference images and RefMods need more than 16 slots;
+- the model takes no RefMods. Choose MiniMax-H3, MiniMax-H3 References or, for a still,
+  MiniMax-H3-Image;
 - a RefMod is missing, changed, or no longer in the library. Relink or remove it;
 - a composition is invalid (copies out of range, an axis that is not defined, a
   per-frame curve whose length does not match). The message names the entry;
@@ -647,7 +809,9 @@ admission refuses the render, reduce what it packs:
 The REST routes are under `/api/v1/ref-mods` (catalog, import, export, relink),
 `/api/v1/ref-mod-options` and `/api/v1/ref-mod-presets` (creation options and
 presets), `/api/v1/projects/:project_id/ref-mods/…` (preview, create, batch), and
-`/api/v1/video/ref-mods/…` (composition preview, curve import and export). A video
-request carries `refModIds: [{id, strength, options?, artifactSha256?}]` and
-`refModComposition`. The MCP tools are described in [the MCP server
-guide](mcp-server.md#refmods).
+`/api/v1/video/ref-mods/…` (composition preview, curve import and export). The preview
+takes a draft image request too, when its `model` is `minimax_h3_image`. A video request, and an image request on `minimax_h3_image`, carries
+`refModIds: [{id, strength, options?, artifactSha256?, name?, latentSha256?}]` and
+`refModComposition`. The API records the last three on the job. `name` is only a label, and
+`latentSha256` is what a shared workflow is matched by on another machine. The MCP tools are
+described in [the MCP server guide](mcp-server.md#refmods).

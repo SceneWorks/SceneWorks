@@ -726,6 +726,14 @@ async fn generate_candle_registry_stream_using(
     // — see `resolve_candle_lane_inputs`, which is also what the sc-24110 live-path test drives.
     let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
         resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?;
+    // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
+    // and checked against the reference slots the native references leave before anything loads.
+    let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
+        &settings.data_dir,
+        project_path,
+        request,
+        &edit_refs,
+    )?;
     // The S4 four-channel surface (sc-24113): the transparency toggle resolved against the engine's
     // own `supports_alpha_output` (refused by name when it cannot serve it) and assigned onto the
     // request, plus each ordered reference's alpha plane (`edit_ref_alpha`). Default — RGB, no
@@ -995,6 +1003,7 @@ async fn generate_candle_registry_stream_using(
             .as_ref()
             .map_or(1, lane_controls::NativePromptBatch::images),
     ))
+    .saturating_add(ref_mod_workspace_bytes)
     .saturating_add({
         let native_batch_images = native_batch
             .as_ref()
@@ -2827,6 +2836,7 @@ async fn generate_candle_registry_stream_using(
                                 nag_report: Some(&nag_report),
                                 low_res_start_report: Some(&low_res_start_report),
                                 source_image: None,
+                                ref_mods: None,
                                 prompt_batch: Some(batch),
                                 render_plan: render_plans.first().and_then(PreparedRender::pass),
                             },
@@ -2857,6 +2867,20 @@ async fn generate_candle_registry_stream_using(
                         lane_controls::record_low_res_start_execution_report(
                             &mut facts,
                             low_res_start_report.take().as_ref(),
+                        );
+                        lane_controls::record_chained_denoise_passes_receipt(
+                            &mut facts,
+                            lane_controls.chained_denoise_passes.as_ref(),
+                            seed as u64,
+                            0,
+                            steps,
+                            sampler.as_deref().unwrap_or("default"),
+                            scheduler.as_deref().unwrap_or("default"),
+                            guidance,
+                            "candle",
+                            Some(generator.descriptor().id.to_owned()),
+                            &adapter_identities,
+                            None,
                         );
                         Ok((images, (!facts.is_empty()).then_some(facts)))
                     },
@@ -2890,6 +2914,7 @@ async fn generate_candle_registry_stream_using(
                             nag_report: Some(&nag_report),
                             low_res_start_report: Some(&low_res_start_report),
                             source_image: flux_source_image.as_ref(),
+                            ref_mods: ref_mods.as_ref(),
                             prompt_batch: None,
                             render_plan: render_plans.get(index).and_then(PreparedRender::pass),
                         };
@@ -3033,6 +3058,20 @@ async fn generate_candle_registry_stream_using(
                     lane_controls::record_low_res_start_execution_report(
                         &mut facts,
                         low_res_start_report.take().as_ref(),
+                    );
+                    lane_controls::record_chained_denoise_passes_receipt(
+                        &mut facts,
+                        lane_controls.chained_denoise_passes.as_ref(),
+                        seed as u64,
+                        index as u32,
+                        steps,
+                        sampler.as_deref().unwrap_or("default"),
+                        scheduler.as_deref().unwrap_or("default"),
+                        guidance,
+                        "candle",
+                        Some(generator.descriptor().id.to_owned()),
+                        &adapter_identities,
+                        None,
                     );
                     if let Some(references) = flux3_references.as_ref() {
                         facts.insert(

@@ -234,7 +234,13 @@ pub async fn discard_stdout(mut stdout: ChildStdout) -> io::Result<()> {
     Ok(())
 }
 
-pub async fn read_stderr_tail(mut pipe: ChildStderr) -> io::Result<Vec<u8>> {
+pub async fn read_stderr_tail(pipe: ChildStderr) -> io::Result<Vec<u8>> {
+    read_tail(pipe).await
+}
+
+/// Drain a pipe and keep its last [`STDERR_LIMIT`] bytes, for a program whose diagnostics are on
+/// stdout.
+pub async fn read_tail(mut pipe: impl tokio::io::AsyncRead + Unpin) -> io::Result<Vec<u8>> {
     let mut tail = Vec::new();
     let mut buffer = [0u8; 8192];
     loop {

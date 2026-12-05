@@ -118,7 +118,7 @@ pub use routing::catalog::{
     candle_routed_image_models, checkpoint_plan_checkpoint_id,
     imported_control_intent_is_material_resolved, imported_control_intent_is_material_with_facts,
     imported_entry_honors_legacy_quant, imported_entry_installed_path,
-    imported_entry_loadable_path, imported_entry_source_codec,
+    imported_entry_loadable_path, imported_entry_routes, imported_entry_source_codec,
     imported_image_model_lora_advertisement, imported_image_request_provider_eligible,
     imported_lossy_attention_capability, imported_pose_control_mode_is_supported_resolved,
     imported_provider_routes, imported_video_adapter_surface_claimable,
@@ -1653,7 +1653,8 @@ impl JobsStore {
              and historical_source_retry_after <= ?2
              and type not in ('placeholder','frame_extract','timeline_export',
                               'dataset_parquet_import','model_import','lora_import',
-                              'model_download','lora_download','ref_mod_import')
+                              'model_download','lora_download','ref_mod_import',
+                              'image_dlss5')
              and not (type in ('lora_train','control_training')
                       and coalesce(json_type(payload_json, '$.dryRun'), '') = 'true')
              and not (type = 'training_caption'
@@ -5160,11 +5161,16 @@ impl JobsStore {
                 outputs: receipt.outputs.clone(),
                 stages: receipt.stages.clone(),
                 low_res_start: receipt.low_res_start.clone(),
+                chained_denoise_passes: receipt.chained_denoise_passes.clone(),
             };
             if let Some(encoded) = replay_expected.as_deref() {
                 let expected: crate::execution_receipt::TrustedExecutionReceipt =
                     serde_json::from_str(encoded)?;
-                if expected.low_res_start.is_some() || trusted.low_res_start.is_some() {
+                if expected.low_res_start.is_some()
+                    || trusted.low_res_start.is_some()
+                    || expected.chained_denoise_passes.is_some()
+                    || trusted.chained_denoise_passes.is_some()
+                {
                     crate::execution_receipt::verify_completed_exact_replay(&expected, &trusted)
                         .map_err(JobsStoreError::ReplayUnavailable)?;
                 }
@@ -5175,6 +5181,7 @@ impl JobsStore {
                     || expected.execution != trusted.execution
                     || expected.stages != trusted.stages
                     || expected.low_res_start != trusted.low_res_start
+                    || expected.chained_denoise_passes != trusted.chained_denoise_passes
                     || expected.outputs.len() != trusted.outputs.len()
                     || expected
                         .outputs
@@ -8009,6 +8016,7 @@ fn job_requires_gpu(job_type: &JobType) -> bool {
             | JobType::ImageDetail
             | JobType::ImageSegment
             | JobType::ImageDepth
+            | JobType::ImageDlss5
             | JobType::VideoGenerate
             | JobType::VideoExtend
             | JobType::VideoBridge

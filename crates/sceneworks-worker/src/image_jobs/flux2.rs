@@ -740,6 +740,9 @@ pub(super) async fn generate_flux2_edit_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("FLUX.2 edit")
+        .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
@@ -1458,6 +1461,9 @@ pub(super) async fn generate_flux2_dev_control_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("FLUX.2-dev strict-control")
+        .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
     // sc-20799: this lane wires no PiD decode path at all, so `advanced.usePid` was discarded here

@@ -1,7 +1,9 @@
 import React from "react";
 
-import { invalidProps } from "../../validation/Validation.jsx";
 import { IRIS_CURRICULA_SPECS, curriculaInPlay, irisGlobalBatch, validationRows } from "../../training/irisCurricula.js";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
+import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
+import { buildOptionContext } from "../../optionPanels/predicates.js";
 
 // Iris-3B curricula, representation alignment, validation and ranks (sc-25689). Every control is
 // one `advanced.iris` option the trainer honors (crates/sceneworks-core/src/training/iris/
@@ -42,51 +44,96 @@ export function IrisRunMetrics({ metrics }) {
 export function IrisCurriculaOptions({ configDraft, updateConfigDraft, configValidity, presets = [], onApplyPreset, planCheck, resumeMetrics }) {
   const iris = configDraft.iris ?? {};
   const set = (key, value) => updateConfigDraft("iris", { ...iris, [key]: value });
+  const optionContext = buildOptionContext({ target: { kernel: "iris_train" } });
+
   const field = (key) => {
     if (!curriculaInPlay(key, configDraft)) return null;
     const spec = IRIS_CURRICULA_SPECS[key];
+    const optionSpec = TRAINING_OPTION_REGISTRY.require(`training.advanced.iris.${key}`);
     const value = iris[key] ?? "";
+    const validationField = `iris.${key}`;
+
     if (spec.kind === "bool") {
       return (
-        <label className="training-checkbox-field" key={key}>
-          <input checked={value === true} onChange={(event) => set(key, event.target.checked)} type="checkbox" />
-          {spec.label}
-        </label>
+        <GeneratedOptionControl
+          binding={{
+            className: "training-checkbox-field",
+            label: spec.label,
+            onChange: (checked) => set(key, checked),
+            renderer: "checkbox",
+            validationField,
+            value: value === true,
+          }}
+          ctx={optionContext}
+          key={key}
+          spec={optionSpec}
+          validationSummary={configValidity}
+        />
+      );
+    }
+    if (spec.kind === "strings") {
+      return (
+        <GeneratedOptionControl
+          binding={{
+            label: spec.label,
+            onChange: (raw) => set(key, raw.split(",")),
+            placeholder: "comma-separated",
+            renderer: "text",
+            validationField,
+            value: Array.isArray(value) ? value.join(",") : "",
+          }}
+          ctx={optionContext}
+          key={key}
+          spec={optionSpec}
+          validationSummary={configValidity}
+        />
+      );
+    }
+    if (spec.kind === "choice") {
+      return (
+        <GeneratedOptionControl
+          binding={{
+            label: spec.label,
+            leadingOptions: <option value="">Default</option>,
+            onChange: (next) => set(key, next),
+            options: spec.values,
+            renderer: "select",
+            validationField,
+            value,
+          }}
+          ctx={optionContext}
+          key={key}
+          spec={optionSpec}
+          validationSummary={configValidity}
+        />
       );
     }
     return (
-      <label key={key}>
-        {spec.label}
-        {spec.kind === "strings" ? (
-          <input
-            onChange={(event) => set(key, event.target.value.split(","))}
-            placeholder="comma-separated"
-            value={Array.isArray(value) ? value.join(",") : ""}
-          />
-        ) : spec.kind === "choice" ? (
-          <select onChange={(event) => set(key, event.target.value)} value={value} {...invalidProps(configValidity, `iris.${key}`)}>
-            <option value="">Default</option>
-            {spec.values.map((option) => (
-              <option key={option} value={option}>{option}</option>
-            ))}
-          </select>
-        ) : (
-          <input
-            min={spec.min}
-            onChange={(event) => set(key, event.target.value)}
-            type={spec.kind === "text" ? "text" : "number"}
-            value={value}
-            {...invalidProps(configValidity, `iris.${key}`)}
-          />
-        )}
-      </label>
+      <GeneratedOptionControl
+        binding={{
+          label: spec.label,
+          min: spec.min,
+          onChange: (next) => set(key, next),
+          renderer: spec.kind === "text" ? "text" : "number",
+          validationField,
+          value,
+        }}
+        ctx={optionContext}
+        key={key}
+        spec={optionSpec}
+        validationSummary={configValidity}
+      />
     );
   };
+
   const teacher = planCheck?.teacher;
   const refusal = planCheck?.refusal;
   return (
-    <details className="training-iris-options" aria-label="Iris curriculum options">
-      <summary>Curriculum, alignment and ranks</summary>
+    <GeneratedOptionDisclosure
+      ariaLabel="Iris curriculum options"
+      className="training-iris-options"
+      summary="Curriculum, alignment and ranks"
+    >
       {presets.length ? (
         <label>
           Official stage preset
@@ -116,6 +163,6 @@ export function IrisCurriculaOptions({ configDraft, updateConfigDraft, configVal
       </p>
       {refusal ? <p className="inline-warning" role="alert">{refusal.message}</p> : null}
       <IrisRunMetrics metrics={resumeMetrics} />
-    </details>
+    </GeneratedOptionDisclosure>
   );
 }

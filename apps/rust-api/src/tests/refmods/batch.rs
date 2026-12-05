@@ -110,6 +110,35 @@ async fn the_batch_preview_plans_each_dataset_and_names_each_refusal() {
     assert!(status.is_client_error());
 }
 
+/// Each dataset of a batch can use only some of its items; the queued item carries the choice.
+#[tokio::test]
+async fn a_batch_item_can_use_only_chosen_dataset_items() {
+    let fixture = fixture().await;
+    let (status, dataset) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/training/datasets", fixture.project_id),
+        json!({"name": "Ada set", "items": [{"assetId": "img_a"}, {"assetId": "img_b"}]}),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {dataset}");
+    let item =
+        |item_ids: Value| json!({"items": [{"datasetId": dataset["id"], "itemIds": item_ids}]});
+    let second = &dataset["items"][1]["id"];
+    let (status, body) = batch_preview(&fixture, item(json!([second]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sources = body["items"][0]["preview"]["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(&sources[0]["origin"]["itemId"], second);
+    let (status, job) = batch_create(&fixture, item(json!([second]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["items"][0]["itemIds"], json!([second]));
+    // An empty choice is that item's refusal.
+    let (status, body) = batch_preview(&fixture, item(json!([]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["status"], "refused");
+}
+
 #[tokio::test]
 async fn submission_refuses_any_refused_item_and_queues_one_job_with_minted_ids() {
     let fixture = fixture().await;

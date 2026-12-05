@@ -962,6 +962,9 @@ pub struct ImportedProviderSurface {
 struct ImportedProviderFactsFile {
     backend: String,
     imports: Vec<ImportedProviderSurface>,
+    /// The same routes on the other base providers a checkpoint can name
+    /// ([`crate::checkpoint_loader::bound_provider`]).
+    alternates: Vec<ImportedProviderSurface>,
 }
 
 fn imported_provider_facts() -> &'static Result<Vec<ImportedProviderFactsFile>, String> {
@@ -974,40 +977,54 @@ fn imported_provider_facts() -> &'static Result<Vec<ImportedProviderFactsFile>, 
         .into_iter()
         .map(|export| {
             let mut imports = Vec::with_capacity(export.imported_models.len());
+            let mut alternates = Vec::new();
             for entry in &export.imported_models {
-                let route = export.routes.get(&entry.provider_id).ok_or_else(|| {
-                    format!(
-                        "sga.capabilities/2 {} imported model {:?}/{:?}/{:?} names unregistered provider {:?}",
-                        export.backend, entry.family, entry.source, entry.operation, entry.provider_id
-                    )
-                })?;
-                let conditioning = route
-                    .conditioning
-                    .kinds
-                    .iter()
-                    .map(|kind| match kind.as_str() {
-                        "multiReference" => "multi_reference".to_owned(),
-                        other => other.to_owned(),
-                    })
-                    .collect();
-                imports.push(ImportedProviderSurface {
-                    family: entry.family.clone(),
-                    source: crate::sga_capabilities::normalize_import_source_shape(&entry.source)
+                let surface = |provider_id: &str| {
+                    let route = export.routes.get(provider_id).ok_or_else(|| {
+                        format!(
+                            "sga.capabilities/2 {} imported model {:?}/{:?}/{:?} names unregistered provider {provider_id:?}",
+                            export.backend, entry.family, entry.source, entry.operation
+                        )
+                    })?;
+                    let conditioning = route
+                        .conditioning
+                        .kinds
+                        .iter()
+                        .map(|kind| match kind.as_str() {
+                            "multiReference" => "multi_reference".to_owned(),
+                            other => other.to_owned(),
+                        })
+                        .collect();
+                    Ok::<_, String>(ImportedProviderSurface {
+                        family: entry.family.clone(),
+                        source: crate::sga_capabilities::normalize_import_source_shape(
+                            &entry.source,
+                        )
                         .to_owned(),
-                    operation: entry.operation.clone(),
-                    provider_id: entry.provider_id.clone(),
-                    conditioning,
-                    supports_lora: entry.inherit_adapters && route.adapters.supports_lora,
-                    supports_lokr: entry.inherit_adapters && route.adapters.supports_lokr,
-                    supported_quants: route.quant.supported_tiers.clone(),
-                    supports_kv_cache: route.capabilities.supports_kv_cache,
-                    supports_sequential_offload: route.capabilities.supports_sequential_offload,
-                    registry_cached: true,
-                });
+                        operation: entry.operation.clone(),
+                        provider_id: provider_id.to_owned(),
+                        conditioning,
+                        supports_lora: entry.inherit_adapters && route.adapters.supports_lora,
+                        supports_lokr: entry.inherit_adapters && route.adapters.supports_lokr,
+                        supported_quants: route.quant.supported_tiers.clone(),
+                        supports_kv_cache: route.capabilities.supports_kv_cache,
+                        supports_sequential_offload: route.capabilities.supports_sequential_offload,
+                        registry_cached: true,
+                    })
+                };
+                imports.push(surface(&entry.provider_id)?);
+                for id in crate::checkpoint_loader::adapter(&entry.family)
+                    .and_then(|adapter| adapter.loader_reuse)
+                    .filter(|reuse| reuse.provider_id == entry.provider_id)
+                    .map_or(&[][..], |reuse| reuse.alternate_provider_ids)
+                {
+                    alternates.push(surface(id)?);
+                }
             }
             Ok(ImportedProviderFactsFile {
                 backend: export.backend.clone(),
                 imports,
+                alternates,
             })
         })
         .collect()
@@ -1031,6 +1048,44 @@ pub fn imported_provider_routes(
         .into_iter()
 }
 
+/// The provider-derived routes of one imported entry: its exact (family, source) shape, on the base
+/// provider the entry names when its loader accepts more than one. Empty means unsupported.
+pub fn imported_entry_routes(
+    backend: &str,
+    entry: &Map<String, Value>,
+) -> Vec<&'static ImportedProviderSurface> {
+    let (Some(family), Some(source)) = (
+        entry.get("family").and_then(Value::as_str).map(str::trim),
+        imported_source_shape(entry),
+    ) else {
+        return Vec::new();
+    };
+    let bound = crate::checkpoint_loader::bound_provider(entry);
+    imported_provider_facts()
+        .as_ref()
+        .ok()
+        .into_iter()
+        .flat_map(|files| files.iter())
+        .filter(|file| file.backend == backend)
+        .flat_map(|file| {
+            file.imports
+                .iter()
+                .filter(|route| route.family == family && route.source == source)
+                .map(move |route| {
+                    file.alternates
+                        .iter()
+                        .find(|alternate| {
+                            bound == Some(alternate.provider_id.as_str())
+                                && alternate.family == route.family
+                                && alternate.source == route.source
+                                && alternate.operation == route.operation
+                        })
+                        .unwrap_or(route)
+                })
+        })
+        .collect()
+}
+
 /// SW-6132: the lossy attention capability of an imported image entry: the candle providers that
 /// load its exact (family, source) shape, judged by the same checked-in projection of inference's
 /// `SHARED_ATTENTION_ROUTING` the builtin catalog uses. `None` for a builtin row (projected by
@@ -1038,10 +1093,8 @@ pub fn imported_provider_routes(
 pub fn imported_lossy_attention_capability(
     entry: &Map<String, Value>,
 ) -> Option<sceneworks_options::lossy_attention::LossyAttentionCapability> {
-    let family = entry.get("family").and_then(Value::as_str)?;
-    let source = imported_source_shape(entry)?;
-    let providers: Vec<&str> = imported_provider_routes("candle", family)
-        .filter(|route| route.source == source)
+    let providers: Vec<&str> = imported_entry_routes("candle", entry)
+        .into_iter()
         .map(|route| route.provider_id.as_str())
         .collect();
     if providers.is_empty() {
@@ -1052,12 +1105,12 @@ pub fn imported_lossy_attention_capability(
 
 fn imported_provider_route(
     backend: &str,
-    family: &str,
-    source: &str,
+    entry: &Map<String, Value>,
     operation: &str,
 ) -> Option<&'static ImportedProviderSurface> {
-    imported_provider_routes(backend, family)
-        .find(|route| route.source == source && route.operation == operation)
+    imported_entry_routes(backend, entry)
+        .into_iter()
+        .find(|route| route.operation == operation)
 }
 
 /// Exact structural source shape stamped by the component scanner/importer/training registrar.
@@ -1100,9 +1153,7 @@ pub fn imported_backend_declared_route(
     let entry = payload
         .get("modelManifestEntry")
         .and_then(Value::as_object)?;
-    let family = entry.get("family").and_then(Value::as_str)?;
-    let source = imported_source_shape(entry)?;
-    imported_provider_route(backend, family, source, imported_payload_operation(payload))
+    imported_provider_route(backend, entry, imported_payload_operation(payload))
 }
 
 /// Convenience form of [`imported_backend_declared_route`] for callers that only need existence.
@@ -1629,7 +1680,7 @@ pub(crate) fn imported_image_request_provider_eligible_with_facts(
     if operation == "pose" && !pose_control_mode_supported {
         return false;
     }
-    let Some(route) = imported_provider_route(backend, family, source, operation) else {
+    let Some(route) = imported_provider_route(backend, entry, operation) else {
         return false;
     };
     if has_loras && !(route.supports_lora || route.supports_lokr) {

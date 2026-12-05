@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-dlss5-status"
+description = "Enables the get_dlss5_status command without any pre-configured scope."
+commands.allow = ["get_dlss5_status"]
+
+[[permission]]
+identifier = "deny-get-dlss5-status"
+description = "Denies the get_dlss5_status command without any pre-configured scope."
+commands.deny = ["get_dlss5_status"]

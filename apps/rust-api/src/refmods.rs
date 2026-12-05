@@ -38,14 +38,15 @@ use sceneworks_core::refmod::{
     builtin_refmod_presets, find_refmod_entry, load_catalogued_refmod_artifact, new_refmod_id,
     normalize_recipe, plan_refmod, plan_refmod_inputs, preview_recipe, probe_refmod_entries,
     purge_refmod_tombstone, read_refmod_artifact, recipe_from_value, refmod_artifact_file_name,
-    refmod_artifact_path, refmod_artifact_relative_path, refmod_artifact_state, refmod_concepts,
-    refmod_entry_label, refmod_export_file_stem, refmod_latent_sha256, refmod_masks_for_plan,
-    refmod_prompt_hint, refmod_vae_identity_from_manifest_entry, resolve_refmod_inputs,
+    refmod_artifact_path, refmod_artifact_relative_path, refmod_artifact_state,
+    refmod_component_identity, refmod_concepts, refmod_entry_label, refmod_export_file_stem,
+    refmod_latent_sha256, refmod_masks_for_plan, refmod_prompt_hint, resolve_refmod_inputs,
     resolve_refmod_masks, restore_refmod_tombstone, sanitize_refmod_name,
-    tombstone_refmod_artifact, validate_refmod_id, RefModCatalogRefusal, RefModEngine,
-    RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort, RefModProbeOptions,
-    RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
-    REFMOD_MANIFEST_FIELD, REFMOD_MAX_DESCRIPTION_CHARS, REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
+    tombstone_refmod_artifact, validate_refmod_id, RefModCatalogRefusal, RefModEncoder,
+    RefModEngine, RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort,
+    RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
+    RefModVaeIdentity, REFMOD_ENCODER_SOURCES, REFMOD_MANIFEST_FIELD, REFMOD_MAX_DESCRIPTION_CHARS,
+    REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
 };
 
 /// The creation request shared by preview and job submission: the ordered inputs, optional
@@ -712,6 +713,135 @@ pub(crate) async fn preview_ref_mod(
     ))
 }
 
+/// One catalog model that can supply the H3 VAE encoder, and whether this host has it (SW-7370).
+pub(crate) struct RefModEncoderOption {
+    encoder: RefModEncoder,
+    name: String,
+    size_bytes: Option<u64>,
+    installed: bool,
+    /// The model's license must still be accepted before a job may use it.
+    license_required: bool,
+}
+
+/// Where a creation loads the H3 VAE encoder from: the VAE identity every RefMod records and the
+/// models that supply the encoder, in order of preference.
+pub(crate) struct RefModEncoders {
+    vae: RefModVaeIdentity,
+    options: Vec<RefModEncoderOption>,
+}
+
+impl RefModEncoders {
+    /// The model a creation loads its encoder from: the H3 video VAE when it is installed, else
+    /// MiniMax-H3-Image's VAE when that is, else the H3 video VAE, which the job downloads.
+    fn chosen(&self) -> &RefModEncoderOption {
+        self.options
+            .iter()
+            .find(|option| option.installed)
+            .unwrap_or(&self.options[0])
+    }
+
+    /// The job's model carrier, the VAE identity it records and, when the files it loads are not
+    /// that VAE's own, the `encoder` it loads instead.
+    pub(crate) fn write_payload(&self, payload: &mut JsonObject) {
+        let encoder = &self.chosen().encoder;
+        payload.insert("model".to_owned(), json!(encoder.model));
+        payload.insert("vae".to_owned(), json!(self.vae));
+        if encoder.model != REFMOD_MODEL_ID {
+            payload.insert("encoder".to_owned(), json!(encoder));
+        }
+    }
+
+    fn to_wire(&self) -> Value {
+        let chosen = self.chosen();
+        json!({
+            "model": chosen.encoder.model,
+            "installed": chosen.installed,
+            "options": self
+                .options
+                .iter()
+                .map(|option| json!({
+                    "model": option.encoder.model,
+                    "name": option.name,
+                    "sizeBytes": option.size_bytes,
+                    "installed": option.installed,
+                    "licenseRequired": option.license_required,
+                }))
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Read the encoder sources from the model catalog and look for each one's pinned files on this
+/// host. Creation needs the H3 video VAE's catalog row even when another model supplies the encoder:
+/// it is the VAE a RefMod records.
+pub(crate) async fn refmod_encoders(state: &AppState) -> Result<RefModEncoders, ApiError> {
+    let mut rows = Vec::new();
+    for source in &REFMOD_ENCODER_SOURCES {
+        let mut entry = crate::models::resolve_model_manifest_entry(state, source.model_id).await?;
+        sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+            &mut entry,
+            std::env::consts::OS,
+        );
+        let Some(identity) = refmod_component_identity(&entry, source.component_id) else {
+            if source.model_id == REFMOD_MODEL_ID {
+                return Err(ApiError::service_unavailable(
+                    "refmod_vae_unavailable",
+                    format!(
+                        "The MiniMax-H3 video VAE is not declared in the model catalog \
+                         ({REFMOD_MODEL_ID}); RefMods cannot be created on this install"
+                    ),
+                ));
+            }
+            continue;
+        };
+        let row = entry["downloads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["componentId"] == source.component_id)
+            .cloned()
+            .unwrap_or_default();
+        let name = entry["name"].as_str().unwrap_or(source.model_id).to_owned();
+        // The gate every job of this model passes at admission.
+        let license_required = match entry.as_object() {
+            Some(model) => match crate::models::ensure_run_license_acknowledged(state, model).await
+            {
+                Ok(()) => false,
+                Err(error)
+                    if error.code == Some(crate::models::LICENSE_ACKNOWLEDGMENT_REQUIRED_CODE) =>
+                {
+                    true
+                }
+                Err(error) => return Err(error),
+            },
+            None => false,
+        };
+        rows.push((source.model_id, name, identity, row, license_required));
+    }
+    let vae = rows[0].2.clone();
+    let data_dir = state.settings.data_dir.clone();
+    let options = tokio::task::spawn_blocking(move || {
+        rows.into_iter()
+            .map(
+                |(model, name, identity, row, license_required)| RefModEncoderOption {
+                    installed: crate::models::pinned_component_folders_complete(&data_dir, &row),
+                    license_required,
+                    size_bytes: row["estimatedSizeBytes"].as_u64(),
+                    name,
+                    encoder: RefModEncoder {
+                        model: model.to_owned(),
+                        repo: identity.repo,
+                        revision: identity.revision,
+                    },
+                },
+            )
+            .collect()
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("RefMod encoder lookup failed: {error}")))?;
+    Ok(RefModEncoders { vae, options })
+}
+
 /// `POST /api/v1/projects/:project_id/ref-mods/jobs`: queue a `ref_mod_create` job. The request is
 /// resolved and planned exactly as the preview plans it before anything is queued. The RefMod id is
 /// minted here, so a retry of the job re-publishes the same RefMod rather than a second one.
@@ -729,29 +859,19 @@ pub(crate) async fn create_ref_mod_job(
         RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let spec = request.spec();
     let preview = plan_ref_mod(&state, &project_id, &spec, &recipe).await?;
-    let model_entry = crate::models::resolve_model_manifest_entry(&state, REFMOD_MODEL_ID).await?;
-    let vae = refmod_vae_identity_from_manifest_entry(&model_entry).ok_or_else(|| {
-        ApiError::service_unavailable(
-            "refmod_vae_unavailable",
-            format!(
-                "The MiniMax-H3 video VAE is not declared in the model catalog ({REFMOD_MODEL_ID}); \
-                 RefMods cannot be created on this install"
-            ),
-        )
-    })?;
+    let encoders = refmod_encoders(&state).await?;
     let ref_mod_id = new_refmod_id();
     let mut payload = JsonObject::new();
     payload.insert("projectId".to_owned(), json!(project_id));
     payload.insert("refModId".to_owned(), json!(ref_mod_id));
     payload.insert("scope".to_owned(), json!(library.scope.as_str()));
-    payload.insert("model".to_owned(), json!(REFMOD_MODEL_ID));
+    encoders.write_payload(&mut payload);
     payload.insert("inputs".to_owned(), json!(spec.inputs));
     if let Some(mask) = &spec.mask {
         payload.insert("mask".to_owned(), json!(mask));
     }
     payload.insert("load".to_owned(), json!(spec.load));
     payload.insert("recipe".to_owned(), json!(recipe));
-    payload.insert("vae".to_owned(), json!(vae));
     payload.insert(
         "plan".to_owned(),
         json!({
@@ -794,12 +914,19 @@ fn refmod_presets_path(state: &AppState) -> PathBuf {
 }
 
 /// `GET /api/v1/ref-mod-options`: what the creation form offers, read from the engine — the concept
-/// categories with upstream's descriptions, the built-in presets, the defaults and every bound.
-pub(crate) async fn ref_mod_options() -> Json<Value> {
+/// categories with upstream's descriptions, the built-in presets, the defaults and every bound —
+/// plus which installed model supplies the VAE encoder a creation loads (`encoder`, null when the
+/// catalog declares none).
+pub(crate) async fn ref_mod_options(State(state): State<AppState>) -> Json<Value> {
     use sceneworks_core::refmod::inference as engine;
     let range =
         |range: std::ops::RangeInclusive<u32>| json!({"min": range.start(), "max": range.end()});
+    let encoder = refmod_encoders(&state)
+        .await
+        .ok()
+        .map(|encoders| encoders.to_wire());
     Json(json!({
+        "encoder": encoder,
         "concepts": refmod_concepts(),
         "presets": builtin_refmod_presets(),
         "defaults": {
@@ -1379,13 +1506,58 @@ pub(crate) async fn validate_video_ref_mods(
     state: &AppState,
     payload: &mut JsonObject,
 ) -> Result<(), ApiError> {
-    let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
-    // SW-6062: submission and replay refuse an entry the typed parse cannot read, by index.
-    if let Some(message) = request.ref_mod_ids_error {
+    validate_ref_mods(state, payload, None).await
+}
+
+/// [`validate_video_ref_mods`] for an image request (SW-7367), plus MiniMax-H3-Image's own rule:
+/// the RefMods and the native references share the engine's reference slots. Any other image model
+/// refuses RefMods and a composition here by `limits.maxRefMods`, whichever route built the payload.
+pub(crate) async fn validate_image_ref_mods(
+    state: &AppState,
+    payload: &mut JsonObject,
+    model: &str,
+    entry: &JsonObject,
+) -> Result<(), ApiError> {
+    let selections = sceneworks_core::refmod::payload_ref_mod_selections(payload);
+    let selections_error = sceneworks_core::refmod::ref_mod_ids_payload_error(payload);
+    let composition = sceneworks_core::refmod::payload_ref_mod_composition(payload);
+    let request = sceneworks_core::refmod::RefModRequest {
+        model,
+        model_manifest_entry: entry,
+        selections: &selections,
+        selections_error: selections_error.as_deref(),
+        composition: composition.as_ref(),
+    };
+    if let Some(message) = request.error() {
         return Err(ApiError::bad_request(message));
     }
-    let selections = request.ref_mod_ids;
-    let composition = request.ref_mod_composition;
+    let slots = ImageReferenceSlots {
+        model: model.to_owned(),
+        native: sceneworks_core::image_request::ordered_image_reference_ids_for_model(
+            model, payload,
+        )
+        .map_or(0, |ids| ids.len()),
+    };
+    validate_ref_mods(state, payload, Some(slots)).await
+}
+
+/// The reference slots an image request's RefMods must fit beside its native references.
+struct ImageReferenceSlots {
+    model: String,
+    native: usize,
+}
+
+async fn validate_ref_mods(
+    state: &AppState,
+    payload: &mut JsonObject,
+    image_slots: Option<ImageReferenceSlots>,
+) -> Result<(), ApiError> {
+    // SW-6062: submission and replay refuse an entry the typed parse cannot read, by index.
+    if let Some(message) = sceneworks_core::refmod::ref_mod_ids_payload_error(payload) {
+        return Err(ApiError::bad_request(message));
+    }
+    let selections = sceneworks_core::refmod::payload_ref_mod_selections(payload);
+    let composition = sceneworks_core::refmod::payload_ref_mod_composition(payload);
     // The composition is typed even without RefMods (it may still carry a step curve).
     sceneworks_core::refmod::compose::request_composition(composition.as_ref())
         .map_err(ApiError::bad_request)?;
@@ -1401,37 +1573,42 @@ pub(crate) async fn validate_video_ref_mods(
     let resolved = resolve_ref_mod_entries(state, project_id.as_deref(), &selections).await?;
     let engine = refmod_engine(state);
     let checked = selections.clone();
-    let pins = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
+    let pins = tokio::task::spawn_blocking(move || -> Result<Vec<RefModPin>, ApiError> {
         let mut pins = Vec::with_capacity(checked.len());
         let mut geometries = Vec::with_capacity(checked.len());
+        let mut labels = Vec::with_capacity(checked.len());
         for (selection, (library, entry)) in checked.iter().zip(resolved) {
+            let label = refmod_entry_label(&entry, &selection.id);
             // The catalog gate: installed, unchanged since cataloged, engine-valid. The loader
             // computes the file's digest once; it is the pin.
             let loaded = load_catalogued_refmod_artifact(
                 engine.as_ref(),
                 &library.base_dir,
                 &selection.id,
-                &refmod_entry_label(&entry, &selection.id),
+                &label,
                 entry.get("artifactSha256").and_then(Value::as_str),
             )
-            .map_err(video_ref_mod_refusal)?;
+            .map_err(ref_mod_refusal)?;
             let actual = loaded.sha256.clone().ok_or_else(|| {
                 ApiError::internal("the catalogued RefMod load returned no digest")
             })?;
             if let Some(pinned) = selection.artifact_sha256.as_deref() {
                 if !pinned.eq_ignore_ascii_case(&actual) {
-                    return Err(ApiError::bad_request(format!(
-                        "RefMod '{}' changed since this request was saved (it named artifact \
-                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
-                         render with the current file, or restore the original RefMod.",
-                        selection.id
-                    )));
+                    return Err(ref_mod_pin_refusal(&label, pinned, &actual));
                 }
             }
             geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
                 &loaded.facts,
             ));
-            pins.push(actual);
+            labels.push(label);
+            pins.push(RefModPin {
+                artifact_sha256: actual,
+                name: entry.get("name").and_then(Value::as_str).map(str::to_owned),
+                latent_sha256: entry
+                    .get("latentSha256")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            });
         }
         let resolved = sceneworks_core::refmod::compose::resolve_ref_mods(
             &checked,
@@ -1445,11 +1622,40 @@ pub(crate) async fn validate_video_ref_mods(
         ) {
             return Err(ApiError::bad_request(message));
         }
+        if let Some(slots) = image_slots {
+            sceneworks_core::refmod::image_slots::image_ref_mod_slots(
+                &slots.model,
+                &checked,
+                &resolved,
+                &geometries,
+                &labels,
+                slots.native,
+            )
+            .map_err(ApiError::bad_request)?;
+        }
         Ok(pins)
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))??;
     stamp_ref_mod_pins(payload, &selections, &pins)
+}
+
+/// What an accepted request records about one RefMod: the file it ran, and the name and latent
+/// digest its catalog entry had.
+pub(crate) struct RefModPin {
+    pub(crate) artifact_sha256: String,
+    pub(crate) name: Option<String>,
+    pub(crate) latent_sha256: Option<String>,
+}
+
+/// A saved request whose RefMod file is no longer the one it ran. `label` names the RefMod
+/// ([`refmod_entry_label`]).
+pub(crate) fn ref_mod_pin_refusal(label: &str, pinned: &str, actual: &str) -> ApiError {
+    ApiError::bad_request(format!(
+        "RefMod {label} changed since this request was saved (it named artifact {pinned}; the \
+         RefMod's file is now {actual}). Remove artifactSha256 to render with the current file, \
+         or restore the original RefMod."
+    ))
 }
 
 /// Pin each selection to the artifact it resolved to, in place, matching payload entries by id:
@@ -1459,7 +1665,7 @@ pub(crate) async fn validate_video_ref_mods(
 pub(crate) fn stamp_ref_mod_pins(
     payload: &mut JsonObject,
     selections: &[sceneworks_core::refmod::RefModSelection],
-    pins: &[String],
+    pins: &[RefModPin],
 ) -> Result<(), ApiError> {
     let Some(Value::Array(entries)) = payload.get_mut("refModIds") else {
         return Ok(());
@@ -1467,7 +1673,7 @@ pub(crate) fn stamp_ref_mod_pins(
     if entries.len() != selections.len() {
         return Err(ApiError::bad_request(format!(
             "refModIds has {} entries but only {} are well-formed {{ id, strength?, options?, \
-             artifactSha256? }} selections",
+             artifactSha256?, name?, latentSha256? }} selections",
             entries.len(),
             selections.len()
         )));
@@ -1484,7 +1690,17 @@ pub(crate) fn stamp_ref_mod_pins(
             .ok_or_else(|| {
                 ApiError::bad_request(format!("refModIds entry '{id}' was not resolved"))
             })?;
-        object.insert("artifactSha256".to_owned(), Value::String(pin.clone()));
+        object.insert(
+            "artifactSha256".to_owned(),
+            Value::String(pin.artifact_sha256.clone()),
+        );
+        // The catalog's values or nothing: never what the request carried.
+        for (key, value) in [("name", &pin.name), ("latentSha256", &pin.latent_sha256)] {
+            match value {
+                Some(value) => object.insert(key.to_owned(), Value::String(value.clone())),
+                None => object.remove(key),
+            };
+        }
     }
     Ok(())
 }
@@ -1505,8 +1721,8 @@ pub(crate) async fn resolve_ref_mod_entries(
         let found = find_ref_mod(state, &selection.id, project_id)
             .await?
             .ok_or_else(|| {
-                video_ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
-                    id: selection.id.clone(),
+                ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
+                    label: refmod_entry_label(&json!({ "name": selection.name }), &selection.id),
                 })
             })?;
         resolved.push(found);
@@ -1515,7 +1731,7 @@ pub(crate) async fn resolve_ref_mod_entries(
 }
 
 /// A submission-time catalog refusal: the request is wrong (`400`) unless no engine is linked.
-fn video_ref_mod_refusal(refusal: RefModCatalogRefusal) -> ApiError {
+fn ref_mod_refusal(refusal: RefModCatalogRefusal) -> ApiError {
     match refusal {
         RefModCatalogRefusal::EngineUnavailable(detail) => {
             ApiError::service_unavailable("refmod_engine_unavailable", detail)

@@ -9,7 +9,7 @@
 
 use super::probe::RefModProbe;
 use super::sources::{RefModMaskOrigin, RefModMaskSpec, RefModSourceFormat, RefModSourceOrigin};
-use super::RefModRecipe;
+use super::{RefModEncoder, RefModRecipe};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
@@ -140,7 +140,9 @@ pub struct RefModExtractRequest {
     pub plan: gen_core::refmod::RefModPlan,
     /// The VAE the job was admitted against.
     pub vae: RefModVaeIdentity,
-    /// The worker's local snapshot root for `vae.repo`, when it is present on this host.
+    /// The encoder the job loads: that VAE's own, or another model's identical one (SW-7370).
+    pub encoder: RefModEncoder,
+    /// The worker's local snapshot root for `encoder.repo`, when it is present on this host.
     pub vae_snapshot_dir: Option<PathBuf>,
     /// The worker backend executing the job (`mlx` / `candle`).
     pub backend: String,
@@ -195,13 +197,14 @@ impl fmt::Display for RefModEngineError {
 
 impl std::error::Error for RefModEngineError {}
 
-/// What makes two extractions share one loaded extractor (SW-6061): the same admitted VAE snapshot
-/// (repository, revision and local root) on the same backend. Every extractor loads the VAE at the
-/// precision the worker's load spec names (one per build), so precision is not part of the key.
+/// What makes two extractions share one loaded extractor (SW-6061): the same admitted encoder
+/// snapshot (model, repository, revision and local root) on the same backend. Every extractor loads
+/// the VAE at the precision the worker's load spec names (one per build), so precision is not part
+/// of the key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModSessionKey {
-    pub vae: RefModVaeIdentity,
+    pub encoder: RefModEncoder,
     #[serde(skip)]
     pub vae_snapshot_dir: Option<PathBuf>,
     pub backend: String,
@@ -211,7 +214,7 @@ impl RefModSessionKey {
     /// The key `request` runs under.
     pub fn for_request(request: &RefModExtractRequest) -> Self {
         Self {
-            vae: request.vae.clone(),
+            encoder: request.encoder.clone(),
             vae_snapshot_dir: request.vae_snapshot_dir.clone(),
             backend: request.backend.clone(),
         }

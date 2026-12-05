@@ -1,17 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppContext } from "../../context/AppContext.js";
 import { refModsApi } from "../../api/refModsResources.js";
 import { isAbortError } from "../../api.js";
+import { appConfirm } from "../../appConfirm.jsx";
 import { errorMessage } from "../../errorMessage.js";
+import { formatBytes } from "../../formatting.js";
 import { MediaSourcePickerField } from "../../components/AssetPicker.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { useRefModCatalog } from "../../hooks/useRefModCatalog.js";
-import { RefModLibrary } from "../../components/RefModLibrary.jsx";
-import { InfoTip } from "../../components/InfoTip.jsx";
+import { useStudioLaunchOnce } from "../../hooks/useStudioLaunchOnce.js";
+import { RefModField } from "../../components/RefModField.jsx";
+import { StudioSettingsTabs } from "../../components/StudioSettingsTabs.jsx";
 import { RefModGuideLink } from "../../components/RefModGuide.jsx";
 import { terminalStatuses } from "../../jobTypes.js";
 import { RefModBatchItems } from "./RefModBatchItems.jsx";
+import { RefModBatchDatasets, RefModSources } from "./RefModSources.jsx";
 import {
   REFMOD_BATCH_MAX_ITEMS,
   batchBody,
@@ -30,8 +34,6 @@ import {
   previewBody,
   writtenTags,
   defaultLoadOptions,
-  describePlan,
-  describePlannedSource,
   draftFromRecipe,
   identityPresetRecipe,
   isRefModJob,
@@ -47,13 +49,7 @@ const PREVIEW_DEBOUNCE_MS = 300;
 let inputKeySeed = 0;
 const nextInputKey = () => `input-${(inputKeySeed += 1)}`;
 
-function inputLabel(input, assetsById, datasetsById) {
-  if (input.kind === "dataset") return `Dataset: ${datasetsById.get(input.datasetId)?.name ?? input.datasetId}`;
-  if (input.kind === "folder") return `Folder: ${input.path}`;
-  return assetsById.get(input.assetId)?.displayName ?? input.assetId;
-}
-
-// Field help, consistent with docs/refmods.md ("Creating a RefMod"); each fieldset's Guide link
+// Field help, consistent with docs/refmods.md ("Creating a RefMod"); each group's Guide link
 // opens that guide at the matching section.
 const HELP = {
   concept: "What the RefMod represents. With the description it builds the prompt hint Video Studio offers.",
@@ -89,11 +85,48 @@ const HELP = {
   gifFrames: "A GIF is a still (its first frame) or a video (every frame).",
 };
 
+// SW-7370: which model the job loads the H3 VAE encoder from. MiniMax-H3 References and
+// MiniMax-H3-Image install the same one, so creation needs either; with neither, the job downloads
+// the one the API chose before it encodes. The API refuses a job while the license of the model it
+// loads from is not accepted.
+function EncoderSource({ encoder, onOpenModels }) {
+  const chosen = encoder?.options?.find((option) => option.model === encoder.model);
+  if (!chosen) return null;
+  if (chosen.installed && chosen.licenseRequired) {
+    return (
+      <div className="inline-warning" aria-label="RefMod encoder" role="status">
+        <p>
+          {chosen.name} is installed and supplies the VAE, but its license is not accepted yet. Accept it in the Model Manager
+          before creating RefMods.
+        </p>
+        <button className="secondary-action" onClick={onOpenModels} type="button">Open Models</button>
+      </div>
+    );
+  }
+  if (chosen.installed) {
+    return (
+      <p className="refmod-note" aria-label="RefMod encoder">
+        Encodes with the VAE installed by {chosen.name}. No other model is needed.{" "}
+        <RefModGuideLink section="which-model-you-need" />
+      </p>
+    );
+  }
+  const others = encoder.options.filter((option) => option !== chosen);
+  return (
+    <div className="inline-warning" aria-label="RefMod encoder" role="status">
+      <p>
+        RefMod creation needs the VAE from {encoder.options.map((option) => option.name).join(" or ")}, and none is installed.
+        Creating a RefMod now first downloads it from {chosen.name} ({formatBytes(chosen.sizeBytes, { fallback: "size unknown" })}).
+        {others.length ? ` To use ${others.map((option) => option.name).join(" or ")} instead, download it in the Model Manager first.` : ""}
+      </p>
+      <button className="secondary-action" onClick={onOpenModels} type="button">Open Models</button>
+    </div>
+  );
+}
+
 function NumberField({ label, field, draft, update, bounds, step, help }) {
   return (
-    <label>
-      {label}
-      {help ? <InfoTip label={`About ${label}`}>{help}</InfoTip> : null}
+    <RefModField help={help} label={label}>
       <input
         max={bounds?.max}
         min={bounds?.min}
@@ -102,7 +135,62 @@ function NumberField({ label, field, draft, update, bounds, step, help }) {
         type="number"
         value={draft[field]}
       />
-    </label>
+    </RefModField>
+  );
+}
+
+function SelectField({ label, help, value, onChange, options }) {
+  return (
+    <RefModField help={help} label={label}>
+      <select onChange={(event) => onChange(event.target.value)} value={value}>
+        {options.map(([id, text]) => (
+          <option key={id} value={id}>{text}</option>
+        ))}
+      </select>
+    </RefModField>
+  );
+}
+
+// The recipe fields each settings tab holds, for its "changed" dot: they differ from the selected preset.
+const TAB_FIELDS = {
+  method: [
+    "mode", "shortEdge", "maxTokens", "multiplier", "canvasKind", "canvasWidth", "canvasHeight", "crop", "poolH", "poolW",
+    "refineSteps", "refineLr",
+  ],
+  frames: ["latentFrames", "frameSnap", "dedupThreshold"],
+  mask: ["backgroundRetention"],
+};
+const differs = (fields, a, b) => fields.some((field) => String(a[field]) !== String(b[field]));
+
+const MASK_LABELS = {
+  none: "No mask",
+  broadcast: "One mask for every source",
+  perSource: "One mask per source (in order)",
+  datasetSubjectMasks: "Each dataset item's subject mask",
+};
+
+// What the engine plans to write, next to the budget it is written against.
+function PlanFacts({ plan, exact }) {
+  const [, frames, height, width] = plan.latentShape ?? [];
+  const budget = Number(plan.recipe?.maxTokens) === 0 ? 0 : Number(plan.tokenBudget);
+  const tokens = Number(plan.estimatedTokens);
+  return (
+    <>
+      <strong className="refmod-plan-tokens">≈ {tokens.toLocaleString()} tokens</strong>
+      {exact ? null : <span className="refmod-meta"> (upper bound)</span>}
+      {budget ? (
+        <span aria-hidden="true" className="refmod-plan-meter">
+          <span style={{ width: `${Math.min(100, (tokens / budget) * 100)}%` }} />
+        </span>
+      ) : null}
+      <span className="refmod-plan-facts">
+        <span>Budget {budget ? budget.toLocaleString() : "off"}</span>
+        <span>
+          {frames} latent frame{frames === 1 ? "" : "s"} at {height}×{width}
+        </span>
+        <span>{Number(plan.tokensPerFrame).toLocaleString()} tokens per frame</span>
+      </span>
+    </>
   );
 }
 
@@ -127,7 +215,11 @@ export function RefModPanel() {
     createRefModJob,
     createRefModBatchJob,
     sendRefModToVideo,
+    sendRefModToImage,
+    openRefModLibrary,
+    studioLaunch,
     setPreviewAsset,
+    setActiveView,
     trainingDatasets = [],
     trainingDatasetsProjectId,
   } = useAppContext();
@@ -140,17 +232,20 @@ export function RefModPanel() {
   const [mask, setMask] = useState({ kind: "none", assetId: "", assetIds: [] });
   const [load, setLoad] = useState(() => defaultLoadOptions());
   const [draft, setDraft] = useState(() => identityPresetRecipe());
-  const [datasetChoice, setDatasetChoice] = useState("");
-  const [folderPath, setFolderPath] = useState("");
+  const [settingsTab, setSettingsTab] = useState(null);
+  const formRef = useRef(null);
   const [preview, setPreview] = useState(null);
   const [previewError, setPreviewError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submitMessage, setSubmitMessage] = useState("");
+  // The RefMod the last Create queued, so this page can offer it once it is saved.
+  const [queuedRefModId, setQueuedRefModId] = useState("");
   // SW-6058: the library the created RefMod is saved to (global by default, or this project).
   const [saveScope, setSaveScope] = useState("global");
   const [concepts, setConcepts] = useState(REFMOD_CONCEPT_TYPES);
   const [bounds, setBounds] = useState(REFMOD_DEFAULT_BOUNDS);
+  const [encoder, setEncoder] = useState(null);
   const [presets, setPresets] = useState([]);
   const [presetId, setPresetId] = useState("builtin_identity");
   const [presetName, setPresetName] = useState("");
@@ -175,13 +270,15 @@ export function RefModPanel() {
   }, [projectId]);
 
   // Concept descriptions and every bound come from the engine through the API; the local copies
-  // render until then.
+  // render until then. A finished creation may have downloaded the VAE, so the encoder is read again.
+  const refreshKey = completedRefModJobsKey(jobs);
   useEffect(() => {
     const controller = new AbortController();
     refModsApi
       .options(token, { signal: controller.signal })
       .then((options) => {
         setBounds(refModBounds(options));
+        setEncoder(options?.encoder ?? null);
         if (!Array.isArray(options?.concepts)) return;
         setConcepts(
           options.concepts.map((concept) => ({
@@ -192,7 +289,7 @@ export function RefModPanel() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [token]);
+  }, [token, refreshKey]);
 
   const loadPresets = useCallback(
     (signal) =>
@@ -290,12 +387,8 @@ export function RefModPanel() {
       terminalStatuses.has(job.status) &&
       (job.status !== "completed" || job.result?.refModRegistered === false || isRefModBatchJob(job)),
   );
-  const refreshKey = completedRefModJobsKey(jobs);
-  const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({
-    token,
-    refreshKey,
-    projectId,
-  });
+  const { refMods, reload } = useRefModCatalog({ token, refreshKey, projectId });
+  const createdRefMod = refMods.find((refMod) => refMod.id === queuedRefModId);
 
   const ready =
     Boolean(projectId) && inputs.length > 0 && draft.name.trim() && !draftError && previewFresh && !previewError;
@@ -317,6 +410,9 @@ export function RefModPanel() {
   }
   function renameBatchItem(datasetId, name) {
     setBatchItems((current) => current.map((item) => (item.datasetId === datasetId ? { ...item, name } : item)));
+  }
+  function chooseBatchItems(datasetId, itemIds) {
+    setBatchItems((current) => current.map((item) => (item.datasetId === datasetId ? { ...item, itemIds } : item)));
   }
   async function submitBatch() {
     if (!batchReady || submitting) return;
@@ -343,10 +439,6 @@ export function RefModPanel() {
   function addInputs(items) {
     setInputs((current) => [...current, ...items.map((item) => ({ ...item, key: nextInputKey() }))].slice(0, bounds.inputs.max));
   }
-  function addAssets(ids) {
-    const present = new Set(inputs.filter((input) => input.kind === "asset").map((input) => input.assetId));
-    addInputs((Array.isArray(ids) ? ids : []).filter((id) => !present.has(id)).map((assetId) => ({ kind: "asset", assetId })));
-  }
   function move(index, delta) {
     setInputs((current) => {
       const next = [...current];
@@ -358,6 +450,9 @@ export function RefModPanel() {
   }
   function removeInput(index) {
     setInputs((current) => current.filter((_, position) => position !== index));
+  }
+  function chooseInputItems(index, itemIds) {
+    setInputs((current) => current.map((input, at) => (at === index ? { ...input, itemIds } : input)));
   }
   function applyPreset(id) {
     setPresetId(id);
@@ -410,7 +505,13 @@ export function RefModPanel() {
   async function deletePreset() {
     const selected = presets.find((item) => item.id === presetId);
     if (!selected || selected.builtin) return;
-    if (!window.confirm(`Delete preset “${selected.name}”?`)) return;
+    const proceed = await appConfirm({
+      title: "Delete preset?",
+      message: `Delete preset “${selected.name}”?`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!proceed) return;
     try {
       await refModsApi.preset(selected.id, token, { method: "DELETE" });
       await loadPresets();
@@ -422,6 +523,24 @@ export function RefModPanel() {
       setPresetError(errorMessage(err, "Couldn't delete the preset."));
     }
   }
+  function reuseRecipe(refMod) {
+    setDraft(draftFromRecipe({ ...refMod.recipe, name: "" }));
+    if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
+    setSubmitError("");
+    setSubmitMessage(`Loaded the recipe of “${refMod.name || refMod.id}”. Add sources to use it.`);
+    formRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
+  // "Reuse recipe" on the Models page.
+  useStudioLaunchOnce(
+    studioLaunch,
+    (launch) => launch.view === "Train" && Boolean(launch.recipeOf),
+    (launch) => reuseRecipe(launch.recipeOf),
+  );
+  function chooseMode(next) {
+    setMode(next);
+    // A mask per source cannot apply across datasets.
+    if (next === "batch") setMask((current) => (current.kind === "perSource" ? { ...current, kind: "none" } : current));
+  }
   async function submit() {
     if (!ready || submitting) return;
     setSubmitting(true);
@@ -430,6 +549,7 @@ export function RefModPanel() {
     try {
       const job = await createRefModJob(body);
       setSubmitMessage(`Queued “${draft.name.trim()}” — RefMod ${job?.payload?.refModId ?? ""}`.trim());
+      setQueuedRefModId(job?.payload?.refModId ?? "");
     } catch (err) {
       setSubmitError(errorMessage(err, "Couldn't queue the RefMod."));
     } finally {
@@ -437,441 +557,372 @@ export function RefModPanel() {
     }
   }
 
-  const assetsById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
-  const datasetsById = useMemo(() => new Map(datasets.map((dataset) => [dataset.id, dataset])), [datasets]);
   const method = recipeMethod(draft);
   const training = draft.mode === "training";
   const concept = concepts.find((item) => item.id === draft.conceptType);
   const selectedPreset = presets.find((item) => item.id === presetId);
+  const ownPreset = Boolean(selectedPreset) && !selectedPreset.builtin;
   const plan = previewFresh ? preview.plan : null;
   const tagsWritten = writtenTags(plan, draft);
-  const plannedByInput = useMemo(
-    () => new Map((plan?.sources ?? []).map((source) => [source.label + source.inputIndex, source])),
-    [plan],
-  );
 
-  return (
-    <div className="refmod-studio">
-      <WorkPanel
-        className="training-config-panel"
-        eyebrow="Create a RefMod"
-        hint="A RefMod saves your references as a MiniMax-H3 reference latent you can reuse in Video Studio (MiniMax-H3 References → Reference to Video). Add stills, videos, GIFs, datasets or folders in order, adjust the recipe, check the preview, then queue it."
-      >
-        <div className="training-config-form" aria-label="RefMod recipe">
-          <div className="training-run-actions" role="radiogroup" aria-label="RefMod creation mode">
-            <label>
-              <input checked={!batching} name="refmod-mode" onChange={() => setMode("single")} type="radio" />
-              One RefMod from ordered sources
-            </label>
-            <label>
-              <input checked={batching} name="refmod-mode" onChange={() => {
-                setMode("batch");
-                setMask((current) => (current.kind === "perSource" ? { ...current, kind: "none" } : current));
-              }} type="radio" />
-              Batch: one RefMod per training dataset
-            </label>
+  // Each tab's dot: what it holds differs from the selected preset.
+  const presetDraft = draftFromRecipe(selectedPreset?.recipe);
+  const presetLoad = { ...defaultLoadOptions(), ...selectedPreset?.load };
+  const changed = {
+    method: differs(TAB_FIELDS.method, draft, presetDraft),
+    frames: differs(TAB_FIELDS.frames, draft, presetDraft),
+    mask: mask.kind !== "none" || differs(TAB_FIELDS.mask, draft, presetDraft),
+    load: differs(Object.keys(presetLoad), load, presetLoad),
+  };
+  const recipeEdited =
+    changed.method || changed.frames || changed.load || differs(TAB_FIELDS.mask, draft, presetDraft);
+  const maskOptions = Object.entries(MASK_LABELS).filter(([kind]) => !(batching && kind === "perSource"));
+  const numberField = (props) => <NumberField draft={draft} update={update} {...props} />;
+
+  const settingsTabs = [
+    {
+      id: "preset",
+      label: "Preset",
+      summary: `${selectedPreset?.name ?? "Identity"}${recipeEdited ? " · edited" : ""}`,
+      content: (
+        <div className="refmod-tab" role="group" aria-label="RefMod presets">
+          <div className="studio-grid">
+            <SelectField
+              help={HELP.preset}
+              label="Creation preset"
+              onChange={applyPreset}
+              options={presets.map((preset) => [preset.id, preset.builtin ? `${preset.name} (built-in)` : preset.name])}
+              value={presetId}
+            />
+            <RefModField label="Preset name">
+              <input onChange={(event) => setPresetName(event.target.value)} placeholder="e.g. Walk cycle" type="text" value={presetName} />
+            </RefModField>
           </div>
-          {batching ? (
-            <fieldset className="refmod-fieldset" aria-label="RefMod batch datasets">
-              <legend>Training datasets (one RefMod each) <RefModGuideLink section="batch-creation-and-recovery" /></legend>
-              {datasets.length ? (
-                <ul className="refmod-batch-datasets">
-                  {datasets.map((dataset) => {
-                    const item = batchItems.find((entry) => entry.datasetId === dataset.id);
-                    const label = dataset.name || dataset.id;
-                    return (
-                      <li key={dataset.id}>
-                        <label>
-                          <input checked={Boolean(item)} onChange={(event) => toggleBatchDataset(dataset, event.target.checked)} type="checkbox" />
-                          {label}
-                        </label>
-                        {item ? (
-                          <input aria-label={`RefMod name for ${label}`} onChange={(event) => renameBatchItem(dataset.id, event.target.value)}
-                            placeholder={label} value={item.name} />
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="muted">This project has no training datasets yet.</p>
-              )}
-              <p className="training-field-hint">
-                {batchItems.length} of at most {REFMOD_BATCH_MAX_ITEMS} selected. Every RefMod shares the recipe below and is named
-                after its dataset unless you rename it.
-              </p>
-            </fieldset>
-          ) : (
-          <fieldset className="refmod-fieldset" aria-label="RefMod sources">
-            <legend>Sources (in order) <RefModGuideLink section="sources-and-their-order" /></legend>
-            <MediaSourcePickerField
-              assets={assets}
-              buttonLabel="Add images or GIFs"
-              changeLabel="Add images or GIFs"
-              characters={characters}
-              emptyLabel="Stills and GIFs from the library"
-              eyebrow="Training Studio"
-              importAsset={importAsset}
-              label="Images / GIFs"
-              mediaKind="image"
-              multiple
-              onChange={addAssets}
-              projectId={projectId}
-              values={[]}
-            />
-            <MediaSourcePickerField
-              assets={assets}
-              buttonLabel="Add videos"
-              changeLabel="Add videos"
-              characters={characters}
-              emptyLabel="Clips from the library"
-              eyebrow="Training Studio"
-              importAsset={importAsset}
-              label="Videos"
-              mediaKind="video"
-              multiple
-              onChange={addAssets}
-              projectId={projectId}
-              values={[]}
-              showCharacters={false}
-            />
-            <div className="training-config-grid">
-              <label>
-                Training dataset
-                <select onChange={(event) => setDatasetChoice(event.target.value)} value={datasetChoice}>
-                  <option value="">Choose a dataset…</option>
-                  {datasets.map((dataset) => (
-                    <option key={dataset.id} value={dataset.id}>{dataset.name || dataset.id}</option>
-                  ))}
-                </select>
-              </label>
-              <button className="secondary-action" disabled={!datasetChoice} onClick={() => {
-                addInputs([{ kind: "dataset", datasetId: datasetChoice }]);
-                setDatasetChoice("");
-              }} type="button">Add dataset</button>
-              <label>
-                Project folder (under assets/ or training/datasets/)
-                <input onChange={(event) => setFolderPath(event.target.value)} placeholder="assets/uploads/my-refs" value={folderPath} />
-              </label>
-              <button className="secondary-action" disabled={!folderPath.trim()} onClick={() => {
-                addInputs([{ kind: "folder", path: folderPath.trim().replace(/\/+$/, "") }]);
-                setFolderPath("");
-              }} type="button">Add folder</button>
-            </div>
-            {inputs.length ? (
-              <ol className="refmod-source-order" aria-label="Source order">
-                {inputs.map((input, index) => {
-                  const label = inputLabel(input, assetsById, datasetsById);
-                  return (
-                    <li key={input.key}>
-                      <span>{label}</span>
-                      <button className="secondary-action" disabled={index === 0} onClick={() => move(index, -1)} type="button"
-                        aria-label={`Move ${label} earlier`}>↑</button>
-                      <button className="secondary-action" disabled={index === inputs.length - 1} onClick={() => move(index, 1)} type="button"
-                        aria-label={`Move ${label} later`}>↓</button>
-                      <button className="secondary-action" onClick={() => removeInput(index)} type="button"
-                        aria-label={`Remove ${label}`}>✕</button>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <p className="muted">No sources yet.</p>
-            )}
-          </fieldset>
-          )}
-
-          <fieldset className="refmod-fieldset" aria-label="RefMod mask">
-            <legend>Subject mask <RefModGuideLink section="subject-masks" /></legend>
-            <label>
-              Mask
-              <InfoTip label="About Mask">{HELP.mask}</InfoTip>
-              <select onChange={(event) => setMask((current) => ({ ...current, kind: event.target.value }))} value={mask.kind}>
-                <option value="none">No mask</option>
-                <option value="broadcast">One mask for every source</option>
-                {batching ? null : <option value="perSource">One mask per source (in order)</option>}
-                <option value="datasetSubjectMasks">Each dataset item&apos;s subject mask</option>
-              </select>
-            </label>
-            {mask.kind === "broadcast" ? (
-              <MediaSourcePickerField assets={assets} buttonLabel="Select mask" characters={characters} clearable
-                eyebrow="Training Studio" importAsset={importAsset} label="Mask image (white keeps, black blurs)" mediaKind="image"
-                onChange={(id) => setMask((current) => ({ ...current, assetId: id || "" }))} projectId={projectId} value={mask.assetId} />
-            ) : null}
-            {mask.kind === "perSource" ? (
-              <MediaSourcePickerField assets={assets} buttonLabel="Select masks" changeLabel="Edit masks" characters={characters} clearable
-                eyebrow="Training Studio" importAsset={importAsset} label="Mask images, one per readable source" mediaKind="image" multiple
-                onChange={(ids) => setMask((current) => ({ ...current, assetIds: Array.isArray(ids) ? ids : [] }))} projectId={projectId}
-                values={mask.assetIds} />
-            ) : null}
-          </fieldset>
-
-          <fieldset className="refmod-fieldset" aria-label="RefMod presets">
-            <legend>Preset <RefModGuideLink section="presets" /></legend>
-            <div className="training-config-grid">
-              <label>
-                Creation preset
-                <InfoTip label="About Creation preset">{HELP.preset}</InfoTip>
-                <select onChange={(event) => applyPreset(event.target.value)} value={presetId}>
-                  {presets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>{preset.builtin ? `${preset.name} (built-in)` : preset.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Preset name
-                <input onChange={(event) => setPresetName(event.target.value)} placeholder="e.g. Walk cycle" value={presetName} />
-              </label>
-            </div>
-            <div className="training-run-actions">
-              <button className="secondary-action" onClick={() => savePreset({ asNew: true })} type="button">Save as new preset</button>
-              <button className="secondary-action" disabled={!selectedPreset || selectedPreset.builtin} onClick={() => savePreset({ asNew: false })} type="button">Update preset</button>
-              <button className="secondary-action" disabled={!selectedPreset || selectedPreset.builtin || !presetName.trim()} onClick={renamePreset} type="button">Rename preset</button>
-              <button className="secondary-action danger" disabled={!selectedPreset || selectedPreset.builtin} onClick={deletePreset} type="button">Delete preset</button>
-            </div>
-            {presetError ? <p className="inline-warning">{presetError}</p> : null}
-            {presetMessage ? <p className="training-field-hint" role="status">{presetMessage}</p> : null}
-          </fieldset>
-
-          <fieldset className="refmod-fieldset" aria-label="RefMod extraction">
-            <legend>Recipe <RefModGuideLink section="method-encode-pooled-or-refined" />{" "}<RefModGuideLink section="choosing-a-method-extraction-tradeoffs">Tradeoffs</RefModGuideLink></legend>
-            <div className="training-config-grid">
-              {batching ? null : (
-                <label>
-                  Name
-                  <input onChange={(event) => update("name", event.target.value)} placeholder="e.g. Ada portraits" value={draft.name} />
-                </label>
-              )}
-              <label>
-                Concept
-                <InfoTip label="About Concept">{HELP.concept}</InfoTip>
-                <select onChange={(event) => update("conceptType", event.target.value)} value={draft.conceptType}>
-                  {concepts.map((item) => (
-                    <option key={item.id} value={item.id}>{item.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Description
-                <InfoTip label="About Description">{HELP.description}</InfoTip>
-                <input onChange={(event) => update("description", event.target.value)} value={draft.description} />
-              </label>
-              <label>
-                Tags
-                <InfoTip label="About Tags">{HELP.tags}</InfoTip>
-                <input onChange={(event) => update("tags", event.target.value)} placeholder="comma, separated" value={draft.tags} />
-              </label>
-              <label>
-                Method
-                <InfoTip label="About Method">{HELP.method}</InfoTip>
-                <select onChange={(event) => setDraft((current) => withMethod(current, event.target.value))} value={method}>
-                  {REFMOD_METHODS.map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-              </label>
-              <NumberField bounds={bounds.shortEdge} draft={draft} field="shortEdge" help={HELP.shortEdge} label="Short edge (px)" update={update} />
-              <NumberField bounds={bounds.maxTokens} draft={draft} field="maxTokens" help={HELP.maxTokens} label="Token budget" update={update} />
-              <NumberField bounds={bounds.multiplier} draft={draft} field="multiplier" help={HELP.multiplier} label="Repetition" update={update} />
-              <NumberField bounds={bounds.latentFrames} draft={draft} field="latentFrames" help={HELP.latentFrames} label="Latent frames per video" update={update} />
-              <label>
-                Frame snap
-                <InfoTip label="About Frame snap">{HELP.frameSnap}</InfoTip>
-                <select onChange={(event) => update("frameSnap", event.target.value)} value={draft.frameSnap}>
-                  {REFMOD_FRAME_SNAPS.map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-              </label>
-              <NumberField bounds={bounds.dedupThreshold} draft={draft} field="dedupThreshold" help={HELP.dedupThreshold} label="Near-duplicate threshold" step={0.01} update={update} />
-              <NumberField bounds={bounds.backgroundRetention} draft={draft} field="backgroundRetention" help={HELP.backgroundRetention} label="Background retention (masked)" step={0.05} update={update} />
-              {training ? (
-                <>
-                  <NumberField bounds={bounds.pool} draft={draft} field="poolH" help={HELP.pool} label="Pool height" update={update} />
-                  <NumberField bounds={bounds.pool} draft={draft} field="poolW" help={HELP.pool} label="Pool width" update={update} />
-                  <NumberField bounds={bounds.refineSteps} draft={draft} field="refineSteps" help={HELP.refineSteps} label="Refinement steps" update={update} />
-                  <NumberField bounds={{ min: 0.0001, max: bounds.refineLr.max }} draft={draft} field="refineLr" help={HELP.refineLr} label="Refinement learning rate" step={0.001} update={update} />
-                </>
-              ) : (
-                <>
-                  <label>
-                    Canvas
-                    <InfoTip label="About Canvas">{HELP.canvas}</InfoTip>
-                    <select onChange={(event) => update("canvasKind", event.target.value)} value={draft.canvasKind}>
-                      <option value="firstSource">First source&apos;s size</option>
-                      <option value="fixed">Fixed size</option>
-                    </select>
-                  </label>
-                  {draft.canvasKind === "fixed" ? (
-                    <>
-                      <NumberField bounds={bounds.canvas} draft={draft} field="canvasWidth" label="Canvas width" update={update} />
-                      <NumberField bounds={bounds.canvas} draft={draft} field="canvasHeight" label="Canvas height" update={update} />
-                    </>
-                  ) : null}
-                  <label>
-                    Fit
-                    <InfoTip label="About Fit">{HELP.crop}</InfoTip>
-                    <select onChange={(event) => update("crop", event.target.value)} value={draft.crop}>
-                      {REFMOD_CROPS.map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
-            </div>
-            {concept ? <p className="training-field-hint" aria-label="Concept description">{concept.label}: {concept.description}</p> : null}
-            <p className="training-field-hint">
-              <button className="link-button" onClick={() => {
+          <div className="refmod-actions">
+            <button className="secondary-action" onClick={() => savePreset({ asNew: true })} type="button">Save as new preset</button>
+            <button className="secondary-action" disabled={!ownPreset} onClick={() => savePreset({ asNew: false })} type="button">Update preset</button>
+            <button className="secondary-action" disabled={!ownPreset || !presetName.trim()} onClick={renamePreset} type="button">Rename preset</button>
+            <button className="secondary-action danger" disabled={!ownPreset} onClick={deletePreset} type="button">Delete preset</button>
+            <button
+              className="refmod-text-button"
+              onClick={() => {
                 setDraft((current) => identityPresetRecipe(current.name, current.description, current.tags));
                 setPresetId("builtin_identity");
-              }} type="button">
-                Reset to identity preset
-              </button>
-            </p>
-          </fieldset>
-
-          <fieldset className="refmod-fieldset" aria-label="RefMod load caps">
-            <legend>Loading <RefModGuideLink section="loading-caps" /></legend>
-            <div className="training-config-grid">
-              <label>
-                Folder max items
-                <InfoTip label="About Folder max items">{HELP.maxItems}</InfoTip>
-                <input max={bounds.load.maxItems.max} min={bounds.load.maxItems.min}
-                  onChange={(event) => updateLoad("maxItems", event.target.value)} type="number" value={load.maxItems} />
-              </label>
-              <label>
-                Max frames per video
-                <InfoTip label="About Max frames per video">{HELP.maxFrames}</InfoTip>
-                <input max={bounds.load.maxFrames.max} min={bounds.load.maxFrames.min}
-                  onChange={(event) => updateLoad("maxFrames", event.target.value)} type="number" value={load.maxFrames} />
-              </label>
-              <label>
-                Max edge (videos, GIFs, folder files)
-                <InfoTip label="About Max edge">{HELP.maxEdge}</InfoTip>
-                <input max={bounds.load.maxEdge.max} min={bounds.load.maxEdge.min} step={bounds.load.maxEdge.step}
-                  onChange={(event) => updateLoad("maxEdge", event.target.value)} type="number" value={load.maxEdge} />
-              </label>
-              <label>
-                GIFs
-                <InfoTip label="About GIFs">{HELP.gifFrames}</InfoTip>
-                <select onChange={(event) => updateLoad("gifFrames", event.target.value)} value={load.gifFrames}>
-                  <option value="first">First frame (a still)</option>
-                  <option value="all">Every frame (a video)</option>
-                </select>
-              </label>
-            </div>
-          </fieldset>
-
-          {draftError ? <p className="inline-warning">{draftError}</p> : null}
-          {batching ? (
-            <section className="refmod-preview" aria-label="RefMod batch preview">
-              <p className="training-field-hint" role="status">
-                {batchPreviewFresh
-                  ? `${batchPreview.planned} of ${batchPreview.items.length} datasets planned.`
-                  : batchItems.length
-                    ? batchPreviewErrorText || "Planning the batch…"
-                    : "Select datasets to preview the batch."}
-              </p>
-              {batchRefusal ? <p className="inline-warning">{batchRefusal}</p> : null}
-              {batchPreviewFresh ? (
-                <ol className="refmod-plan-sources" aria-label="Planned RefMods">
-                  {batchPreview.items.map((item) => (
-                    <li key={item.datasetId} className={item.status === "refused" ? "muted" : undefined}>
-                      <strong>{item.name}</strong> <span className="muted">({item.datasetName})</span>{" "}
-                      {item.status === "refused" ? (
-                        <span className="inline-warning">cannot be created — {item.error}</span>
-                      ) : (
-                        <span>
-                          {describePlan(item.preview.plan, { exact: item.preview.exact })}
-                          {(item.preview.maskWarnings ?? []).length
-                            ? ` · ${item.preview.maskWarnings.length} source(s) unmasked`
-                            : ""}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
-            </section>
-          ) : (
-          <section className="refmod-preview" aria-label="RefMod preview">
-            <p className="training-field-hint">
-              <RefModGuideLink section="the-preview">About the preview</RefModGuideLink>
-            </p>
-            <p className="training-field-hint" aria-label="Expected token count" role="status">
-              {plan
-                ? describePlan(plan, { exact: preview.exact })
-                : inputs.length
-                  ? previewError || "Planning the RefMod…"
-                  : "Add sources to preview the RefMod."}
-            </p>
-            {plan ? (
+              }}
+              type="button"
+            >
+              Reset to identity preset
+            </button>
+            <RefModGuideLink section="presets" />
+          </div>
+          {presetError ? <p className="inline-warning">{presetError}</p> : null}
+          {presetMessage ? <p className="refmod-note" role="status">{presetMessage}</p> : null}
+        </div>
+      ),
+    },
+    {
+      id: "method",
+      label: "Method & size",
+      summary: `${{ encode: "Encode", pooled: "Pooled", refined: "Refined" }[method]} · ${draft.shortEdge || "default"} px`,
+      changed: changed.method,
+      content: (
+        <div className="refmod-tab" role="group" aria-label="RefMod method and size">
+          <div className="studio-grid">
+            <SelectField
+              help={HELP.method}
+              label="Method"
+              onChange={(value) => setDraft((current) => withMethod(current, value))}
+              options={REFMOD_METHODS}
+              value={method}
+            />
+            {numberField({ bounds: bounds.shortEdge, field: "shortEdge", help: HELP.shortEdge, label: "Short edge (px)" })}
+            {numberField({ bounds: bounds.maxTokens, field: "maxTokens", help: HELP.maxTokens, label: "Token budget" })}
+            {numberField({ bounds: bounds.multiplier, field: "multiplier", help: HELP.multiplier, label: "Repetition" })}
+            {training ? (
               <>
-                {tagsWritten.length ? <p className="training-field-hint">Tags written: {tagsWritten.join(" · ")}</p> : null}
-                {(preview.maskWarnings ?? []).map((warning) => (
-                  <p className="inline-warning" key={warning}>{warning}</p>
-                ))}
-                {preview.framesEstimated ? (
-                  <p className="training-field-hint">Video frame counts are read from the container header; the saved RefMod records the exact count.</p>
-                ) : null}
-                {(plan.warnings ?? []).map((warning) => (
-                  <p className="inline-warning" key={warning}>{warning}</p>
-                ))}
-                <ol className="refmod-plan-sources" aria-label="Planned sources">
-                  {(preview.sources ?? []).map((source, index) => {
-                    const planned = plannedByInput.get(source.label + index);
-                    const excluded = plan.excluded?.find((item) => item.inputIndex === index);
-                    return (
-                      <li key={`${source.label}-${index}`} className={source.status === "excluded" ? "muted" : undefined}>
-                        <strong>{source.label}</strong>{" "}
-                        {source.status === "excluded" || excluded ? (
-                          <span className="inline-warning">excluded — {excluded?.reason ?? source.reason}</span>
-                        ) : (
-                          <span>
-                            {source.original ? `${source.original.width}×${source.original.height}` : ""}
-                            {source.original?.frames > 1 ? `, ${source.original.frames} frames` : ""}
-                            {planned ? ` — ${describePlannedSource(planned)}` : ""}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-                {preview.skipped?.length ? (
-                  <ul className="refmod-plan-skipped" aria-label="Skipped folder entries">
-                    {preview.skipped.map((skip) => (
-                      <li key={`${skip.folder}/${skip.name}`} className="muted">{skip.folder}/{skip.name}: {skip.reason}</li>
-                    ))}
-                  </ul>
-                ) : null}
+                {numberField({ bounds: bounds.pool, field: "poolH", help: HELP.pool, label: "Pool height" })}
+                {numberField({ bounds: bounds.pool, field: "poolW", help: HELP.pool, label: "Pool width" })}
+                {numberField({ bounds: bounds.refineSteps, field: "refineSteps", help: HELP.refineSteps, label: "Refinement steps" })}
+                {numberField({
+                  bounds: { min: 0.0001, max: bounds.refineLr.max }, field: "refineLr", help: HELP.refineLr, label: "Refinement learning rate", step: 0.001,
+                })}
               </>
-            ) : null}
-          </section>
-          )}
-          {submitError ? <p className="inline-warning">{submitError}</p> : null}
-          {submitMessage ? <p className="inline-success">{submitMessage}</p> : null}
-          <div className="training-run-actions">
-            <label className="refmod-import-scope">
-              Save to
-              <select aria-label="Save RefMod to" onChange={(event) => setSaveScope(event.target.value)} value={saveScope}>
-                <option value="global">Global library (every project)</option>
-                <option value="project">This project only</option>
-              </select>
-            </label>
-            {batching ? (
-              <button className="primary-action" disabled={!batchReady || submitting} onClick={submitBatch} type="button">
-                {submitting
-                  ? "Queuing…"
-                  : `Create ${batchItems.length} RefMod${batchItems.length === 1 ? "" : "s"}`}
-              </button>
             ) : (
-              <button className="primary-action" disabled={!ready || submitting} onClick={submit} type="button">
-                {submitting ? "Queuing…" : "Create RefMod"}
-              </button>
+              <>
+                <SelectField
+                  help={HELP.canvas}
+                  label="Canvas"
+                  onChange={(value) => update("canvasKind", value)}
+                  options={[["firstSource", "First source's size"], ["fixed", "Fixed size"]]}
+                  value={draft.canvasKind}
+                />
+                {draft.canvasKind === "fixed" ? (
+                  <>
+                    {numberField({ bounds: bounds.canvas, field: "canvasWidth", label: "Canvas width" })}
+                    {numberField({ bounds: bounds.canvas, field: "canvasHeight", label: "Canvas height" })}
+                  </>
+                ) : null}
+                <SelectField help={HELP.crop} label="Fit" onChange={(value) => update("crop", value)} options={REFMOD_CROPS} value={draft.crop} />
+              </>
             )}
           </div>
+          <div className="refmod-actions">
+            <RefModGuideLink section="method-encode-pooled-or-refined" />
+            <RefModGuideLink section="choosing-a-method-extraction-tradeoffs">Tradeoffs</RefModGuideLink>
+          </div>
         </div>
+      ),
+    },
+    {
+      id: "frames",
+      label: "Video frames",
+      summary: `${draft.latentFrames || "default"} frames · ${{ causal4k1: "4k+1", none: "no snap", clip17k5: "17k+5" }[draft.frameSnap] ?? draft.frameSnap}`,
+      changed: changed.frames,
+      content: (
+        <div className="studio-grid" role="group" aria-label="RefMod video frames">
+          {numberField({ bounds: bounds.latentFrames, field: "latentFrames", help: HELP.latentFrames, label: "Latent frames per video" })}
+          <SelectField
+            help={HELP.frameSnap}
+            label="Frame snap"
+            onChange={(value) => update("frameSnap", value)}
+            options={REFMOD_FRAME_SNAPS}
+            value={draft.frameSnap}
+          />
+          {numberField({
+            bounds: bounds.dedupThreshold, field: "dedupThreshold", help: HELP.dedupThreshold, label: "Near-duplicate threshold", step: 0.01,
+          })}
+        </div>
+      ),
+    },
+    {
+      id: "mask",
+      label: "Mask",
+      summary: MASK_LABELS[mask.kind],
+      changed: changed.mask,
+      content: (
+        <div className="refmod-tab" role="group" aria-label="RefMod mask">
+          <div className="studio-grid">
+            <SelectField
+              help={HELP.mask}
+              label="Mask"
+              onChange={(kind) => setMask((current) => ({ ...current, kind }))}
+              options={maskOptions}
+              value={mask.kind}
+            />
+            {numberField({
+              bounds: bounds.backgroundRetention, field: "backgroundRetention", help: HELP.backgroundRetention,
+              label: "Background retention (masked)", step: 0.05,
+            })}
+          </div>
+          {mask.kind === "broadcast" ? (
+            <MediaSourcePickerField assets={assets} buttonLabel="Select mask" characters={characters} clearable
+              eyebrow="Training Studio" importAsset={importAsset} label="Mask image (white keeps, black blurs)" mediaKind="image"
+              onChange={(id) => setMask((current) => ({ ...current, assetId: id || "" }))} projectId={projectId} value={mask.assetId} />
+          ) : null}
+          {mask.kind === "perSource" ? (
+            <MediaSourcePickerField assets={assets} buttonLabel="Select masks" changeLabel="Edit masks" characters={characters} clearable
+              eyebrow="Training Studio" importAsset={importAsset} label="Mask images, one per readable source" mediaKind="image" multiple
+              onChange={(ids) => setMask((current) => ({ ...current, assetIds: Array.isArray(ids) ? ids : [] }))} projectId={projectId}
+              values={mask.assetIds} />
+          ) : null}
+          <div className="refmod-actions">
+            <RefModGuideLink section="subject-masks" />
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "load",
+      label: "Loading",
+      summary: `${load.maxItems || "default"} files · ${load.maxFrames || "default"} frames`,
+      changed: changed.load,
+      content: (
+        <div className="refmod-tab" role="group" aria-label="RefMod load caps">
+          <div className="studio-grid">
+            {[
+              ["maxItems", "Folder max items", HELP.maxItems],
+              ["maxFrames", "Max frames per video", HELP.maxFrames],
+              ["maxEdge", "Max edge (px)", HELP.maxEdge],
+            ].map(([field, label, help]) => (
+              <NumberField bounds={bounds.load[field]} draft={load} field={field} help={help} key={field} label={label} update={updateLoad} />
+            ))}
+            <SelectField
+              help={HELP.gifFrames}
+              label="GIFs"
+              onChange={(value) => updateLoad("gifFrames", value)}
+              options={[["first", "First frame (a still)"], ["all", "Every frame (a video)"]]}
+              value={load.gifFrames}
+            />
+          </div>
+          <div className="refmod-actions">
+            <RefModGuideLink section="loading-caps" />
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="refmod-studio" ref={formRef}>
+      <WorkPanel
+        actions={
+          <div className="segmented-control compact-segment" role="group" aria-label="RefMod creation mode">
+            {[["single", "One RefMod"], ["batch", "Batch from datasets"]].map(([id, label]) => (
+              <button aria-pressed={mode === id} className={mode === id ? "active" : ""} key={id} onClick={() => chooseMode(id)} type="button">
+                {label}
+              </button>
+            ))}
+          </div>
+        }
+        eyebrow="Create a RefMod"
+        hint={
+          batching
+            ? "One RefMod per training dataset, all made with the settings below."
+            : "Save your references as one MiniMax-H3 reference you can reuse in Video Studio and Image Studio."
+        }
+      >
+        <div className="refmod-form" aria-label="RefMod recipe">
+          <div className="refmod-form-main">
+            {batching ? (
+              <RefModBatchDatasets
+                datasets={datasets}
+                items={batchItems}
+                maxInputs={bounds.inputs.max}
+                onChooseItems={chooseBatchItems}
+                onRename={renameBatchItem}
+                onToggle={toggleBatchDataset}
+                preview={batchPreviewFresh ? batchPreview : null}
+              />
+            ) : (
+              <RefModSources
+                assets={assets}
+                characters={characters}
+                datasets={datasets}
+                importAsset={importAsset}
+                inputs={inputs}
+                maxInputs={bounds.inputs.max}
+                onAdd={addInputs}
+                onChooseItems={chooseInputItems}
+                onMove={move}
+                onRemove={removeInput}
+                preview={previewFresh ? preview : null}
+                projectId={projectId}
+              />
+            )}
+            <section aria-label="RefMod details" className="refmod-section">
+              <div className="refmod-section-head">
+                <h3>Details</h3>
+              </div>
+              <div className="refmod-fields">
+                {batching ? null : (
+                  <RefModField label="Name">
+                    <input onChange={(event) => update("name", event.target.value)} placeholder="e.g. Ada portraits" type="text" value={draft.name} />
+                  </RefModField>
+                )}
+                <SelectField
+                  help={HELP.concept}
+                  label="Concept"
+                  onChange={(value) => update("conceptType", value)}
+                  options={concepts.map((item) => [item.id, item.label])}
+                  value={draft.conceptType}
+                />
+                <RefModField help={HELP.description} label="Description">
+                  <input onChange={(event) => update("description", event.target.value)} type="text" value={draft.description} />
+                </RefModField>
+                <RefModField help={HELP.tags} label="Tags">
+                  <input onChange={(event) => update("tags", event.target.value)} placeholder="comma, separated" type="text" value={draft.tags} />
+                </RefModField>
+                {concept ? (
+                  <p className="refmod-note refmod-fields-row" aria-label="Concept description">{concept.label}: {concept.description}</p>
+                ) : null}
+              </div>
+            </section>
+          </div>
+
+          <aside aria-label="Plan and create" className="refmod-plan">
+            <div className="refmod-section-head">
+              <h3>Plan</h3>
+              <RefModGuideLink section="the-preview" />
+            </div>
+            {batching ? (
+              <section aria-label="RefMod batch preview" className="refmod-plan-result">
+                <p className="refmod-note" role="status">
+                  {batchPreviewFresh
+                    ? `${batchPreview.planned} of ${batchPreview.items.length} datasets planned.`
+                    : batchItems.length
+                      ? draftError ? "Fix the settings to plan the batch." : batchPreviewErrorText || "Planning the batch…"
+                      : "Select datasets to preview the batch."}
+                </p>
+                {batchRefusal ? <p className="inline-warning">{batchRefusal}</p> : null}
+              </section>
+            ) : (
+              <section aria-label="RefMod preview" className="refmod-plan-result">
+                <p aria-label="Expected token count" className={plan ? "refmod-plan-count" : "refmod-note"} role="status">
+                  {plan ? (
+                    <PlanFacts exact={preview.exact} plan={plan} />
+                  ) : inputs.length ? (
+                    draftError ? "Fix the settings to plan the RefMod." : previewError || "Planning the RefMod…"
+                  ) : (
+                    "Add sources to preview the RefMod."
+                  )}
+                </p>
+                {plan ? (
+                  <>
+                    {[...(preview.maskWarnings ?? []), ...(plan.warnings ?? [])].map((warning) => (
+                      <p className="inline-warning" key={warning}>{warning}</p>
+                    ))}
+                    {preview.framesEstimated ? (
+                      <p className="refmod-note">Video frame counts are read from the container header; the saved RefMod records the exact count.</p>
+                    ) : null}
+                    {tagsWritten.length ? <p className="refmod-note">Tags written: {tagsWritten.join(" · ")}</p> : null}
+                  </>
+                ) : null}
+              </section>
+            )}
+            {draftError ? <p className="inline-warning">{draftError}</p> : null}
+            <EncoderSource encoder={encoder} onOpenModels={() => setActiveView("Models")} />
+            <div className="refmod-create">
+              <RefModField label="Save to">
+                <select aria-label="Save RefMod to" onChange={(event) => setSaveScope(event.target.value)} value={saveScope}>
+                  <option value="global">Global library (every project)</option>
+                  <option value="project">This project only</option>
+                </select>
+              </RefModField>
+              {batching ? (
+                <button className="primary-action" disabled={!batchReady || submitting} onClick={submitBatch} type="button">
+                  {submitting ? "Queuing…" : `Create ${batchItems.length} RefMod${batchItems.length === 1 ? "" : "s"}`}
+                </button>
+              ) : (
+                <button className="primary-action" disabled={!ready || submitting} onClick={submit} type="button">
+                  {submitting ? "Queuing…" : "Create RefMod"}
+                </button>
+              )}
+              {!batching && plan && !draft.name.trim() ? <p className="refmod-note">Name the RefMod to create it.</p> : null}
+              {submitError ? <p className="inline-warning">{submitError}</p> : null}
+              {createdRefMod ? (
+                <div className="refmod-created" role="status">
+                  <p className="inline-success">“{createdRefMod.name || createdRefMod.id}” is ready.</p>
+                  <div className="refmod-actions">
+                    <button className="secondary-action" onClick={() => sendRefModToVideo(createdRefMod)} type="button">
+                      Use in Video Studio
+                    </button>
+                    <button className="secondary-action" onClick={() => sendRefModToImage(createdRefMod)} type="button">
+                      Use in Image Studio
+                    </button>
+                  </div>
+                </div>
+              ) : submitMessage ? (
+                <p className="inline-success">{submitMessage}</p>
+              ) : null}
+              {openRefModLibrary ? (
+                <button className="refmod-text-button" onClick={openRefModLibrary} type="button">
+                  Saved RefMods are on the Models page
+                </button>
+              ) : null}
+            </div>
+          </aside>
+        </div>
+        <StudioSettingsTabs active={settingsTab} label="RefMod settings" onChange={setSettingsTab} tabs={settingsTabs} />
       </WorkPanel>
 
       {activeJobs.length || finishedJobs.length ? (
@@ -894,6 +945,7 @@ export function RefModPanel() {
                       job={job}
                       onCreated={reload}
                       onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+                      onUseInImage={sendRefModToImage}
                       refMods={refMods}
                       token={token}
                     />
@@ -909,25 +961,6 @@ export function RefModPanel() {
           </div>
         </section>
       ) : null}
-
-      <WorkPanel className="training-config-panel" eyebrow="Saved RefMods" hint="RefMods have their own catalog, separate from LoRAs. Import, inspect, export, rename and relink them here.">
-        <p className="training-field-hint">
-          <RefModGuideLink section="importing-and-exporting">Importing and exporting RefMods</RefModGuideLink>
-        </p>
-        <RefModLibrary
-          error={catalogError}
-          onReuseRecipe={(refMod) => {
-            setDraft(draftFromRecipe({ ...refMod.recipe, name: "" }));
-            if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
-          }}
-          onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
-          projectId={projectId ?? ""}
-          refMods={refMods}
-          reload={reload}
-          status={catalogStatus}
-          token={token}
-        />
-      </WorkPanel>
     </div>
   );
 }

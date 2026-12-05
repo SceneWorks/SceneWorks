@@ -1,4 +1,4 @@
-import { ltx25VideoModelId, LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, legacyDefaultTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
+import { isLtx25VideoModel, LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, legacyDefaultTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
 import { useState } from "react";
 
 // Extracted from VideoStudio along its existing concern boundary.
@@ -59,9 +59,11 @@ export function useLtx25Controls({
       };
     });
 
-  const ltx25Dev = model === ltx25VideoModelId && transformerVariant === "dev";
+  const isLtx25 = isLtx25VideoModel(selectedModel);
 
-  const ltx25AutoDurationEnabled = model === ltx25VideoModelId && autoDuration;
+  const ltx25Dev = isLtx25 && transformerVariant === "dev";
+
+  const ltx25AutoDurationEnabled = isLtx25 && autoDuration;
 
   // Runtime-curated selector surface (sc-13800). The API emits only complete encoders the worker can
   // resolve; Video Studio stays adapter-agnostic and future models can expose the same shape.
@@ -71,7 +73,7 @@ export function useLtx25Controls({
   // is shared by the `ltx_video` adapter and can therefore carry LTX-2.3's Gemma-3/amoral choices
   // onto this catalog entry; exposing them would produce a request the 2.5 provider rejects.
   const supportsTextEncoderSelection =
-    model !== ltx25VideoModelId && textEncoderOptions.length > 0;
+    !isLtx25 && textEncoderOptions.length > 0;
 
   // The separately downloaded stock Gemma-4 enhancer is an MLX-only 2.5 capability. Keep the
   // simple opt-in checkbox while omitting the unrelated 2.3 encoder picker; off-Mac the Candle
@@ -79,7 +81,7 @@ export function useLtx25Controls({
   // a positive host identity: before capabilities load, showing a backend-specific control would
   // risk briefly offering it to an off-Mac client.
   const supportsStockPromptEnhancement =
-    model === ltx25VideoModelId && ["macos", "darwin"].includes(macCapabilities?.platform);
+    isLtx25 && ["macos", "darwin"].includes(macCapabilities?.platform);
 
   const supportsPromptEnhancement =
     supportsTextEncoderSelection || supportsStockPromptEnhancement;
@@ -122,6 +124,6 @@ export function useLtx25Controls({
   // The generic LTX-2.3 guider knobs map to MultiModalGuiderParams. LTX-2.5 has its own sealed
   // distilled/dev sampling contracts, so retaining or emitting these values there would be inert.
   const showsLegacyLtxGuidanceControls =
-    selectedModel?.adapter === "ltx_video" && model !== ltx25VideoModelId;
+    selectedModel?.adapter === "ltx_video" && !isLtx25;
   return { ltxPipeline, setLtxPipeline, distilledVariant, setDistilledVariant, transformerVariant, setTransformerVariant, vaeDecoder, setVaeDecoder, autoDuration, setAutoDuration, autoDurationMinSeconds, setAutoDurationMinSeconds, autoDurationMaxSeconds, setAutoDurationMaxSeconds, temporalUpsampleRounds, setTemporalUpsampleRounds, precision, setPrecision, enhancePrompt, setEnhancePrompt, textEncoderModel, setTextEncoderModel, ltx25Dev, ltx25AutoDurationEnabled, textEncoderOptions, supportsTextEncoderSelection, supportsStockPromptEnhancement, supportsPromptEnhancement, defaultTextEncoderId, selectedTextEncoderModel, selectedTextEncoderAvailable, ltxVideoCfg, setLtxVideoCfg, ltxVideoStg, setLtxVideoStg, ltxVideoRescale, setLtxVideoRescale, videoConditioningStrength, setVideoConditioningStrength, bridgeRightVideoConditioningStrength, setBridgeRightVideoConditioningStrength, showsLegacyLtxGuidanceControls };
 }

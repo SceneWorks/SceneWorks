@@ -7,6 +7,7 @@ import { SAVE_WITHOUT_WORKFLOW_LABEL } from "../../workflowEmbedPreferences.js";
 import { DEFAULT_BLEND_MODE, compositeLayersToCanvas, identityTransform } from "../../imageLayers.js";
 import { maskAlphaFromRgba } from "../../maskRefine.js";
 import { applyMaskSelectionToRgba, colorKeySelectionMaskRgba } from "./colorKeyMath.js";
+import { isOpaque } from "./deAiMath.js";
 
 // A conservative cross-WebKit ceiling. WebKitGTK builds and GPU drivers vary in
 // their exact canvas allocation limit; keeping both the longest side and total
@@ -58,6 +59,31 @@ export function compositeWorkingToCanvas(work, { documentRef = globalThis.docume
   // transparent pixel onto black before the encode can see it.
   compositeLayersToCanvas(canvas.getContext("2d"), work.layers, { visibleOnly: true });
   return canvas;
+}
+
+// A result made from everything visible, ready to be drawn on top of it. A transparent one would add
+// to the alpha below as a normal layer, so it is drawn with source-atop, which keeps that alpha. Its
+// visible pixels are made opaque, or source-atop would mix them with the color below instead of
+// replacing it. Takes over the result's object URL.
+export async function resultAsTopLayer({ image, objectUrl, blob }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  try {
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const { data } = pixels;
+    if (isOpaque(data)) return { image, objectUrl, blob, blendMode: DEFAULT_BLEND_MODE };
+    for (let i = 3; i < data.length; i += 4) if (data[i]) data[i] = 255;
+    context.putImageData(pixels, 0, 0);
+    const solid = await canvasToPngBlob(canvas);
+    const decoded = await blobToImage(solid);
+    URL.revokeObjectURL(objectUrl);
+    return { ...decoded, blob: solid, blendMode: "source-atop" };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 // The working document as one PNG File. Behind BOTH Save (which imports it as a Library asset) and

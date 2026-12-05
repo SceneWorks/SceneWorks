@@ -81,17 +81,57 @@ macro_rules! nested {
 pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("lowResStart", Object("LowResStartV1"), Absent, Feature("low_res_start"), WhatToMake, "versioned low-res recipe params")
         .limits(&["version 1; k positive and below executed steps; scale 0.25..=0.9"])
+        .ui("Low-res start", "lowResStart")
+        .ui_group("sampling")
+        .ui_tooltip("Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M.")
         .compat("Active recipe requires outer workflow share v2. Execution requires exported low_res_start support."),
     nested!("lowResStart", "version", Integer, Required, Feature("low_res_start"), Context, "low-res recipe version").limits(&["1"]),
     nested!("lowResStart", "k", Integer, Required, Feature("low_res_start"), WhatToMake, "completed low-res steps").limits(&["1 <= k < executed steps"]),
     nested!("lowResStart", "scale", Number, Required, Feature("low_res_start"), WhatToMake, "spatial scale").limits(&["0.25..=0.9"]),
+    opt!("chainedDenoisePasses", Object("ChainedDenoisePassesV1"), Absent, Feature("chained_denoise_passes"), WhatToMake, "GenerationRequest.features.chained_denoise_passes")
+        .limits(&["WholeJobWorkLimits::v1; version 1; 1..=16 passes; denoise in (0, 1]; steps >= 1"])
+        .effects(&[effect("present", "exclude", "advanced.phases")])
+        .ui("Chained denoise passes", "chainedDenoisePasses")
+        .ui_group("sampling")
+        .ui_tooltip("Run an ordered chain of denoise passes with per-pass steps, sampler, scheduler, denoise fraction, guidance, and boundary transitions.")
+        .compat("Active recipe requires outer workflow share v2. Execution requires exported chained_denoise_passes support and checked WholeJobWorkLimits::v1."),
+    nested!("chainedDenoisePasses", "version", Integer, Required, Feature("chained_denoise_passes"), Context, "ChainedDenoisePassesSpec.version").limits(&["1"]),
+    nested!("chainedDenoisePasses", "passes", List("ChainedDenoisePassEntry"), Required, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassesSpec.passes").limits(&["1..=16 authored passes; whole-job expanded work limits"]),
+    nested!("chainedDenoisePasses.passes[]", "pass_role", Text, Absent, Feature("chained_denoise_passes"), Context, "ChainedDenoisePassEntry.pass_role").limits(&["unique non-empty pass role"]),
+    nested!("chainedDenoisePasses.passes[]", "steps", Integer, Inherit("request steps"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.steps").limits(&[">= 1"]),
+    nested!("chainedDenoisePasses.passes[]", "sampler", Text, Inherit("request sampler"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.sampler"),
+    nested!("chainedDenoisePasses.passes[]", "scheduler", Text, Inherit("request scheduler"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.scheduler"),
+    nested!("chainedDenoisePasses.passes[]", "denoise", Number, Literal("1"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.denoise").limits(&["(0.0, 1.0]"]),
+    nested!("chainedDenoisePasses.passes[]", "guidance", Number, Inherit("request guidance"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance").limits(&["finite"]),
+    nested!("chainedDenoisePasses.passes[]", "guidance_operator", OneOf("plain_cfg | cfg_rescale | qwen_channel_l2_norm_rescale | boogu_residual_cfg_negated | apg | cfg_pp | pag | cfg_zero_star"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance_operator"),
+    nested!("chainedDenoisePasses.passes[]", "adapters", List("adapter,weight"), Literal("[]"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.adapters"),
+    nested!("chainedDenoisePasses.passes[]", "transition", Object("ChainedDenoiseTransitionMode"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.transition"),
+    nested!("chainedDenoisePasses.passes[]", "estimate_source", OneOf("endpoint_evaluation | previous_evaluation"), Literal("\"endpoint_evaluation\""), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.estimate_source"),
+    nested!("chainedDenoisePasses.passes[]", "history", OneOf("reset | carry"), Literal("\"reset\""), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.history"),
+    nested!("chainedDenoisePasses.passes[]", "seed_policy", Object("ChainedDenoiseSeedPolicy"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.seed_policy").compat("Explicit seeds serialize as decimal strings for >2^53 u64 precision."),
+    nested!("chainedDenoisePasses.passes[]", "target_streams", Strings, Literal("[]"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.target_streams"),
 
     nested!("mossImage", "acceleration", OneOf("off | unmerged_bf16 | full_fp32 | turbo4_bf16 | turbo4_fp32 | turbo8_bf16 | turbo8_fp32"), Literal("\"off\""), MOSS, WhatToMake, "MossImageOptions.acceleration")
         .effects(&[effect("DMD", "exclude", "advanced.sampler"),effect("DMD", "exclude", "advanced.scheduler"),effect("DMD", "exclude", "advanced.schedulerShift"),effect("DMD", "exclude", "advanced.mossImage.training_shift"),effect("DMD", "exclude", "image.negativePrompt"),effect("DMD", "override", "advanced.steps"),effect("DMD", "override", "advanced.guidanceScale")])
-        .limits(&["MossImageResolved::resolve"]),
-    nested!("mossImage", "max_sequence_length", Integer, Literal("4096"), MOSS, WhatToMake, "MossImageOptions.max_sequence_length").limits(&["1..=4096"]),
-    nested!("mossImage", "uncond_skip_layers", Numbers, Provider("ordinary [22], DMD no skipping"), MOSS, WhatToMake, "MossImageOptions.uncond_skip_layers").limits(&["integer layers 0..=41"]).compat("Null uses default; [] disables skipping."),
-    nested!("mossImage", "training_shift", Number, Literal("1"), MOSS, WhatToMake, "MossImageOptions.training_shift").limits(&["positive finite"]).compat("Omission and null use frozen grid shift 1."),
+        .limits(&["MossImageResolved::resolve"])
+        .ui("Acceleration", "select")
+        .ui_group("model"),
+    nested!("mossImage", "max_sequence_length", Integer, Literal("4096"), MOSS, WhatToMake, "MossImageOptions.max_sequence_length")
+        .limits(&["1..=4096"])
+        .ui("Context limit", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("1"), Some("4096"), None),
+    nested!("mossImage", "uncond_skip_layers", Numbers, Provider("ordinary [22], DMD no skipping"), MOSS, WhatToMake, "MossImageOptions.uncond_skip_layers")
+        .limits(&["integer layers 0..=41"])
+        .ui("Unconditional skip layers", "mossOrdinary")
+        .ui_group("sampling")
+        .compat("Null uses default; [] disables skipping."),
+    nested!("mossImage", "training_shift", Number, Literal("1"), MOSS, WhatToMake, "MossImageOptions.training_shift")
+        .limits(&["positive finite"])
+        .ui("Training shift", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), None, Some("any"))
+        .compat("Omission and null use frozen grid shift 1."),
     nested!("mossImage", "slg", Object("layers,scale,start,stop"), Absent, MOSS, WhatToMake, "MossSkipLayerGuidance").limits(&["MossImageResolved::resolve"]),
     nested!("mossImage.slg", "layers", Numbers, Required, MOSS, WhatToMake, "MossSkipLayerGuidance.layers").limits(&["integer layers 0..=41"]),
     nested!("mossImage.slg", "scale", Number, Required, MOSS, WhatToMake, "MossSkipLayerGuidance.scale").limits(&["finite >=0"]),
@@ -112,8 +152,14 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("pag", "start", Number, Model("pag.defaultStart"), ModelField("pag"), WhatToMake, "PagConfig.start").limits(&["0 <= start <= stop <= 1"]),
     nested!("pag", "stop", Number, Model("pag.defaultStop"), ModelField("pag"), WhatToMake, "PagConfig.stop").limits(&["0 <= start <= stop <= 1"]),
     nested!("pag", "adaptiveScale", Number, Literal("0"), ModelField("pag"), WhatToMake, "PagConfig.adaptive_scale").aliases(&["adaptive_scale"]).limits(&["finite >= 0"]),
-    nested!("mossImageEdit", "reference_max_edge", Integer, Literal("512"), MOSS, WhatToMake, "MossImageEditInputs.reference_max_edge").limits(&["16..=4096"]),
-    nested!("mossImageEdit", "use_kv_cache", Bool, Literal("true"), MOSS, MachineBudget, "MossImageEditInputs.use_kv_cache"),
+    nested!("mossImageEdit", "reference_max_edge", Integer, Literal("512"), MOSS, WhatToMake, "MossImageEditInputs.reference_max_edge")
+        .limits(&["16..=4096"])
+        .ui("Reference maximum edge", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("16"), Some("4096"), Some("1")),
+    nested!("mossImageEdit", "use_kv_cache", Bool, Literal("true"), MOSS, MachineBudget, "MossImageEditInputs.use_kv_cache")
+        .ui("Cache reference K/V", "checkbox")
+        .ui_group("sampling"),
     nested!("veda", "enabled", Bool, Literal("false"), H3, WhatToMake, "H3VedaSettings.enabled"),
     nested!("veda", "generated", Text, Literal("\"90%\""), H3, WhatToMake, "H3VedaSettings.generated").limits(&["percentage [0,100) or positive u32 tiles"]),
     nested!("veda", "reference", Text, Literal("\"90%\""), H3, WhatToMake, "H3VedaSettings.reference").limits(&["percentage [0,100) or positive u32 tiles"]),
@@ -181,42 +227,103 @@ pub(crate) const SPECS: &[OptionSpec] = &[
 
     // Sampling: the model's menu and engine fallback remain independent of an explicit override.
     opt!("resolution", Text, Model("defaults.resolution"), VISUAL, WhatToMake, "request width/height and recipe resolution")
-        .limits(&["limits.resolutions", "limits.minDimension", "limits.maxDimension", "limits.requiresDimensionsMultipleOf"]).recorded(),
+        .limits(&["limits.resolutions", "limits.minDimension", "limits.maxDimension", "limits.requiresDimensionsMultipleOf"])
+        .ui("Resolution", "aspectResolution")
+        .ui_group("model")
+        .recorded(),
     opt!("sampler", Text, Model("defaults.sampler"), Any(&[ModelField("limits.samplers"), Feature("samplers")]), WhatToMake, "GenerationRequest.sampler")
-        .limits(&["limits.samplers", "generator.samplers"]).compat("Blank and default mean absent; native route normalizes unsupported historical overrides."),
+        .limits(&["limits.samplers", "generator.samplers"])
+        .ui("Sampler", "select")
+        .ui_group("sampling")
+        .compat("Blank and default mean absent; native route normalizes unsupported historical overrides."),
     opt!("scheduler", Text, Model("defaults.scheduler"), Any(&[ModelField("limits.schedulers"), Feature("schedulers")]), WhatToMake, "GenerationRequest.scheduler")
-        .limits(&["limits.schedulers", "generator.schedulers"]).compat("Blank and default mean absent; native route normalizes unsupported historical overrides."),
+        .limits(&["limits.schedulers", "generator.schedulers"])
+        .ui("Scheduler", "select")
+        .ui_group("sampling")
+        .compat("Blank and default mean absent; native route normalizes unsupported historical overrides."),
     opt!("schedulerShift", Number, Model("defaults.schedulerShift"), Any(&[ModelField("image.supportsSchedulerShift"), ModelField("video.supportsSchedulerShift"), ModelField("limits.schedulers")]), WhatToMake, "GenerationRequest.scheduler_shift")
-        .aliases(&["timestepShift"]).limits(&["image_sampling_controls::requested_scheduler_shift"]).compat("Image reads canonical first, then timestepShift (number or numeric string). SenseNova interleave uses timestepShift directly; nonpositive legacy SenseNova edit falls back to 3."),
+        .aliases(&["timestepShift"])
+        .limits(&["image_sampling_controls::requested_scheduler_shift"])
+        .ui("Schedule shift", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), None, Some("any"))
+        .ui_placeholder("Model default")
+        .compat("Image reads canonical first, then timestepShift (number or numeric string). SenseNova interleave uses timestepShift directly; nonpositive legacy SenseNova edit falls back to 3."),
     opt!("cfgInterval", Numbers, Provider("checkpoint CFG interval"), ModelField("image.supportsCfgInterval"), WhatToMake, "GenerationRequest.cfg_interval")
-        .limits(&["0 <= start < end <= 1", "image_sampling_controls::requested_cfg_interval"]).effects(&[effect("CFG off", "disable", "advanced.cfgInterval")]).ui("Guidance interval", "numberPair"),
+        .limits(&["0 <= start < end <= 1", "image_sampling_controls::requested_cfg_interval"])
+        .effects(&[effect("CFG off", "disable", "advanced.cfgInterval")])
+        .ui("Guidance interval", "numberPair")
+        .ui_group("sampling")
+        .ui_placeholder("0, 1"),
     opt!("captionOverflow", OneOf("warn | error | silent"), Provider("checkpoint caption policy"), ModelField("image.captionOverflowPolicies"), WhatToMake, "GenerationRequest.caption_overflow")
-        .limits(&["image.captionOverflowPolicies"]),
+        .limits(&["image.captionOverflowPolicies"])
+        .ui("Long prompts", "select")
+        .ui_group("sampling"),
     opt!("h3ImageSampler", Object("MiniMax-H3-Image sampler and LCM noise controls"), Absent, ModelField("image.supportsH3ImageSampler"), WhatToMake, "gen_core::h3_image::H3ImageSampler")
-        .limits(&["image_sampling_controls::requested_h3_image_sampler"]),
-    opt!("nag", Object("Normalized Attention Guidance controls"), Absent, ModelField("nag"), WhatToMake, "gen_core::NagConfig").limits(&["nag::requested_nag"]).ui("Normalized Attention Guidance", "nag"),
+        .limits(&["image_sampling_controls::requested_h3_image_sampler"])
+        .ui("Sampler", "h3ImageSampler")
+        .ui_group("sampling"),
+    opt!("nag", Object("Normalized Attention Guidance controls"), Absent, ModelField("nag"), WhatToMake, "gen_core::NagConfig")
+        .limits(&["nag::requested_nag"])
+        .ui("Normalized Attention Guidance", "nag")
+        .ui_group("sampling"),
     opt!("pag", Object("Perturbed-Attention Guidance controls"), Absent, ModelField("pag"), WhatToMake, "gen_core::PagConfig")
         .limits(&["pag::requested_pag"])
-        .ui("Perturbed-Attention Guidance", "pag"),
+        .ui("Perturbed-Attention Guidance", "pag")
+        .ui_group("sampling"),
     opt!("steps", Integer, Model("defaults.steps"), VISUAL, WhatToMake, "GenerationRequest.steps")
-        .limits(&["limits.hardMinSteps", "limits.hardMaxSteps", "limits.steps", "sampling::max_requested_steps"]).compat(NUMBER_INPUT),
+        .limits(&["limits.hardMinSteps", "limits.hardMaxSteps", "limits.steps", "sampling::max_requested_steps"])
+        .ui("Steps", "number")
+        .ui_group("sampling")
+        .compat(NUMBER_INPUT),
     opt!("guidanceScale", Number, Model("defaults.guidanceScale"), Any(&[All(&[IMAGE, ModelNotFalse("image.supportsGuidance")]), All(&[VIDEO, ModelNotFalse("video.supportsGuidance")]), INTERLEAVE]), WhatToMake, "GenerationRequest.guidance / InterleaveParams.cfg_scale")
-        .limits(&["sampling::resolve_guidance", "ltx25_generation_options"]).compat(NUMBER_INPUT),
+        .limits(&["sampling::resolve_guidance", "ltx25_generation_options"])
+        .ui("Guidance", "number")
+        .ui_group("sampling")
+        .ui_bounds(None, None, Some("any"))
+        .compat(NUMBER_INPUT),
     opt!("guidanceMethod", Text, Provider("generator default guidance method"), Feature("supported_guidance_methods"), WhatToMake, "GenerationRequest.guidance_method")
-        .limits(&["generator.supported_guidance_methods"]).compat("Empty/default use native method; CFG is the studio default."),
+        .limits(&["generator.supported_guidance_methods"])
+        .ui("Guidance method", "select")
+        .ui_group("sampling")
+        .compat("Empty/default use native method; CFG is the studio default."),
+    opt!("cfgZeroStar", Bool, Literal("false"), Feature("cfg_zero_star"), WhatToMake, "GenerationRequest.features.cfg_zero_star")
+        .ui("CFG-Zero* guidance", "checkbox")
+        .ui_group("sampling")
+        .ui_tooltip("Scale the unconditional prediction by its optimal projection onto the conditional prediction (CFG-Zero*, Fan et al. 2025) before applying guidance.")
+        .compat("Omitted when false so schemaVersion: 1 and default payloads stay unchanged. Requires exported cfg_zero_star support."),
     opt!("numInferenceSteps", Integer, Literal("50"), INTERLEAVE, WhatToMake, "InterleaveParams.steps")
-        .limits(&["clamp 1..=100"]).compat("Interleave accepts numeric strings; image completion also records its measured step count under this name."),
-    opt!("enhancePrompt", Bool, Literal("false"), ENHANCER, WhatToMake, "GenerationRequest.enhance_prompt"),
+        .limits(&["clamp 1..=100"])
+        .ui("Steps", "number")
+        .ui_group("document")
+        .ui_bounds(Some("1"), Some("100"), Some("1"))
+        .compat("Interleave accepts numeric strings; image completion also records its measured step count under this name."),
+    opt!("enhancePrompt", Bool, Literal("false"), ENHANCER, WhatToMake, "GenerationRequest.enhance_prompt")
+        .ui("Enhance prompt", "checkbox")
+        .ui_group("model"),
     opt!("enhanceMaxTokens", Integer, Provider("prompt enhancer token budget"), ENHANCER, WhatToMake, "prompt-enhancement sampler max_new_tokens")
         .limits(&["1..=prompt_enhancement_max_tokens(model)"]).effects(&[effect("present", "require", "advanced.enhancePrompt")]),
     opt!("enhanceTemperature", Number, Provider("prompt enhancer sampling temperature"), ENHANCER, WhatToMake, "prompt-enhancement sampler temperature")
         .limits(&["0..=2 finite"]).effects(&[effect("present", "require", "advanced.enhancePrompt")]),
-    opt!("transparentBackground", Bool, Literal("false"), Any(&[ModelField("supportsAlphaOutput"), Feature("supports_alpha_output")]), WhatToMake, "GenerationRequest.output_channels (RGBA)"),
+    opt!("transparentBackground", Bool, Literal("false"), Any(&[ModelField("supportsAlphaOutput"), Feature("supports_alpha_output")]), WhatToMake, "GenerationRequest.output_channels (RGBA)")
+        .ui("Transparent background (RGBA)", "checkbox")
+        .ui_group("finish")
+        .ui_tooltip("Keep the model's alpha channel instead of compositing the render onto white, and save the result as an RGBA PNG — so cut-outs, logos and stickers keep real transparency through editing, layering and export. The model has no transparency mode: ASK for a transparent background in the prompt, and use this to keep it."),
     opt!("decoder", Text, Literal("\"native\""), Feature("decoders"), WhatToMake, "GenerationRequest decoder / terminal VAE")
-        .limits(&["installed decoder components"]).effects(&[effect("nonNative", "clear", "advanced.usePid")]),
+        .limits(&["installed decoder components"])
+        .effects(&[effect("nonNative", "clear", "advanced.usePid")])
+        .ui("Decoder", "select")
+        .ui_group("finish"),
     opt!("usePid", Bool, Literal("false"), PID, WhatToMake, "PiD terminal decode")
-        .effects(&[effect("enabled", "selectNative", "advanced.decoder"),effect("enabled", "exclude", "image.hiresFix"),effect("enabled", "exclude", "image.upscale")]).compat(LEGACY_FLAG),
-    opt!("pidTarget", OneOf("2k | 4k"), Literal("\"4k\""), PID, WhatToMake, "PiD base-size cap"),
+        .effects(&[effect("enabled", "selectNative", "advanced.decoder"),effect("enabled", "exclude", "image.hiresFix"),effect("enabled", "exclude", "image.upscale")])
+        .ui("PiD decoder", "checkbox")
+        .ui_group("finish")
+        .ui_tooltip("Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution.")
+        .compat(LEGACY_FLAG),
+    opt!("pidTarget", OneOf("2k | 4k"), Literal("\"4k\""), PID, WhatToMake, "PiD base-size cap")
+        .ui("Output", "select")
+        .ui_group("finish")
+        .ui_tooltip("PiD super-resolves the base render 4×, so this sets the output size: 4K (~4096px, max detail) or 2K (~2048px, faster and less GPU memory). Both are super-resolved from the model's latent."),
     opt!("pidCheckpoint", Object("PiD checkpoint {repo,filename}"), Model("ui.pid.checkpointId"), PID, WhatToMake, "PiD student artifact")
         .limits(&["pid::safe_weight_filename"]),
     opt!("pidGemma", Text, Provider("PID_GEMMA_REPO"), PID, WhatToMake, "PiD Gemma text encoder"),
@@ -231,7 +338,11 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("referenceStrength", Number, Model("ui.referenceStrengthDefault"), IMAGE, WhatToMake, "identity-init conditioning strength")
         .limits(&["ordered_image_reference_strength_error","flux3::validate_request"]).compat(NUMBER_INPUT),
     opt!("textStyleGain", Number, Literal("1"), ModelField("ui.textStyleGain"), WhatToMake, "GenerationRequest text style tap gain")
-        .limits(&["clamp 0.25..=1.75"]).compat(NUMBER_INPUT),
+        .limits(&["clamp 0.25..=1.75"])
+        .ui("Text style", "range")
+        .ui_group("sampling")
+        .ui_bounds(Some("0.25"), Some("1.75"), Some("0.05"))
+        .compat(NUMBER_INPUT),
     opt!("viewAngle", Text, Absent, ModelField("ui.viewAngles"), WhatToMake, "character view conditioning").limits(&["ui.viewAngles"]),
     opt!("viewAngles", Strings, Absent, ModelField("ui.viewAngles"), WhatToMake, "character view selection / Supra2 unsupported-carrier refusal").limits(&["ui.viewAngles"]),
     opt!("poses", List("pose skeleton: keypoints, hands, face"), Absent, POSE, WhatToMake, "pose ControlNet conditioning")
@@ -241,7 +352,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("controlImage", Text, Absent, CONTROL, WhatToMake, "control conditioning project asset"),
     opt!("controlWeights", Object("overlayId plus resolved artifact identity"), Absent, CONTROL, WhatToMake, "trained ControlNet overlay"),
     opt!("controlScale", Number, Model("ui.controlScale.default"), CONTROL, WhatToMake, "ControlNet conditioning scale")
-        .limits(&["ui.controlScale.min","ui.controlScale.max"]).compat(NUMBER_INPUT),
+        .limits(&["ui.controlScale.min","ui.controlScale.max"])
+        .ui("Control strength", "range")
+        .ui_bounds(Some("0"), Some("2"), Some("0.05"))
+        .compat(NUMBER_INPUT),
     opt!("cnScale", Number, Literal("0.7"), DETAIL, WhatToMake, "DetailRequest.cn_scale").limits(&["clamp 0.1..=1.5"]).compat(NUMBER_INPUT),
     opt!("tile", Integer, Literal("1024"), DETAIL, MachineBudget, "DetailRequest.tile").limits(&["clamp 512..=1536"]).compat(NUMBER_INPUT),
     opt!("overlap", Integer, Literal("128"), DETAIL, WhatToMake, "DetailRequest.overlap").limits(&["clamp 0..=512"]).compat(NUMBER_INPUT),
@@ -254,27 +368,51 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("openPoseScale", Number, Literal("0.7"), POSE, WhatToMake, "OpenPose conditioning strength").limits(&["clamp 0..=2"]).compat(NUMBER_INPUT),
     opt!("angleSet", Bool, Literal("false"), ModelField("ui.viewAngles"), WhatToMake, "character turnaround batch").compat(LEGACY_FLAG),
     opt!("keypointCollectionId", Text, Inherit("active angle collection"), ModelField("ui.viewAngles"), WhatToMake, "Key Point Library selection"),
-    opt!("systemMessage", Text, Provider("INTERLEAVE_SYSTEM_MESSAGE"), INTERLEAVE, WhatToMake, "InterleaveParams.system_message"),
-    opt!("imageGuidanceScale", Number, Provider("mode-specific image conditioning default"), Any(&[INTERLEAVE, Family("sensenova-u1"), Family("qwen-image")]), WhatToMake, "InterleaveParams.img_cfg_scale / reference conditioning image CFG").compat(NUMBER_INPUT),
-    opt!("maxImages", Integer, Literal("6"), INTERLEAVE, WhatToMake, "InterleaveParams.max_images").limits(&["clamp 1..=10"]).compat(NUMBER_INPUT),
-    opt!("maxNewTokens", Integer, Literal("2048"), INTERLEAVE, WhatToMake, "InterleaveParams.max_new_tokens").limits(&["clamp 64..=8192"]).compat(NUMBER_INPUT),
-    opt!("thinkMode", Bool, Literal("false"), INTERLEAVE, WhatToMake, "InterleaveParams.think_mode"),
+    opt!("systemMessage", Text, Provider("INTERLEAVE_SYSTEM_MESSAGE"), INTERLEAVE, WhatToMake, "InterleaveParams.system_message")
+        .ui("System prompt", "textarea")
+        .ui_group("document"),
+    opt!("imageGuidanceScale", Number, Provider("mode-specific image conditioning default"), Any(&[INTERLEAVE, Family("sensenova-u1"), Family("qwen-image")]), WhatToMake, "InterleaveParams.img_cfg_scale / reference conditioning image CFG")
+        .ui("Reference guidance", "range")
+        .ui_group("document")
+        .ui_bounds(Some("0.5"), Some("2.5"), Some("0.1"))
+        .compat(NUMBER_INPUT),
+    opt!("maxImages", Integer, Literal("6"), INTERLEAVE, WhatToMake, "InterleaveParams.max_images")
+        .limits(&["clamp 1..=10"])
+        .ui("Max images", "number")
+        .ui_group("document")
+        .ui_bounds(Some("1"), Some("10"), Some("1"))
+        .compat(NUMBER_INPUT),
+    opt!("maxNewTokens", Integer, Literal("2048"), INTERLEAVE, WhatToMake, "InterleaveParams.max_new_tokens")
+        .limits(&["clamp 64..=8192"])
+        .ui("Max new tokens", "number")
+        .ui_group("document")
+        .ui_bounds(Some("64"), Some("8192"), Some("1"))
+        .compat(NUMBER_INPUT),
+    opt!("thinkMode", Bool, Literal("false"), INTERLEAVE, WhatToMake, "InterleaveParams.think_mode")
+        .ui("Think mode", "checkbox")
+        .ui_group("document"),
     opt!("phases", List("steps, guidance, ordered LoRA indices/weights"), Absent, PHASES, WhatToMake, "multi-phase denoise plan")
         .limits(&["image_request phase plan"])
         .effects(&[effect("enabled", "override with phase step sum", "advanced.steps"), effect("enabled", "override with per-phase guidance", "advanced.guidanceScale"), effect("enabled", "exclude", "advanced.usePid"), effect("enabled", "exclude", "image.hiresFix"), effect("enabled", "exclude", "image.sourceAssetId"), effect("enabled", "exclude", "image.referenceAssetIds"), effect("enabled", "exclude", "advanced.poses")])
-        .ui("Multi-phase denoise", "phaseEditor"),
+        .ui("Multi-phase denoise", "phaseEditor")
+        .ui_group("sampling"),
     // SW-7276 (SW-F379): candle-gen routes EVERY candle model's attention through one shared
     // FlashAttention-2 dispatch behind a single per-job toggle, so the option is no longer an SDXL
     // fact. The catalog does not carry a per-family candle/MLX flag (the backend is chosen at job
     // routing), so it applies to every image and video model; MLX ignores it and the studios hide the
     // control there. No injected default (absent stays absent, so effective payloads and replay
     // identities are unchanged); the worker treats absent as on. MOSS-Image refuses it.
-    opt!("flashAttn", Bool, Absent, All(&[VISUAL, Not(&MOSS)]), MachineBudget, "Shared candle FlashAttention-2 attention toggle (image and video)"),
+    opt!("flashAttn", Bool, Absent, All(&[VISUAL, Not(&MOSS)]), MachineBudget, "Shared candle FlashAttention-2 attention toggle (image and video)")
+        .ui("Flash attention", "checkbox")
+        .ui_group("model")
+        .ui_tooltip("FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."),
     // SW-6132: per-job opt-in for the two lossy CUDA attention kernels (INT8 QK, Sol-Attn), never a
     // default. Offered only where the projected catalog entry advertises `lossyAttention` (derived
     // from inference's SHARED_ATTENTION_ROUTING); MLX refuses it.
     opt!("lossyAttention", Object("LossyAttentionOptIns {int8, sol}"), Absent, All(&[VISUAL, ModelField("lossyAttention")]), MachineBudget, "runtime_cuda::attention::LossyAttentionOptIns")
         .limits(&["lossy_attention::parse_wire_value", "model.lossyAttention", "admit_lossy_attention"])
+        .ui("Lossy attention", "lossyAttention")
+        .ui_group("model")
         .compat("Lossy and experimental; CUDA (candle) only. Absent is the exact path."),
     nested!("lossyAttention", "int8", Object("Int8AttentionConfig {pvPrecision, kCentering}"), Absent, ModelField("lossyAttention"), MachineBudget, "LossyAttentionOptIns.int8"),
     nested!("lossyAttention.int8", "pvPrecision", OneOf("value_dtype | int8"), Literal("\"value_dtype\""), ModelField("lossyAttention"), MachineBudget, "Int8AttentionConfig.pv"),
@@ -289,9 +427,15 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("mlxQuantize", Integer, Model("mlx.quantize"), VISUAL, MachineBudget, "model load quantization bits").limits(&["download variants","declared memory routes"]).compat("JSON integer or numeric string. Explicit null blocks portable bound-tier fallback; absent selection is resolved after verified source binding."),
     opt!("mlxQuantizeExplicit", Bool, Literal("false"), VISUAL, MachineBudget, "user tier selection provenance"),
     opt!("convRot", Bool, Literal("false"), IMAGE, MachineBudget, "ConvRot load recipe").limits(&["declared memory routes"]),
-    opt!("quantTier", Text, Provider("available checkpoint tiers"), VISUAL, MachineBudget, "artifact tier identity").limits(&["download variants","declared memory routes"]),
+    opt!("quantTier", Text, Provider("available checkpoint tiers"), VISUAL, MachineBudget, "artifact tier identity")
+        .limits(&["download variants","declared memory routes"])
+        .ui("Quant tier", "select")
+        .ui_group("model"),
     opt!("quant", Text, Absent, IMAGE, MachineBudget, "legacy Krea tier selector").compat("Used after quantTier on the imported Krea route."),
-    opt!("textEncoderModel", Text, Provider("bundled text encoder"), VISUAL, WhatToMake, "text encoder component selection").limits(&["text_encoder_selection"]),
+    opt!("textEncoderModel", Text, Provider("bundled text encoder"), VISUAL, WhatToMake, "text encoder component selection")
+        .limits(&["text_encoder_selection"])
+        .ui("Text encoder model", "select")
+        .ui_group("model"),
     opt!("modelPath", Text, Absent, VISUAL, Context, "confined local model bundle").limits(&["resolve_app_managed_model_dir"]).ui("Model bundle", "localArtifact"),
     // A shape with no engine input is still accounted for when a public boundary reads and
     // refuses it. Naming this explicitly prevents a future validator from silently accepting it.
@@ -317,27 +461,79 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("promptBatch", Strings, Absent, IMAGE, WhatToMake, "ordered native prompt batch").limits(&["image.maxPromptBatchImages"]).ui("Prompt batch", "promptBatch"),
     // LTX-2.3's checkpoint table and LTX-2.5's backend-specific native routes are different declarations.
     opt!("motion", Text, Literal("\"slow push-in\""), VIDEO, WhatToMake, "motion preset in video recipe"),
-    opt!("ltxPipeline", Text, Literal("\"auto\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX pipeline selection"),
-    opt!("distilledVariant", Text, Literal("\"1.1\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX distilled checkpoint"),
-    opt!("precision", Text, Literal("\"fp8\""), ModelField("resources.distilledCheckpoint"), MachineBudget, "legacy LTX weight precision"),
-    opt!("quantization", Text, Literal("\"auto\""), VIDEO, MachineBudget, "video weight quantization"),
-    opt!("transformerVariant", OneOf("distilled | dev"), Literal("\"distilled\""), LTX25, WhatToMake, "Ltx25TransformerVariant").effects(&[effect("dev", "require", "advanced.useDistillLora")]),
-    opt!("vaeDecoder", OneOf("conv | diffusion"), Literal("\"conv\""), LTX25, WhatToMake, "Ltx25GenerationOptions.use_diffusion_decoder"),
-    opt!("autoDuration", Bool, Literal("false"), LTX25, WhatToMake, "Ltx25GenerationOptions.auto_duration").effects(&[effect("enabled", "require", "advanced.autoDurationMinSeconds"),effect("enabled", "require", "advanced.autoDurationMaxSeconds")]),
-    opt!("autoDurationMinSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.min_seconds").limits(&["positive finite, <= autoDurationMaxSeconds"]),
-    opt!("autoDurationMaxSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.max_seconds").limits(&["positive finite, >= autoDurationMinSeconds"]),
-    opt!("temporalUpsampleRounds", Integer, Literal("0"), LTX25, WhatToMake, "Ltx25GenerationOptions.temporal_upsample_rounds").limits(&["0..=LTX25_MAX_TEMPORAL_UPSAMPLE_ROUNDS"]),
+    opt!("ltxPipeline", Text, Literal("\"auto\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX pipeline selection")
+        .ui("LTX pipeline", "select")
+        .ui_group("sampling"),
+    opt!("distilledVariant", Text, Literal("\"1.1\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX distilled checkpoint")
+        .ui("Distilled variant", "select")
+        .ui_group("sampling"),
+    opt!("precision", Text, Literal("\"fp8\""), ModelField("resources.distilledCheckpoint"), MachineBudget, "legacy LTX weight precision")
+        .ui("Precision", "select")
+        .ui_group("sampling"),
+    opt!("quantization", Text, Literal("\"auto\""), VIDEO, MachineBudget, "video weight quantization")
+        .ui("Quantization", "select")
+        .ui_group("model"),
+    opt!("transformerVariant", OneOf("distilled | dev"), Literal("\"distilled\""), LTX25, WhatToMake, "Ltx25TransformerVariant")
+        .effects(&[effect("dev", "require", "advanced.useDistillLora")])
+        .ui("Transformer", "select")
+        .ui_group("sampling"),
+    opt!("vaeDecoder", OneOf("conv | diffusion"), Literal("\"conv\""), LTX25, WhatToMake, "Ltx25GenerationOptions.use_diffusion_decoder")
+        .ui("VAE decoder", "select")
+        .ui_group("sampling"),
+    opt!("autoDuration", Bool, Literal("false"), LTX25, WhatToMake, "Ltx25GenerationOptions.auto_duration")
+        .effects(&[effect("enabled", "require", "advanced.autoDurationMinSeconds"),effect("enabled", "require", "advanced.autoDurationMaxSeconds")])
+        .ui("Choose duration from the prompt", "checkbox")
+        .ui_group("sampling"),
+    opt!("autoDurationMinSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.min_seconds")
+        .limits(&["positive finite, <= autoDurationMaxSeconds"])
+        .ui("Auto duration minimum (seconds)", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("4"), Some("15"), Some("1")),
+    opt!("autoDurationMaxSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.max_seconds")
+        .limits(&["positive finite, >= autoDurationMinSeconds"])
+        .ui("Auto duration maximum (seconds)", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("4"), Some("15"), Some("1")),
+    opt!("temporalUpsampleRounds", Integer, Literal("0"), LTX25, WhatToMake, "Ltx25GenerationOptions.temporal_upsample_rounds")
+        .limits(&["0..=LTX25_MAX_TEMPORAL_UPSAMPLE_ROUNDS"])
+        .ui("Temporal upsampling", "select")
+        .ui_group("sampling"),
     opt!("useDistillLora", Bool, Literal("true"), LTX, WhatToMake, "LTX distillation adapter"),
     opt!("distillStage1Strength", Number, Model("mlx.autoDistillLora.stage1Strength"), LTX, WhatToMake, "LTX distillation first-pass scale").limits(&["ltx25 dev fixes pass scales"]).compat(NUMBER_INPUT),
     opt!("distillStage2Strength", Number, Model("mlx.autoDistillLora.stage2Strength"), LTX, WhatToMake, "LTX distillation second-pass scale").limits(&["ltx25 dev fixes pass scales"]).compat(NUMBER_INPUT),
     opt!("useUncensoredEnhancer", Bool, Literal("false"), LTX, WhatToMake, "legacy LTX Gemma enhancer selection").effects(&[effect("true", "require", "advanced.enhancePrompt")]),
     opt!("noAudio", Bool, Literal("false"), LTX, WhatToMake, "VideoGenInput.video_mode=no_audio"),
-    opt!("lightning", Bool, Model("video.supportsLightning"), ModelField("video.supportsLightning"), WhatToMake, "Wan Lightning 4-step recipe").effects(&[effect("enabled","override","advanced.steps"),effect("enabled","override","advanced.guidanceScale")]),
-    opt!("videoCfgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video CFG"),
-    opt!("videoStgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video STG"),
-    opt!("videoRescaleScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video guidance rescale"),
-    opt!("videoConditioningStrength", Number, Literal("1"), CLIP, WhatToMake, "source VideoClip conditioning strength").compat(NUMBER_INPUT),
-    opt!("bridgeRightVideoConditioningStrength", Number, Literal("1"), Capability("video_bridge"), WhatToMake, "right VideoClip conditioning strength").compat(NUMBER_INPUT),
+    opt!("lightning", Bool, Model("video.supportsLightning"), ModelField("video.supportsLightning"), WhatToMake, "Wan Lightning 4-step recipe")
+        .effects(&[effect("enabled","override","advanced.steps"),effect("enabled","override","advanced.guidanceScale")])
+        .ui("Lightning (fast 4-step)", "checkbox")
+        .ui_group("sampling"),
+    opt!("videoCfgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video CFG")
+        .ui("Video CFG", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("30"), Some("0.1"))
+        .ui_placeholder("4.0"),
+    opt!("videoStgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video STG")
+        .ui("Video STG", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), None, Some("0.1"))
+        .ui_placeholder("0.0"),
+    opt!("videoRescaleScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video guidance rescale")
+        .ui("Video rescale", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("2"), Some("0.05"))
+        .ui_placeholder("0.7"),
+    opt!("videoConditioningStrength", Number, Literal("1"), CLIP, WhatToMake, "source VideoClip conditioning strength")
+        .ui("Clip strength", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+        .ui_placeholder("1.0")
+        .compat(NUMBER_INPUT),
+    opt!("bridgeRightVideoConditioningStrength", Number, Literal("1"), Capability("video_bridge"), WhatToMake, "right VideoClip conditioning strength")
+        .ui("Right clip strength", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+        .ui_placeholder("1.0")
+        .compat(NUMBER_INPUT),
     opt!("imageConditioningStrength", Number, Literal("1"), LTX, WhatToMake, "first reference frame conditioning strength").compat(NUMBER_INPUT),
     opt!("lastFrameConditioningStrength", Number, Literal("1"), LTX, WhatToMake, "last reference frame conditioning strength").compat(NUMBER_INPUT),
     opt!("imageFrameIndex", Integer, Literal("0"), LTX, WhatToMake, "keyframe conditioning frame_idx").compat(NUMBER_INPUT),
@@ -345,7 +541,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("conditioningScale", Number, Literal("1"), VIDEO, WhatToMake, "video control scale").compat(NUMBER_INPUT),
     opt!("motionAnchorFrames", Integer, Provider("one third of output frames divided between boundaries"), CLIP, WhatToMake, "VACE retained boundary frames").limits(&["extend_anchor_frames: reserve five generated frames"]).compat(NUMBER_INPUT),
     opt!("trimOverlap", Bool, Literal("true"), All(&[H3, Capability("extend_clip")]), WhatToMake, "GuideClip.trim_overlap").limits(&["h3_composition::minimax_h3_continuation"]),
-    opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda").limits(&["h3_veda::requested_h3_veda"]).ui("Veda sparse attention", "h3Veda"),
+    opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda")
+        .limits(&["h3_veda::requested_h3_veda"])
+        .ui("Veda sparse attention", "h3Veda")
+        .ui_group("sampling"),
     opt!("referenceImageShortEdge", Integer, Literal("2048"), H3, WhatToMake, "reference-image encoding short edge").limits(&["REFERENCE_IMAGE_SHORT_EDGE_MIN..=REFERENCE_IMAGE_SHORT_EDGE_MAX"]),
     opt!("referenceImageResizeMode", OneOf("match | max | diffusers"), Literal("\"match\""), H3, WhatToMake, "ReferenceImageResizeMode")
         .compat("New omission resolves to match; a historical attempt without a recorded mode replays as diffusers."),

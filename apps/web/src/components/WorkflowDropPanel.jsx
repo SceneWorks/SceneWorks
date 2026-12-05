@@ -11,6 +11,16 @@ import {
   workflowResolutionLabel,
   workflowSettingRows,
 } from "../workflowShare.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { SAMPLE_INDEX_SPEC } from "../optionPanels/structuredSpecs.js";
+import {
+  createSampleIndexRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+
+const WORKFLOW_DROP_RENDERERS = createStructuredRendererRegistry({
+  sampleIndex: createSampleIndexRenderer(),
+});
 
 // "Workflow found" — the offer opened by an unclaimed image drop whose file turned out to carry a
 // SceneWorks recipe (sc-15951), and by "Use this recipe" on an already-imported asset that is
@@ -72,6 +82,7 @@ export function WorkflowDropPanel({
   // the hook-order violation React refuses at runtime.
   const draft = React.useMemo(
     () => ({
+      share: offer?.share ?? null,
       report: offer?.share ? (offer.report ?? null) : null,
       substituteModelId: missing.substituteModelId ?? "",
       substituteModelIssue: missing.poseSubstituteDetail ?? "",
@@ -115,7 +126,11 @@ export function WorkflowDropPanel({
   }
 
   const resolutionLabel = workflowResolutionLabel(share);
-  const settings = workflowSettingRows(share, report).map((row) =>
+  const settings = workflowSettingRows(share, report, {
+    models: missing.models,
+    substituteModelId: missing.substituteModelId,
+    chainedValidation: missing.chainedValidation,
+  }).map((row) =>
     row.key === "poses" && poseReplayIssue
       ? {
           ...row,
@@ -231,7 +246,16 @@ export function WorkflowDropPanel({
           Only one of the {batchCount} outputs is replayed.
         </p>
       ) : null}
-      {share.advanced?.mossImageAdvanced ? <p className="workflow-drop-note">Replay retains the original conditioning batch and count ({batchCount || 1}) with exact tensor row order. The original output ordinal is {Number(share.advanced.mossImageSampleIndex ?? 0) + 1}.</p> : null}
+      {share.advanced?.mossImageAdvanced ? (
+        <GeneratedOptionControl
+          binding={{
+            batchCount: batchCount || 1,
+            value: share.advanced.mossImageSampleIndex ?? 0,
+          }}
+          customRenderers={WORKFLOW_DROP_RENDERERS}
+          spec={SAMPLE_INDEX_SPEC}
+        />
+      ) : null}
       {modelUnresolved ? (
         <p className="workflow-drop-note warn">
           The model did not resolve; the current selection stays.

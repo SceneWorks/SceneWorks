@@ -39,8 +39,9 @@ tauri-plugin-shell = "2"
 # Installation stays in the Rust shell; the loopback UI uses app commands.
 tauri-plugin-updater = "2"
 
-# Hourly update checks and bounded CUDA preflight, using Tauri's existing runtime.
-tokio = { workspace = true, features = ["time"] }
+# Hourly update checks, bounded CUDA preflight and the DLSS 5 tool's own check, using Tauri's
+# existing runtime.
+tokio = { workspace = true, features = ["process", "time"] }
 
 [dev-dependencies]
 # Shared provisioning tests use local HTTP and inert wheel fixtures on every host.
@@ -94,6 +95,16 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 # types are the same crate; both entries already sit in the workspace lock.
 webview2-com = "0.39.1"
 windows-core = "0.62"
+# Check the DLSS 5 tool's NVIDIA signature and match each GPU to its Direct3D adapter (dlss5.rs).
+# The version tauri already builds; only these API groups are added.
+windows = { version = "0.62.2", features = [
+  "Wdk_Graphics_Direct3D",
+  "Win32_Foundation",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+] }
 
 [lints.rust]
 # Tauri's generate_context!/Builder can emit unsafe at the webview FFI boundary,

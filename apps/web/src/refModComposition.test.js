@@ -11,6 +11,8 @@ import {
   arrayBufferBase64,
   base64Blob,
   curvePolyline,
+  describeRefModComposition,
+  describeRefModOptions,
   editableRefModComposition,
   formatControlPoints,
   isArtifactSha256,
@@ -132,7 +134,7 @@ describe("editing forms survive a preset undo", () => {
     expect(editableRefModComposition(composition)).toEqual(composition);
     expect(normalizeRefModComposition(composition)).toEqual({ retention: 0.7, axes: [{ id: "tone", value: 0.5 }] });
     const selections = [{ id: "refmod_ada", strength: 1, options: { axis: { axis: "", side: "b", index: 0 } } }];
-    expect(normalizeRefModSelections(selections, Infinity, { editing: true })).toEqual(selections);
+    expect(normalizeRefModSelections(selections, { editing: true })).toEqual(selections);
     expect(normalizeRefModSelections(selections)).toEqual([{ id: "refmod_ada", strength: 1 }]);
   });
 
@@ -147,5 +149,23 @@ describe("editing forms survive a preset undo", () => {
     );
     expect(unnamedAxisRefModMessage(selections.slice(0, 1), composition)).toBe("");
     expect(unnamedAxisRefModMessage([], null)).toBe("");
+  });
+});
+
+describe("collapsed-row summaries", () => {
+  it("says Default when nothing is set", () => {
+    expect(describeRefModOptions(undefined)).toBe("Default");
+    expect(describeRefModComposition(null)).toBe("Default");
+  });
+
+  it("names each option that is set", () => {
+    const axes = [{ id: "time", value: 0.5 }];
+    expect(describeRefModOptions({ copies: 3, axis: { axis: "time", side: "b" } }, axes)).toBe("3 copies · time B");
+  });
+
+  it("names each composition setting that is set", () => {
+    expect(
+      describeRefModComposition({ retention: 0.4, axes: [{ id: "time", value: 0.5 }], scrambleSeed: 42 }),
+    ).toBe("Retention 0.40 · 1 axis · Scramble 42");
   });
 });

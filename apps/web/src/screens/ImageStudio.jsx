@@ -16,8 +16,13 @@ import { ImageSamplingSettings } from "./imageStudio/ImageSamplingSettings.jsx";
 import { ImageFinishSettings } from "./imageStudio/ImageFinishSettings.jsx";
 import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
-import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
-import { Flux3LayoutEditor } from "../components/Flux3LayoutEditor.jsx";
+import {
+  GeneratedOptionControl,
+  GeneratedOptionDisclosure,
+} from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import { IMAGE_CUSTOM_RENDERERS } from "./imageStudio/imageOptionRenderers.jsx";
 import "./imageStudio/ImageStudioLayout.css";
 import { ImageReviewPanel } from "./imageStudio/ImageReviewPanel.jsx";
 import { useStructuredPrompt } from "./imageStudio/useStructuredPrompt.js";
@@ -28,7 +33,6 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
-import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
@@ -37,8 +41,6 @@ import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
-
-import { PoseLibraryPicker } from "../components/PoseLibraryPicker.jsx";
 
 import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution } from "../promptBatch.js";
 import {
@@ -54,6 +56,8 @@ import { OrderedReferenceList } from "../components/OrderedReferenceList.jsx";
 
 import { orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
 import { maxReferencesForModel, referencePromptToken } from "../imageReferenceLimits.js";
+import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
+import { normalizeRefModSelections } from "../videoModelLimits.js";
 import { usePromptTokenInsertion } from "../hooks/usePromptTokenInsertion.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
 import { showTransparencyToggle } from "../qwenAlpha.js";
@@ -130,6 +134,8 @@ import { useGenerationStudio, useQuantTierPicker, useSavePreset } from "../compo
 import { useAppContext } from "../context/AppContext.js";
 import { useBatchPromptState } from "./imageStudio/useBatchPromptState.js";
 import {
+  chainedDenoisePassesDefaults,
+  chainedDenoisePassesFromRecipe,
   h3ImageSamplerDefaults,
   h3ImageSamplerFromRecipe,
   lowResStartDefaults,
@@ -140,11 +146,13 @@ import {
   pagDefaults,
   pagFromRecipe,
   resolveCfgInterval,
+  resolveChainedDenoisePasses,
   resolveH3ImageSampler,
   resolveLowResStart,
   resolveLowResStartExecutedSteps,
   resolveNag,
   resolvePag,
+  supportsChainedDenoisePasses,
   supportsH3ImageSampler,
   supportsLowResStart,
   supportsPag,
@@ -153,12 +161,14 @@ import { usePidState, useStrictControlState } from "./imageStudio/useImageContro
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { imageBatchValidation, imageGenerateValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
+import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { useValidation } from "../validation/useValidation.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
-import { issue } from "../validation/issues.js";
+import { issue, summarize } from "../validation/issues.js";
 import {
   downloadOffersFor,
   imageModelUsable,
@@ -178,12 +188,15 @@ import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } f
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 
 import {
-  DEFAULT_MAC_CAPABILITIES,
-  macAvailableModels,
-  macGatingActive,
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  availableModels as availableModelsForBackend,
+  gatingActive,
   hiresFixUnsupported,
+  imageModelServesMode as catalogImageModelServesMode,
   isFlux3ImageModel,
-  macModelFeatureBlock,
+  modelFeatureBlock,
+  servedBackend,
 } from "../modelEligibility.js";
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
@@ -196,6 +209,13 @@ import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttenti
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
 import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
+
+// Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
+const ImageRefModSettings = React.lazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+// Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
+const EditPromptTemplates = React.lazy(() =>
+  import("../components/EditPromptTemplates.jsx").then((mod) => ({ default: mod.EditPromptTemplates })),
+);
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
 const DEFAULT_RESOLUTION_OPTIONS = ["768x768", "1024x1024", "1280x720", "720x1280"];
@@ -322,7 +342,7 @@ export function ImageStudio() {
     selectedAsset,
     setRequestedGpu,
     updateAssetStatus,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // App supplies false until GET /capabilities/mac has returned real platform facts.
     // Legacy/test providers omit the field and already pass authoritative fixtures.
     macCapabilitiesAuthoritative = true,
@@ -618,6 +638,8 @@ export function ImageStudio() {
   const [nag, setNag] = useState(() => ({ ...nagDefaults(), ...saved.nag }));
   // SW-6942: Two-phase low-resolution start controls, capability-gated per selectedModel.features?.low_res_start.
   const [lowResStart, setLowResStart] = useState(() => ({ ...lowResStartDefaults(), ...saved.lowResStart }));
+  // SW-7048: User-configurable chained denoise passes, capability-gated per selectedModel.features?.chained_denoise_passes.
+  const [chainedDenoisePasses, setChainedDenoisePasses] = useState(() => ({ ...chainedDenoisePassesDefaults(), ...saved.chainedDenoisePasses }));
   // Guidance method (epic 7434). "cfg" is the engine-standard no-op default; the
   // picker only surfaces alternatives a model advertises on the active backend
   // (CFG++ on the SDXL family / MLX). Rides `advanced.guidanceMethod`.
@@ -828,7 +850,7 @@ export function ImageStudio() {
     if (launchRequest?.view !== "Image") {
       return;
     }
-    if (launchRequest.recipe || launchRequest.promptBatch) {
+    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
       return;
     }
     const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
@@ -906,38 +928,17 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(reconcileLayoutReferences([], [pending.sourceId]));
   }, [launchTargetPending, launchTargetsFlux3, launchRequest?.id, model, mode, sourceAssetId]);
 
-  // Mac UI gating (sc-3486): on a Mac in MLX-required mode, hide torch-only models from the
-  // picker so the user can't select something that would only error. Inert elsewhere.
+  // Served platform availability: hide models blocked on the active backend. Inert pre-load /
+  // observe mode.
   const macImageModels = useMemo(
-    () => macAvailableModels(imageModels, macCapabilities),
+    () => availableModelsForBackend(imageModels, macCapabilities),
     [imageModels, macCapabilities],
   );
-  const macGating = macGatingActive(macCapabilities);
-  const imageModelServesMode = useCallback((item, value) => {
-    const capabilitiesDeclared = Array.isArray(item?.capabilities);
-    const caps = capabilitiesDeclared ? item.capabilities : [];
-    if (value === "edit_image") {
-      return (
-        (caps.includes("edit_image") || caps.includes("image_edit")) &&
-        !macModelFeatureBlock(item, macCapabilities, "edit")
-      );
-    }
-    if (value === "character_image") {
-      // Only models with a reference-image (IP-Adapter) engine can preserve a
-      // character's identity from one reference; gate the picker to them.
-      return caps.includes("character_image") && !macModelFeatureBlock(item, macCapabilities, "reference");
-    }
-    // text_to_image: only models that declare a real sourceless T2I path (sc-5549).
-    // Without this gate the Text tab leaked edit-only models (run a degraded
-    // sourceless edit) and reference-only identity models (MLX-ineligible without a
-    // reference → strand on "Waiting for an available worker"); both classes lack
-    // text_to_image. Mirrors the per-capability gating the other three modes use.
-    // Older installed-model records predate the capability array and historically
-    // represented the Text workflow. Preserve that compatibility, while treating
-    // every explicit capability list — including [] — as authoritative (so
-    // unsupported, edit-only, and reference-only models can never leak into Text).
-    return !capabilitiesDeclared || caps.includes("text_to_image");
-  }, [macCapabilities]);
+  const platformGating = gatingActive(macCapabilities);
+  const imageModelServesMode = useCallback(
+    (item, value) => catalogImageModelServesMode(item, value, macCapabilities),
+    [macCapabilities],
+  );
   const modelsForMode = useCallback(
     (value) => macImageModels.filter((item) => imageModelServesMode(item, value)),
     [imageModelServesMode, macImageModels],
@@ -1139,7 +1140,7 @@ export function ImageStudio() {
   // fits — instead of a flat q8. `null` memory (probe pending / unavailable) leans to the highest tier;
   // the worker's capability downtier (sc-10733) still clamps a non-explicit pick to what actually fits.
   const hostMemory = useHostMemory();
-  const activeBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const activeBackend = servedBackend(macCapabilities);
   const decoderOptions = useMemo(
     () =>
       macCapabilitiesAuthoritative
@@ -1271,21 +1272,24 @@ export function ImageStudio() {
       setEditSecondAssetId("");
     }
   }, [editReferences]);
-  // Mac UI gating (sc-3486): disable the per-model feature controls the selected model can't run
-  // in the Rust/MLX flow on Mac, so the user never reaches a `mlx_unsupported` error after submit.
-  const macEditBlock = macModelFeatureBlock(selectedModel, macCapabilities, "edit");
-  const macReferenceBlock = macModelFeatureBlock(selectedModel, macCapabilities, "reference");
-  const macPoseBlock = macModelFeatureBlock(selectedModel, macCapabilities, "pose");
+  // Served per-model feature gating: disable controls the selected model can't run on the active
+  // backend.
+  const macEditBlock = modelFeatureBlock(selectedModel, macCapabilities, "edit");
+  const macReferenceBlock = modelFeatureBlock(selectedModel, macCapabilities, "reference");
+  const macPoseBlock = modelFeatureBlock(selectedModel, macCapabilities, "pose");
   const macActiveModeBlock = (() => {
     if (mode === "edit_image") return macEditBlock;
     if (mode === "character_image") return macReferenceBlock;
     return null;
   })();
   const macModeTabBlock = (value) => {
-    if (!macGating || value === mode || modelsForMode(value).length) return null;
+    if (!platformGating || value === mode || modelsForMode(value).length) return null;
     return {
       blocked: true,
-      text: "No available Mac model supports this mode.",
+      text:
+        activeGatingBackend(macCapabilities) === "candle"
+          ? "No available model supports this mode on this platform."
+          : "No available Mac model supports this mode.",
     };
   };
   // Variation slider spec (FLUX / Qwen). When declared, the model exposes a
@@ -1721,6 +1725,7 @@ export function ImageStudio() {
     setPag(pagDefaults());
     setNag(nagDefaults());
     setLowResStart(lowResStartDefaults());
+    setChainedDenoisePasses(chainedDenoisePassesDefaults());
     setGuidanceMethod(
       preferredOption(guidanceMethodDefaultFromModel(selectedModel), guidanceMethodOptions, [], { empty: "default" }),
     );
@@ -1729,6 +1734,7 @@ export function ImageStudio() {
   }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
+    selectedModel,
     mossEditTransition,
   mossEdit,
   mossImage,
@@ -1859,6 +1865,7 @@ export function ImageStudio() {
     initialSelectedLoraIds: saved.selectedLoraIds ?? [],
     initialLoraWeights: saved.loraWeights ?? {},
     initialGeneralStackIds: saved.generalStackIds ?? [],
+    carryRefModPresets: true,
   });
   const incompatibleLoraCount = selectedLoraValidationResult.incompatible.length;
   useEffect(() => {
@@ -2083,6 +2090,7 @@ export function ImageStudio() {
   setPag,
   setNag,
   setLowResStart,
+  setChainedDenoisePasses,
   setBatchMode,
   setBatchPromptsText,
   setGuidanceMethod,
@@ -2144,6 +2152,26 @@ export function ImageStudio() {
   // `buildImageJobRequest` emits (`jobReferences`), so a reference retained from another model on a
   // model with no img2img (MiniMax-H3-Image text-to-image) is not offered to the expander either.
   const qwenRewriteReferenceIds = imageRewriteReferenceIds(jobReferences, mode);
+  // SW-7367: saved RefMods share MiniMax-H3-Image's reference slots with the same emitted references.
+  const refModState = useImageRefMods({
+    saved,
+    model: selectedModel,
+    references: jobReferences,
+    nativeCount: new Set(qwenRewriteReferenceIds).size,
+    scheduler,
+    token,
+    jobs,
+    projectId: activeProject?.id ?? "",
+    launch: launchRequest,
+    installedModels: macImageModels,
+    models,
+    modelServesMode: imageModelServesMode,
+    mode,
+    setModel,
+    setMode,
+    setSettingsTab,
+  });
+  const refModError = refModState.error;
   const qwenRewriteModel = useMemo(() => {
     if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
     const id = qwenRewriteReferenceIds.length
@@ -2255,6 +2283,17 @@ export function ImageStudio() {
     dimensionIntent: activeDimensionIntent,
   });
   const { width, height, constraints: dimensionConstraints } = dimensionEval;
+  const showChainedDenoisePasses = supportsChainedDenoisePasses(selectedModel, {
+    multiPhaseActive,
+  });
+  const chainedDenoisePassesResolved = resolveChainedDenoisePasses({
+    supported: showChainedDenoisePasses,
+    options: chainedDenoisePasses,
+  });
+  const {
+    block: outgoingChainedDenoisePasses,
+    error: chainedDenoisePassesError,
+  } = chainedDenoisePassesResolved;
   const showLowResStart = supportsLowResStart(selectedModel, {
     mode,
     multiPhaseActive,
@@ -2268,6 +2307,8 @@ export function ImageStudio() {
     stepsOverride: stepsFixed ? "" : stepsOverride,
     img2imgActive: lowResStartImg2imgActive,
     img2imgStrength,
+    chainedPassesActive: Boolean(outgoingChainedDenoisePasses),
+    firstChainedPassSteps: outgoingChainedDenoisePasses?.passes?.[0]?.steps ?? null,
   });
   const lowResStartResolved = resolveLowResStart({
     supported: showLowResStart,
@@ -2340,6 +2381,7 @@ export function ImageStudio() {
     const hasTopPag = Object.hasOwn(defaults, "pag");
     const hasNestedMossPag = Boolean(defaults.mossImage && Object.hasOwn(defaults.mossImage, "pag"));
     const hasLowResStart = Object.hasOwn(defaults, "lowResStart");
+    const hasChainedDenoisePasses = Object.hasOwn(defaults, "chainedDenoisePasses");
     const { pag: nestedMossPag, ...restMossImage } = defaults.mossImage ?? {};
     return {
       ...base,
@@ -2352,6 +2394,9 @@ export function ImageStudio() {
           : {}),
         ...(hasLowResStart
           ? { lowResStart: lowResStartFromRecipe(base.defaults.lowResStart) }
+          : {}),
+        ...(hasChainedDenoisePasses
+          ? { chainedDenoisePasses: chainedDenoisePassesFromRecipe(base.defaults.chainedDenoisePasses) }
           : {}),
       },
     };
@@ -2369,7 +2414,7 @@ export function ImageStudio() {
   } = useSavePreset({
     saved,
     selectedPreset: normalizedSelectedPreset,
-    presetApplicationId: isMossImage(launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
+    presetApplicationId: isMossImage(imageModels.find((entry) => entry.id === launchRequest?.presetModel) ?? launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
     setSelectedPresetId,
     presets,
     mode,
@@ -2406,6 +2451,7 @@ export function ImageStudio() {
       ["pag", setPag],
       ["nag", setNag],
       ["lowResStart", setLowResStart],
+      ["chainedDenoisePasses", setChainedDenoisePasses],
       ["guidanceMethod", setGuidanceMethod],
       ["textEncoderModel", setTextEncoderModel],
       ["ipAdapterScale", setIpAdapterScale],
@@ -2424,6 +2470,7 @@ export function ImageStudio() {
       ["hiresFixDenoisingStrength", setHiresFixDenoisingStrength],
       ["hiresFixUpscaleBy", setHiresFixUpscaleBy],
       ["hiresFixCfgScale", setHiresFixCfgScale],
+      ...refModState.presetFields,
     ],
     // Restore the saved sub-mode ("type"). Edit presets only surface in edit mode, so
     // this only ever flips between text/character within one workflow.
@@ -2476,6 +2523,7 @@ export function ImageStudio() {
       ...(outgoingPag ? { pag: outgoingPag } : {}),
       ...(presetNag ? { nag: presetNag } : {}),
       ...(outgoingLowResStart ? { lowResStart: outgoingLowResStart } : {}),
+      ...(outgoingChainedDenoisePasses ? { chainedDenoisePasses: outgoingChainedDenoisePasses } : {}),
       guidanceMethod,
       ...(supportsTextEncoderSelection &&
       selectedTextEncoderModel !== defaultTextEncoderId
@@ -2496,6 +2544,7 @@ export function ImageStudio() {
       ...(mode === "character_image"
         ? { ipAdapterScale, controlnetScale, trueCfgScale, viewAngle }
         : {}),
+      ...refModState.presetDefaults,
     }),
   });
 
@@ -2562,6 +2611,9 @@ export function ImageStudio() {
     hiresFixCfgScale,
     selectedLoraIds,
     loraWeights,
+    // SW-7367: kept in the draft whichever model is selected; sent only to one that takes RefMods.
+    refModIds: normalizeRefModSelections(refModState.selections),
+    refModComposition: normalizeRefModComposition(refModState.composition),
     // Krea 2 multi-phase denoise (sc-13885): persist the editor toggle, phase list, and disclosure
     // state alongside the rest of the studio snapshot (LoRA refs are by stable id, so they survive
     // reload regardless of the selected-LoRA list's async hydration).
@@ -2586,6 +2638,7 @@ export function ImageStudio() {
     pag,
     nag,
     lowResStart,
+    chainedDenoisePasses,
     guidanceMethod,
     steps: stepsOverride,
     guidanceScale: guidanceOverride,
@@ -2636,9 +2689,11 @@ export function ImageStudio() {
     if (decoderCapabilitiesPending) return "Waiting for engine capabilities before using the restored decoder.";
     if (cfgIntervalError) return cfgIntervalError;
     if (h3ImageSamplerError) return h3ImageSamplerError;
+    if (refModError) return refModError;
     if (pagError) return pagError;
     if (lossyAttentionError) return lossyAttentionError;
     if (lowResStartError) return lowResStartError;
+    if (chainedDenoisePassesError) return chainedDenoisePassesError;
     if (macActiveModeBlock) return macActiveModeBlock.text;
     const validity = kind === "batch" ? batchValidity : generateValidity;
     if (!validity.ready) return validity.surfaced[0]?.message || "Complete the required fields before generating.";
@@ -2772,7 +2827,7 @@ export function ImageStudio() {
       posePayload,
       width,
       height,
-      recipePresetId: selectedPreset?.id ?? null,
+      recipePresetId: jobPresetId(selectedPreset),
       // sc-13130: the selected Style Catalog entry's prompt text (or null for None). The pure
       // builder applies composeStyledPrompt as the LAST wrap — after the preset fold above has
       // produced `promptToSend` — so the style's `Style:` block wraps the already-preset-composed
@@ -2799,6 +2854,8 @@ export function ImageStudio() {
       img2imgReferenceAssetId,
       imageReferenceDetails: imageReference.details,
       loras: buildLorasPayload(),
+      refModIds: refModState.outgoing,
+      refModComposition: refModState.outgoingComposition,
       upscaleEnabled,
       upscaleFactor,
       upscaleEngine,
@@ -2819,6 +2876,7 @@ export function ImageStudio() {
       pag: outgoingPag,
       nag: outgoingNag,
       lowResStart: outgoingLowResStart,
+      chainedDenoisePasses: outgoingChainedDenoisePasses,
       stepsOverride: stepsFixed ? "" : stepsOverride,
       // Same rule for the guidance axis (sc-15299): a CFG-free engine never receives a scale, so
       // the override is blanked before it reaches the builder and `advanced.guidanceScale` is
@@ -2947,6 +3005,7 @@ export function ImageStudio() {
       groupIssues: batchGroupIssues,
       dimensionAdvice: batchDimensionAdvice,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
@@ -2960,6 +3019,7 @@ export function ImageStudio() {
       batchGroupIssues,
       batchDimensionAdvice,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -3015,6 +3075,7 @@ export function ImageStudio() {
       // Multi-phase denoise problems (sc-13885): an enabled-but-broken phase list blocks Generate.
       multiPhaseIssues: multiPhaseValidationIssues,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
@@ -3043,6 +3104,7 @@ export function ImageStudio() {
       selectedModel,
       multiPhaseValidationIssues,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -3226,6 +3288,11 @@ export function ImageStudio() {
     />
   ) : null;
 
+  const panelValidationIssues = portableRefusal
+    ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
+    : generateValidity.surfaced;
+  const panelValidationSummary = summarize(panelValidationIssues);
+
   // Screen-level status lines, shown with the composer's own directly under the prompt box.
   const composerStatusLines = (
     <>
@@ -3254,9 +3321,7 @@ export function ImageStudio() {
         </div>
       ) : null}
 
-      <ValidationSummary issues={portableRefusal
-        ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
-        : generateValidity.surfaced} label="Generate errors" />
+      <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
     </>
@@ -3296,7 +3361,7 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description="Download a recommended image model to start generating."
+      description={refModState.notice ?? "Download a recommended image model to start generating."}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -3305,6 +3370,13 @@ export function ImageStudio() {
       onCancelJob={onCancelJob}
     >
     <section className="page-frame image-studio">
+      {refModState.notice ? (
+        <p className="inline-warning" role="status">
+          {refModState.notice}{" "}
+          <button className="secondary-action" onClick={() => setActiveView("Models")} type="button">Open Models</button>{" "}
+          <button className="secondary-action" onClick={refModState.dismissNotice} type="button">Dismiss</button>
+        </p>
+      ) : null}
       <form className="studio-shell" onSubmit={submit}>
         <WorkPanel className="studio-work-panel image-compose-panel">
           <ImagePromptComposer
@@ -3432,7 +3504,27 @@ export function ImageStudio() {
               <>
                 {mossEdit ? <>
                   <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} /></div>
-                  <div className="span-full"><MossImageEditControls model={selectedModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} advanced={mossImageAdvanced} onAdvancedChange={setMossImageAdvanced} assets={assets} importAsset={importAsset} promptBatch={mossPromptBatch} onPromptBatchChange={(batch) => { setMossPromptBatch(batch); if (batch.length) setPrompt(batch[0]); }} /></div>
+                  <GeneratedOptionControl
+                    binding={{
+                      className: "span-full",
+                      model: selectedModel,
+                      token,
+                      jobs,
+                      options: mossImageEdit,
+                      onChange: setMossImageEdit,
+                      mossAdvanced: mossImageAdvanced,
+                      onAdvancedChange: setMossImageAdvanced,
+                      assets,
+                      importAsset,
+                      promptBatch: mossPromptBatch,
+                      onPromptBatchChange: (batch) => {
+                        setMossPromptBatch(batch);
+                        if (batch.length) setPrompt(batch[0]);
+                      },
+                    }}
+                    customRenderers={IMAGE_CUSTOM_RENDERERS}
+                    spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit")}
+                  />
                   {mossEditError ? <p role="alert">{mossEditError}</p> : null}
                 </> : multiReference ? (
                   // sc-6211: FLUX.2-dev multi-reference edit — pick 1–N reference images that the
@@ -3649,32 +3741,45 @@ export function ImageStudio() {
                       {poseLibrary && macPoseBlock ? (
                         <p className="mac-gating-note">{macPoseBlock.text}</p>
                       ) : poseLibrary ? (
-                        <details
+                        <GeneratedOptionDisclosure
                           className="pose-library-details"
                           onToggle={(event) => setPoseLibraryReplayOpen(event.currentTarget.open)}
                           open={poseLibraryReplayOpen || undefined}
+                          summary={`Pose library${selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}`}
                         >
-                          <summary>
-                            Pose library{selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}
-                          </summary>
-                          <PoseLibraryPicker
-                            extraPoses={workflowPoses}
-                            loadUserPoses={loadUserPoses}
-                            onClear={() => setSelectedPoseIds([])}
-                            onToggle={(id) =>
-                              setSelectedPoseIds((ids) =>
-                                ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-                              )
-                            }
-                            selectedIds={selectedPoseIds}
-                            preferredCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+                          <GeneratedOptionPanel
+                            as={React.Fragment}
+                            customRenderers={IMAGE_CUSTOM_RENDERERS}
+                            items={[
+                              {
+                                id: "advanced.poses",
+                                skipPredicate: true,
+                                binding: {
+                                  extraPoses: workflowPoses,
+                                  loadUserPoses,
+                                  onClear: () => setSelectedPoseIds([]),
+                                  onToggle: (id) =>
+                                    setSelectedPoseIds((ids) =>
+                                      ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+                                    ),
+                                  selectedIds: selectedPoseIds,
+                                  preferredCategory: workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null,
+                                },
+                              },
+                              {
+                                id: "advanced.faceRestore",
+                                skipPredicate: true,
+                                binding: {
+                                  label: "Restore face (sharper identity; off keeps the raw render)",
+                                  value: faceRestore,
+                                  onChange: setFaceRestore,
+                                },
+                              },
+                            ]}
+                            registry={IMAGE_OPTION_REGISTRY}
                           />
-                          <label className="checkline">
-                            <input checked={faceRestore} onChange={(event) => setFaceRestore(event.target.checked)} type="checkbox" />
-                            Restore face (sharper identity; off keeps the raw render)
-                          </label>
                           <p className="muted">Selecting poses generates one image per pose (overrides Variations).</p>
-                        </details>
+                        </GeneratedOptionDisclosure>
                       ) : null}
                       <div className="guidance-strip">
                         <strong>Identity from reference</strong>
@@ -3707,23 +3812,28 @@ export function ImageStudio() {
                 an instruction, so Edit swaps the Try: suggestions for these. Free-text models only. */}
             {mode === "edit_image" && !structuredPromptModel ? (
               <div className="span-full studio-quick-edits">
-                <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                <React.Suspense fallback={null}>
+                  <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                </React.Suspense>
               </div>
             ) : null}
             {flux3LayoutAvailable ? (
-              <div className="span-full studio-flux3-layout">
-                <Flux3LayoutEditor
-                  value={flux3Layout}
-                  onChange={setFlux3Layout}
-                  width={width || 1024}
-                  height={height || 1024}
-                  references={layoutReferences.map((slot) => {
+              <GeneratedOptionControl
+                binding={{
+                  className: "span-full studio-flux3-layout",
+                  value: flux3Layout,
+                  onChange: setFlux3Layout,
+                  width: width || 1024,
+                  height: height || 1024,
+                  references: layoutReferences.map((slot) => {
                     const asset = assets.find(({ id }) => id === slot.assetId);
                     return { ...slot, label: asset?.displayName ?? asset?.name ?? slot.assetId,
                       url: asset ? assetUrl(asset) : null, width: asset?.width, height: asset?.height };
-                  })}
-                />
-              </div>
+                  }),
+                }}
+                customRenderers={IMAGE_CUSTOM_RENDERERS}
+                spec={IMAGE_OPTION_REGISTRY.require("advanced.flux3_layout")}
+              />
             ) : null}
           </section>
         ) : null}
@@ -3796,9 +3906,7 @@ export function ImageStudio() {
                     promptEnhance={promptEnhance}
                     enhancePrompt={enhancePrompt}
                     setEnhancePrompt={setEnhancePrompt}
-
-
-
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -3825,6 +3933,22 @@ export function ImageStudio() {
                   />
                 ),
               },
+              refModState.available ? {
+                id: "refmods",
+                label: "RefMods",
+                summary: refModState.summary,
+                changed: refModState.changed,
+                attention: Boolean(refModError || refModState.presetNotice),
+                attentionLabel: "RefMods need attention",
+                content: (
+                  <React.Suspense fallback={<p className="muted">Loading RefMods…</p>}>
+                    <ImageRefModSettings
+                      {...refModState}
+                      onApplyPromptHint={(hint) => setPromptFromUser(applyPromptHint(prompt, hint))}
+                    />
+                  </React.Suspense>
+                ),
+              } : null,
               {
                 id: "style",
                 label: "Style & look",
@@ -3832,6 +3956,7 @@ export function ImageStudio() {
                 changed: settingsSummaries.styleChanged,
                 content: (
                   <ImageStyleSettings
+                    selectedModel={selectedModel}
                     appearance={appearance}
                     styleAxisAvailable={styleAxisAvailable}
                     styleId={styleId}
@@ -3927,6 +4052,10 @@ export function ImageStudio() {
                     lowResStart={lowResStart}
                     setLowResStart={setLowResStart}
                     lowResStartResolved={lowResStartResolved}
+                    showChainedDenoisePasses={showChainedDenoisePasses}
+                    chainedDenoisePasses={chainedDenoisePasses}
+                    setChainedDenoisePasses={setChainedDenoisePasses}
+                    chainedDenoisePassesResolved={chainedDenoisePassesResolved}
                     supportsTextStyle={supportsTextStyle}
                     textStyleGainConfig={textStyleGainConfig}
                     setTextStyleGain={setTextStyleGain}
@@ -3948,6 +4077,7 @@ export function ImageStudio() {
                     setMultiPhaseEnabled={setMultiPhaseEnabled}
                     multiPhasePhases={multiPhasePhases}
                     selectedLoras={selectedLoras}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -4007,6 +4137,7 @@ export function ImageStudio() {
                     hiresFixTargetHeight={hiresFixTargetHeight}
                     setHiresFixCfgScale={setHiresFixCfgScale}
                     hiresFixCfgScale={hiresFixCfgScale}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },

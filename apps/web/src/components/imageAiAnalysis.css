@@ -18,8 +18,32 @@
 }
 
 .image-ai-analysis-modal p,
-.image-ai-analysis-modal h2 {
+.image-ai-analysis-modal h2,
+.image-ai-analysis-modal h3 {
   margin: 0;
+}
+
+.image-ai-analysis-modal h3 {
+  font-size: 1rem;
+}
+
+.image-ai-analysis-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.image-ai-analysis-entry {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (max-width: 500px) {
+  .image-ai-analysis-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .image-ai-analysis-modal header,
@@ -103,6 +127,10 @@
 
 .image-ai-analysis-modal button:active:not(:disabled) {
   background: var(--bg);
+}
+
+.image-ai-analysis-modal button:disabled {
+  opacity: 0.6;
 }
 
 .image-ai-diagnostic-controls button[aria-pressed="true"] {

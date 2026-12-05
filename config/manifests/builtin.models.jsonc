@@ -13651,6 +13651,10 @@
         // SW-7101: the model card's edit ceiling (`gen_core::h3_image::MAX_REFERENCES`), counted over
         // the flattened ordered list at enqueue, by the worker, and by the Image Studio picker.
         "maxReferenceAssets": 16,
+        // SW-7367: saved RefMods on a still image. Each latent frame (per copy) takes one of the 16
+        // reference slots above, after the native references, so 16 one-frame RefMods is the most a
+        // request can use; the combined count is checked at enqueue and by the worker.
+        "maxRefMods": 16,
         "hardMinSteps": 6,
         "hardMaxSteps": 6,
         // Six steps. No generic sampler menu: the sampler (Euler, Euler ancestral or LCM) is chosen

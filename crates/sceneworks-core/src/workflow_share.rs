@@ -194,14 +194,15 @@ pub const INPUT_KIND_REFERENCE_CLIP: &str = "referenceClip";
 /// for the same reason [`INPUT_KIND_SOURCE_CLIP`] is: "this recipe needs a voice or a piece of
 /// music" is a different ask of whoever replays it than "this recipe needs a picture".
 pub const INPUT_KIND_REFERENCE_AUDIO: &str = "referenceAudio";
-/// A saved MiniMax-H3 RefMod a video run conditions on (`refModIds`, SW-6056). A RefMod is a
-/// local catalog artifact (a stored reference latent), so the envelope records only HOW MANY the
-/// recipe needs, never their ids — the recipient builds or selects their own.
+/// A saved MiniMax-H3 RefMod a run conditions on (`refModIds`, SW-6056; image runs since SW-7367).
+/// A RefMod is a local catalog artifact (a stored reference latent), so the envelope records how
+/// many the recipe needs and each file's digest ([`WorkflowRefMod`]), never their local ids.
 pub const INPUT_KIND_REF_MOD: &str = "refMod";
 
-/// A saved MiniMax-H3 RefMod a shared video recipe composes (SW-6059), reduced to what another
-/// install can act on: never the local catalog id — only the content identity of the RefMod file
-/// (`artifactSha256`, which a recipient can match against their own catalog), the strength and the
+/// A saved MiniMax-H3 RefMod a shared recipe composes (SW-6059), reduced to what another install
+/// can act on: never the local catalog id or the name the user gave it — only its content identity
+/// (the digests of the file and of the latent inside it, which a recipient can match against their
+/// own catalog; only the latent's survives an export and import, SW-7369), the strength and the
 /// per-RefMod composition options (copies, axis membership, frame curve), re-serialized from the
 /// engine's own type so a stranger's file cannot smuggle an unknown option through.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -213,6 +214,12 @@ pub struct WorkflowRefMod {
         deserialize_with = "deserialize_optional_sha256"
     )]
     pub artifact_sha256: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_sha256"
+    )]
+    pub latent_sha256: Option<String>,
     #[serde(default = "full_ref_mod_strength")]
     pub strength: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -349,11 +356,11 @@ pub struct WorkflowShare {
     /// Input images by shape, never by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<WorkflowInput>,
-    /// **Video lane** (SW-6059): the RefMods the run composed, in request order, by content
+    /// The RefMods the run composed (SW-6059, images SW-7369), in request order, by content
     /// identity — see [`WorkflowRefMod`]. The `refMod` input count says how many the recipe needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ref_mods: Vec<WorkflowRefMod>,
-    /// **Video lane** (SW-6059): the request-level RefMod composition (retention, axes, scramble
+    /// The request-level RefMod composition (SW-6059, images SW-7369) (retention, axes, scramble
     /// seed, step curve), re-serialized from the engine's own type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ref_mod_composition: Option<Value>,
@@ -371,6 +378,8 @@ pub struct WorkflowShare {
 
 /// `advanced.lowResStart`, dropped when invalid or unsupported on the target route.
 pub const OMITTED_LOW_RES_START: &str = "advanced.lowResStart";
+/// `advanced.chainedDenoisePasses`, dropped when invalid or unsupported on the target route.
+pub const OMITTED_CHAINED_DENOISE_PASSES: &str = "advanced.chainedDenoisePasses";
 /// `loras`, dropped or thinned.
 pub const OMITTED_LORAS: &str = "loras";
 /// `inputs`, dropped or thinned.
@@ -418,6 +427,7 @@ pub use sceneworks_options::image_sampling_controls::sanitize_share_low_res_star
 /// named LoRAs and the envelope records none of them.
 pub const OMITTED_FIELDS: &[&str] = &[
     OMITTED_LOW_RES_START,
+    OMITTED_CHAINED_DENOISE_PASSES,
     OMITTED_LORAS,
     OMITTED_INPUTS,
     OMITTED_POSES,
@@ -633,6 +643,8 @@ impl AdvancedKeySource {
 pub enum AdvancedShape {
     /// Frozen low-res recipe v1 params, never a runtime receipt.
     LowResStart,
+    /// Frozen versioned chained denoise pass specification (`ChainedDenoisePassesSpec`, v1).
+    ChainedDenoisePasses,
     /// Public catalog recipe IDs, without arbitrary nested metadata.
     Appearance,
     /// String, number or bool. Path-shaped strings are dropped (see [`is_path_shaped`]).
@@ -760,6 +772,7 @@ const fn deny_server(key: &'static str, reason: &'static str) -> AdvancedKeyRule
 /// or **what this machine can afford to make it with** (does not)?
 pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
     allow("lowResStart", AdvancedShape::LowResStart, "Versioned low-res recipe params; requires outer share v2. Execution availability is checked separately."),
+    allow("chainedDenoisePasses", AdvancedShape::ChainedDenoisePasses, "Versioned chained denoise pass specification (ChainedDenoisePassesSpec v1); requires outer share v2. Execution availability and WholeJobWorkLimits::v1 are checked separately."),
     allow("flux3_layout", AdvancedShape::Flux3Layout, "Authored FLUX.3 soft-guidance boxes; public row fields only, never worker provenance."),
     allow("flux3_reference_ids", AdvancedShape::StringList, "Ordered attachment-instance identities for FLUX.3 layout replay; not asset paths."),
     allow("mossImageEdit", AdvancedShape::MossImageEditOptions, "Authored native edit reference edge and cache policy, emitted and restored by Studio."),
@@ -1793,8 +1806,7 @@ fn build_share_of_kind(
     let inputs = describe_inputs(job_payload, moss_edit);
     // SW-6062: a `refModIds` entry the run's typed parse could not read is not carried silently
     // as a shorter list; the share says RefMods were omitted.
-    let unreadable_ref_mods =
-        is_video && crate::video_request::ref_mod_ids_payload_error(job_payload).is_some();
+    let unreadable_ref_mods = crate::refmod::ref_mod_ids_payload_error(job_payload).is_some();
     let mut omitted = Vec::new();
     if invalid_moss_references {
         omitted.push(OMITTED_INPUTS.to_owned());
@@ -1804,7 +1816,7 @@ fn build_share_of_kind(
     }
     reduce_workflow_share(WorkflowShare {
         kind: kind.to_owned(),
-        schema_version: if low_res_active(advanced.get("lowResStart")) {
+        schema_version: if requires_share_v2(&advanced) {
             WORKFLOW_SHARE_SCHEMA_VERSION
         } else {
             WORKFLOW_SHARE_LEGACY_VERSION
@@ -1835,14 +1847,10 @@ fn build_share_of_kind(
         upscale: sanitize_upscale(job_payload.get("upscale")),
         loras: sanitize_loras(job_payload.get("loras")),
         inputs,
-        ref_mods: if is_video {
-            share_ref_mods(job_payload.get("refModIds"))
-        } else {
-            Vec::new()
-        },
-        ref_mod_composition: is_video
-            .then(|| job_payload.get("refModComposition").cloned())
-            .flatten()
+        ref_mods: share_ref_mods(job_payload.get("refModIds")),
+        ref_mod_composition: job_payload
+            .get("refModComposition")
+            .cloned()
             .filter(|value| !value.is_null()),
         advanced,
         // Nothing to carry in: the marker is derived by `reduce_workflow_share` from what the
@@ -2359,9 +2367,14 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
     {
         lost.push(OMITTED_LOW_RES_START.to_owned());
     }
-    let schema_version = if low_res_active(sanitized_advanced.get("lowResStart")) {
+    if chained_denoise_passes_active(advanced.get("chainedDenoisePasses"))
+        && !sanitized_advanced.contains_key("chainedDenoisePasses")
+    {
+        lost.push(OMITTED_CHAINED_DENOISE_PASSES.to_owned());
+    }
+    let schema_version = if requires_share_v2(&sanitized_advanced) {
         WORKFLOW_SHARE_SCHEMA_VERSION
-    } else if low_res_active(advanced.get("lowResStart")) {
+    } else if requires_share_v2(&advanced) {
         WORKFLOW_SHARE_LEGACY_VERSION
     } else {
         schema_version
@@ -2438,6 +2451,10 @@ fn share_ref_mods(value: Option<&Value>) -> Vec<WorkflowRefMod> {
                         .get("artifactSha256")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
+                    latent_sha256: entry
+                        .get("latentSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                     strength: entry
                         .get("strength")
                         .and_then(Value::as_f64)
@@ -2486,6 +2503,7 @@ fn reduce_ref_mod(ref_mod: WorkflowRefMod) -> Option<WorkflowRefMod> {
             .artifact_sha256
             .as_deref()
             .and_then(normalize_sha256),
+        latent_sha256: ref_mod.latent_sha256.as_deref().and_then(normalize_sha256),
         strength: ref_mod.strength,
         options,
     })
@@ -2653,6 +2671,26 @@ fn low_res_active(value: Option<&Value>) -> bool {
     value.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
 }
 
+#[must_use]
+fn chained_denoise_passes_active(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+}
+
+#[must_use]
+fn requires_share_v2(advanced: &JsonObject) -> bool {
+    low_res_active(advanced.get("lowResStart"))
+        || chained_denoise_passes_active(advanced.get("chainedDenoisePasses"))
+}
+
+fn validate_chained_denoise_passes(value: &Value) -> Result<(), String> {
+    if value.is_null() || value == &Value::Bool(false) {
+        return Ok(());
+    }
+    sceneworks_options::chained_denoise_passes::parse_chained_denoise_passes_wire_value(value)
+        .map(|_| ())
+        .map_err(|err| err.detail)
+}
+
 /// Frozen SGA §6.1 params. No arbitrary extension bag: additional recipe identity belongs
 /// to its versioned contract. ENG-16 owns the future chained-pass schema after APP-2.
 fn validate_low_res_start(value: &Value) -> Result<(), String> {
@@ -2708,6 +2746,11 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
         }
         let sanitized = match rule.shape {
             AdvancedShape::LowResStart => sanitize_share_low_res_start(value),
+            AdvancedShape::ChainedDenoisePasses => {
+                sceneworks_options::chained_denoise_passes::sanitize_share_chained_denoise_passes(
+                    value,
+                )
+            }
             AdvancedShape::Scalar => sanitize_scalar(key, value),
             AdvancedShape::StructuredPrompt => sanitize_structured_prompt(value),
             AdvancedShape::Appearance => sanitize_appearance(value),
@@ -3192,6 +3235,23 @@ pub fn parse_workflow_share(value: &Value) -> Result<WorkflowShare, WorkflowShar
             });
         }
     }
+    if let Some(recipe) = object
+        .get("advanced")
+        .and_then(|a| a.get("chainedDenoisePasses"))
+    {
+        validate_chained_denoise_passes(recipe).map_err(|detail| {
+            WorkflowShareError::Malformed {
+                field: "advanced.chainedDenoisePasses".to_owned(),
+                detail,
+            }
+        })?;
+        if chained_denoise_passes_active(Some(recipe)) && schema_version < 2 {
+            return Err(WorkflowShareError::Malformed {
+                field: "schemaVersion".to_owned(),
+                detail: "active chainedDenoisePasses requires schemaVersion 2".to_owned(),
+            });
+        }
+    }
     let share: WorkflowShare =
         serde_json::from_value(value).map_err(|error| WorkflowShareError::Malformed {
             field: field_from_serde_error(&error),
@@ -3222,7 +3282,6 @@ pub fn revalidate_portable_import(
     model_entry: &JsonObject,
 ) -> WorkflowShare {
     let WorkflowShare {
-        mut schema_version,
         width,
         height,
         advanced: mut share_options,
@@ -3277,13 +3336,48 @@ pub fn revalidate_portable_import(
             share_options.remove("lowResStart");
             omitted.push(OMITTED_LOW_RES_START.to_owned());
             omitted = reduce_omitted(omitted);
-            schema_version = WORKFLOW_SHARE_LEGACY_VERSION;
-        } else {
-            schema_version = WORKFLOW_SHARE_SCHEMA_VERSION;
         }
-    } else if share_options.remove("lowResStart").is_some() {
-        schema_version = WORKFLOW_SHARE_LEGACY_VERSION;
+    } else {
+        share_options.remove("lowResStart");
     }
+
+    if chained_denoise_passes_active(share_options.get("chainedDenoisePasses")) {
+        let mut validation_payload = JsonObject::new();
+        validation_payload.insert("model".to_owned(), Value::String(share.model.clone()));
+        validation_payload.insert("mode".to_owned(), Value::String(share.mode.clone()));
+        if let Some(w) = width {
+            validation_payload.insert("width".to_owned(), Value::from(w));
+        }
+        if let Some(h) = height {
+            validation_payload.insert("height".to_owned(), Value::from(h));
+        }
+        if let Some(count) = share.count {
+            validation_payload.insert("count".to_owned(), Value::from(count));
+        }
+        validation_payload.insert("advanced".to_owned(), Value::Object(share_options.clone()));
+        let chained_valid =
+            sceneworks_options::chained_denoise_passes::requested_chained_denoise_passes(
+                &share.kind,
+                &share.model,
+                &validation_payload,
+                &share_options,
+                model_entry,
+            )
+            .is_ok();
+        if !chained_valid {
+            share_options.remove("chainedDenoisePasses");
+            omitted.push(OMITTED_CHAINED_DENOISE_PASSES.to_owned());
+            omitted = reduce_omitted(omitted);
+        }
+    } else {
+        share_options.remove("chainedDenoisePasses");
+    }
+
+    let schema_version = if requires_share_v2(&share_options) {
+        WORKFLOW_SHARE_SCHEMA_VERSION
+    } else {
+        WORKFLOW_SHARE_LEGACY_VERSION
+    };
 
     WorkflowShare {
         schema_version,
@@ -3347,16 +3441,18 @@ mod tests {
             .any(|marker| marker == OMITTED_REF_MODS));
     }
 
-    /// SW-6059: a shared video recipe carries every RefMod's strength, composition options and
-    /// content identity (never its local id) and the request-level composition — re-serialized from
+    /// SW-6059, SW-7369: a shared image or video recipe carries every RefMod's strength, composition options and
+    /// content identity (never its local id or name) and the request-level composition — re-serialized from
     /// the engine types, so it survives a parse round trip unchanged.
     #[test]
-    fn video_shares_carry_ref_mod_composition_by_content_identity() {
+    fn shares_carry_ref_mod_composition_by_content_identity() {
         let sha = "ab".repeat(32);
+        let latent = "cd".repeat(32);
         let payload = json!({
             "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
             "refModIds": [
-                {"id": "refmod_local_a", "strength": 0.5, "artifactSha256": sha,
+                {"id": "refmod_local_a", "name": "Private label", "strength": 0.5, "artifactSha256": sha,
+                 "latentSha256": latent,
                  "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
                 {"id": "refmod_local_b"}
             ],
@@ -3368,7 +3464,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&share.ref_mods).unwrap(),
             json!([
-                {"artifactSha256": sha, "strength": 0.5,
+                {"artifactSha256": sha, "latentSha256": latent, "strength": 0.5,
                  "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
                 {"strength": 1.0}
             ])
@@ -3383,13 +3479,21 @@ mod tests {
         );
         let text = serde_json::to_string(&share).unwrap();
         assert!(
-            !text.contains("refmod_local"),
-            "local ids never travel: {text}"
+            !text.contains("refmod_local") && !text.contains("Private label"),
+            "local ids and names never travel: {text}"
         );
         assert_eq!(parse_workflow_share_json(&text).unwrap(), share);
-        // An image share never carries them.
+        // An image share carries the same two fields, reduced the same way.
         let image = build_workflow_share_from(&video_facts(), payload.as_object().unwrap());
-        assert!(image.ref_mods.is_empty() && image.ref_mod_composition.is_none());
+        assert_eq!(image.kind, WORKFLOW_KIND_IMAGE);
+        assert_eq!(image.ref_mods, share.ref_mods);
+        assert_eq!(image.ref_mod_composition, share.ref_mod_composition);
+        let text = serde_json::to_string(&image).unwrap();
+        assert!(
+            !text.contains("refmod_local") && !text.contains("Private label"),
+            "{text}"
+        );
+        assert_eq!(parse_workflow_share_json(&text).unwrap(), image);
     }
 
     /// A stranger's envelope cannot smuggle an unknown option or an out-of-range composition: the

@@ -110,4 +110,20 @@ it("draws the De-AI preview, redraws it when a slider moves, and hides the resul
   await act(async () => button("De-AI").click());
   await applyReady();
   expect(layers().map(({ visible }) => visible)).toEqual([true, false]);
+
+  const field = (label) => [...container.querySelectorAll("label")]
+    .find((node) => node.textContent.startsWith(label)).querySelector("input");
+  await act(async () => field("Camera effects").click());
+  await act(async () => {
+    const lens = field("Lens distortion");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(lens, "1");
+    lens.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await applyReady();
+  expect(preview()).toMatchObject({ globalCompositeOperation: "source-over" });
+  expect(layers().map(({ visible }) => visible)).toEqual([false, false]);
+
+  await act(async () => button("Apply").click());
+  await until(() => expect(preview()).toBeUndefined());
+  expect(layers().map(({ visible }) => visible)).toEqual([false, true]);
 });

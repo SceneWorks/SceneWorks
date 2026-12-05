@@ -455,7 +455,10 @@ pub(crate) async fn create_conditional_components_download_jobs(
     let mut components = Vec::new();
     for row in &rows {
         let component_id = row.get("componentId").cloned().unwrap_or(Value::Null);
-        let presence = if model_id.starts_with("moss_image_") {
+        let presence = if component_id
+            .as_str()
+            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+        {
             pinned_component_presence(&state.settings.data_dir, row)
         } else {
             co_requisite_presence(&state.settings.data_dir, row)
@@ -524,7 +527,7 @@ pub(super) fn apply_conditional_component_state(object: &mut JsonObject, data_di
         let presence = if row
             .get("componentId")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("moss-dmd-") || id == "moss-image-edit")
+            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
         {
             pinned_component_presence(data_dir, row)
         } else {

@@ -1007,6 +1007,9 @@ pub(super) async fn generate_krea_imported_control_stream(
     request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("Krea imported pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let PreparedKreaImportedControlSources {
         dit_pin,
         control_pin,
@@ -1287,6 +1290,9 @@ pub(super) async fn generate_krea_imported_control_stream(
         .map_err(WorkerError::InvalidPayload)?;
     request
         .reject_active_pag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("Krea imported pose control")
         .map_err(WorkerError::InvalidPayload)?;
     let dit_pin = resolve_imported_krea_dit_pin(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(
@@ -2693,6 +2699,9 @@ pub(super) async fn generate_krea_imported_stream(
     } = target;
     let PreparedFileDispatch { plan, sources } = dispatch;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("Krea imported checkpoint")
+        .map_err(WorkerError::InvalidPayload)?;
     let dit = sources.dit_pin.loader_path();
     // Require the resident base tier before any compute — a clear "install the Krea 2 base first" error.
     let base_dir = resolve_krea_imported_base_tier(settings)?;

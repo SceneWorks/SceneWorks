@@ -6,8 +6,13 @@ import React, { useCallback, useEffect, useInsertionEffect, useMemo, useRef, use
 import { isImageUpload, isCaptionUpload, uploadFileBaseName, uploadFileExtension, uploadFiles } from "../uploadFiles.js";
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
-import { DEFAULT_MAC_CAPABILITIES, macTrainingKernelBlocked } from "../modelEligibility.js";
-import { candleTrainingKernelBlocked } from "../modelEligibility.js";
+import {
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  lokrOnWanBlocked,
+  missingRequiredModels,
+  trainingKernelBlocked,
+} from "../modelEligibility.js";
 import { API_BASE_URL, checkIrisDataset, irisItemSidecar, isAbortError } from "../api.js";
 import { errorMessage } from "../errorMessage.js";
 import { Icon } from "../components/Icons.jsx";
@@ -15,7 +20,6 @@ import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { TrainingRunHistory } from "./training/TrainingRunHistory.jsx";
 import { RefModPanel } from "./training/RefModPanel.jsx";
 import { JOY_CAPTION_MODEL_ID, POSE_DETECT_MODEL_ID, terminalStatuses } from "../constants.js";
-import { missingRequiredModels } from "../modelEligibility.js";
 import {
   buildJoyCaptionPrompt,
   defaultCaptionSettings,
@@ -437,6 +441,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     refreshTrainingDatasets,
     loadTrainingDataset,
     loadTrainingDatasetReadiness,
+    loadTrainingDatasetReadinessProgress,
     setTrainingDatasetItemQualityAck,
     createTrainingDataset,
     uploadTrainingDatasetItem,
@@ -465,7 +470,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     models = [],
     modelCatalogStatus = "ready",
     createModelDownloadJob,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     registerProjectSwitchGuard,
   } = useAppContext();
   // Memoized (sc-24815): the trained-LoRA offer effect reads it as a dependency, and the
@@ -561,6 +566,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // a neutral "not assessed" state rather than flashing green while a fetch is in flight.
   const [readiness, setReadiness] = useState(null);
   const [readinessLoading, setReadinessLoading] = useState(false);
+  const [readinessProgress, setReadinessProgress] = useState(null);
   // Bumped after a per-image override write (sc-6534) to re-fetch readiness — an ack is a metadata
   // write that doesn't change the dataset version, so it isn't caught by the version-keyed effect.
   const [readinessRefreshTick, setReadinessRefreshTick] = useState(0);
@@ -648,7 +654,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const loopCaptionModel = loopUtilityModel(models);
   const selectedCaptionModel = String(captionSettings.modelNameOrPath ?? "").trim() || joyCaptionModel;
   const captionModelMissing =
-    Boolean(macCapabilities?.macGatingActive) &&
+    activeGatingBackend(macCapabilities) === "mlx" &&
     captionModel?.installState === "missing" &&
     selectedCaptionModel === joyCaptionModel;
   const captionModelSizeLabel = useMemo(() => {
@@ -659,19 +665,13 @@ export function TrainingStudio({ mode = "training" } = {}) {
     ? () => createModelDownloadJob(captionModel)
     : undefined;
   const firstTarget = trainingTargets[0] ?? null;
-  // Mac UI gating (sc-3486): a target whose kernel has no native mlx-gen Rust trainer
-  // (kolors_lora / lens_lora) can't train on a gated Mac — disable it and snap off it.
-  // sc-24161: off-Mac the twin gate disables a target whose kernel has no candle trainer — from
-  // the server's candle-routed set — so it is neither selectable nor drives the dataset editor's
-  // edit-pair affordances.
-  const targetBlockReason = (target) => {
-    if (macTrainingKernelBlocked(macCapabilities, target?.kernel)) return "mac";
-    if (candleTrainingKernelBlocked(macCapabilities, target?.kernel)) return "candle";
-    return null;
-  };
-  const macTargetBlocked = (target) => Boolean(targetBlockReason(target));
-  const targetBlockedLabel = (target) =>
-    targetBlockReason(target) === "candle" ? " — Apple Silicon only" : " — not on Mac (Cuda only)";
+  // Served backend training-kernel gating: disable any target whose kernel is absent from the
+  // active backend's served trainer set and snap off it.
+  const macTargetBlocked = (target) => trainingKernelBlocked(macCapabilities, target?.kernel);
+  const targetBlockedLabel = () =>
+    activeGatingBackend(macCapabilities) === "candle"
+      ? " — Apple Silicon only"
+      : " — not on Mac (Cuda only)";
   // Model-availability gate (sc-5947): training needs a trainable target whose base model is
   // downloaded. A target's base counts as missing only when it's present in the catalog AND
   // installState === "missing" (so a thin test context with no `models` stays ready, and a real
@@ -762,12 +762,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // sc-15036: one shared predicate with `outputKindLabel`, so what the panel LABELS the run and
   // what it hides for the run can never disagree about which runs are full fine-tunes.
   const isFullFinetune = isFullFinetuneNetworkType(configDraft.networkType);
-  // Mac UI gating (sc-3486): the mlx Wan trainer can't merge a Kronecker (LoKr) adapter, so
-  // disable the LoKr network type for Wan targets on a gated Mac (LoKr on Z-Image/SDXL/LTX is fine).
-  const macLokrOnWanBlocked =
-    Boolean(macCapabilities?.macGatingActive) &&
-    (selectedTarget?.kernel ?? "").startsWith("wan") &&
-    macCapabilities?.training?.lokrOnWanSupported === false;
+  // Served training-capability gating: disable LoKr on Wan targets when the active backend
+  // reports `lokrOnWanSupported === false`.
+  const macLokrOnWanBlocked = lokrOnWanBlocked(macCapabilities, selectedTarget?.kernel);
   useEffect(() => {
     if (macLokrOnWanBlocked && isLokrNetwork) {
       updateConfigDraft("networkType", "lora");
@@ -996,6 +993,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
       }),
     [configDraft.resolution, selectedTarget?.recommendedFor, selectedPreset?.recommendedFor, datasetCharacterType],
   );
+  // A report describes one dataset; never leave the previous one's on screen while the next loads.
+  useEffect(() => setReadiness(null), [activeDataset?.id]);
   // Fetch the readiness report for the SAVED dataset whenever the saved version or the
   // training context changes. Kept entirely off the save-gate path: the first (uncached)
   // pass decodes every image, so a slow assessment must never block editing or saving.
@@ -1035,6 +1034,35 @@ export function TrainingStudio({ mode = "training" } = {}) {
     readinessRefreshTick,
     loadTrainingDatasetReadiness,
   ]);
+
+  // While a check runs, poll how far it has got. A dataset that was measured before answers well
+  // inside the first interval and never polls.
+  useEffect(() => {
+    const projectId = activeProject?.id;
+    const datasetId = activeDataset?.id;
+    setReadinessProgress(null);
+    if (
+      !readinessLoading || !projectId || !datasetId ||
+      typeof loadTrainingDatasetReadinessProgress !== "function"
+    ) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      loadTrainingDatasetReadinessProgress(datasetId, projectId, { signal: controller.signal })
+        .then((progress) => {
+          if (!controller.signal.aborted) {
+            setReadinessProgress(progress);
+          }
+        })
+        // Progress is decoration on a check that reports its own outcome.
+        .catch(() => {});
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [activeProject?.id, activeDataset?.id, readinessLoading, loadTrainingDatasetReadinessProgress]);
 
   // Subject-mask report for the SAVED dataset (sc-2126). Advisory like readiness: a failed fetch
   // drops back to "no masks yet" rather than blocking editing.
@@ -2434,6 +2462,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => ({
       report: readiness,
       loading: readinessLoading,
+      progress: readinessProgress,
       onRemoveDuplicates: (...args) => doctorHandlersRef.current.onRemoveDuplicates(...args),
       onDeleteSelected: (...args) => doctorHandlersRef.current.onDeleteSelected(...args),
       onUpscaleLowRes: (...args) => doctorHandlersRef.current.onUpscaleLowRes(...args),
@@ -2443,8 +2472,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
       onAnalyzeFaces: (...args) => doctorHandlersRef.current.onAnalyzeFaces(...args),
     }),
     // The wrappers are stable (they only read the ref); the bundle need only change when the
-    // report or its loading flag changes.
-    [readiness, readinessLoading],
+    // report, its loading flag or its progress changes.
+    [readiness, readinessLoading, readinessProgress],
   );
 
   const sessionHandlers = useLatestHandlers({

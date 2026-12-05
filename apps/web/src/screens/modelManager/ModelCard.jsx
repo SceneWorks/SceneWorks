@@ -2,6 +2,9 @@ import { equalItemProps } from "./memo.js";
 import { LinkedLibraryStatus } from "./LinkedLibraryStatus.jsx";
 import React from "react";
 
+// The families `ensure_run_license_acknowledged` (apps/rust-api/src/models/license.rs) gates at run.
+const LICENSE_RUN_GATED_FAMILIES = new Set(["minimax-h3-image", "minimax-h3-image-pe"]);
+
 export const ModelCard = React.memo(function ModelCard({
   model,
   RETIRED_MODEL_CAPABILITIES,
@@ -34,7 +37,7 @@ export const ModelCard = React.memo(function ModelCard({
   linkedStatus,
   localCopiesEnabled,
   macCapabilities,
-  macModelBlock,
+  modelBlock,
   memoryBackend,
   memoryLane,
   mlxStatusText,
@@ -138,9 +141,15 @@ export const ModelCard = React.memo(function ModelCard({
       (hasTierMatrix && matrixVariants.some((variant) => variant.installState !== "installed"));
     const licenseGateApplies = licenseGated && downloadOnOffer;
     const licenseAckRequired = licenseGateApplies && !licenseAcknowledged;
+    // SW-7370: the API refuses to RUN these families without an accepted license, so a copy that
+    // arrived another way (a shared Hugging Face cache) must still offer the acceptance when
+    // nothing is left to download. Download controls keep following `licenseAckRequired`.
+    const licenseRunGateApplies =
+      licenseGated && !licenseAcknowledged && LICENSE_RUN_GATED_FAMILIES.has(model.family);
+    const licenseNoticeVisible = licenseGateApplies || licenseRunGateApplies;
     const firstCapability = capabilities.length ? capabilityLabel(capabilities[0]) : null;
     const familyMeta = [model.family ?? "unassociated", firstCapability].filter(Boolean).join(" · ");
-    const macBlock = macModelBlock(model, macCapabilities);
+    const block = modelBlock(model, macCapabilities);
     // Header install-status badge: warn tones for an incomplete cache, accent for installed,
     // neutral for missing.
     // A linked checkpoint whose library is detached, or whose file drifted, is NOT missing: the
@@ -215,9 +224,9 @@ export const ModelCard = React.memo(function ModelCard({
                 needs family
               </span>
             ) : null}
-            {macBlock ? (
-              <span className="status-badge warning" title={macBlock.text}>
-                not on Mac
+            {block ? (
+              <span className="status-badge warning" title={block.text}>
+                {block.backend === "candle" ? "not on this platform" : "not on Mac"}
               </span>
             ) : null}
           </span>
@@ -258,9 +267,10 @@ export const ModelCard = React.memo(function ModelCard({
             ))}
           </ul>
         ) : null}
-        {!cleanupOnly && licenseGateApplies ? (
+        {!cleanupOnly && licenseNoticeVisible ? (
           <LicenseGateNotice
             credentialRequired={gated}
+            downloadOnOffer={downloadOnOffer}
             host={model.credentialHost}
             repoUrl={gated ? (gatedRepoUrl(model) ?? model.licenseUrl ?? null) : null}
             licenseUrl={model.licenseUrl}
@@ -283,7 +293,7 @@ export const ModelCard = React.memo(function ModelCard({
             licenseUrl={model.licenseUrl}
             licenseNotice={model.licenseNotice}
             nonCommercial={model.nonCommercial === true}
-            gateVisible={licenseGateApplies}
+            gateVisible={licenseNoticeVisible}
           />
         ) : null}
         {/* Per-component installation details + supported limits (sc-24216). Collapsed by default;

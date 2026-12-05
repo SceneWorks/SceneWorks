@@ -36,6 +36,7 @@ const ACTION_KEYS = {
   ],
   useTraining: [
     "refreshTrainingDatasets", "loadTrainingDataset", "loadTrainingDatasetReadiness",
+    "loadTrainingDatasetReadinessProgress",
     "setTrainingDatasetItemQualityAck", "createTrainingDataset", "uploadTrainingDatasetItem",
     "updateTrainingDataset", "batchRenameTrainingDataset", "writeTrainingDatasetCaptionSidecars",
     "createTrainingDatasetCaptionJob", "createTrainingDatasetParquetImportJob", "createTrainingDatasetUpscaleJob",

@@ -1587,6 +1587,8 @@ pub fn model_free_job(
             | JobType::RefModImport
             | JobType::ModelDownload
             | JobType::LoraDownload
+            // SW-F396: runs the user's own program; there is no SceneWorks model to bind.
+            | JobType::ImageDlss5
     ) || matches!(job_type, JobType::LoraTrain | JobType::ControlTraining)
         && payload.get("dryRun").and_then(Value::as_bool) == Some(true)
         || matches!(job_type, JobType::TrainingCaption)

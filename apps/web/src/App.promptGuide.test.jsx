@@ -26,6 +26,17 @@ describe("prompt guide popup (sc-1817)", () => {
   const guideButton = () =>
     [...document.body.querySelectorAll("button")].find((button) => button.textContent.trim() === "Prompt guide");
 
+  async function openGuide() {
+    await act(async () => {
+      guideButton().click();
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(document.body.querySelector("[role=dialog]")).not.toBeNull();
+    });
+    await settle();
+  }
+
   it("opens the selected image model's guide without submitting the form", async () => {
     const createImageJob = vi.fn();
     root = createRoot(container);
@@ -67,10 +78,7 @@ describe("prompt guide popup (sc-1817)", () => {
       );
     });
 
-    await act(async () => {
-      guideButton().click();
-    });
-    await settle();
+    await openGuide();
 
     expect(document.body.querySelector("[role=dialog]")).not.toBeNull();
     expect(document.body.querySelector("#prompt-guide-title").textContent).toBe("Z Guide");
@@ -118,10 +126,7 @@ describe("prompt guide popup (sc-1817)", () => {
       );
     });
 
-    await act(async () => {
-      guideButton().click();
-    });
-    await settle();
+    await openGuide();
     expect(document.body.querySelector("#prompt-guide-title").textContent).toBe("Z Guide");
 
     await act(async () => {
@@ -130,10 +135,7 @@ describe("prompt guide popup (sc-1817)", () => {
     await changeField(field(container, "Model"), "qwen_image");
     await settle();
 
-    await act(async () => {
-      guideButton().click();
-    });
-    await settle();
+    await openGuide();
     expect(document.body.querySelector("#prompt-guide-title").textContent).toBe("Qwen Guide");
     expect(document.body.textContent).toContain("fetched /prompt-guides/qwen-image.md");
   });
@@ -163,10 +165,7 @@ describe("prompt guide popup (sc-1817)", () => {
       );
     });
 
-    await act(async () => {
-      guideButton().click();
-    });
-    await settle();
+    await openGuide();
 
     expect(global.fetch).toHaveBeenCalledWith("/prompt-guides/generic-image.md", { signal: expect.any(AbortSignal) });
     expect(document.body.querySelector("#prompt-guide-title").textContent).toBe("Image Prompt Guide");
@@ -214,10 +213,7 @@ describe("prompt guide popup (sc-1817)", () => {
       );
     });
 
-    await act(async () => {
-      guideButton().click();
-    });
-    await settle();
+    await openGuide();
 
     expect(global.fetch).toHaveBeenCalledWith("/prompt-guides/generic-video.md", { signal: expect.any(AbortSignal) });
     expect(document.body.querySelector("#prompt-guide-title").textContent).toBe("Video Prompt Guide");

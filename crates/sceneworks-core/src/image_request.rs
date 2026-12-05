@@ -234,6 +234,7 @@ pub struct ImageAdvanced {
     pub steps: Option<Bound<i64>>,
     pub guidance_scale: Option<Bound<f64>>,
     pub guidance_method: Option<Bound<String>>,
+    pub cfg_zero_star: Option<Bound<bool>>,
     pub cfg_interval: Option<Bound<Vec<f64>>>,
     pub caption_overflow: Option<Bound<String>>,
     pub num_inference_steps: Option<Bound<i64>>,
@@ -303,6 +304,8 @@ pub struct ImageAdvanced {
     /// SW-6132: the per-job lossy CUDA attention opt-in (`advanced.lossyAttention`).
     pub lossy_attention: Option<Bound<sceneworks_options::lossy_attention::LossyAttentionWire>>,
     pub low_res_start: Option<Bound<sceneworks_options::low_res_start::LowResStartWireConfig>>,
+    pub chained_denoise_passes:
+        Option<Bound<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>>,
 }
 
 /// The `advanced.mlxQuantize` bit count of a standard tier name (`q4`, `q8`, `bf16`).
@@ -437,6 +440,8 @@ impl ImageAdvanced {
         put!(nag, "nag");
         put!(lossy_attention, "lossyAttention");
         put!(low_res_start, "lowResStart");
+        put!(chained_denoise_passes, "chainedDenoisePasses");
+        put!(cfg_zero_star, "cfgZeroStar");
         wire
     }
 
@@ -451,6 +456,7 @@ impl ImageAdvanced {
             steps: input.integer("advanced", "steps")?,
             guidance_scale: input.number("advanced", "guidanceScale")?,
             guidance_method: input.text("advanced", "guidanceMethod")?,
+            cfg_zero_star: input.boolean("advanced", "cfgZeroStar")?,
             cfg_interval: input.structured("advanced", "cfgInterval")?,
             caption_overflow: input.text("advanced", "captionOverflow")?,
             num_inference_steps: input.integer("advanced", "numInferenceSteps")?,
@@ -518,6 +524,7 @@ impl ImageAdvanced {
             nag: input.structured("advanced", "nag")?,
             lossy_attention: input.structured("advanced", "lossyAttention")?,
             low_res_start: input.structured("advanced", "lowResStart")?,
+            chained_denoise_passes: input.structured("advanced", "chainedDenoisePasses")?,
         })
     }
 }
@@ -561,6 +568,13 @@ pub struct ImageRequest {
     /// singular `reference_asset_id`; the FLUX.2-dev multi-image Image-Studio picker sends these.
     /// Empty for every single-reference / character flow (which keeps using `reference_asset_id`).
     pub reference_asset_ids: Vec<String>,
+    /// Saved RefMods (SW-7367), in order, as [`crate::video_request::VideoRequest::ref_mod_ids`].
+    /// Only MiniMax-H3-Image takes them; every other image model refuses them.
+    pub ref_mod_ids: Vec<crate::refmod::RefModSelection>,
+    /// Why `refModIds` could not be read whole, when it could not: such a request is refused.
+    pub ref_mod_ids_error: Option<String>,
+    /// The authored request-level `refModComposition`, when the request carries one.
+    pub ref_mod_composition: Option<JsonObject>,
     /// Family-local raw carrier validation and authored dimension intent, captured before tolerant
     /// parsing/defaults can erase malformed slots or make an omitted dimension look explicit.
     pub flux3_reference_request: Option<Result<flux3::ReferenceRequest, String>>,
@@ -1258,6 +1272,111 @@ impl ImageRequest {
         Ok(())
     }
 
+    /// Return the resolved `advanced.chainedDenoisePasses` wire config when bound on this request.
+    pub fn resolved_chained_denoise_passes(
+        &self,
+    ) -> Option<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .chained_denoise_passes
+            .as_ref()
+            .map(|bound| bound.value.clone())
+    }
+
+    /// Lower validated `advanced.chainedDenoisePasses` directly into the engine's canonical
+    /// [`gen_core::ChainedDenoisePassesSpec`] without a parallel schema (`SW-7048`: `FEAT-2`,
+    /// `§6.15`, `OPT-6`).
+    pub fn resolved_chained_denoise_passes_spec(
+        &self,
+        supports_chained_denoise_passes: bool,
+    ) -> Result<Option<gen_core::ChainedDenoisePassesSpec>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.chained_denoise_passes.as_ref() else {
+            return Ok(None);
+        };
+        if !supports_chained_denoise_passes {
+            return Err(format!(
+                "{}: The selected model route does not support chained denoise passes.",
+                self.model
+            ));
+        }
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: Chained denoise passes cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        bound
+            .value
+            .validate_structure()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        let raw = serde_json::to_value(&bound.value).map_err(|error| {
+            format!("{}: invalid chainedDenoisePasses wire: {error}", self.model)
+        })?;
+        let spec: gen_core::ChainedDenoisePassesSpec =
+            serde_json::from_value(raw).map_err(|error| {
+                format!("{}: invalid chainedDenoisePasses spec: {error}", self.model)
+            })?;
+        spec.validate_structure(&self.model)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(spec))
+    }
+
+    /// Resolve `advanced.cfgZeroStar` against route capability (`features.cfg_zero_star`),
+    /// failing closed when enabled on an unsupported route or combined with `advanced.phases`.
+    pub fn resolved_cfg_zero_star(&self, supports_cfg_zero_star: bool) -> Result<bool, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let enabled = options
+            .cfg_zero_star
+            .as_ref()
+            .is_some_and(|bound| bound.value);
+        if !enabled {
+            return Ok(false);
+        }
+        if !supports_cfg_zero_star {
+            return Err(format!(
+                "{}: The selected model route does not support CFG-Zero* guidance (advanced.cfgZeroStar).",
+                self.model
+            ));
+        }
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        Ok(true)
+    }
+
+    /// Refuse active `advanced.chainedDenoisePasses` (and `advanced.cfgZeroStar`) on bespoke lanes
+    /// that do not run the shared pass runner.
+    pub fn reject_chained_denoise_passes(&self, lane_label: &str) -> Result<(), String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if options.chained_denoise_passes.is_some() {
+            return Err(format!(
+                "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        if options.cfg_zero_star.as_ref().is_some_and(|b| b.value) {
+            return Err(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        Ok(())
+    }
+
     /// Legacy authoring/persistence reader. Execution uses [`Self::resolved_quant_bits`].
     /// Explicit quantization bits (or the verified portable binding's frozen tier), before
     /// model-specific defaults or tier validation.
@@ -1381,6 +1500,9 @@ impl ImageRequest {
             source_asset_id: optional_id(payload, "sourceAssetId"),
             reference_asset_id: optional_id(payload, "referenceAssetId"),
             reference_asset_ids: string_list(payload, "referenceAssetIds"),
+            ref_mod_ids: crate::refmod::payload_ref_mod_selections(payload),
+            ref_mod_ids_error: crate::refmod::ref_mod_ids_payload_error(payload),
+            ref_mod_composition: crate::refmod::payload_ref_mod_composition(payload),
             flux3_reference_request: (parse_flux3
                 && flux3::is_model(&nonempty_string_or(payload, "model", DEFAULT_MODEL)))
             .then(|| flux3::parse(payload)),

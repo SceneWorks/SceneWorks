@@ -10,7 +10,7 @@
 // Shapes:
 //   working = { width, height, source, layers: [Layer, …], activeLayerId }
 //   Layer   = { id, name, image, objectUrl, blob,
-//               visible, opacity, blendMode, transform, deAi? }
+//               visible, opacity, blendMode, transform, deAi?, replacesLayerIds? }
 //   transform = { x, y, scaleX, scaleY, rotation }  // rotation in degrees
 //
 // `image`/`objectUrl` are the LIVE decoded representation (a layer's object URL is
@@ -72,6 +72,7 @@ export function createLayer({
   blendMode = DEFAULT_BLEND_MODE,
   transform = null,
   deAi = false,
+  replacesLayerIds,
 }) {
   return {
     id,
@@ -86,6 +87,7 @@ export function createLayer({
     // Set while the bitmap is still exactly what the De-AI tool produced, so running the tool
     // again replaces the layer instead of adding grain on top of grain.
     ...(deAi ? { deAi: true } : null),
+    ...(replacesLayerIds?.length ? { replacesLayerIds } : null),
   };
 }
 
@@ -161,6 +163,7 @@ export function duplicateLayer(working, id, { id: cloneId, image, objectUrl }) {
     blendMode: src.blendMode,
     transform: { ...src.transform },
     deAi: src.deAi,
+    replacesLayerIds: src.replacesLayerIds,
   });
   const layers = [...working.layers.slice(0, index + 1), clone, ...working.layers.slice(index + 1)];
   return withLayers(working, layers, clone.id);
@@ -220,6 +223,7 @@ export function snapshotLayer(layer) {
     blendMode: layer.blendMode,
     transform: { ...layer.transform },
     ...(layer.deAi ? { deAi: true } : null),
+    ...(layer.replacesLayerIds ? { replacesLayerIds: layer.replacesLayerIds } : null),
   };
 }
 
@@ -248,6 +252,8 @@ export function sameLayerStack(a, b) {
       x.visible !== y.visible ||
       x.opacity !== y.opacity ||
       x.blendMode !== y.blendMode ||
+      x.deAi !== y.deAi ||
+      x.replacesLayerIds !== y.replacesLayerIds ||
       !sameTransform(x.transform, y.transform)
     ) {
       return false;
@@ -261,8 +267,41 @@ export function sameLayerStack(a, b) {
 // results are visible is treated as ordinary content.
 export function deAiLayers(layers) {
   const visible = (layers ?? []).filter((layer) => layer.visible && layer.opacity > 0);
-  const source = visible.filter((layer) => !layer.deAi);
-  return source.length ? { source, replaced: visible.filter((layer) => layer.deAi) } : { source: visible, replaced: [] };
+  if (visible.every((layer) => layer.deAi)) return { source: visible, replaced: [] };
+  const results = visible.filter((layer) => layer.deAi);
+  // An edited warp may still cover a prior De-AI result it was built from.
+  // Keep that dependency in the document when replacing active results.
+  const covered = suppressedLayerIds(layers, results);
+  return {
+    source: visible.filter((layer) => !layer.deAi || covered.has(layer.id)),
+    replaced: results.filter((layer) => !covered.has(layer.id)),
+  };
+}
+
+// A visible warped composite covers the layers it sampled, even at a fully
+// transparent pixel. Leaving their visibility flags alone makes hiding or
+// deleting the result reveal the originals and keeps the originals editable.
+// Follow links through edited results that have themselves become source layers.
+export function suppressedLayerIds(layers, omitted = []) {
+  const hidden = new Set();
+  if (!layers.some((layer) => layer.replacesLayerIds && layer.visible && layer.opacity > 0)) return hidden;
+
+  const byId = new Map(layers.map((layer) => [layer.id, layer]));
+  const omittedIds = new Set(omitted.map(({ id }) => id));
+  function suppress(ids) {
+    for (const id of ids) {
+      if (hidden.has(id)) continue;
+      hidden.add(id);
+      suppress(byId.get(id)?.replacesLayerIds ?? []);
+    }
+  }
+  for (let i = layers.length - 1; i >= 0; i -= 1) {
+    const layer = layers[i];
+    if (layer.replacesLayerIds && layer.visible && layer.opacity > 0 && !hidden.has(layer.id) && !omittedIds.has(layer.id)) {
+      suppress(layer.replacesLayerIds);
+    }
+  }
+  return hidden;
 }
 
 // Composite a layer stack into a 2D-canvas context, bottom→top, honoring
@@ -271,9 +310,10 @@ export function deAiLayers(layers) {
 // skips hidden and fully-transparent layers. The context must already be sized to
 // the document; layers' `image` must be decoded (HTMLImageElement / canvas).
 export function compositeLayersToCanvas(ctx, layers, { visibleOnly = true } = {}) {
+  const hidden = visibleOnly ? suppressedLayerIds(layers ?? []) : null;
   for (const layer of layers ?? []) {
     if (!layer.image) continue;
-    if (visibleOnly && (!layer.visible || layer.opacity <= 0)) continue;
+    if (visibleOnly && (!layer.visible || layer.opacity <= 0 || hidden.has(layer.id))) continue;
     const t = layer.transform ?? identityTransform();
     ctx.save();
     ctx.globalAlpha = clampOpacity(layer.opacity);

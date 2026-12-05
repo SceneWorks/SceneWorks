@@ -46,6 +46,9 @@ export function buildImageJobAdvanced(state) {
     // SW-6942: Two-phase low-resolution start recipe (`{ version: 1, k, scale }`), already resolved
     // by the studio (`null` / `undefined` when off or unsupported).
     lowResStart,
+    // SW-7048: Versioned chained denoise pass specification (`{ version: 1, passes: [...] }`),
+    // already resolved by the studio (`null` / `undefined` when off or unsupported).
+    chainedDenoisePasses,
     // Step / guidance overrides.
     stepsOverride,
     guidanceOverride,
@@ -135,6 +138,7 @@ export function buildImageJobAdvanced(state) {
     ...(!flowTurbo && pag ? { pag } : {}),
     ...(nag ? { nag } : {}),
     ...(lowResStart ? { lowResStart } : {}),
+    ...(chainedDenoisePasses ? { chainedDenoisePasses } : {}),
     ...(mossEdit ? {
       resolution,
       mossImage: editAdvanced.mossImage,
@@ -216,7 +220,7 @@ export function buildImageJobAdvanced(state) {
     // Only the candle (Windows/CUDA) SDXL backend reads it; every other backend ignores it.
     ...(moss || flashAttn ? {} : { flashAttn: false }),
     // SW-6132: only an explicit opt-in rides the request; absent is the exact attention path.
-    ...(!moss && lossyAttention ? { lossyAttention } : {}),
+    ...(lossyAttention ? { lossyAttention } : {}),
     // FLUX.2-dev caption upsampling (sc-6135): emitted only when the model declares the
     // toggle AND it's on (off-by-default; the worker/engine ignore it for other models).
     ...(promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),

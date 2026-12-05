@@ -1,0 +1,1257 @@
+{
+  "schemaVersion": 1,
+  "customRenderers": [
+    "phaseEditor",
+    "poseEditor",
+    "layoutEditor",
+    "structuredPrompt",
+    "h3Veda",
+    "mossImage",
+    "mossImageEdit",
+    "mossImageAdvanced",
+    "mossOrdinary",
+    "mossTensor",
+    "promptBatch",
+    "sampleIndex",
+    "numberPair",
+    "yue2Lab",
+    "ideogramCaption",
+    "characterBuilder",
+    "appearanceMenu",
+    "aspectResolution",
+    "chainedDenoisePasses",
+    "h3ImageSampler",
+    "irisRestore",
+    "lossyAttention",
+    "lowResStart",
+    "nag",
+    "pag"
+  ],
+  "shared": [
+    {
+      "id": "advanced.chainedDenoisePasses",
+      "shape": {
+        "object": "ChainedDenoisePassesV1"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "exclude",
+          "target": "advanced.phases"
+        }
+      ],
+      "ui": {
+        "label": "Chained denoise passes",
+        "renderer": "chainedDenoisePasses",
+        "group": "sampling",
+        "tooltip": "Run an ordered chain of denoise passes with per-pass steps, sampler, scheduler, denoise fraction, guidance, and boundary transitions."
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.version",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "version",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes",
+      "shape": {
+        "list": "ChainedDenoisePassEntry"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "passes",
+        "renderer": "ChainedDenoisePassEntry"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].pass_role",
+      "shape": "text",
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "pass_role",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].steps",
+      "shape": "integer",
+      "default": {
+        "inherit": "request steps"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "steps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].sampler",
+      "shape": "text",
+      "default": {
+        "inherit": "request sampler"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "sampler",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].scheduler",
+      "shape": "text",
+      "default": {
+        "inherit": "request scheduler"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "scheduler",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].denoise",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "denoise",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].guidance",
+      "shape": "number",
+      "default": {
+        "inherit": "request guidance"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "guidance",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].guidance_operator",
+      "shape": {
+        "oneOf": "plain_cfg | cfg_rescale | qwen_channel_l2_norm_rescale | boogu_residual_cfg_negated | apg | cfg_pp | pag | cfg_zero_star"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "guidance_operator",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].adapters",
+      "shape": {
+        "list": "adapter,weight"
+      },
+      "default": {
+        "literal": "[]"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "adapters",
+        "renderer": "adapter,weight"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].transition",
+      "shape": {
+        "object": "ChainedDenoiseTransitionMode"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "transition",
+        "renderer": "ChainedDenoiseTransitionMode"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].estimate_source",
+      "shape": {
+        "oneOf": "endpoint_evaluation | previous_evaluation"
+      },
+      "default": {
+        "literal": "\"endpoint_evaluation\""
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "estimate_source",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].history",
+      "shape": {
+        "oneOf": "reset | carry"
+      },
+      "default": {
+        "literal": "\"reset\""
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "history",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].seed_policy",
+      "shape": {
+        "object": "ChainedDenoiseSeedPolicy"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "seed_policy",
+        "renderer": "ChainedDenoiseSeedPolicy"
+      }
+    },
+    {
+      "id": "advanced.chainedDenoisePasses.passes[].target_streams",
+      "shape": "strings",
+      "default": {
+        "literal": "[]"
+      },
+      "appliesWhen": {
+        "feature": "chained_denoise_passes"
+      },
+      "ui": {
+        "label": "target_streams",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "advanced.resolution",
+      "shape": "text",
+      "default": {
+        "model": "defaults.resolution"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Resolution",
+        "renderer": "aspectResolution",
+        "group": "model"
+      }
+    },
+    {
+      "id": "advanced.sampler",
+      "shape": "text",
+      "default": {
+        "model": "defaults.sampler"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "limits.samplers"
+          },
+          {
+            "feature": "samplers"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Sampler",
+        "renderer": "select",
+        "group": "sampling"
+      }
+    },
+    {
+      "id": "advanced.scheduler",
+      "shape": "text",
+      "default": {
+        "model": "defaults.scheduler"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "limits.schedulers"
+          },
+          {
+            "feature": "schedulers"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Scheduler",
+        "renderer": "select",
+        "group": "sampling"
+      }
+    },
+    {
+      "id": "advanced.schedulerShift",
+      "shape": "number",
+      "default": {
+        "model": "defaults.schedulerShift"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "image.supportsSchedulerShift"
+          },
+          {
+            "modelField": "video.supportsSchedulerShift"
+          },
+          {
+            "modelField": "limits.schedulers"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Schedule shift",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "0",
+        "step": "any",
+        "placeholder": "Model default"
+      }
+    },
+    {
+      "id": "advanced.steps",
+      "shape": "integer",
+      "default": {
+        "model": "defaults.steps"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Steps",
+        "renderer": "number",
+        "group": "sampling"
+      }
+    },
+    {
+      "id": "advanced.guidanceScale",
+      "shape": "number",
+      "default": {
+        "model": "defaults.guidanceScale"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "all": [
+              {
+                "modality": "image"
+              },
+              {
+                "modelNotFalse": "image.supportsGuidance"
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "modality": "video"
+              },
+              {
+                "modelNotFalse": "video.supportsGuidance"
+              }
+            ]
+          },
+          {
+            "capability": "interleave"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Guidance",
+        "renderer": "number",
+        "group": "sampling",
+        "step": "any"
+      }
+    },
+    {
+      "id": "advanced.guidanceMethod",
+      "shape": "text",
+      "default": {
+        "provider": "generator default guidance method"
+      },
+      "appliesWhen": {
+        "feature": "supported_guidance_methods"
+      },
+      "ui": {
+        "label": "Guidance method",
+        "renderer": "select",
+        "group": "sampling"
+      }
+    },
+    {
+      "id": "advanced.cfgZeroStar",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "feature": "cfg_zero_star"
+      },
+      "ui": {
+        "label": "CFG-Zero* guidance",
+        "renderer": "checkbox",
+        "group": "sampling",
+        "tooltip": "Scale the unconditional prediction by its optimal projection onto the conditional prediction (CFG-Zero*, Fan et al. 2025) before applying guidance."
+      }
+    },
+    {
+      "id": "advanced.enhancePrompt",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "ui.promptEnhance"
+          },
+          {
+            "feature": "supports_prompt_enhancement"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Enhance prompt",
+        "renderer": "checkbox",
+        "group": "model"
+      }
+    },
+    {
+      "id": "advanced.enhanceMaxTokens",
+      "shape": "integer",
+      "default": {
+        "provider": "prompt enhancer token budget"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "ui.promptEnhance"
+          },
+          {
+            "feature": "supports_prompt_enhancement"
+          }
+        ]
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "require",
+          "target": "advanced.enhancePrompt"
+        }
+      ],
+      "ui": {
+        "label": "enhanceMaxTokens",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.enhanceTemperature",
+      "shape": "number",
+      "default": {
+        "provider": "prompt enhancer sampling temperature"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "ui.promptEnhance"
+          },
+          {
+            "feature": "supports_prompt_enhancement"
+          }
+        ]
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "require",
+          "target": "advanced.enhancePrompt"
+        }
+      ],
+      "ui": {
+        "label": "enhanceTemperature",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.trueCfgScale",
+      "shape": "number",
+      "default": {
+        "model": "ui.variationStrength.default"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "ui.variationStrength"
+          },
+          {
+            "family": "sensenova-u1"
+          },
+          {
+            "family": "qwen-image"
+          }
+        ]
+      },
+      "ui": {
+        "label": "trueCfgScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.strength",
+      "shape": "number",
+      "default": {
+        "model": "ui.img2imgStrength.default"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modelField": "ui.img2img"
+          },
+          {
+            "capability": "edit_image"
+          },
+          {
+            "capability": "image_detail"
+          }
+        ]
+      },
+      "ui": {
+        "label": "strength",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.imageGuidanceScale",
+      "shape": "number",
+      "default": {
+        "provider": "mode-specific image conditioning default"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "capability": "interleave"
+          },
+          {
+            "family": "sensenova-u1"
+          },
+          {
+            "family": "qwen-image"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Reference guidance",
+        "renderer": "range",
+        "group": "document",
+        "min": "0.5",
+        "max": "2.5",
+        "step": "0.1"
+      }
+    },
+    {
+      "id": "advanced.flashAttn",
+      "shape": "bool",
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "not": {
+              "family": "moss_image"
+            }
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Flash attention",
+        "renderer": "checkbox",
+        "group": "model",
+        "tooltip": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+      }
+    },
+    {
+      "id": "advanced.lossyAttention",
+      "shape": {
+        "object": "LossyAttentionOptIns {int8, sol}"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "modelField": "lossyAttention"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Lossy attention",
+        "renderer": "lossyAttention",
+        "group": "model"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.int8",
+      "shape": {
+        "object": "Int8AttentionConfig {pvPrecision, kCentering}"
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "int8",
+        "renderer": "Int8AttentionConfig {pvPrecision, kCentering}"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.int8.pvPrecision",
+      "shape": {
+        "oneOf": "value_dtype | int8"
+      },
+      "default": {
+        "literal": "\"value_dtype\""
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "pvPrecision",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.int8.kCentering",
+      "shape": {
+        "oneOf": "off | always | adaptive"
+      },
+      "default": {
+        "literal": "\"adaptive\""
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "kCentering",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol",
+      "shape": {
+        "object": "SolConfig {topkRatio | tau, sinkBlocks, sinkQ, tail, queryChunkBlocks}"
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "sol",
+        "renderer": "SolConfig {topkRatio | tau, sinkBlocks, sinkQ, tail, queryChunkBlocks}"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol.topkRatio",
+      "shape": "number",
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "topkRatio",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol.tau",
+      "shape": "number",
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "tau",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol.sinkBlocks",
+      "shape": "numbers",
+      "default": {
+        "literal": "[0, 0]"
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "sinkBlocks",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol.sinkQ",
+      "shape": "numbers",
+      "default": {
+        "literal": "[0, 0]"
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "sinkQ",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol.tail",
+      "shape": "bool",
+      "default": {
+        "literal": "true"
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "tail",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "advanced.lossyAttention.sol.queryChunkBlocks",
+      "shape": "integer",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "modelField": "lossyAttention"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "queryChunkBlocks",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mlxQuantize",
+      "shape": "integer",
+      "default": {
+        "model": "mlx.quantize"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "mlxQuantize",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.mlxQuantizeExplicit",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "mlxQuantizeExplicit",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "advanced.quantTier",
+      "shape": "text",
+      "default": {
+        "provider": "available checkpoint tiers"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Quant tier",
+        "renderer": "select",
+        "group": "model"
+      }
+    },
+    {
+      "id": "advanced.textEncoderModel",
+      "shape": "text",
+      "default": {
+        "provider": "bundled text encoder"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Text encoder model",
+        "renderer": "select",
+        "group": "model"
+      }
+    },
+    {
+      "id": "advanced.modelPath",
+      "shape": "text",
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Model bundle",
+        "renderer": "localArtifact"
+      }
+    },
+    {
+      "id": "advanced.appearance",
+      "shape": {
+        "object": "AppearanceSelection"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Appearance",
+        "renderer": "appearanceMenu"
+      }
+    },
+    {
+      "id": "advanced.appearancePrompt",
+      "shape": "text",
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "appearancePrompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.appearanceNegativePrompt",
+      "shape": "text",
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "appearanceNegativePrompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.styleId",
+      "shape": "text",
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "styleId",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "advanced.stylePrompt",
+      "shape": "text",
+      "appliesWhen": {
+        "any": [
+          {
+            "modality": "image"
+          },
+          {
+            "modality": "video"
+          }
+        ]
+      },
+      "ui": {
+        "label": "stylePrompt",
+        "renderer": "text"
+      }
+    }
+  ],
+  "document": [
+    {
+      "id": "advanced.numInferenceSteps",
+      "shape": "integer",
+      "default": {
+        "literal": "50"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Steps",
+        "renderer": "number",
+        "group": "document",
+        "min": "1",
+        "max": "100",
+        "step": "1"
+      }
+    },
+    {
+      "id": "advanced.systemMessage",
+      "shape": "text",
+      "default": {
+        "provider": "INTERLEAVE_SYSTEM_MESSAGE"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "System prompt",
+        "renderer": "textarea",
+        "group": "document"
+      }
+    },
+    {
+      "id": "advanced.maxImages",
+      "shape": "integer",
+      "default": {
+        "literal": "6"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Max images",
+        "renderer": "number",
+        "group": "document",
+        "min": "1",
+        "max": "10",
+        "step": "1"
+      }
+    },
+    {
+      "id": "advanced.maxNewTokens",
+      "shape": "integer",
+      "default": {
+        "literal": "2048"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Max new tokens",
+        "renderer": "number",
+        "group": "document",
+        "min": "64",
+        "max": "8192",
+        "step": "1"
+      }
+    },
+    {
+      "id": "advanced.thinkMode",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Think mode",
+        "renderer": "checkbox",
+        "group": "document"
+      }
+    },
+    {
+      "id": "interleave.projectId",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Project id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "interleave.projectName",
+      "shape": "text",
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Project name",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "interleave.prompt",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Prompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "interleave.sourceAssetIds",
+      "shape": "strings",
+      "default": {
+        "literal": "[]"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Source asset ids",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "interleave.model",
+      "shape": "text",
+      "default": {
+        "literal": "\"sensenova_u1_8b\""
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Model",
+        "renderer": "select",
+        "group": "document"
+      }
+    },
+    {
+      "id": "interleave.maxImages",
+      "shape": "integer",
+      "default": {
+        "literal": "6"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Max images",
+        "renderer": "number",
+        "group": "document",
+        "min": "1",
+        "max": "10"
+      }
+    },
+    {
+      "id": "interleave.width",
+      "shape": "integer",
+      "default": {
+        "literal": "2048"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Width",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "interleave.height",
+      "shape": "integer",
+      "default": {
+        "literal": "1152"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Height",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "interleave.seed",
+      "shape": "integer",
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Seed",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "interleave.requestedGpu",
+      "shape": "text",
+      "default": {
+        "literal": "\"auto\""
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "effects": [
+        {
+          "when": "explicit device",
+          "action": "route to requested worker/device",
+          "target": "Job.requested_gpu"
+        }
+      ],
+      "intent": "machineBudget",
+      "ui": {
+        "label": "GPU",
+        "renderer": "select",
+        "group": "document"
+      }
+    },
+    {
+      "id": "interleave.advanced",
+      "shape": {
+        "object": "extension container; leaf options are declared separately"
+      },
+      "default": {
+        "literal": "{}"
+      },
+      "appliesWhen": {
+        "capability": "interleave"
+      },
+      "ui": {
+        "label": "Advanced",
+        "renderer": "object"
+      }
+    }
+  ]
+}

@@ -2,7 +2,8 @@
 // and color presets. No React or DOM: it works on flat RGBA buffers, so the preview and the
 // applied layer come from the same pass and the math can be unit-tested.
 //
-// Order: high pass blended back with soft light, then monochromatic noise, then the preset.
+// After optional camera effects: high pass blended back with soft light, then
+// monochromatic noise, then the preset.
 import { IDENTITY_CURVE, buildCurveLut } from "../../colorGrade.js";
 
 // The recipe was tuned on an image of this size. Radius and noise scale from it, so a smaller
@@ -70,6 +71,10 @@ export const DE_AI_RANGES = {
   shadows: { min: 0, max: 10, step: 0.1 },
   midtones: { min: 0, max: 10, step: 0.1 },
   highlights: { min: 0, max: 10, step: 0.1 },
+  lensDistortion: { min: -1, max: 1, step: 0.01 },
+  chromaticAberration: { min: 0, max: 1, step: 0.01 },
+  moire: { min: 0, max: 1, step: 0.01 },
+  sensorNoise: { min: 0, max: 1, step: 0.01 },
 };
 
 export const DE_AI_DEFAULTS = Object.freeze({
@@ -81,6 +86,12 @@ export const DE_AI_DEFAULTS = Object.freeze({
   shadows: 3,
   midtones: 2,
   highlights: 1,
+  camera: false,
+  lensDistortion: 0,
+  chromaticAberration: 0,
+  moire: 0,
+  noiseType: "tonal",
+  sensorNoise: 0.4,
 });
 
 // Stored settings can be missing fields or hold junk; anything unusable takes its default.
@@ -91,6 +102,8 @@ export function normalizeDeAiSettings(raw) {
     if (typeof value === "number" && Number.isFinite(value)) settings[key] = Math.min(max, Math.max(min, value));
   }
   if (DE_AI_PRESETS.some(({ key }) => key === raw?.preset)) settings.preset = raw.preset;
+  settings.camera = raw?.camera === true;
+  settings.noiseType = raw?.noiseType === "sensor" ? "sensor" : "tonal";
   return settings;
 }
 
@@ -101,7 +114,8 @@ export function deAiScale(width, height) {
 // The values actually used on a width×height image: radius in pixels, noise in percent.
 export function resolveDeAi(settings, width, height) {
   const scale = deAiScale(width, height);
-  const noise = scale * settings.grain;
+  const sensor = settings.camera && settings.noiseType === "sensor";
+  const noise = sensor ? 0 : scale * settings.grain;
   return {
     sharpening: settings.sharpening,
     radius: settings.radius * scale,
@@ -110,6 +124,12 @@ export function resolveDeAi(settings, width, height) {
     highlights: settings.highlights * noise,
     preset: settings.preset,
     presetStrength: settings.presetStrength,
+    ...(settings.camera ? {
+      lensDistortion: settings.lensDistortion,
+      chromaticAberration: settings.chromaticAberration,
+      moire: settings.moire,
+      ...(sensor ? { sensorNoise: settings.sensorNoise } : null),
+    } : null),
   };
 }
 
@@ -117,7 +137,13 @@ export const sharpens = ({ sharpening, radius }) => sharpening > 0 && radius > 0
 const addsGrain = ({ shadows, midtones, highlights }) => shadows > 0 || midtones > 0 || highlights > 0;
 const grades = ({ preset, presetStrength }) => preset !== "none" && presetStrength > 0;
 
-export const isIdentityDeAi = (resolved) => !sharpens(resolved) && !addsGrain(resolved) && !grades(resolved);
+export const changesLens = ({ lensDistortion, chromaticAberration }) =>
+  Boolean(lensDistortion || chromaticAberration);
+
+export const changesSensor = ({ moire, sensorNoise }) => Boolean(moire || sensorNoise);
+
+export const isIdentityDeAi = (resolved) =>
+  !changesLens(resolved) && !changesSensor(resolved) && !sharpens(resolved) && !addsGrain(resolved) && !grades(resolved);
 
 // Photoshop's soft light. The canvas "soft-light" mode uses a different curve for dark
 // tones (W3C), so it cannot stand in for this. Both inputs are 0..1.
@@ -195,7 +221,7 @@ export function* highPassRows(src, width, height, radius, detail, opaque) {
 // Standard normal quantiles, so one random 16-bit index gives one Gaussian sample
 // (Acklam's approximation of the inverse normal CDF).
 let gaussianTable = null;
-function gaussianSamples() {
+export function gaussianSamples() {
   if (gaussianTable) return gaussianTable;
   const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
   const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
@@ -221,6 +247,17 @@ function gaussianSamples() {
   return gaussianTable;
 }
 
+export function randomUint32(seed) {
+  let state = seed | 0;
+  return () => {
+    // Mulberry32. Addition wraps to 32 bits before mixing.
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+}
+
 // How many levels (of 255) one percent of Photoshop's Gaussian "Add Noise" spreads, as a
 // standard deviation. Photoshop does not document this; SW-7374 checks it against a real pair.
 const NOISE_LEVELS_PER_PERCENT = 2.55;
@@ -243,16 +280,16 @@ const clamp255 = (value) => (value < 0 ? 0 : value > 255 ? 255 : value);
 // Writes the finished pixels to `out`. `detail` is highPassRows' output, and is only read
 // when the settings sharpen. The same inputs and `seed` always give the same pixels.
 //
-// Visible pixels come out fully opaque even where the source is partly transparent: the
-// layer is composited with source-atop then, which takes its alpha from the layers below.
-export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
+// The original recipe uses source-atop to take alpha from the layers below.
+// Lens output carries its own transformed alpha for normal compositing.
+export function* deAiRows(src, width, height, resolved, { detail, seed, out, preserveAlpha = false }) {
   const sharpen = sharpens(resolved);
   const grain = addsGrain(resolved);
   const grade = grades(resolved);
   const { sharpening, presetStrength } = resolved;
   const sigmas = grain ? grainSigmas(resolved) : null;
   const samples = grain ? gaussianSamples() : null;
-  let state = seed | 0;
+  const random = grain ? randomUint32(seed) : null;
 
   let saturation = 1;
   let luts = null;
@@ -277,6 +314,10 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
     for (let x = 0; x < width; x += 1) {
       const p = y * width + x;
       const i = p * 4;
+      if (preserveAlpha && !src[i + 3]) {
+        out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0;
+        continue;
+      }
       let r = src[i];
       let g = src[i + 1];
       let b = src[i + 2];
@@ -289,12 +330,8 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
       }
 
       if (grain) {
-        // mulberry32, taking the top 16 bits as the table index.
-        state = (state + 0x6d2b79f5) | 0;
-        let t = Math.imul(state ^ (state >>> 15), 1 | state);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         const luma = Math.round(clamp255(0.299 * r + 0.587 * g + 0.114 * b));
-        const noise = samples[(t ^ (t >>> 14)) >>> 16] * sigmas[luma];
+        const noise = samples[random() >>> 16] * sigmas[luma];
         r += noise;
         g += noise;
         b += noise;
@@ -314,7 +351,7 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
       out[i] = r;
       out[i + 1] = g;
       out[i + 2] = b;
-      out[i + 3] = src[i + 3] ? 255 : 0;
+      out[i + 3] = preserveAlpha ? src[i + 3] : src[i + 3] ? 255 : 0;
     }
     yield;
   }

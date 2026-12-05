@@ -1669,6 +1669,7 @@ fn trainer_validate_error(engine_id: &str, error: gen_core::Error) -> WorkerErro
     match error {
         gen_core::Error::Unsupported(_)
         | gen_core::Error::GeometryRefused { .. }
+        | gen_core::Error::WholeJobWorkRefused(_)
         | gen_core::Error::Msg(_) => crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
         }),

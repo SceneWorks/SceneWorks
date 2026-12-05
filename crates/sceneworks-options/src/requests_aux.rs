@@ -26,7 +26,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "ImageRequest.prompt"
     )
     .applies(Modality("image"))
-    .limits(&["1..=4000 characters"]),
+    .limits(&["1..=4000 characters"])
+    .ui("Prompt", "textarea"),
     field!(
         "characterTest",
         "model",
@@ -35,7 +36,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         WhatToMake,
         "ImageRequest.model"
     )
-    .applies(Modality("image")),
+    .applies(Modality("image"))
+    .ui("Model", "select"),
     field!(
         "characterTest",
         "count",
@@ -45,7 +47,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "ImageRequest.count"
     )
     .applies(Modality("image"))
-    .limits(&["1..=8"]),
+    .limits(&["1..=8"])
+    .ui("Count", "number")
+    .ui_bounds(Some("1"), Some("8"), None),
     field!(
         "characterTest",
         "width",
@@ -55,7 +59,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "ImageRequest.width"
     )
     .applies(Modality("image"))
-    .limits(&["256..=4096"]),
+    .limits(&["256..=4096"])
+    .ui("Width", "number")
+    .ui_bounds(Some("256"), Some("4096"), None),
     field!(
         "characterTest",
         "height",
@@ -65,7 +71,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "ImageRequest.height"
     )
     .applies(Modality("image"))
-    .limits(&["256..=4096"]),
+    .limits(&["256..=4096"])
+    .ui("Height", "number")
+    .ui_bounds(Some("256"), Some("4096"), None),
     field!(
         "characterTest",
         "requestedGpu",
@@ -74,7 +82,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         MachineBudget,
         "Job.requested_gpu"
     )
-    .applies(Modality("image")),
+    .applies(Modality("image"))
+    .ui("GPU", "text"),
     field!(
         "characterTest",
         "lookId",
@@ -83,7 +92,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         WhatToMake,
         "ImageRequest.character_look_id"
     )
-    .applies(Modality("image")),
+    .applies(Modality("image"))
+    .ui("Look", "select"),
     field!(
         "promptRefine",
         "prompt",

@@ -785,6 +785,8 @@ pub(super) struct PreparedCheckpointPlanSources {
     adapter: &'static gen_core::CheckpointAdapterRegistration,
     /// The registered provider that loads this family/source/operation.
     pub(super) descriptor: gen_core::ModelDescriptor,
+    /// The base provider the checkpoint names, when its loader accepts more than one.
+    bound_provider: Option<&'static str>,
     pub(super) source: gen_core::ImportedModelSource,
     /// The registry operation the request selected, and the one the descriptor was resolved for.
     pub(super) operation: gen_core::ImportedModelOperation,
@@ -1090,7 +1092,7 @@ pub(super) fn checkpoint_plan_component_from_layers(
 
 /// One provider-declared component, resolved to bytes this backend can load.
 struct CheckpointPlanComponent {
-    id: &'static str,
+    id: std::borrow::Cow<'static, str>,
     source: WeightsSource,
     /// The plan layer this component consumed, when it came from the plan rather than from a
     /// resident tier. Feeds [`checkpoint_plan_unconsumed_layers`].
@@ -1126,7 +1128,7 @@ fn resolve_checkpoint_plan_component(
         let (source, layer_id, pin) =
             checkpoint_plan_component_from_layers(resolved, component, role)?;
         Ok(CheckpointPlanComponent {
-            id: component,
+            id: component.into(),
             source,
             consumed: Some(layer_id),
             pin: Some(pin),
@@ -1134,7 +1136,7 @@ fn resolve_checkpoint_plan_component(
     };
     match component {
         gen_core::BASE_SNAPSHOT_COMPONENT => Ok(CheckpointPlanComponent {
-            id: component,
+            id: component.into(),
             source: WeightsSource::Dir(checkpoint_plan_resident_base_tier(
                 family,
                 &resolved.checkpoint_id,
@@ -1149,7 +1151,7 @@ fn resolve_checkpoint_plan_component(
         // the pinned CLIP-L revision are the SDXL lane's own, so the plan route and that lane hand
         // the loader ONE directory rather than two copies (sc-20644 SDXL row).
         CHECKPOINT_PLAN_LDM_TOKENIZER_COMPONENT => Ok(CheckpointPlanComponent {
-            id: component,
+            id: component.into(),
             source: WeightsSource::Dir(resolve_sdxl_ldm_tokenizer_root_cache_only(
                 settings,
                 &resolved.checkpoint_id,
@@ -1175,7 +1177,7 @@ fn resolve_checkpoint_plan_component(
                 &resolved.checkpoint_id,
             )? {
                 return Ok(CheckpointPlanComponent {
-                    id: component,
+                    id: component.into(),
                     source: WeightsSource::Dir(dir),
                     consumed: None,
                     pin: Some(pin),
@@ -1242,7 +1244,7 @@ pub(super) fn checkpoint_plan_candle_components(
             .pin
             .as_ref()
             .filter(|pin| spec.prepared_file_pins().get(pin.loader_path()) == Some(*pin));
-        match (component.id, &component.source, pin) {
+        match (component.id.as_ref(), &component.source, pin) {
             (gen_core::BASE_SNAPSHOT_COMPONENT, WeightsSource::Dir(base_dir), None) => companions
                 .extend(imported_base_snapshot_companions(
                     base_dir,
@@ -1349,6 +1351,7 @@ fn prepare_reused_checkpoint_loader(
     descriptor: &gen_core::ModelDescriptor,
     resolved: &ResolvedCheckpointV1,
     entry: &JsonObject,
+    moss_options: Option<&gen_core::moss_image::MossImageOptions>,
     settings: &Settings,
 ) -> WorkerResult<
     Option<(
@@ -1395,7 +1398,37 @@ fn prepare_reused_checkpoint_loader(
             .ok_or_else(|| WorkerError::InvalidPayload(format!("Base {base_id:?} component {repo}@{revision} is missing; install or repair the compatible base in Models")))
     };
     let root = snapshot(&primary)?;
-    let components = crate::model_jobs::resolve_co_requisites(descriptor, &base, settings)?;
+    let mut components = crate::model_jobs::resolve_co_requisites(descriptor, &base, settings)?;
+    // The selected step mode's published low-rank files, from the base's own frozen declaration.
+    let base_entry = base.as_object().expect("builtin base object");
+    let selected = match moss_options {
+        Some(options) => sceneworks_core::moss_image::selected_components(base_entry, options)
+            .map_err(WorkerError::InvalidPayload)?,
+        None => base_entry.clone(),
+    };
+    let selected = Value::Object(selected);
+    let is_step_mode = |row: &Value| {
+        row.get("componentId")
+            .and_then(Value::as_str)
+            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+    };
+    let downloads = selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for id in downloads
+        .iter()
+        .filter(|row| is_step_mode(row))
+        .filter_map(|row| row.get("componentId").and_then(Value::as_str))
+    {
+        let source = crate::model_jobs::resolve_optional_component(&selected, id, settings)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(format!(
+                    "MOSS component {id} missing; install the selected optional package in Models"
+                ))
+            })?;
+        components.insert(id.to_owned(), source);
+    }
     let mut pins = Vec::new();
     let mut pin = |path: PathBuf| -> WorkerResult<()> {
         pins.push(crate::paths::pin_app_managed_model_file(
@@ -1419,12 +1452,7 @@ fn prepare_reused_checkpoint_loader(
             pin(crate::safe_join(&root, relative)?)?;
         }
     }
-    for row in base
-        .get("downloads")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for row in downloads {
         let Some(id) = row.get("componentId").and_then(Value::as_str) else {
             continue;
         };
@@ -1432,6 +1460,9 @@ fn prepare_reused_checkpoint_loader(
             continue;
         };
         if let WeightsSource::File(path) = source {
+            if is_step_mode(row) {
+                verify_moss_step_mode_file(row, path)?;
+            }
             pin(path.clone())?;
             continue;
         }
@@ -1467,6 +1498,19 @@ fn prepare_reused_checkpoint_loader(
     Ok(Some((root, components, pins)))
 }
 
+/// The frozen identity of one published step-mode file, as the built-in MOSS lane checks it.
+fn verify_moss_step_mode_file(row: &Value, path: &Path) -> WorkerResult<()> {
+    let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    let relative = row
+        .pointer("/files/0")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let pin = gen_core::PinnedWeightsFile::pin(path)
+        .map_err(|error| crate::classify_engine_error("MOSS component pin", error))?;
+    gen_core::moss_image::verify_moss_image_asset(&pin, field("repo"), field("revision"), relative)
+        .map_err(|error| crate::classify_engine_error("MOSS frozen component identity", error))
+}
+
 #[cfg(test)]
 mod reusable_loader_tests {
     use super::*;
@@ -1485,6 +1529,10 @@ mod reusable_loader_tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_bound_to("moss_image_base")
+    }
+
+    fn fixture_bound_to(base_id: &'static str) -> Fixture {
         let data = tempfile::tempdir().unwrap();
         let hub = data.path().join("hub");
         let cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
@@ -1493,7 +1541,7 @@ mod reusable_loader_tests {
         );
         let mut settings = crate::test_env::offline_settings();
         settings.data_dir = data.path().to_path_buf();
-        let mut entry = json!({"id":"serenity","family":sceneworks_core::model_family::MOSS_IMAGE})
+        let mut entry = json!({"id":"serenity","family":sceneworks_core::model_family::MOSS_IMAGE,"baseModel":base_id})
             .as_object()
             .unwrap()
             .clone();
@@ -1561,7 +1609,7 @@ mod reusable_loader_tests {
             }],
         };
         let descriptor = gen_core::ModelDescriptor {
-            id: "moss_image_base",
+            id: base_id,
             family: "moss_image",
             backend: "candle",
             modality: gen_core::Modality::Image,
@@ -1591,6 +1639,7 @@ mod reusable_loader_tests {
             &fx.descriptor,
             &fx.resolved,
             &fx.entry,
+            None,
             &fx.settings,
         )
         .unwrap()
@@ -1604,11 +1653,12 @@ mod reusable_loader_tests {
             resolved: fx.resolved,
             adapter,
             descriptor: fx.descriptor,
+            bound_provider: None,
             source: gen_core::ImportedModelSource::TransformerFile,
             operation: gen_core::ImportedModelOperation::Generate,
             primary: primary.weights,
             components: vec![CheckpointPlanComponent {
-                id: "moss-shared-snapshot",
+                id: "moss-shared-snapshot".into(),
                 source: components.remove("moss-shared-snapshot").unwrap(),
                 consumed: None,
                 pin: None,
@@ -1632,6 +1682,77 @@ mod reusable_loader_tests {
         assert!(spec.validate_prepared_file_pins().is_err());
     }
 
+    /// An SFT-bound import runs the published step modes: the selected one's file comes from the
+    /// built-in SFT declaration, and only its frozen bytes are accepted.
+    #[test]
+    fn an_sft_import_binds_the_selected_step_mode_and_checks_its_identity() {
+        use gen_core::moss_image::{MossImageAcceleration, MossImageOptions};
+        let fx = fixture_bound_to("moss_image_sft");
+        let prepare = |acceleration| {
+            prepare_reused_checkpoint_loader(
+                &gen_core::MOSS_IMAGE_CHECKPOINT_ADAPTER,
+                &fx.descriptor,
+                &fx.resolved,
+                &fx.entry,
+                Some(&MossImageOptions {
+                    acceleration,
+                    ..Default::default()
+                }),
+                &fx.settings,
+            )
+        };
+        let (_, components, _) = prepare(MossImageAcceleration::Off).unwrap().unwrap();
+        assert_eq!(
+            components.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["moss-shared-snapshot"]
+        );
+        let error = prepare(MossImageAcceleration::Turbo4Bf16).unwrap_err();
+        assert!(
+            error.to_string().contains("install the selected optional"),
+            "{error}"
+        );
+
+        let base = sceneworks_core::checkpoint_loader::bound_base(&fx.entry)
+            .unwrap()
+            .unwrap();
+        let selected = sceneworks_core::moss_image::selected_components(
+            base.as_object().unwrap(),
+            &MossImageOptions {
+                acceleration: MossImageAcceleration::Turbo4Bf16,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let row = selected["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["componentId"]
+                    .as_str()
+                    .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+            })
+            .unwrap();
+        let path = fx
+            .settings
+            .data_dir
+            .join("hub")
+            .join(format!(
+                "models--{}",
+                row["repo"].as_str().unwrap().replace('/', "--")
+            ))
+            .join("snapshots")
+            .join(row["revision"].as_str().unwrap())
+            .join(row["files"][0].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not the published adapter").unwrap();
+        let error = prepare(MossImageAcceleration::Turbo4Bf16).unwrap_err();
+        assert!(
+            !error.to_string().contains("install the selected optional"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn missing_companion_and_changed_base_binding_refuse_before_loading() {
         let mut fx = fixture();
@@ -1646,6 +1767,7 @@ mod reusable_loader_tests {
             &fx.descriptor,
             &fx.resolved,
             &fx.entry,
+            None,
             &fx.settings
         )
         .unwrap_err()
@@ -1660,6 +1782,7 @@ mod reusable_loader_tests {
             &fx.descriptor,
             &fx.resolved,
             &fx.entry,
+            None,
             &fx.settings
         )
         .unwrap_err()
@@ -1671,6 +1794,7 @@ mod reusable_loader_tests {
             &fx.descriptor,
             &fx.resolved,
             &fx.entry,
+            None,
             &fx.settings
         )
         .unwrap_err()
@@ -1718,9 +1842,14 @@ fn prepare_checkpoint_plan_sources_with_shape(
         Err(error) => return checkpoint_plan_unservable(request, error.to_string()),
     };
     let operation = checkpoint_plan_operation(request);
-    let Some(descriptor) =
-        crate::inference_runtime::imported_model_descriptor(&family, source, operation)
-    else {
+    let bound_provider =
+        sceneworks_core::checkpoint_loader::bound_provider(&request.model_manifest_entry);
+    let Some(descriptor) = crate::inference_runtime::imported_model_descriptor_as(
+        &family,
+        source,
+        operation,
+        bound_provider,
+    ) else {
         return checkpoint_plan_unservable(
             request,
             format!(
@@ -1747,11 +1876,17 @@ fn prepare_checkpoint_plan_sources_with_shape(
     if adapter.loader_reuse.is_some() && request.portable_aux.has_paths() {
         return Err(WorkerError::InvalidPayload("Portable component bindings for this reusable checkpoint loader must be staged as a complete base closure; local cache fallback is refused".into()));
     }
+    let moss_options = request
+        .native_generation_request()
+        .map_err(WorkerError::InvalidPayload)?
+        .and_then(|native| native.extensions.moss_image)
+        .and_then(|moss| moss.options);
     let reused = prepare_reused_checkpoint_loader(
         adapter,
         &descriptor,
         &resolved,
         &request.model_manifest_entry,
+        moss_options.as_ref(),
         settings,
     )?;
     let (loader_base, mut declared_components, companion_pins) = match reused {
@@ -1762,7 +1897,7 @@ fn prepare_checkpoint_plan_sources_with_shape(
     for component in descriptor.required_components {
         if let Some(source) = declared_components.remove(*component) {
             components.push(CheckpointPlanComponent {
-                id: component,
+                id: (*component).into(),
                 source,
                 consumed: None,
                 pin: None,
@@ -1779,6 +1914,18 @@ fn prepare_checkpoint_plan_sources_with_shape(
         }
         components.push(resolved_component);
     }
+    // What the provider does not require: the step mode's files, already pinned above.
+    components.extend(
+        declared_components
+            .into_iter()
+            .filter(|(id, _)| sceneworks_core::moss_image::is_runtime_optional_component_id(id))
+            .map(|(id, source)| CheckpointPlanComponent {
+                id: id.into(),
+                source,
+                consumed: None,
+                pin: None,
+            }),
+    );
     // Last, because a component is one of the things that CAN consume a layer: only now is the
     // consumed set complete, so only now can "this plan carries bytes nobody loads" be decided.
     if let Err(error) = checkpoint_plan_unconsumed_layers(&resolved, &consumed) {
@@ -1790,6 +1937,7 @@ fn prepare_checkpoint_plan_sources_with_shape(
             resolved,
             adapter,
             descriptor,
+            bound_provider,
             source,
             operation,
             primary: primary_weights,
@@ -2208,7 +2356,7 @@ pub(super) fn checkpoint_plan_load_spec(
         .components
         .iter()
         .fold(LoadSpec::new(sources.primary.clone()), |spec, component| {
-            spec.with_component(component.id, component.source.clone())
+            spec.with_component(component.id.as_ref(), component.source.clone())
         });
     if let Some(root) = &sources.loader_base {
         let reuse = sources
@@ -2478,8 +2626,15 @@ pub(super) async fn generate_checkpoint_plan_stream(
     let load_family = sources.resolved.family().to_owned();
     let load_source = sources.source;
     let load_operation = sources.operation;
+    let load_provider = sources.bound_provider;
     let load_generator = move |_id: &str, spec: &LoadSpec| {
-        crate::inference_runtime::load_imported(&load_family, load_source, load_operation, spec)
+        crate::inference_runtime::load_imported(
+            &load_family,
+            load_source,
+            load_operation,
+            load_provider,
+            spec,
+        )
     };
 
     // Admission is the legacy Krea imported lane's, not a weaker twin (sc-20634 review).

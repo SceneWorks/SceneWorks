@@ -1,9 +1,10 @@
 import { sourcePrecisionLabel } from "../../quantTier.js";
 import { composeNegativePrompt } from "../../data/appearanceCatalog.js";
-import { ltxVideoModelId, ltx25VideoModelId } from "./videoTierHelpers.js";
+import { isLtx23PipelineModel, isLtx25VideoModel } from "./videoTierHelpers.js";
 import { parseResolution } from "../../resolutionMatch.js";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { serializeLora } from "../../presetUtils.js";
+import { jobPresetId } from "../../hooks/useRefModPreset.js";
 import { replacementModeApplies } from "../../videoStudioValidation.js";
 import { isMinimaxH3Entry } from "../../minimaxH3ReferenceResize.js";
 
@@ -137,11 +138,11 @@ export function useVideoSubmission({
       height: stackResolution?.height ?? height,
       quality,
       seed: seed === "" ? null : Number(seed),
-      recipePresetId: selectedPreset?.id ?? null,
+      recipePresetId: jobPresetId(selectedPreset),
       // The studio seeds a selected preset's LoRAs into the visible `loras` (generationStudio's
       // preset-LoRA seed effect), so the client is authoritative for preset LoRAs — tell the
       // server to skip its own merge so edits/removals stick. Parity with the Image Studio.
-      presetLorasResolvedClientSide: selectedPreset ? true : undefined,
+      presetLorasResolvedClientSide: jobPresetId(selectedPreset) ? true : undefined,
       // The client composed the prompt (preset stack and/or Style Catalog wrap), so tell the
       // server to skip its own fold and send the composed string as-is (sc-13136).
       presetPromptResolvedClientSide: stackActive || styleApplied || undefined,
@@ -245,8 +246,8 @@ export function useVideoSubmission({
         // sc-26691: a replayed H3 recipe's reference sizing, only while an H3 model is active
         // (any other family refuses the key at enqueue).
         ...(replayReferenceResize && isMinimaxH3Entry(selectedModel) ? replayReferenceResize : {}),
-        ...(model === ltxVideoModelId ? { ltxPipeline, distilledVariant, ...(sourcePrecisionLabel(selectedModel) ? {} : { precision }) } : {}),
-        ...(model === ltx25VideoModelId
+        ...(isLtx23PipelineModel(selectedModel) ? { ltxPipeline, distilledVariant, ...(sourcePrecisionLabel(selectedModel) ? {} : { precision }) } : {}),
+        ...(isLtx25VideoModel(selectedModel)
           ? {
               transformerVariant,
               vaeDecoder,

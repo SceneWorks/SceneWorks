@@ -1407,8 +1407,8 @@
                 "type": "integer", "minimum": 0,
                 "x-sceneworks-contract": "binding",
                 "x-sceneworks-allow-undeclared": true,
-                "x-sceneworks-readers": [{ "path": "crates/sceneworks-options/src/ref_mods.rs", "anchor": "pub fn max_ref_mods(" }, { "path": "crates/sceneworks-options/src/request_validation.rs", "anchor": "crate::ref_mods::ref_mod_limit_error(" }, { "path": "apps/web/src/videoModelLimits.js", "anchor": "maxRefMods" }],
-                "description": "Maximum saved MiniMax-H3 RefMods (`refModIds`, SW-6056) this model conditions on. ABSENT MEANS 0: a RefMod is Ref2VA reference conditioning, so only a model that declares it may receive one; every other model refuses `refModIds` at submission. RefMods are stored latents and do not count toward `maxCombinedReferenceAssets`."
+                "x-sceneworks-readers": [{ "path": "crates/sceneworks-options/src/ref_mods.rs", "anchor": "pub fn max_ref_mods(" }, { "path": "crates/sceneworks-options/src/request_validation.rs", "anchor": "crate::ref_mods::ref_mod_admission_error(" }, { "path": "apps/web/src/videoModelLimits.js", "anchor": "maxRefMods" }],
+                "description": "Maximum saved MiniMax-H3 RefMods (`refModIds`, SW-6056) this model conditions on. ABSENT MEANS 0: a RefMod is Ref2VA reference conditioning, so only a model that declares it may receive one; every other model refuses `refModIds` at submission. RefMods are stored latents and do not count toward `maxCombinedReferenceAssets`. On an image model each RefMod latent frame, per copy, takes one `maxReferenceAssets` slot (SW-7367)."
               },
               "maxCombinedReferenceAssets": {
                 "type": "integer", "minimum": 0,

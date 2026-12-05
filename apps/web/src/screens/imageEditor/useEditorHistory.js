@@ -142,6 +142,8 @@ export function useEditorHistory({
                 opacity: sl.opacity,
                 blendMode: sl.blendMode,
                 transform: { ...sl.transform },
+                deAi: sl.deAi,
+                replacesLayerIds: sl.replacesLayerIds,
               });
             } else {
               const { image, objectUrl } = await blobToImage(sl.blob);

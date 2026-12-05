@@ -1,0 +1,967 @@
+/* MiniMax-H3 RefMods: creating them (Training Studio), applying them (a settings tab in Video and Image
+   Studio) and the saved library (Models page). Rows, fields and notes here are the same in all three.
+
+   .refmod-fields            auto-fitting field grid, for panels without a fixed width
+   .refmod-note / -meta      quiet text under a control / about a RefMod
+   .refmod-problem           why a RefMod or source can't be used
+   .refmod-disclosure        a closed section whose header says what is set inside it */
+.refmod-picker,
+.refmod-library {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.refmod-studio {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+
+/* Refusals and warnings read as warnings here, not as blue notices. */
+:is(.refmod-picker, .refmod-studio, .refmod-library, .refmod-import) .inline-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.refmod-studio .inline-warning > p {
+  margin: 0 0 8px;
+}
+
+/* ── Text ───────────────────────────────────────────────────────────────── */
+.refmod-note,
+.refmod-meta,
+.refmod-description,
+.refmod-problem {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.refmod-description {
+  color: var(--text);
+}
+
+.refmod-problem {
+  color: var(--danger);
+}
+
+.refmod-empty {
+  margin: 0;
+  padding: 20px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.refmod-text-button,
+.refmod-guide-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+[data-theme="dark"] :is(.refmod-text-button, .refmod-guide-link) {
+  color: var(--accent);
+}
+
+:is(.refmod-text-button, .refmod-guide-link):hover {
+  text-decoration: underline;
+}
+
+.refmod-badge {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.refmod-badge.warning {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.refmods-used {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ── Fields ─────────────────────────────────────────────────────────────── */
+.refmod-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.refmod-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* One label height, with or without an (i), so the controls of a row line up. */
+.refmod-field > .field-label {
+  min-height: 20px;
+}
+
+.refmod-field > select,
+.refmod-field > textarea,
+.refmod-field > input {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+
+.refmod-field > select,
+.refmod-field > input {
+  height: var(--control-h);
+}
+
+.refmod-field-wide,
+.refmod-fields-row,
+.refmod-fields > .refmod-curve-editor {
+  grid-column: 1 / -1;
+}
+
+.refmod-check,
+.refmod-inline-field {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.refmod-check > input {
+  flex: none;
+  width: auto;
+  accent-color: var(--accent);
+}
+
+.refmod-inline-field > input {
+  width: 130px;
+}
+
+.refmod-slider {
+  display: flex;
+  flex: 1 1 160px;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--control-h);
+}
+
+.refmod-slider > input[type="range"] {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+
+.refmod-slider > output {
+  flex: none;
+  min-width: 34px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+}
+
+.refmod-actions,
+.refmod-control-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+/* ── A RefMod's name and facts, in every list ───────────────────────────── */
+.refmod-catalog-summary {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.refmod-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  font-size: 13.5px;
+}
+
+/* ── Applying RefMods: the studio picker ────────────────────────────────── */
+.refmod-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.refmod-picker-head > .refmod-text-button {
+  margin-left: auto;
+}
+
+.refmod-selection-list,
+.refmod-catalog,
+.refmod-sources,
+.refmod-import-problems,
+.refmod-batch-item-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One selected RefMod: what it is, its strength, its options, remove. Anything else it has to say takes
+   a full line below. */
+.refmod-selection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 280px) auto auto;
+  gap: 4px 16px;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.refmod-selection > .refmod-disclosure-body,
+.refmod-selection > p {
+  grid-column: 1 / -1;
+}
+
+.refmod-selection > .icon-btn {
+  grid-row: 1;
+  grid-column: 4;
+  width: 28px;
+  height: 28px;
+}
+
+.refmod-selection > .refmod-disclosure-body {
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--border);
+}
+
+.refmod-strength {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refmod-picker > .lora-add {
+  width: 100%;
+}
+
+.refmod-totals p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.refmod-totals .info-tip {
+  margin-right: 6px;
+}
+
+/* The totals, and what acts on every RefMod. */
+.refmod-picker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.refmod-picker-foot:empty {
+  display: none;
+}
+
+.refmod-picker-foot > .refmod-totals {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.refmod-picker-foot > .refmod-disclosure {
+  margin-left: auto;
+}
+
+.refmod-picker-foot > :is(.refmod-disclosure-body, .inline-warning, .refmod-note) {
+  flex-basis: 100%;
+}
+
+.refmod-prompt-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.refmod-prompt-hint > .field-label {
+  font-weight: 600;
+}
+
+.refmod-prompt-hint > q {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ── Composition: a RefMod's own options, and the request's ─────────────── */
+.refmod-disclosure {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.refmod-disclosure:hover,
+.refmod-disclosure[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.refmod-disclosure > svg {
+  flex: none;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+
+.refmod-disclosure[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+
+.refmod-disclosure-summary {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 200px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.refmod-composition {
+  display: grid;
+  gap: 14px;
+}
+
+.refmod-composition-row {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 8px 16px;
+  align-items: start;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.refmod-composition-title {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.refmod-composition-controls {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.refmod-composition-controls .refmod-control-line > select {
+  width: auto;
+  max-width: 100%;
+}
+
+.refmod-axis {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refmod-axis > input {
+  width: 100%;
+  min-width: 0;
+}
+
+.refmod-curve-editor {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.refmod-curve-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.refmod-curve-preview {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--accent);
+}
+
+/* ── Creating RefMods: Training Studio ──────────────────────────────────── */
+.refmod-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 28px;
+  align-items: start;
+}
+
+.refmod-form-main {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+
+.refmod-section,
+.refmod-tab {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.refmod-form-main .refmod-fields {
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+}
+
+.refmod-section-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.refmod-section-head > h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.refmod-section-count {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.refmod-section-head > .refmod-section-count:last-child {
+  margin-left: auto;
+}
+
+.refmod-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.refmod-add-bar .secondary-action,
+.refmod-import-toggle {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.refmod-folder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.refmod-folder > input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.refmod-folder > .refmod-note {
+  flex-basis: 100%;
+}
+
+.refmod-source {
+  display: grid;
+  grid-template-columns: 18px 48px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.refmod-source-number {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+.refmod-source-thumb {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--text-muted);
+}
+
+.refmod-source-thumb > :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.refmod-source-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.refmod-source-text > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.refmod-source-actions {
+  display: flex;
+}
+
+.refmod-source-actions .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.refmod-source-actions .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.refmod-icon-up {
+  transform: rotate(180deg);
+}
+
+.refmod-source-details {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refmod-source-details > summary {
+  cursor: pointer;
+}
+
+.refmod-source-details > ul {
+  display: grid;
+  gap: 4px;
+  max-height: 240px;
+  margin: 6px 0 0;
+  padding: 0 0 0 14px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.refmod-source-details li > span:first-child {
+  color: var(--text);
+}
+
+.refmod-batch-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  min-height: 54px;
+}
+
+.refmod-batch-row[data-selected="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.refmod-batch-row > .refmod-inline-field {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refmod-batch-row > .refmod-inline-field > input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
+.refmod-batch-row > :is(.refmod-meta, .refmod-problem) {
+  grid-column: 1 / -1;
+  padding-left: 24px;
+}
+
+/* The plan, and what creates it: one column that stays in view beside a long source list. */
+.refmod-plan {
+  position: sticky;
+  top: 16px;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.refmod-plan-result {
+  display: grid;
+  gap: 8px;
+}
+
+.refmod-plan-count {
+  margin: 0;
+}
+
+.refmod-plan-tokens {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.refmod-plan-meter {
+  display: block;
+  overflow: hidden;
+  height: 6px;
+  margin: 8px 0;
+  border-radius: var(--r-pill);
+  background: var(--border);
+}
+
+.refmod-plan-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.refmod-plan-facts {
+  display: grid;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refmod-create {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.refmod-create > .primary-action {
+  width: 100%;
+  justify-content: center;
+}
+
+.refmod-batch-items {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.refmod-batch-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.refmod-created {
+  display: grid;
+  gap: 8px;
+}
+
+/* Choosing a dataset's images. */
+.refmod-items-modal {
+  width: min(920px, 100%);
+}
+
+.refmod-items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  gap: 10px;
+  align-content: start;
+  min-height: 0;
+  padding: 2px;
+  overflow-y: auto;
+}
+
+.refmod-items-grid > .refmod-empty {
+  grid-column: 1 / -1;
+}
+
+.refmod-item {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.refmod-item:hover {
+  border-color: var(--border-strong);
+}
+
+.refmod-item[aria-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
+}
+
+.refmod-item :is(img, video) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  object-fit: cover;
+}
+
+.refmod-item:not([aria-selected="true"]) :is(img, video) {
+  opacity: 0.6;
+}
+
+.refmod-item-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: transparent;
+}
+
+.refmod-item[aria-selected="true"] > .refmod-item-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+
+.refmod-item-name {
+  overflow: hidden;
+  padding: 0 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Importing, and the saved RefMod library ────────────────────────────── */
+.refmod-import,
+.refmod-import-form {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.lora-picker-panel > .refmod-import {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.refmod-import-form,
+.refmod-import-form > .refmod-fields {
+  width: 100%;
+}
+
+.refmod-import-form > .refmod-fields {
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+}
+
+.refmod-import-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.refmod-import-license {
+  width: 100%;
+}
+
+.refmod-catalog-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.refmod-catalog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.refmod-rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.refmod-rename > input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.refmod-inspector {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  width: 100%;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.refmod-inspector dt {
+  color: var(--text-muted);
+}
+
+.refmod-inspector dd {
+  margin: 0;
+}
+
+.refmod-inspector pre {
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+}
+
+/* ── Narrow ─────────────────────────────────────────────────────────────── */
+@media (max-width: 1180px) {
+  .refmod-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .refmod-plan {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .refmod-selection {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .refmod-selection > .icon-btn {
+    grid-column: 3;
+  }
+
+  .refmod-selection > .refmod-strength {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .refmod-composition-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .refmod-axis {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .refmod-axis > input {
+    grid-column: 1 / -1;
+  }
+
+  .refmod-source {
+    grid-template-columns: 18px 40px minmax(0, 1fr);
+  }
+
+  .refmod-source-thumb {
+    width: 40px;
+    height: 40px;
+  }
+
+  .refmod-source-actions {
+    grid-column: 3;
+  }
+
+  .refmod-batch-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

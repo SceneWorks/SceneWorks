@@ -23,6 +23,7 @@ import { useAppContext } from "../context/AppContext.js";
 import { durableTextFits } from "../hooks/useStudioSettings.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { buildYue2JobRequest } from "../yue2Lab.js";
+import { issue, summarize } from "../validation/issues.js";
 
 import { terminalStatuses } from "../jobTypes.js";
 import { YUE2_MODEL_ID, isCoverComponentDownload, composeKind, yue2ModelIdentity, yue2ModelInstalled, yue2PlanRequest, yue2FieldDisabledReason, yue2RequestProblems, yue2RunView, yue2TierRows } from "../yue2Lab.js";
@@ -157,6 +158,10 @@ export function Yue2SongLab({ header }) {
     enabled && settings.tab === "cover",
   );
   const coverRefusal = coverFeedback?.state === "invalid" ? coverFeedback.refusal : null;
+  const activeRefusal = settings.tab === "cover" ? coverRefusal : composeRefusal;
+  const panelValidationSummary = activeRefusal
+    ? summarize([issue.error(activeRefusal.field, activeRefusal.detail)])
+    : null;
 
   if (!model) {
     return (
@@ -275,6 +280,7 @@ export function Yue2SongLab({ header }) {
             tierRows={tierRows}
             createModelDownloadJob={createModelDownloadJob}
             model={model}
+            validationSummary={panelValidationSummary}
           />
 
             <Yue2PresetPanel
@@ -442,6 +448,7 @@ export function Yue2SongLab({ header }) {
             update={update}
             settings={settings}
             why={why}
+            validationSummary={panelValidationSummary}
           />
           </>
         )}

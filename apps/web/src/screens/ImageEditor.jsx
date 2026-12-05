@@ -48,7 +48,7 @@ import { useAppContext } from "../context/AppContext.js";
 import { useScreenActive } from "../context/ScreenActiveContext.js";
 import { appConfirm } from "../appConfirm.jsx";
 
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { assetUrl, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 // sc-24113 — the per-model ordered-reference ceiling. See `imageReferenceLimits.js`.
 import { maxReferencesForModel } from "../imageReferenceLimits.js";
@@ -62,11 +62,12 @@ import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
 import { mossAdvancedDefaults } from "../mossImageAdvanced.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossComponentState, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
-import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking } from "../imageLayers.js";
+import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
 // Pure job builders + model/engine helpers (sc-6112) — extracted to a konva-free module
 // so the Library batch flow can reuse them; imported for internal use and re-exported
 // below to keep this module's public surface (and its tests) unchanged.
+import { DLSS5_DEFAULTS } from "./imageEditor/dlss5.js";
 import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, tileControlNetInstalled, tileControlNetModel, TILE_CONTROLNET_MODEL_ID, sam3SegmentInstalled, sam3SegmentModel, SAM3_SEGMENT_MODEL_ID, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
 import {
   availableUpscaleEngines as upscaleEnginesForPlatform,
@@ -128,6 +129,7 @@ import {
   ImageEditorToolPanel,
 } from "./imageEditor/ImageEditorToolPanel.jsx";
 import { EditorDepthPanel } from "./imageEditor/EditorDepthPanel.jsx";
+import { EditorDlss5Panel } from "./imageEditor/EditorDlss5Panel.jsx";
 
 import { editTransparencyFor, imageBytesCarryAlpha } from "../qwenAlpha.js";
 
@@ -199,6 +201,7 @@ export function ImageEditor() {
     token,
     requestedGpu,
     jobs,
+    jobAction,
     importAsset,
     confirmWorkflowEmbeddingBeforeGeneration,
     purgeAsset,
@@ -216,7 +219,7 @@ export function ImageEditor() {
     createModelDownloadJob,
     editorLaunch = null,
     clearEditorLaunch,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // Project LoRA catalog (sc-10254): fed to the AI Edit LoRA picker, gated to the
     // edit model's compatible families.
     loras = [],
@@ -235,7 +238,7 @@ export function ImageEditor() {
   // Mac UI gating (sc-3486): the upscale tool itself runs in-process on Rust (Real-ESRGAN,
   // sc-3489), so it is available on a gated Mac — this block is a defensive guard that stays
   // null. The second engine (AuraSR) is dropped on Mac (sc-3668) and gated per-engine below.
-  const macUpscaleBlock = macFeatureBlock(macCapabilities, "imageUpscale");
+  const macUpscaleBlock = featureBlock(macCapabilities, "imageUpscale");
   // Smart-select is cache-only at job time: backend capability and a complete
   // Model-Manager SAM3 install are both required before the UI offers a run.
   const smartSelectCapabilitySupported = macCapabilities?.features?.imageSegment?.supported === true;
@@ -260,8 +263,13 @@ export function ImageEditor() {
   // Each live layer owns its decoded `image` + `objectUrl` (revoked on eviction).
   const [working, setWorking] = useState(null);
   const [status, setStatus] = useState({ loading: false, error: "" });
+  const analysisAssetId = working?.source?.assetId;
+  const analysisAsset = useMemo(() => (
+    analysisAssetId ? assets?.find((asset) => asset.id === analysisAssetId) : null
+  ), [analysisAssetId, assets]);
   const analysis = useImageAiAnalysis({
-    assetId: working?.source?.assetId,
+    asset: analysisAsset,
+    assetId: analysisAssetId,
     projectId: working?.source?.projectId ?? activeProject?.id,
     file: working?.source?.originalUpload,
     sourceName: working?.source?.name,
@@ -371,7 +379,9 @@ export function ImageEditor() {
   const [editGuidance, setEditGuidance] = useState("");
   const [mossImageEdit, setMossImageEdit] = useState(mossEditDefaults);
   const [mossEditSettings, setMossEditSettings] = useState(() => ({ ...mossEditGenerationDefaults(), max_sequence_length: 4096, training_shift: 1, negativePrompt: "", mossImageAdvanced: mossAdvancedDefaults() }));
-  const mossEdit = isMossImage(editModel);
+  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
+  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
+  const mossEdit = isMossImage(selectedEditModel ?? editModel);
   // Canvas-extend / outpaint (sc-2556): target output aspect (default "match" = the
   // working size) and how to fill it (crop trims, pad bars, outpaint generates).
   const [editAspect, setEditAspect] = useState("match");
@@ -388,6 +398,7 @@ export function ImageEditor() {
   // structure-lock (controlnet scale). Defaults are the sc-2437 spike's locked recipe.
   const detailModels = detailCapableModels(imageModels);
   const [detailModel, setDetailModel] = useState("");
+  const [dlss5Settings, setDlss5Settings] = useState(DLSS5_DEFAULTS);
   const [detailStrength, setDetailStrength] = useState(0.55);
   const [detailCnScale, setDetailCnScale] = useState(0.7);
   // The tile ControlNet is a hard co-requisite of every detail run (worker `detail.rs`), but it ships as
@@ -435,8 +446,6 @@ export function ImageEditor() {
     if (caps.length && !caps.some((model) => model.id === detailModel)) setDetailModel(caps[0].id);
   }, [imageModels, detailModel]);
 
-  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
-  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
   const mossEditReady = !mossEdit || mossComponentState(selectedEditModel, null, "edit_image").ready;
   let mossEditError = "";
   if (mossEdit) {
@@ -915,6 +924,11 @@ export function ImageEditor() {
   // Every render lands in the same canvas, so Konva has to be told its pixels changed.
   const deAiNodeRef = useRef(null);
   useEffect(() => { deAiNodeRef.current?.getLayer()?.batchDraw(); }, [deAiTool.deAiPreview]);
+  const suppressedLayers = suppressedLayerIds(working?.layers ?? []);
+  const hiddenDuringPreview = deAiTool.deAiPreview?.hidden ?? [];
+  const suppressedDuringPreview = hiddenDuringPreview.length
+    ? suppressedLayerIds(working.layers, hiddenDuringPreview)
+    : suppressedLayers;
 
   // ── Keyboard shortcuts (sc-6111) ───────────────────────────────────────────
   // One editor-scoped window keydown handler. Held behind a ref so the listener is
@@ -1586,6 +1600,7 @@ export function ImageEditor() {
           mossEditSettings,
           referenceAssetIds: mossEdit ? [scratch.id, ...refAssetIds] : null,
           model: editModel,
+          modelEntry: selectedEditModel,
           prompt,
           seed: editSeed,
           width: working.width,
@@ -1677,6 +1692,7 @@ export function ImageEditor() {
     runAiOp,
     runUpscale,
     runDetail,
+    runDlss5,
     runEdit
   } = useEditorAiOps({
     working,
@@ -1733,6 +1749,8 @@ export function ImageEditor() {
   workingRef,
   replaceLayerImage,
   installWorkingImage,
+  setWorking,
+  nextLayerId,
   setEdits,
   setDirty,
   releaseEditorScratchOp
@@ -1853,6 +1871,9 @@ export function ImageEditor() {
 
   // ── Redesign shell derived values / dispatch (epic 10243) ──────────────────
   const activeMeta = EDITOR_TOOL_META[tool];
+  // DLSS 5 runs on Windows hosts only, so a Mac never shows it.
+  const editorTools =
+    macCapabilities?.platform === "macos" ? EDITOR_TOOL_ORDER.filter((key) => key !== "dlss5") : EDITOR_TOOL_ORDER;
   const zoomPct = Math.round(view.scale * 100);
   const layerCount = working ? working.layers.length : 0;
   const docName = working ? working.source.name : "No image open";
@@ -1896,6 +1917,7 @@ export function ImageEditor() {
     upscale: "Pick an engine and factor, then run",
     detail: "Tune detail & structure, then enhance",
     color: "Grade with adjust, levels or curves",
+    dlss5: "Pick a look, then add it as a new layer",
     deai: "Adjust the look, then apply it as a new layer",
     cutout: maskMode
       ? (maskSubTool === "select" ? "Drag a box to select an object with SAM3" : "Paint to refine the cutout selection")
@@ -2157,6 +2179,14 @@ export function ImageEditor() {
   const renderToolPanel = (key) =>
     key === "depth" ? (
       <EditorDepthPanel dirty={dirty} working={working} />
+    ) : key === "dlss5" ? (
+      <EditorDlss5Panel
+        busy={Boolean(aiOp)}
+        onChange={setDlss5Settings}
+        onRun={() => runDlss5(dlss5Settings)}
+        settings={dlss5Settings}
+        working={working}
+      />
     ) : (
       <ImageEditorToolPanel panelKey={key} {...toolPanels[key]} />
     );
@@ -2206,7 +2236,9 @@ export function ImageEditor() {
                         event.stopPropagation();
                         toggleLayerVisible(layer.id);
                       }}
-                      title="Toggle visibility"
+                      title={suppressedLayers.has(layer.id)
+                        ? "Hide the De-AI result to see this source layer"
+                        : "Toggle visibility"}
                       type="button"
                     >
                       {layer.visible ? <IeEyeOpen /> : <IeEyeOff />}
@@ -2216,7 +2248,8 @@ export function ImageEditor() {
                         alt=""
                         className="ie-layer-thumb"
                         src={layer.objectUrl}
-                        style={layer.visible ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
+                        style={layer.visible && !suppressedLayers.has(layer.id)
+                          ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
                       />
                     ) : (
                       <span className="ie-layer-thumb" />
@@ -2295,7 +2328,7 @@ export function ImageEditor() {
 
   const renderInspectorBody = () => (
     <div className="ie-insp-body">
-      {EDITOR_TOOL_ORDER.map((key) => {
+      {editorTools.map((key) => {
         const open = tool === key && panelOpen;
         return (
           <React.Fragment key={key}>
@@ -2493,7 +2526,7 @@ export function ImageEditor() {
       {working ? (
         <nav className="ie-rail" aria-label="Tools">
           <div className="ie-rail-cap">Tools</div>
-          {EDITOR_TOOL_ORDER.map((key) => (
+          {editorTools.map((key) => (
             <button
               className="ie-tool"
               data-active={tool === key}
@@ -2596,7 +2629,7 @@ export function ImageEditor() {
                     rotation={t.rotation}
                     scaleX={t.scaleX}
                     scaleY={t.scaleY}
-                    visible={layer.visible && !deAiTool.deAiPreview?.replaced.includes(layer)}
+                    visible={layer.visible && !suppressedDuringPreview.has(layer.id) && !hiddenDuringPreview.includes(layer)}
                     width={layer.image.naturalWidth}
                     x={t.x}
                     y={t.y}
@@ -2843,7 +2876,9 @@ export function ImageEditor() {
                       ? "Enhancing detail…"
                       : aiOp.label === "smart select"
                         ? "Segmenting…"
-                        : "Working…"}
+                        : aiOp.label === "DLSS 5"
+                          ? "Applying DLSS 5…"
+                          : "Working…"}
               </p>
               <p className="ie-busy-msg">
                 {activeAiJob?.message ||
@@ -2856,6 +2891,16 @@ export function ImageEditor() {
                   <div className="ie-busy-fill" />
                 )}
               </div>
+              {activeAiJob ? (
+                <button
+                  className="ie-btn block"
+                  disabled={activeAiJob.cancelRequested}
+                  onClick={() => jobAction?.(activeAiJob, "cancel")}
+                  type="button"
+                >
+                  {activeAiJob.cancelRequested ? "Canceling…" : "Cancel"}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}

@@ -19,10 +19,10 @@ async function readAllItems(jobId, token, signal) {
 }
 
 // SW-6061: one RefMod batch's items — each dataset's state, progress, error and, once created, the
-// RefMod itself (Use in Video Studio). The rows are the job's per-item results, re-read whenever the
+// RefMod itself (Use in Video Studio / Image Studio). The rows are the job's per-item results, re-read whenever the
 // job moves; a new created item refreshes the RefMod catalog (`onCreated`), since each item is
 // catalogued the moment it finishes.
-export function RefModBatchItems({ job, token, refMods = [], onUse, onCreated }) {
+export function RefModBatchItems({ job, token, refMods = [], onUse, onUseInImage, onCreated }) {
   const [items, setItems] = useState([]);
   const [error, setError] = useState("");
   const created = useRef(0);
@@ -60,7 +60,7 @@ export function RefModBatchItems({ job, token, refMods = [], onUse, onCreated })
       }));
   return (
     <div className="refmod-batch-items">
-      <p className="training-field-hint" role="status">
+      <p className="refmod-note" role="status">
         {counts.succeeded} of {rows.length} created
         {counts.failed ? ` · ${counts.failed} failed` : ""}
         {counts.canceled ? ` · ${counts.canceled} not finished` : ""}
@@ -70,22 +70,35 @@ export function RefModBatchItems({ job, token, refMods = [], onUse, onCreated })
         {rows.map((item) => {
           const refMod = refModsById.get(item.refModId);
           return (
-            <li key={item.itemId} data-status={item.status}>
-              <strong>{item.name || item.refModId}</strong>
-              {item.datasetName ? <span className="muted"> — {item.datasetName}</span> : null}{" "}
-              <span>{describeBatchItemStatus(item)}</span>
-              {item.status === "running" && Number.isFinite(item.progress) ? (
-                <progress aria-label={`${item.name} progress`} max={1} value={item.progress} />
-              ) : null}
-              {item.error ? <p className="inline-warning">{item.error}</p> : null}
-              {item.status === "succeeded" ? (
-                refMod && onUse ? (
-                  <button className="secondary-action" onClick={() => onUse(refMod)} type="button">
-                    Use {item.name} in Video Studio
+            <li className="refmod-batch-item" data-status={item.status} key={item.itemId}>
+              <div className="refmod-catalog-summary">
+                <strong>{item.name || item.refModId}</strong>
+                <span className="refmod-meta">
+                  {item.datasetName ? `${item.datasetName} · ` : ""}
+                  {describeBatchItemStatus(item)}
+                </span>
+                {item.status === "running" && Number.isFinite(item.progress) ? (
+                  <progress aria-label={`${item.name} progress`} max={1} value={item.progress} />
+                ) : null}
+                {item.error ? <span className="refmod-problem">{item.error}</span> : null}
+                {item.status === "succeeded" && !(refMod && onUse) ? <span className="refmod-meta">{item.refModId}</span> : null}
+              </div>
+              {item.status === "succeeded" && refMod && onUse ? (
+                <div className="refmod-actions">
+                  <button aria-label={`Use ${item.name} in Video Studio`} className="secondary-action" onClick={() => onUse(refMod)} type="button">
+                    Use in Video Studio
                   </button>
-                ) : (
-                  <span className="muted"> {item.refModId}</span>
-                )
+                  {onUseInImage ? (
+                    <button
+                      aria-label={`Use ${item.name} in Image Studio`}
+                      className="secondary-action"
+                      onClick={() => onUseInImage(refMod)}
+                      type="button"
+                    >
+                      Use in Image Studio
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </li>
           );

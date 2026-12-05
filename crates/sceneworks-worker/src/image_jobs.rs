@@ -693,6 +693,16 @@ fn explain_image_reference_error(payload: &JsonObject, error: WorkerError) -> Wo
     ))
 }
 
+/// The RefMod rules that need no artifact, for every image model (SW-7367): only MiniMax-H3-Image
+/// takes RefMods, so any other model refuses them here rather than rendering without them, whether
+/// the job came through the API, a replay or a raw queue write.
+pub(crate) fn ref_mod_preflight(request: &ImageRequest) -> WorkerResult<()> {
+    match sceneworks_core::refmod::RefModRequest::from(request).error() {
+        Some(message) => Err(WorkerError::InvalidPayload(message)),
+        None => Ok(()),
+    }
+}
+
 async fn run_image_generate_job_unexplained(
     api: &ApiClient,
     settings: &Settings,
@@ -747,6 +757,7 @@ async fn run_image_generate_job_unexplained(
     }
     validate_flux3_layout_request(&request)?;
     validate_hires_fix_request(&request)?;
+    ref_mod_preflight(&request)?;
     validate_prompt_enhancement_request(&request, settings)?;
     // sc-26241: a named precision tier is honored only on the model and lane that can load it;
     // raw queue writes and stored jobs never passed the API validator.
@@ -1199,6 +1210,82 @@ async fn run_image_generate_job_unexplained(
     Ok(())
 }
 
+/// `rawAdapterSettings` key of the completed Chained Denoise Passes execution receipt (SW-7048).
+pub(crate) const CHAINED_DENOISE_PASSES_RECEIPT_KEY: &str = "workerChainedDenoisePassesReceipt";
+
+/// Extract [`gen_core::WholeJobWorkLimits`] from a model manifest entry, failing closed on any
+/// malformed or unsupported-version `whole_job_limits` block instead of silently falling back to
+/// `WholeJobWorkLimits::v1()`.
+pub(crate) fn whole_job_work_limits_for_manifest(
+    model: &str,
+    entry: &JsonObject,
+) -> WorkerResult<gen_core::WholeJobWorkLimits> {
+    let raw = entry
+        .get("feature_details")
+        .and_then(|d| d.pointer("/chained_denoise_passes/parameter_schema/passes/whole_job_limits"))
+        .or_else(|| entry.get("whole_job_work_limits"));
+    match raw {
+        None | Some(Value::Null) => Ok(gen_core::WholeJobWorkLimits::v1()),
+        Some(value) => {
+            let limits: gen_core::WholeJobWorkLimits = serde_json::from_value(value.clone())
+                .map_err(|err| {
+                    WorkerError::InvalidPayload(format!(
+                        "{model}: invalid whole_job_limits in model manifest: {err}"
+                    ))
+                })?;
+            limits
+                .validate_version()
+                .map_err(|err| WorkerError::InvalidPayload(format!("{model}: {err}")))?;
+            Ok(limits)
+        }
+    }
+}
+
+/// Forward validated `advanced.cfgZeroStar = true` into `gen_core::FeatureParams` so shared
+/// MLX/Candle image and audio pass runners actually dispatch `GuidanceOperator::CfgZeroStar`
+/// (in both single-pass and user-authored chained-pass requests) while preserving the
+/// `features.extra["cfg_zero_star"] = true` feature marker (`SW-7050`, `PAT-1`).
+pub(crate) fn apply_cfg_zero_star_to_features(
+    features: &mut gen_core::FeatureParams,
+    cfg_zero_star: bool,
+) {
+    if !cfg_zero_star {
+        return;
+    }
+    features.extra.insert(
+        gen_core::CfgZeroStarFeature::ID.to_owned(),
+        Value::Bool(true),
+    );
+    match features.chained_denoise_passes.as_mut() {
+        Some(spec) => {
+            for pass in &mut spec.passes {
+                if pass.guidance_operator.is_none() {
+                    pass.guidance_operator =
+                        Some(gen_core::guidance::GuidanceOperator::CfgZeroStar);
+                }
+            }
+        }
+        None => {
+            features.chained_denoise_passes = Some(gen_core::ChainedDenoisePassesSpec::new(vec![
+                gen_core::ChainedDenoisePassEntry {
+                    guidance_operator: Some(gen_core::guidance::GuidanceOperator::CfgZeroStar),
+                    ..Default::default()
+                },
+            ]));
+        }
+    }
+}
+
+/// Extract a [`sceneworks_core::execution_receipt::ChainedDenoisePassesReceipt`] from a
+/// completed image fact (`serde_json::Value`) or job result map (`SW-7048`).
+pub(crate) fn extract_chained_denoise_passes_receipt_value(
+    fact: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    fact.get(CHAINED_DENOISE_PASSES_RECEIPT_KEY)
+        .or_else(|| fact.pointer("/rawAdapterSettings/workerChainedDenoisePassesReceipt"))
+        .cloned()
+}
+
 /// Extract or convert a [`sceneworks_core::execution_receipt::LowResStartReceipt`] from a
 /// completed image fact (`serde_json::Value`) or job result map.
 pub(crate) fn extract_low_res_start_receipt_value(
@@ -1419,6 +1506,12 @@ fn image_execution_receipt(
         low_res_start: asset_writes
             .first()
             .and_then(extract_low_res_start_receipt_value)
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(WorkerError::Json)?,
+        chained_denoise_passes: asset_writes
+            .first()
+            .and_then(extract_chained_denoise_passes_receipt_value)
             .map(serde_json::from_value)
             .transpose()
             .map_err(WorkerError::Json)?,
@@ -1691,6 +1784,7 @@ fn completed_image_receipt_hashes_written_bytes_and_rejects_escape() {
         outputs: low_res_receipt.outputs.clone(),
         stages: low_res_receipt.stages.clone(),
         low_res_start: low_res_receipt.low_res_start.clone(),
+        chained_denoise_passes: low_res_receipt.chained_denoise_passes.clone(),
     };
     let replay_payload = serde_json::json!({
         "model": "flux_dev",
@@ -1918,6 +2012,55 @@ fn completed_image_receipt_keeps_reports_with_their_outputs() {
         .outputs
         .iter()
         .all(|output| output.execution.is_none()));
+}
+
+/// A native batch split to fit in memory: each provider call's report stays with the outputs that
+/// call rendered, and the API accepts the completed job.
+#[cfg(test)]
+#[test]
+fn a_memory_split_batch_completes_with_each_calls_report() {
+    let project = tempfile::tempdir().unwrap();
+    let report = |units: usize, seed: usize| {
+        let fact = |value: Value| serde_json::json!({"state":"resolved","value":value});
+        let draws = (0..units)
+            .map(|index| {
+                serde_json::json!({"output_index":index,"purpose":"initial_noise",
+                    "seed":seed + index,"noise_sha256":null})
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({"state":"resolved","identity":{
+            "version":1,"provider_id":"moss_image_sft","backend":"candle","runtime_id":"fixture",
+            "output_units":units,
+            "sampling":fact(serde_json::json!({"sampler":"euler"})),
+            "schedule":fact(serde_json::json!({"steps":4})),
+            "estimator":{"state":"not_applicable","reason":"none"},
+            "randomness":{"kind":"draws","scheme":"cpu_std_rng","draws":draws},
+            "deterministic_replay":{"kind":"deterministic","scope":"same-device"},
+            "geometry":fact(serde_json::json!({"width":64,"height":64})),
+            "quality_policy":fact(serde_json::json!({"rung":"resident"})),
+            "output_policy":fact(serde_json::json!({"mime":"image/png"})),
+            "provider_choices":{}
+        }})
+    };
+    let reports = [report(2, 41), report(2, 43), report(1, 45)];
+    let facts = (0..5)
+        .map(|index| {
+            let name = format!("{index}.png");
+            std::fs::write(project.path().join(&name), name.as_bytes()).unwrap();
+            serde_json::json!({"assetId":format!("image-{index}"),"index":index,"mediaPath":name,
+                "workerExecutionReport":reports[index / 2]})
+        })
+        .collect::<Vec<_>>();
+    let receipt = fixture_image_execution_receipt(project.path(), &facts, 5).unwrap();
+    for (index, output) in receipt.outputs.iter().enumerate() {
+        assert_eq!(output.execution.as_ref(), Some(&reports[index / 2]));
+    }
+    let result = serde_json::json!({"expectedCount":5,"assetWrites":facts});
+    sceneworks_core::execution_receipt::validate_worker_receipt(
+        &receipt,
+        result.as_object().unwrap(),
+    )
+    .unwrap();
 }
 
 /// Procedural stub generation (sc-3020): a deterministic per-seed gradient per image.
@@ -3166,6 +3309,14 @@ pub(crate) fn write_image_asset(
         fact.insert("parents".into(), json!(moss_input_parents(request)?));
         fact.insert("batchIndex".into(), json!(index));
     }
+    // SW-7367: the RefMods this image was made with (id, strength, options, pinned artifact) and
+    // their composition, in the video fact's shape. Absent when the request carried none.
+    if !request.ref_mod_ids.is_empty() {
+        fact.insert("refModIds".into(), json!(request.ref_mod_ids));
+    }
+    if let Some(composition) = &request.ref_mod_composition {
+        fact.insert("refModComposition".into(), json!(composition));
+    }
     Ok(fact)
 }
 
@@ -3845,7 +3996,7 @@ pub(crate) mod minimax_h3_image;
 // caption-overflow policy, CFG-bound negative prompt) and the per-image provenance facts (engine
 // warnings, adapter apply reports), resolved identically by both arms (sc-25681).
 #[cfg(native_lane)]
-mod lane_controls;
+pub(crate) mod lane_controls;
 // The Candle shared-ladder selector reads the declared activation term so it never prices the same
 // batch and area twice (sc-25690, `candle_memory_strategy::law_geometry`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -4223,6 +4374,9 @@ pub(crate) async fn run_image_detail_job(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, native_lane))]
+mod ref_mod_tests;
 
 #[cfg(target_os = "macos")]
 use tier_resolver::qwen_control_tier_subdir;

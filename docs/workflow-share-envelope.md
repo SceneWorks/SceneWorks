@@ -316,10 +316,11 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `inputs[].kind` | The kind of input image the recipe needs. See [Input images](#input-images-travel-by-shape-not-by-id). |
 | `inputs[].count` | How many of that kind. |
 | `inputs[].controlMode` | For a control input, the conditioning it feeds (`canny`, `depth`, …). |
-| `refMods[].artifactSha256` | **Video.** SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — content identity a recipient can match against their own RefMod catalog. The local RefMod id never travels. |
-| `refMods[].strength` | **Video.** That RefMod's strength, `0..1`. |
-| `refMods[].options` | **Video.** That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
-| `refModComposition` | **Video.** The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
+| `refMods[].artifactSha256` | SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — a recipient's RefMod catalog is matched by it first. The local RefMod id and its name never travel. |
+| `refMods[].latentSha256` | SHA-256 of that RefMod's latent, shape and values only (SW-7369). Exporting and importing rewrite the file's metadata but not its latent, so this is what matches on another install. Absent from files written before it was recorded. |
+| `refMods[].strength` | That RefMod's strength, `0..1`. |
+| `refMods[].options` | That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
+| `refModComposition` | The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
 | `advanced` | The allow-listed subset of the request's advanced settings. See [Advanced settings](#advanced-settings). |
 | `omitted` | Which collections were declared but not recorded. See [The `omitted` marker](#the-omitted-marker). |
 
@@ -395,6 +396,7 @@ smuggled under a scalar key.
 | Key | Shape | What it is |
 | --- | --- | --- |
 | `lowResStart` | `LowResStart` | Versioned `{version:1,k,scale}` recipe parameters. Active content requires outer schema v2; unavailable controls are disclosed on portable import. |
+| `chainedDenoisePasses` | `ChainedDenoisePasses` | Versioned `{version:1,passes:[...]}` chained denoise pass recipe (with decimal-string `u64` explicit seeds). Active content requires outer schema v2; unavailable controls are disclosed on portable import. |
 | `flux3_layout` | `Flux3Layout` | FLUX.3 caption-only soft spatial guidance: version, ordered labeled placement/source/target boxes, null removals, coordinate spaces and attachment-instance selection. Public row fields retain their original precision; unknown provenance fields are withheld. |
 | `flux3_reference_ids` | `StringList` | Up to ten unique attachment-instance identities in submitted reference order, including distinct slots for duplicate assets. Asset paths and identifiers remain separately withheld. |
 | `mossImage` | `MossImageOptions` | Requested MOSS mode, precision, context and author controls, validated through the native contract. |
@@ -570,7 +572,7 @@ times larger.
 | `sourceClip` | **Video.** A clip the run continues, re-times or bridges from. Separate from `source` because "needs a still to start from" and "needs a clip to continue" are different asks of whoever replays it. |
 | `referenceClip` | **Video.** A reference clip the run conditions on — the moving counterpart of `reference`. |
 | `referenceAudio` | **Video.** A reference audio clip the run conditions on — the audible counterpart of `reference`. |
-| `refMod` | **Video.** A saved MiniMax-H3 RefMod (a stored reference latent built from images) the run conditions on. Counted only: a RefMod id names an artifact in the sender's local catalog, so the recipient builds or selects their own. |
+| `refMod` | A saved MiniMax-H3 RefMod (a stored reference latent built from images) the run conditions on. A count; `refMods` carries each one's digests and settings. The resolution report lists them as RefMods this install has or lacks, never as images to supply. |
 
 <!-- END PINNED: input-kinds -->
 
@@ -596,6 +598,7 @@ of field names, sorted, with unknown entries stripped on read:
 | `inputs` | The input-image list. |
 | `advanced.poses` | The pose selection. |
 | `advanced.lowResStart` | Active low-res recipe parameters that could not be safely recorded. |
+| `advanced.chainedDenoisePasses` | Active chained denoise pass recipe parameters that could not be safely recorded or validated locally. |
 | `advanced.phases` | The multi-phase schedule. |
 | `advanced.phases[].loras` | A phase's own LoRA schedule. |
 | `refMods` | The RefMod list (an entry whose strength or options the engine refuses). |
@@ -868,6 +871,7 @@ of scope" different states:
 | --- | --- | --- |
 | `apps/web/src/training/trainingConfig.js` | `trainingConfigSnapshot` | Permanently exempt: trainer hyperparameters are a different namespace, and no training write seam embeds. |
 | `apps/web/src/pageJobState.js` | `shellPayload` | Permanently exempt: read-only in-memory UI shell summary trimming a received job snapshot to `{ advanced: { timelineAction } }`; never submits a job or feeds an embedding write seam. |
+| `apps/web/src/screens/imageStudio/useImageRefMods.js` | `useImageRefMods` | Permanently exempt: the draft Image Studio sends to the RefMod composition preview, `{ advanced: { scheduler } }`; the route queues nothing and feeds no embedding write seam. |
 
 <!-- END PINNED: deferred-builders -->
 
@@ -918,6 +922,7 @@ deferred.
 | `crates/sceneworks-worker/src/video_jobs/mod.rs` | `video_workflow_metadata` | Embeds — the funnel every *generated* clip is encoded through, whatever engine or studio produced it. |
 | `crates/sceneworks-worker/src/video_jobs/seedvr2.rs` | `seedvr2_workflow_metadata` | Embeds — the SeedVR2 video upscale's own clip. macOS + candle-gated; the scan is textual, so it is read on every platform. |
 | `crates/sceneworks-worker/src/segment_jobs.rs` | `run_image_segment_job` | Declines — a smart-select mask has no generation recipe to replay, and is grayscale. |
+| `crates/sceneworks-worker/src/dlss5_jobs.rs` | `run_image_dlss5_job_using` | Declines — an Image Editor DLSS 5 layer is a pass over whatever the document showed, so there is no generation recipe to replay. The editor records the edit and its settings on the image it saves. |
 
 <!-- END PINNED: write-seams -->
 
@@ -1176,9 +1181,13 @@ remain submission checks; portable import explicitly reports this build's
 missing low-res control. The pinned actual v1 reader test demonstrates its
 version refusal rather than assuming an old reader understands new content.
 
-ENG-16 introduces chained passes after APP-2/3 and ENG-7. Its producer must add
-an approved nested schema/validator and v2 share classification before emitting
-an active recipe; no speculative chain schema is recognized here.
+ENG-16 (SW-7048) registers `advanced.chainedDenoisePasses` with frozen nested
+schema `{version:1,passes:[...]}` (decimal-string `u64` explicit seeds) and
+v2 share classification. Active `advanced.chainedDenoisePasses` emits outer
+`schemaVersion: 2`; absent recipes remain outer `schemaVersion: 1`. The reader
+rejects unknown nested versions/fields and active chained-pass recipes
+mislabeled v1; portable import revalidates route availability and records
+`advanced.chainedDenoisePasses` in `omitted` if unsupported locally.
 
 Local carriers use optional `optionsSchemaVersion` (current version 1), separate
 from existing film/training/share schema numbers. Absent means the historical

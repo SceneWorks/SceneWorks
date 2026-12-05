@@ -2171,6 +2171,16 @@ async fn validate_and_canonicalize_merged_generation_payload(
                     return Err(ApiError::bad_request(message));
                 }
             }
+            // SW-7367: a replayed RefMod selection passes the gate a fresh image submission passes:
+            // its pinned file is checked, its reference slots are counted against the merged
+            // references, and a model switched in under a stored selection refuses it. The caller
+            // holds the RefMod lock (`lock_ref_mod_replay`).
+            let entry = merged
+                .get("modelManifestEntry")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            crate::refmods::validate_image_ref_mods(state, &mut merged, &model_id, &entry).await?;
             validate_merged_job_loras(
                 state,
                 project_id.as_deref(),
@@ -3096,6 +3106,10 @@ async fn validate_raw_job_payload(
     }
     if matches!(job_type, JobType::ImageDepth) {
         crate::depth_jobs::validate_raw_image_depth_payload(payload)?;
+    }
+    if matches!(job_type, JobType::ImageDlss5) {
+        sceneworks_core::dlss5::ImageDlss5JobPayload::from_job_payload(payload)
+            .map_err(ApiError::bad_request)?;
     }
     // A trained Iris depth / restoration model named by `irisModel` (sc-25687 / sc-25688) must be a
     // registered model of that task.

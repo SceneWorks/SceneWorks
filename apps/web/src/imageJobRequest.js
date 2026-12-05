@@ -86,7 +86,7 @@ export function imageRewriteReferenceIds(references, mode) {
 }
 
 export function buildImageJobRequest(state) {
-  const mossEdit = isMossEdit(state.model, state.mode);
+  const mossEdit = isMossEdit(state.selectedModel ?? state.model, state.mode);
   const mossReferences = mossEdit ? mossEditReferenceIds(state) : null;
   const {
     // Prompt / resolution overrides — the one legitimate single-vs-batch difference.
@@ -146,6 +146,7 @@ export function buildImageJobRequest(state) {
     pag,
     nag,
     lowResStart,
+    chainedDenoisePasses,
     stepsOverride,
     guidanceOverride,
     guidanceMethod,
@@ -278,6 +279,9 @@ export function buildImageJobRequest(state) {
     // (Krea 2 Turbo, sc-8593), the reference picked in the "Start from an image" panel — sent so the
     // worker's krea arm routes it to img2img latent-init (advanced.strength below).
     loras: mossEdit ? [] : loras,
+    // SW-7367, SW-7368: the saved RefMods and their composition, only on a model that takes them (the caller sends none otherwise).
+    ...(state.refModIds?.length ? { refModIds: state.refModIds } : {}),
+    ...(state.refModComposition ? { refModComposition: state.refModComposition } : {}),
     ...(upscaleEnabled
       ? {
           upscale: upscaleEngineIsRestoration(upscaleEngine)
@@ -337,6 +341,7 @@ export function buildImageJobRequest(state) {
       pag,
       nag,
       lowResStart,
+      chainedDenoisePasses,
       stepsOverride,
       guidanceOverride,
       guidanceMethod,

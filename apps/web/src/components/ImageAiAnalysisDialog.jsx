@@ -67,21 +67,13 @@ function AnalysisDiagnostics({ diagnostics, token }) {
   );
 }
 
-export function ImageAiAnalysisDialog({ run, token, onClose, onRetry }) {
-  const titleId = useId();
-  const pending = run.status === "running";
-  const result = run.result;
+function AnalysisScore({ entry, label, pending, onRetry }) {
+  const { status, result, error } = entry;
   return (
-    <Modal className="image-ai-analysis-modal" labelledBy={titleId} onClose={onClose}>
-      <header>
-        <div>
-          <h2 id={titleId}>Analyze for AI</h2>
-          {run.sourceName ? <p title={run.sourceName}>{run.sourceName}</p> : null}
-        </div>
-        <button onClick={onClose} type="button">{pending ? "Cancel analysis" : "Close"}</button>
-      </header>
+    <section aria-label={label} className="image-ai-analysis-entry">
+      {label ? <h3>{label}</h3> : null}
       <div role="status">
-        {pending ? <p>Analyzing image…</p> : null}
+        {status === "running" ? <p>Analyzing image…</p> : null}
         {result ? (
           <div className="image-ai-analysis-summary">
             <p>
@@ -95,16 +87,46 @@ export function ImageAiAnalysisDialog({ run, token, onClose, onRetry }) {
           </div>
         ) : null}
       </div>
-      {run.status === "failed" ? (
+      {status === "failed" ? (
         <div className="image-ai-analysis-failure">
           <div role="alert">
             <p><strong>Analysis failed</strong></p>
-            <p>{run.error?.message || "The analysis job could not finish."}</p>
+            <p>{error?.message || "The analysis job could not finish."}</p>
           </div>
-          <button onClick={onRetry} type="button">Try again</button>
+          <button disabled={pending} onClick={onRetry} type="button">Try again</button>
         </div>
       ) : null}
-      {result ? <AnalysisDiagnostics diagnostics={result.diagnostics} token={token} /> : null}
+    </section>
+  );
+}
+
+export function ImageAiAnalysisDialog({ run, token, onClose, onRetry }) {
+  const titleId = useId();
+  const [selected, linkedOriginal] = run.analyses;
+  const pending = run.analyses.some(({ status }) => status === "running");
+  return (
+    <Modal className="image-ai-analysis-modal" labelledBy={titleId} onClose={onClose}>
+      <header>
+        <div>
+          <h2 id={titleId}>Analyze for AI</h2>
+          {run.sourceName ? <p title={run.sourceName}>{run.sourceName}</p> : null}
+        </div>
+        <button onClick={onClose} type="button">{pending ? "Cancel analysis" : "Close"}</button>
+      </header>
+      {linkedOriginal ? (
+        <div className="image-ai-analysis-comparison">
+          <AnalysisScore entry={selected} label="Saved edit" pending={pending} onRetry={() => onRetry(0)} />
+          <AnalysisScore entry={linkedOriginal} label="Linked original" pending={pending} onRetry={() => onRetry(1)} />
+        </div>
+      ) : (
+        <AnalysisScore entry={selected} pending={pending} onRetry={() => onRetry(0)} />
+      )}
+      {selected.result ? (
+        <div className="image-ai-analysis-entry">
+          {linkedOriginal ? <h3>Saved edit diagnostics</h3> : null}
+          <AnalysisDiagnostics diagnostics={selected.result.diagnostics} token={token} />
+        </div>
+      ) : null}
     </Modal>
   );
 }

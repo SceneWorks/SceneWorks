@@ -137,6 +137,10 @@ struct AudioRequest {
     /// Output limiter (YuE `save_audio`, upstream `--rescale`, sc-19384): `clamp` (the default) or
     /// `rescale`. `None` ⇒ the model default.
     output_limiter: Option<String>,
+    chained_denoise_passes: sceneworks_core::resolved_options::RouteField<
+        sceneworks_core::options::chained_denoise_passes::ChainedDenoisePassesWireConfig,
+    >,
+    cfg_zero_star: sceneworks_core::resolved_options::RouteField<bool>,
 }
 
 /// Parse a `script` payload value into a multi-speaker dialogue script (sc-13676). The wire shape is
@@ -303,6 +307,12 @@ impl AudioRequest {
                 .map(|value| value as f32),
             quant_tier: string("quantTier").map(|tier| tier.to_lowercase()),
             output_limiter: string("outputLimiter").map(|limiter| limiter.to_lowercase()),
+            chained_denoise_passes:
+                sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(payload)
+                    .chained_denoise_passes,
+            cfg_zero_star:
+                sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(payload)
+                    .cfg_zero_star,
         }
     }
 
@@ -421,6 +431,261 @@ impl AudioRequest {
             .map(str::to_owned)
             .unwrap_or_else(|| "audio".to_owned())
     }
+}
+
+/// Refuse active or malformed `advanced.chainedDenoisePasses` on bespoke audio lanes (e.g.
+/// voice-clone) that do not run the shared pass runner.
+fn reject_unsupported_audio_chained_denoise_passes(
+    request: &AudioRequest,
+    lane_label: &str,
+) -> WorkerResult<()> {
+    match &request.chained_denoise_passes {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null => {}
+        sceneworks_core::resolved_options::RouteField::Invalid => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: malformed or unsupported-version advanced.chainedDenoisePasses",
+                request.model
+            )));
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(_) => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
+                request.model
+            )));
+        }
+    }
+    match &request.cfg_zero_star {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null
+        | sceneworks_core::resolved_options::RouteField::Valid(false) => Ok(()),
+        sceneworks_core::resolved_options::RouteField::Invalid => {
+            Err(WorkerError::InvalidPayload(format!(
+                "{}: malformed advanced.cfgZeroStar",
+                request.model
+            )))
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(true) => {
+            Err(WorkerError::InvalidPayload(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) is not supported on the {lane_label} lane",
+                request.model
+            )))
+        }
+    }
+}
+
+/// Resolve and validate `advanced.cfgZeroStar` for a single-generator audio job, failing closed
+/// on malformed values, unsupported routes, or conflicting explicit pass `guidance_operator`.
+fn resolve_audio_cfg_zero_star(
+    request: &AudioRequest,
+    chained_denoise_passes: Option<&gen_core::ChainedDenoisePassesSpec>,
+) -> WorkerResult<bool> {
+    let enabled = match &request.cfg_zero_star {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null => return Ok(false),
+        sceneworks_core::resolved_options::RouteField::Invalid => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: malformed advanced.cfgZeroStar",
+                request.model
+            )));
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(v) => *v,
+    };
+    if !enabled {
+        return Ok(false);
+    }
+    let supports = request
+        .model_manifest_entry
+        .get("features")
+        .and_then(|f| f.get("cfg_zero_star"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !supports {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{}: The selected audio route does not support CFG-Zero* guidance (advanced.cfgZeroStar).",
+            request.model
+        )));
+    }
+    if let Some(spec) = chained_denoise_passes {
+        for (index, pass) in spec.passes.iter().enumerate() {
+            if let Some(op) = pass.guidance_operator {
+                if op != gen_core::guidance::GuidanceOperator::CfgZeroStar {
+                    return Err(WorkerError::InvalidPayload(format!(
+                        "{}: advanced.cfgZeroStar conflicts with explicit pass {index} guidance_operator '{}'",
+                        request.model,
+                        op.name()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Resolve and pre-load validate `advanced.chainedDenoisePasses` for a single-generator audio job,
+/// failing closed on malformed/unsupported-version payloads, invalid `whole_job_limits`, guidance
+/// capability mismatches, and retained audio output byte ceilings (`§6.15`, `SW-7048`).
+fn resolve_audio_chained_denoise_passes(
+    request: &AudioRequest,
+    steps: Option<u32>,
+    guidance: Option<f32>,
+    target_duration: Option<f32>,
+) -> WorkerResult<Option<gen_core::ChainedDenoisePassesSpec>> {
+    let wire = match &request.chained_denoise_passes {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null => return Ok(None),
+        sceneworks_core::resolved_options::RouteField::Invalid => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: malformed or unsupported-version advanced.chainedDenoisePasses",
+                request.model
+            )));
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(wire) => wire,
+    };
+    let supports = request
+        .model_manifest_entry
+        .get("features")
+        .and_then(|f| f.get("chained_denoise_passes"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !supports {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{}: The selected audio route does not support chained denoise passes.",
+            request.model
+        )));
+    }
+    let limits = match request.model_manifest_entry.as_object() {
+        Some(obj) => crate::image_jobs::whole_job_work_limits_for_manifest(&request.model, obj)?,
+        None => gen_core::WholeJobWorkLimits::v1(),
+    };
+    let raw = serde_json::to_value(wire).map_err(WorkerError::Json)?;
+    let spec: gen_core::ChainedDenoisePassesSpec =
+        serde_json::from_value(raw).map_err(WorkerError::Json)?;
+    spec.validate_structure(&request.model)
+        .map_err(|err| WorkerError::InvalidPayload(err.to_string()))?;
+
+    let supports_guidance = request
+        .model_manifest_entry
+        .get("audio")
+        .and_then(|a| a.get("supportsGuidance"))
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            request
+                .model_manifest_entry
+                .get("defaults")
+                .and_then(|d| d.get("guidanceScale"))
+                .and_then(Value::as_f64)
+                .is_some_and(|v| v > 0.0)
+        });
+    for (index, pass) in spec.passes.iter().enumerate() {
+        if !supports_guidance && pass.guidance.is_some() {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: chained_denoise_passes pass {index} sets guidance on a route without a guidance axis",
+                request.model
+            )));
+        }
+        if !supports_guidance && pass.guidance_operator.is_some() {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: chained_denoise_passes pass {index} sets guidance_operator on a route without a guidance axis",
+                request.model
+            )));
+        }
+    }
+
+    let default_steps = request
+        .model_manifest_entry
+        .get("defaults")
+        .and_then(|d| d.get("steps"))
+        .and_then(Value::as_u64)
+        .and_then(|s| u32::try_from(s).ok())
+        .unwrap_or_else(|| steps.unwrap_or(50));
+
+    let accounting = gen_core::validate_chained_denoise_spec_work(
+        &spec,
+        1,
+        steps,
+        None,
+        guidance,
+        default_steps,
+        "euler",
+        None,
+        supports_guidance,
+        false,
+        None,
+        gen_core::OutputChannels::Rgb,
+        false,
+        1,
+        &[],
+        &limits,
+    )
+    .map_err(|refusal| WorkerError::InvalidPayload(refusal.to_string()))?;
+
+    let duration_secs = target_duration
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("audio")
+                .and_then(|a| a.get("maxDurationSecs"))
+                .and_then(Value::as_f64)
+                .map(|d| d as f32)
+        })
+        .unwrap_or(0.0);
+    if duration_secs != 0.0 {
+        let sample_rate = request
+            .model_manifest_entry
+            .get("audio")
+            .and_then(|a| a.get("sampleRates"))
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_u64)
+                    .filter_map(|sr| u32::try_from(sr).ok())
+                    .max()
+            })
+            .or_else(|| {
+                request
+                    .model_manifest_entry
+                    .get("audio")
+                    .and_then(|a| a.get("sampleRate"))
+                    .and_then(Value::as_u64)
+                    .and_then(|sr| u32::try_from(sr).ok())
+            })
+            .unwrap_or(44_100);
+        let audio_bytes =
+            gen_core::checked_audio_output_bytes(duration_secs, sample_rate, 2, 4, &limits)
+                .map_err(|refusal| WorkerError::InvalidPayload(refusal.to_string()))?;
+        let total_retained = accounting
+            .retained_output_bytes
+            .checked_add(audio_bytes)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    gen_core::WholeJobWorkRefusal::overflow(
+                        &limits,
+                        "retained_output_bytes",
+                        limits.max_retained_output_bytes,
+                        "audio retained output bytes overflowed",
+                    )
+                    .to_string(),
+                )
+            })?;
+        if total_retained > limits.max_retained_output_bytes {
+            return Err(WorkerError::InvalidPayload(
+                gen_core::WholeJobWorkRefusal::exceeded(
+                    &limits,
+                    gen_core::WholeJobWorkIssueCode::WholeJobRetainedOutputBytesExceeded,
+                    "retained_output_bytes",
+                    total_retained,
+                    limits.max_retained_output_bytes,
+                    format!(
+                        "{}: audio retained output bytes {total_retained} exceeds cap {}",
+                        request.model, limits.max_retained_output_bytes
+                    ),
+                )
+                .to_string(),
+            ));
+        }
+    }
+    Ok(Some(spec))
 }
 
 /// Per-job invariants for the single audio clip this job produces — the audio twin of `VideoPlan`.
@@ -1129,11 +1394,13 @@ async fn run_audio_generate_job_using(
             (track, Some(execution), Vec::new())
         }
         AudioSynthesis::VoiceClone(plan) => {
+            reject_unsupported_audio_chained_denoise_passes(&request, "voice-clone")?;
             let (track, stages) =
                 run_voice_clone_synthesis_completed(api, settings, job, &request, plan).await?;
             (track, None, stages)
         }
         AudioSynthesis::NativeVoiceClone(plan) => {
+            reject_unsupported_audio_chained_denoise_passes(&request, "native voice-clone")?;
             let (track, execution) =
                 run_native_voice_clone_synthesis_completed(api, settings, job, &request, plan)
                     .await?;
@@ -1684,7 +1951,10 @@ async fn run_audio_synthesis_with_completed(
             components.insert("sft_cover".to_string(), source);
         }
     }
-    let req = GenerationRequest {
+    let chained_denoise_passes =
+        resolve_audio_chained_denoise_passes(request, steps, guidance, target_duration)?;
+    let cfg_zero_star = resolve_audio_cfg_zero_star(request, chained_denoise_passes.as_ref())?;
+    let mut req = GenerationRequest {
         prompt,
         negative_prompt,
         seed,
@@ -1714,6 +1984,8 @@ async fn run_audio_synthesis_with_completed(
         cancel: cancel.clone(),
         ..Default::default()
     };
+    req.features.chained_denoise_passes = chained_denoise_passes;
+    crate::image_jobs::apply_cfg_zero_star_to_features(&mut req.features, cfg_zero_star);
     let quantize = tier.and_then(|tier| tier.quantize);
     let handle = {
         crate::load_progress::spawn_blocking(move || -> WorkerResult<(gen_core::AudioTrack, gen_core::generator::ExecutionIdentity)> {
@@ -7201,5 +7473,145 @@ mod yue_job_surface_tests {
             "the q8 job stages the q8 stage-2 subdir"
         );
         assert!(seen.components.contains_key("xcodec"));
+    }
+
+    #[test]
+    fn audio_chained_denoise_passes_fails_closed_on_malformed_payload_and_oversized_bytes() {
+        let entry = json!({
+            "id": "moss_sfx_v2",
+            "type": "audio",
+            "defaults": { "steps": 50, "guidanceScale": 4.0 },
+            "audio": { "supportsGuidance": true, "sampleRates": [24000, 48000], "maxDurationSecs": 30 },
+            "features": { "chained_denoise_passes": true }
+        });
+
+        // 1. Malformed / unsupported-version chainedDenoisePasses MUST fail closed (NOT silently map to None).
+        let bad_version = json!({
+            "projectId": "p",
+            "model": "moss_sfx_v2",
+            "prompt": "rain on tin roof",
+            "steps": 12,
+            "guidance": 4.0,
+            "targetDurationSecs": 5.0,
+            "advanced": {
+                "chainedDenoisePasses": { "version": 99, "passes": [{ "steps": 6 }] }
+            },
+            "modelManifestEntry": entry.clone()
+        });
+        let bad_req = AudioRequest::from_payload(bad_version.as_object().unwrap());
+        let err = resolve_audio_chained_denoise_passes(
+            &bad_req,
+            bad_req.steps,
+            bad_req.effective_guidance(),
+            bad_req.target_duration_secs,
+        )
+        .expect_err("unsupported chainedDenoisePasses version must fail closed");
+        assert!(matches!(err, WorkerError::InvalidPayload(_)), "{err:?}");
+
+        // 2. Malformed feature_details whole_job_limits fails closed.
+        let mut bad_limits_entry = entry.clone();
+        bad_limits_entry["feature_details"] = json!({
+            "chained_denoise_passes": {
+                "parameter_schema": { "passes": { "whole_job_limits": { "version": 77 } } }
+            }
+        });
+        let bad_limits_payload = json!({
+            "projectId": "p",
+            "model": "moss_sfx_v2",
+            "prompt": "rain",
+            "steps": 12,
+            "targetDurationSecs": 5.0,
+            "advanced": {
+                "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 6 }] }
+            },
+            "modelManifestEntry": bad_limits_entry
+        });
+        let bad_limits_req = AudioRequest::from_payload(bad_limits_payload.as_object().unwrap());
+        let err = resolve_audio_chained_denoise_passes(
+            &bad_limits_req,
+            bad_limits_req.steps,
+            bad_limits_req.effective_guidance(),
+            bad_limits_req.target_duration_secs,
+        )
+        .expect_err("malformed whole_job_limits must fail closed");
+        assert!(err.to_string().contains("whole_job_limits"), "{err}");
+
+        // 3. Oversized audio duration/bytes (using max(sampleRates)=48000) is refused.
+        let mut tight_entry = entry.clone();
+        tight_entry["feature_details"] = json!({
+            "chained_denoise_passes": {
+                "parameter_schema": {
+                    "passes": {
+                        "whole_job_limits": {
+                            "version": 1,
+                            "max_authored_passes": 16,
+                            "max_total_passes_per_sample": 32,
+                            "max_expanded_passes": 256,
+                            "max_executed_outer_steps": 16384,
+                            "max_solver_evaluations": 65536,
+                            "max_endpoint_evaluations": 1024,
+                            "max_retained_output_bytes": 1_000_000u64
+                        }
+                    }
+                }
+            }
+        });
+        let oversized_payload = json!({
+            "projectId": "p",
+            "model": "moss_sfx_v2",
+            "prompt": "rain",
+            "steps": 12,
+            "guidance": 4.0,
+            "targetDurationSecs": 10.0,
+            "advanced": {
+                "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 6 }] }
+            },
+            "modelManifestEntry": tight_entry
+        });
+        let oversized_req = AudioRequest::from_payload(oversized_payload.as_object().unwrap());
+        let err = resolve_audio_chained_denoise_passes(
+            &oversized_req,
+            oversized_req.steps,
+            oversized_req.effective_guidance(),
+            oversized_req.target_duration_secs,
+        )
+        .expect_err("10s @ 48kHz stereo f32 (3.84 MB) must exceed 1 MB cap");
+        assert!(
+            err.to_string()
+                .contains("whole_job_retained_output_bytes_exceeded"),
+            "{err}"
+        );
+
+        // 4. Valid audio chain is accepted and lowers into gen_core::ChainedDenoisePassesSpec.
+        let valid_payload = json!({
+            "projectId": "p",
+            "model": "moss_sfx_v2",
+            "prompt": "rain on tin roof",
+            "steps": 12,
+            "guidance": 4.0,
+            "targetDurationSecs": 5.0,
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 8, "denoise": 1.0 },
+                        { "steps": 4, "denoise": 0.5, "transition": { "kind": "renoise" } }
+                    ]
+                }
+            },
+            "modelManifestEntry": entry
+        });
+        let valid_req = AudioRequest::from_payload(valid_payload.as_object().unwrap());
+        let spec = resolve_audio_chained_denoise_passes(
+            &valid_req,
+            valid_req.steps,
+            valid_req.effective_guidance(),
+            valid_req.target_duration_secs,
+        )
+        .expect("valid audio chain must be accepted")
+        .expect("chained spec present");
+        assert_eq!(spec.passes.len(), 2);
+        assert_eq!(spec.passes[0].steps, Some(8));
+        assert_eq!(spec.passes[1].steps, Some(4));
     }
 }

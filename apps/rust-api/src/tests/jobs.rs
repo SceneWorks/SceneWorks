@@ -15568,6 +15568,8 @@ fn interleave_job_validation_bounds_prompt_images_and_assets() {
         seed: None,
         requested_gpu: "auto".to_owned(),
         advanced: serde_json::Map::new(),
+        ref_mod_ids: (),
+        ref_mod_composition: (),
     };
     assert!(crate::validate_interleave_job(&base).is_ok());
 
@@ -21530,4 +21532,77 @@ async fn standalone_upscale_jobs_admit_lossy_attention_by_engine_through_create_
         );
         assert_eq!(body["field"], field, "{job_type}: {body}");
     }
+}
+
+/// SW-F396 — a DLSS 5 job names no model, so the raw queue route must accept it without one. Only a
+/// worker that is set up for DLSS 5 claims it, and its result is saved as an image.
+#[tokio::test]
+async fn image_dlss5_job_is_queued_without_a_model_and_publishes_an_image() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let (app, _state) = create_app_with_state(test_settings(&temp_dir)).expect("app creates");
+    let (_, project) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/projects",
+        json!({ "name": "DLSS 5" }),
+    )
+    .await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let project_path = std::path::PathBuf::from(project["path"].as_str().unwrap());
+    let post = |settings: Value| {
+        request(
+            app.clone(),
+            "POST",
+            "/api/v1/jobs",
+            json!({
+                "type": "image_dlss5", "projectId": project_id, "requestedGpu": "auto",
+                "payload": {
+                    "projectId": project_id, "sourceAssetId": "asset_src", "settings": settings,
+                }
+            }),
+        )
+    };
+    for bad in [
+        json!({ "strength": 2.5 }),
+        json!({ "style": "vivid" }),
+        // Nothing in a request can say which program runs.
+        json!({ "toolDir": "C:/elsewhere" }),
+    ] {
+        let (status, body) = post(bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} -> {body}");
+    }
+    let (status, job) = post(json!({ "style": "cinematic", "strength": 1.5 })).await;
+    assert!(status.is_success(), "{status} {job}");
+    let job_id = job["id"].as_str().unwrap().to_owned();
+
+    claim_job_as_worker_on_route(
+        &app,
+        &job_id,
+        "dlss5-worker",
+        &["gpu", "image_dlss5"],
+        TestPortableRoute::CandleWindows,
+    )
+    .await;
+    let media = "assets/images/genset_dlss5/result.png";
+    std::fs::create_dir_all(project_path.join("assets/images/genset_dlss5")).unwrap();
+    std::fs::write(project_path.join(media), depth_source_png()).unwrap();
+    let (status, completed) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed", "stage": "completed", "progress": 1,
+            "message": "DLSS 5 complete.", "workerId": "dlss5-worker",
+            "result": { "generationSetId": "genset_dlss5", "assetWrites": [{
+                "assetId": "asset_dlss5", "type": "image", "mediaPath": media,
+                "mimeType": "image/png", "width": 2, "height": 2, "count": 1, "seed": 0,
+                "displayName": "photo (DLSS 5)", "createdAt": "2026-12-04T00:00:00Z",
+                "mode": "image_dlss5", "model": "dlss5", "adapter": "video2dlssnr",
+                "prompt": "", "loras": [], "parents": ["asset_src"],
+            }] }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["result"]["assetIds"], json!(["asset_dlss5"]));
 }

@@ -121,6 +121,23 @@ describe("workflowReplayValidation", () => {
     expect(summary.surfaced[0].message).toContain("will differ from the one you were sent");
   });
 
+  it.each(["image", "video"])("does not block on a RefMod this install lacks, and names it and the %s (SW-7369)", (kind) => {
+    const detail = "RefMod 1 of 1 (file abababababab…) is not saved on this install.";
+    const summary = summaryFor({
+      share: { sceneworksWorkflow: kind },
+      report: report({
+        runnable: false,
+        loras: [{ name: "Aurora", state: "missing" }],
+        refMods: [{ state: "missing", detail }],
+      }),
+    });
+    expect(summary.ready).toBe(true);
+    expect(summary.surfaced.map((item) => [item.kind, item.message])).toEqual([
+      ["advisory", `Aurora is not on this install and will not be applied, so the ${kind} will differ from the one you were sent.`],
+      ["advisory", `${detail} Without it, the ${kind} will differ from the one you were sent.`],
+    ]);
+  });
+
   it("does not block on an omitted collection or an absent style, and surfaces both", () => {
     const summary = summaryFor({
       report: report({

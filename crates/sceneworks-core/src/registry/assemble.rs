@@ -129,7 +129,7 @@ impl SgaRoute {
     fn to_generator_route(&self) -> GeneratorRoute {
         let mut features = BTreeMap::new();
         for feature in &self.features {
-            if feature.feature_id == "low_res_start" && feature.applicable {
+            if feature.applicable {
                 let value = serde_json::to_value(feature)
                     .expect("serializable ExportedFeatureApplicabilityV2");
                 features.insert(feature.feature_id.clone(), value);
@@ -524,23 +524,65 @@ pub fn assemble(
         };
         let mut features = BTreeMap::new();
         let mut feature_details = BTreeMap::new();
-        if product.model_type == "image" && !routes.is_empty() {
-            let low_res_applicable = routes.values().all(|route| {
-                route
-                    .features
-                    .get("low_res_start")
-                    .and_then(|detail| detail.get("applicable"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            });
-            if low_res_applicable {
-                features.insert("low_res_start".to_owned(), true);
-                if let Some(detail) = routes
-                    .get("mlx")
-                    .or_else(|| routes.get("candle"))
-                    .and_then(|route| route.features.get("low_res_start"))
-                {
-                    feature_details.insert("low_res_start".to_owned(), detail.clone());
+        let mut generator_routes: Vec<&GeneratorRoute> = Vec::new();
+        if !routes.is_empty() {
+            // Prefer MLX then Candle ordering for deterministic detail selection.
+            for backend in ["mlx", "candle"] {
+                if let Some(route) = routes.get(backend) {
+                    generator_routes.push(route);
+                }
+            }
+            for (backend, route) in &routes {
+                if backend != "mlx" && backend != "candle" {
+                    generator_routes.push(route);
+                }
+            }
+        }
+        if !video_routes.is_empty() {
+            for backend in ["mlx", "candle"] {
+                if let Some(modes) = video_routes.get(backend) {
+                    for mode in modes {
+                        generator_routes.extend(mode.engines.iter());
+                    }
+                }
+            }
+            for (backend, modes) in &video_routes {
+                if backend != "mlx" && backend != "candle" {
+                    for mode in modes {
+                        generator_routes.extend(mode.engines.iter());
+                    }
+                }
+            }
+        }
+        if !provider_routes.is_empty() {
+            for backend in ["mlx", "candle"] {
+                if let Some(providers) = provider_routes.get(backend) {
+                    generator_routes.extend(providers.iter().filter_map(|p| p.generator.as_ref()));
+                }
+            }
+            for (backend, providers) in &provider_routes {
+                if backend != "mlx" && backend != "candle" {
+                    generator_routes.extend(providers.iter().filter_map(|p| p.generator.as_ref()));
+                }
+            }
+        }
+        if let Some(primary_route) = generator_routes.first() {
+            let candidate_ids: BTreeSet<&str> =
+                primary_route.features.keys().map(String::as_str).collect();
+            for feature_id in candidate_ids {
+                let all_applicable = generator_routes.iter().all(|route| {
+                    route
+                        .features
+                        .get(feature_id)
+                        .and_then(|detail| detail.get("applicable"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                });
+                if all_applicable {
+                    features.insert(feature_id.to_owned(), true);
+                    if let Some(detail) = primary_route.features.get(feature_id) {
+                        feature_details.insert(feature_id.to_owned(), detail.clone());
+                    }
                 }
             }
         }

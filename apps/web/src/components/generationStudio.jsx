@@ -35,6 +35,7 @@ import { defaultTierSelection, sourcePrecisionLabel, tierQuantize } from "../qua
 import { readLastTier, writeLastTier } from "../lastTierStore.js";
 import { readDefaultGenerationQuality } from "../generationQuality.js";
 import { errorMessage } from "../errorMessage.js";
+import { appliedPresetDefaults, carriedRefModPreset } from "../hooks/useRefModPreset.js";
 
 const completedResultFallbackMs = 30000;
 
@@ -412,6 +413,8 @@ export function useGenerationStudio({
   // on top of whatever model + mode the studio is on. Separate from the base model preset
   // (selectedPresetId) — model presets stay single-select, general presets stack.
   initialGeneralStackIds = [],
+  // SW-7368: also offer the RefMods and composition of the other studio's presets.
+  carryRefModPresets = false,
 }) {
   const [selectedPresetId, setSelectedPresetId] = useState(initialPresetId);
   const [generalStackIds, setGeneralStackIds] = useState(initialGeneralStackIds);
@@ -430,7 +433,11 @@ export function useGenerationStudio({
       return;
     }
     if (!models.some((item) => item.id === model)) {
-      setModel(models[0]?.id ?? fallbackModelId);
+      const nextModelId =
+        !model && fallbackModelId && models.some((item) => item.id === fallbackModelId)
+          ? fallbackModelId
+          : (models[0]?.id ?? fallbackModelId);
+      setModel(nextModelId);
     }
   }, [models, model, setModel, fallbackModelId, preserveMissingModel]);
 
@@ -486,8 +493,10 @@ export function useGenerationStudio({
           preset.kind !== "general" &&
           presetMatchesWorkflow(preset, mode) &&
           presetMatchesModel(preset, selectedModel, models),
+      ).concat(
+        carryRefModPresets ? presets.map((preset) => carriedRefModPreset(preset, selectedModel)).filter(Boolean) : [],
       ),
-    [presets, mode, selectedModel, models],
+    [presets, mode, selectedModel, models, carryRefModPresets],
   );
   // General (model-agnostic) presets are available on every model in every mode.
   const availableGeneralPresets = useMemo(
@@ -531,7 +540,7 @@ export function useGenerationStudio({
       return;
     }
     if (!selectedPreset) {
-      setSelectedPresetId(availablePresets[0]?.id ?? noPresetId);
+      setSelectedPresetId(availablePresets.find((preset) => !preset.refModsOnly)?.id ?? noPresetId);
     }
   }, [presets.length, models.length, availablePresets, selectedPresetId, selectedPreset]);
 
@@ -849,7 +858,7 @@ export function useSavePreset({
       }
       return;
     }
-    const defaults = selectedPreset.defaults ?? {};
+    const defaults = appliedPresetDefaults(selectedPreset.defaults);
     for (const [key, setter] of presetDefaultFields) {
       if (Object.prototype.hasOwnProperty.call(defaults, key)) {
         applyPresetDefault(presetDefaultSnapshots, key, setter, defaults[key]);

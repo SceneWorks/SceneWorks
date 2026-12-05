@@ -36,10 +36,10 @@ use crate::{
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JsonObject, ProgressStage, WorkerStatus};
 use sceneworks_core::refmod::inference::RefModFolderOptions;
 use sceneworks_core::refmod::{
-    parse_refmod_batch_items, refmod_artifact_path, refmod_extract_fingerprint,
-    PublishedRefModArtifact, RefModBatchItem, RefModBatchItemStatus, RefModDecodedMedia,
-    RefModEngine, RefModExtractHooks, RefModExtractRequest, RefModExtractSession, RefModMaskSpec,
-    RefModSessionKey, RefModSourcesSpec, RefModVaeIdentity,
+    parse_refmod_batch_items, refmod_artifact_path, refmod_encoder_from_payload,
+    refmod_extract_fingerprint, PublishedRefModArtifact, RefModBatchItem, RefModBatchItemStatus,
+    RefModDecodedMedia, RefModEncoder, RefModEngine, RefModExtractHooks, RefModExtractRequest,
+    RefModExtractSession, RefModMaskSpec, RefModSessionKey, RefModSourcesSpec, RefModVaeIdentity,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -66,6 +66,8 @@ pub(crate) struct RefModBatchJob {
     pub mask: Option<RefModMaskSpec>,
     pub load: RefModFolderOptions,
     pub vae: RefModVaeIdentity,
+    /// The installed encoder every item loads (see [`RefModCreateJob::encoder`]).
+    pub encoder: RefModEncoder,
     /// Whether the job's model sources were frozen by its portable binding.
     pub frozen_sources: bool,
 }
@@ -79,12 +81,14 @@ impl RefModBatchJob {
             spec: RefModSourcesSpec {
                 inputs: vec![sceneworks_core::refmod::RefModInput::Dataset {
                     dataset_id: item.dataset_id.clone(),
+                    item_ids: item.item_ids.clone(),
                 }],
                 mask: self.mask.clone(),
                 load: self.load,
             },
             recipe: item.recipe.clone(),
             vae: self.vae.clone(),
+            encoder: self.encoder.clone(),
             frozen_sources: self.frozen_sources,
         }
     }
@@ -122,12 +126,15 @@ pub(crate) fn parse_ref_mod_batch_job(
         payload.get("vae").cloned().unwrap_or(Value::Null),
     )
     .map_err(|_| invalid("A RefMod batch needs the H3 video VAE identity (vae)".to_owned()))?;
+    let encoder =
+        refmod_encoder_from_payload(payload, &vae).map_err(|error| invalid(error.message))?;
     Ok(RefModBatchJob {
         project_id,
         items,
         mask,
         load,
         vae,
+        encoder,
         frozen_sources,
     })
 }

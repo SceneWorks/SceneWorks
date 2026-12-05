@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot } from "../testUtils/dom.js";
 import { useSendToStudio } from "./useSendToStudio.js";
 
-describe("sendRefModToVideo (SW-6056)", () => {
+describe("sendRefModToVideo / sendRefModToImage (SW-6056, SW-7369)", () => {
   let container;
   let root;
   let actions;
@@ -56,6 +56,16 @@ describe("sendRefModToVideo (SW-6056)", () => {
         mode: "reference_to_video",
       }),
     );
+  });
+
+  it("launches Image Studio with the RefMod and leaves the model to it (SW-7369)", async () => {
+    const props = await mount();
+    await act(async () => actions.sendRefModToImage({ id: "refmod_ada", name: "Ada", baseModel: "minimax_h3_ref" }));
+    expect(props.setActiveView).toHaveBeenCalledWith("Image");
+    expect(props.stableHydrateLaunchDomains).toHaveBeenCalledWith("Image", "project_1");
+    expect(props.setStudioLaunch).toHaveBeenCalledWith({
+      id: expect.any(String), view: "Image", refModId: "refmod_ada", refModName: "Ada",
+    });
   });
 
   it("launches nothing when hydration fails or the project changed meanwhile", async () => {
@@ -117,5 +127,13 @@ describe("openRefModCreation (SW-6062)", () => {
       expect.objectContaining({ view: "Train", action: "refmod", id: expect.any(String) }),
     );
     expect(props.setActiveView).toHaveBeenCalledWith("Train");
+
+    // "Reuse recipe" carries the RefMod; "Manage RefMods" opens the Models page on its RefMods tab.
+    const ada = { id: "refmod_ada", recipe: { shortEdge: 768 } };
+    await act(async () => actions.openRefModCreation(ada));
+    expect(props.setStudioLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "Train", recipeOf: ada }));
+    await act(async () => actions.openRefModLibrary());
+    expect(props.setStudioLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "Models", tab: "refmod" }));
+    expect(props.setActiveView).toHaveBeenLastCalledWith("Models");
   });
 });

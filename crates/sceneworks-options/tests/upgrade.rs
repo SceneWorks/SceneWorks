@@ -218,6 +218,24 @@ fn fresh_generation_strips_machine_decisions_but_retains_source_identity() {
             "sampler": "euler"
         })
     );
+
+    // Regenerate / fresh generation also strips workerChainedDenoisePassesReceipt & workerLowResStartReport.
+    let with_receipt = json!({
+        "seed": 123,
+        "advanced": {
+            "workerChainedDenoisePassesReceipt": { "version": 1, "backend": "mlx", "passes": [] },
+            "workerLowResStartReport": { "applied": true },
+            "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 4 }] }
+        }
+    });
+    let mut fresh_receipt = with_receipt.as_object().unwrap().clone();
+    strip_machine_decisions(&mut fresh_receipt);
+    assert_eq!(
+        fresh_receipt["advanced"],
+        json!({
+            "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 4 }] }
+        })
+    );
 }
 
 #[test]
