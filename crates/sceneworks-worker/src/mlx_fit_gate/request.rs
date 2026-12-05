@@ -1683,11 +1683,79 @@ pub(crate) fn select_request_with_budget_using_bundle(
     if let Some(plan) = prefix_kv_cache {
         plan.write_onto(&mut memory);
     }
+    let mut equivalent_candidates = Vec::new();
+    let mut seen_equivalent = vec![(selection.strategy, selection.parameters)];
+    for candidate in &candidates {
+        let key = (candidate.selection.strategy, candidate.selection.parameters);
+        if seen_equivalent.contains(&key) {
+            continue;
+        }
+        if contract.validate_selection(&candidate.selection).is_err() {
+            continue;
+        }
+        let cand_authority = if !candidate.selection.strategy.is_optimized() {
+            MemoryOptimizationAuthority::Resident
+        } else if candidate.basis.is_estimate() {
+            MemoryOptimizationAuthority::Estimated
+        } else {
+            MemoryOptimizationAuthority::Calibrated
+        };
+        let (
+            cand_predicted_peak_bytes,
+            cand_reserved_headroom_bytes,
+            cand_process_limit_bytes,
+            cand_evidence_revision,
+        ) = if admission.path == AdmissionPath::Evidence {
+            let Some(ev_cand) = admission.evidence.iter().find(|ev| {
+                ev.evidence.key.strategy == candidate.selection.strategy
+                    && ev.evidence.key.parameters == candidate.selection.parameters
+                    && ev.evidence.key.tier == candidate.selection.tier
+            }) else {
+                continue;
+            };
+            (
+                ev_cand
+                    .evidence
+                    .predicted_peak_bytes
+                    .saturating_add(request_workspace_bytes),
+                ev_cand.foreign_reserve_bytes,
+                Some(
+                    budget
+                        .total_bytes
+                        .saturating_sub(ev_cand.foreign_reserve_bytes),
+                ),
+                ev_cand.record_id.clone(),
+            )
+        } else {
+            (
+                candidate.evidence.predicted_peak_bytes,
+                budget.reserved_headroom_bytes,
+                admission.process_limit_bytes,
+                admission
+                    .evidence_revision
+                    .clone()
+                    .unwrap_or_else(|| REQUEST_EVIDENCE_REVISION.to_owned()),
+            )
+        };
+        seen_equivalent.push(key);
+        equivalent_candidates.push(MlxAdmissibleRungCandidate {
+            selection: candidate.selection,
+            memory: memory_for_selection(contract, candidate.selection),
+            predicted_peak_bytes: cand_predicted_peak_bytes,
+            optimization_authority: cand_authority,
+            calibration_abi,
+            calibration_fingerprint: calibration_fingerprint.unwrap_or_default().to_owned(),
+            evidence_revision: cand_evidence_revision,
+            process_limit_bytes: cand_process_limit_bytes,
+            reserved_headroom_bytes: cand_reserved_headroom_bytes,
+        });
+    }
     let evaluation = MlxRequestEvaluation {
         memory,
         prefix_kv_cache,
         process_limit_bytes,
         decode_quality_decisions: synthesized_ladder.decode_quality_decisions,
+        equivalent_candidates,
         context: MemoryRunContext {
             selection,
             optimization_authority,

@@ -2772,6 +2772,7 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                         decode_quality_decisions: Vec::new(),
                         process_limit_bytes: None,
                         prefix_kv_cache: None,
+                        equivalent_candidates: Vec::new(),
                     })
                 },
             )
@@ -3658,6 +3659,7 @@ fn imported_sdxl_mlx_driver_evaluates_every_shape_and_scopes_every_pass() {
                         decode_quality_decisions: Vec::new(),
                         process_limit_bytes: None,
                         prefix_kv_cache: None,
+                        equivalent_candidates: Vec::new(),
                     })
                 },
             )
@@ -3790,6 +3792,7 @@ fn dedicated_krea_edit_and_multiphase_helpers_open_the_exact_mlx_request_scope()
             decode_quality_decisions: vec![],
             process_limit_bytes: None,
             prefix_kv_cache: None,
+            equivalent_candidates: Vec::new(),
         }
     };
 
