@@ -309,6 +309,7 @@ function MetricHistogram({ label, metric }) {
 export function DatasetDoctorReadout({
   report,
   loading = false,
+  progress = null,
   compact = false,
   onRecaptionFlagged,
   onRemoveDuplicates,
@@ -318,11 +319,14 @@ export function DatasetDoctorReadout({
   onAnalyzeDataset,
   onAnalyzeFaces,
 }) {
+  const checking = loading && progress?.total > 0
+    ? `Checking dataset… ${progress.checked} of ${progress.total} images`
+    : "";
   if (!report) {
     if (loading) {
       return (
         <div className="dataset-doctor dataset-doctor-pending" aria-label="Dataset Doctor">
-          Checking dataset…
+          {checking || "Checking dataset…"}
         </div>
       );
     }
@@ -372,6 +376,8 @@ export function DatasetDoctorReadout({
   const recommendations = compact ? [] : datasetRecommendations(report);
   return (
     <div className={`dataset-doctor tone-${gate.tone}${compact ? " compact" : ""}`} aria-label="Dataset Doctor">
+      {/* The report below is from before the images being checked now. */}
+      {checking ? <p className="dataset-doctor-summary">{checking}</p> : null}
       <div className="dataset-doctor-head">
         <span className="dataset-doctor-gate">{gate.label}</span>
         {Number.isFinite(technical) ? (

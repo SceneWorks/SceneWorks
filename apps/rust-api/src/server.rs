@@ -401,6 +401,8 @@ pub struct AppState {
     pub(crate) authenticated_worker_claims:
         Arc<AsyncMutex<HashMap<String, crate::workers::AuthenticatedWorkerClaims>>>,
     pub(crate) portable_source_probe_slots: Arc<Semaphore>,
+    /// Running Dataset Doctor checks, for the progress route.
+    pub(crate) readiness_passes: crate::training::ReadinessPasses,
     pub(crate) project_store: Arc<ProjectStore>,
     pub(crate) events: Arc<EventHub>,
     /// Serializes authoritative SSE snapshots with queue publications. A
