@@ -7,9 +7,9 @@ vi.mock("../../imageDimensions.js", () => ({
 
 import { addLayer, createLayer, replaceLayerBitmap, setLayerProps, singleLayerWorking } from "../../imageLayers.js";
 import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
-import { encodePng, fakeImage, fakeImageFromPng, makeCanvas } from "../../testUtils/rgbaCanvas.js";
+import { blobBytes, decodePng, encodePng, fakeImage, fakeImageFromPng, makeCanvas } from "../../testUtils/rgbaCanvas.js";
 import { DE_AI_DEFAULTS, deAiRows } from "./deAiMath.js";
-import { compositeWorkingToCanvas } from "./export.js";
+import { compositeWorkingToCanvas, workingToPngFile } from "./export.js";
 import { EditorDeAiPanel } from "./EditorDeAiPanel.jsx";
 import { DE_AI_SETTINGS_KEY, useDeAiTool } from "./useDeAiTool.js";
 import { useEditorHistory } from "./useEditorHistory.js";
@@ -160,6 +160,52 @@ describe("useDeAiTool", () => {
     const alpha = documentPixels().filter((_, i) => i % 4 === 3);
     await apply();
     expect(documentPixels().filter((_, i) => i % 4 === 3)).toEqual(alpha);
+  });
+
+  it("applies the warped composite as one layer and round-trips the warped alpha through PNG and history", async () => {
+    let doc = openDocument(120, 96, (x) => (x > 33 && x < 99 ? 255 : 0));
+    doc = addLayer(doc, createLayer({
+      id: "foreground", name: "Foreground", ...bitmap(68, 43, (x) => (x > 3 ? 180 : 0)), transform: { x: 13, y: 10 },
+    }));
+    window.localStorage.setItem(DE_AI_SETTINGS_KEY, JSON.stringify({ sharpening: 0, grain: 0 }));
+    await open(doc);
+    expect(field("Camera effects").checked).toBe(false);
+    expect(button("Apply").disabled).toBe(true);
+    const original = documentPixels();
+
+    await act(async () => field("Camera effects").click());
+    await change("Lens distortion", 1);
+    await change("Chromatic aberration", 1);
+    await rendered();
+    const shown = shownPixels();
+    expect(shown.some((value, i) => i % 4 === 3 && value !== original[i])).toBe(true);
+    expect(editor.deAi.deAiPreview.hidden).toEqual(doc.layers);
+    await apply();
+    expect(editor.working.layers.map(({ name }) => name)).toEqual(["Background", "Foreground", "De-AI"]);
+    expectSamePixels(documentPixels(), shown);
+    const file = await workingToPngFile(editor.working);
+    expectSamePixels(decodePng(await blobBytes(file)).data, shown);
+
+    const result = editor.working.layers.at(-1);
+    await act(async () => editor.setWorking((prev) => setLayerProps(prev, result.id, { visible: false })));
+    expectSamePixels(documentPixels(), original);
+    await act(async () => editor.setWorking((prev) => setLayerProps(prev, result.id, { visible: true })));
+    expectSamePixels(documentPixels(), shown);
+
+    await act(async () => editor.history.undo());
+    expect(editor.working.layers.map(({ name, visible }) => [name, visible])).toEqual([
+      ["Background", true], ["Foreground", true],
+    ]);
+    expectSamePixels(documentPixels(), original);
+    await act(async () => editor.history.redo());
+    expectSamePixels(documentPixels(), shown);
+    await act(async () => editor.setTool("deai"));
+    await rendered();
+    expectSamePixels(shownPixels(), shown);
+
+    await act(async () => button("Reset").click());
+    expect(editor.deAi.deAiSettings).toEqual(DE_AI_DEFAULTS);
+    expect(field("Camera effects").checked).toBe(false);
   });
 
   it("works from everything visible, and a second run replaces the first instead of stacking on it", async () => {

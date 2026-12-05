@@ -5,6 +5,10 @@ import { IeChevron } from "./metadata.jsx";
 const percent = (value) => `${Math.round(value * 100)}%`;
 const noise = (value) => `${value.toFixed(2)}%`;
 
+const distortion = (value) => value === 0
+  ? "Off"
+  : `${percent(Math.abs(value))} ${value > 0 ? "barrel" : "pincushion"}`;
+
 const FINE_TUNE = [
   { key: "radius", label: "High pass radius", format: (value) => `${value.toFixed(2)} px` },
   { key: "shadows", label: "Shadow noise", format: noise },
@@ -67,6 +71,21 @@ export function EditorDeAiPanel({
         {deAiSettings.preset === "none"
           ? null
           : slider("presetStrength", "Preset strength", percent(deAiSettings.presetStrength))}
+        <label className="checkline">
+          <input
+            checked={deAiSettings.camera}
+            disabled={deAiApplying}
+            onChange={(event) => setDeAiValue("camera", event.target.checked)}
+            type="checkbox"
+          />
+          Camera effects
+        </label>
+        {deAiSettings.camera ? (
+          <>
+            {slider("lensDistortion", "Lens distortion", distortion(deAiSettings.lensDistortion))}
+            {slider("chromaticAberration", "Chromatic aberration", percent(deAiSettings.chromaticAberration))}
+          </>
+        ) : null}
         <p className="ie-note">Make this the last step: upscaling or AI edits afterward smear or remove the grain.</p>
       </div>
       <details className="ie-section ie-finetune">

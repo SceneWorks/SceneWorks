@@ -2,7 +2,8 @@
 // and color presets. No React or DOM: it works on flat RGBA buffers, so the preview and the
 // applied layer come from the same pass and the math can be unit-tested.
 //
-// Order: high pass blended back with soft light, then monochromatic noise, then the preset.
+// After optional camera effects: high pass blended back with soft light, then
+// monochromatic noise, then the preset.
 import { IDENTITY_CURVE, buildCurveLut } from "../../colorGrade.js";
 
 // The recipe was tuned on an image of this size. Radius and noise scale from it, so a smaller
@@ -70,6 +71,8 @@ export const DE_AI_RANGES = {
   shadows: { min: 0, max: 10, step: 0.1 },
   midtones: { min: 0, max: 10, step: 0.1 },
   highlights: { min: 0, max: 10, step: 0.1 },
+  lensDistortion: { min: -1, max: 1, step: 0.01 },
+  chromaticAberration: { min: 0, max: 1, step: 0.01 },
 };
 
 export const DE_AI_DEFAULTS = Object.freeze({
@@ -81,6 +84,9 @@ export const DE_AI_DEFAULTS = Object.freeze({
   shadows: 3,
   midtones: 2,
   highlights: 1,
+  camera: false,
+  lensDistortion: 0,
+  chromaticAberration: 0,
 });
 
 // Stored settings can be missing fields or hold junk; anything unusable takes its default.
@@ -91,6 +97,7 @@ export function normalizeDeAiSettings(raw) {
     if (typeof value === "number" && Number.isFinite(value)) settings[key] = Math.min(max, Math.max(min, value));
   }
   if (DE_AI_PRESETS.some(({ key }) => key === raw?.preset)) settings.preset = raw.preset;
+  settings.camera = raw?.camera === true;
   return settings;
 }
 
@@ -110,6 +117,10 @@ export function resolveDeAi(settings, width, height) {
     highlights: settings.highlights * noise,
     preset: settings.preset,
     presetStrength: settings.presetStrength,
+    ...(settings.camera ? {
+      lensDistortion: settings.lensDistortion,
+      chromaticAberration: settings.chromaticAberration,
+    } : null),
   };
 }
 
@@ -117,7 +128,11 @@ export const sharpens = ({ sharpening, radius }) => sharpening > 0 && radius > 0
 const addsGrain = ({ shadows, midtones, highlights }) => shadows > 0 || midtones > 0 || highlights > 0;
 const grades = ({ preset, presetStrength }) => preset !== "none" && presetStrength > 0;
 
-export const isIdentityDeAi = (resolved) => !sharpens(resolved) && !addsGrain(resolved) && !grades(resolved);
+export const changesLens = ({ lensDistortion, chromaticAberration }) =>
+  Boolean(lensDistortion || chromaticAberration);
+
+export const isIdentityDeAi = (resolved) =>
+  !changesLens(resolved) && !sharpens(resolved) && !addsGrain(resolved) && !grades(resolved);
 
 // Photoshop's soft light. The canvas "soft-light" mode uses a different curve for dark
 // tones (W3C), so it cannot stand in for this. Both inputs are 0..1.
@@ -243,9 +258,9 @@ const clamp255 = (value) => (value < 0 ? 0 : value > 255 ? 255 : value);
 // Writes the finished pixels to `out`. `detail` is highPassRows' output, and is only read
 // when the settings sharpen. The same inputs and `seed` always give the same pixels.
 //
-// Visible pixels come out fully opaque even where the source is partly transparent: the
-// layer is composited with source-atop then, which takes its alpha from the layers below.
-export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
+// The original recipe uses source-atop to take alpha from the layers below.
+// Lens output carries its own transformed alpha for normal compositing.
+export function* deAiRows(src, width, height, resolved, { detail, seed, out, preserveAlpha = false }) {
   const sharpen = sharpens(resolved);
   const grain = addsGrain(resolved);
   const grade = grades(resolved);
@@ -277,6 +292,10 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
     for (let x = 0; x < width; x += 1) {
       const p = y * width + x;
       const i = p * 4;
+      if (preserveAlpha && !src[i + 3]) {
+        out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0;
+        continue;
+      }
       let r = src[i];
       let g = src[i + 1];
       let b = src[i + 2];
@@ -314,7 +333,7 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
       out[i] = r;
       out[i + 1] = g;
       out[i + 2] = b;
-      out[i + 3] = src[i + 3] ? 255 : 0;
+      out[i + 3] = preserveAlpha ? src[i + 3] : src[i + 3] ? 255 : 0;
     }
     yield;
   }
