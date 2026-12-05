@@ -24,6 +24,8 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
@@ -199,9 +201,9 @@ pub(super) trait DetailTileRefiner {
     ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)>;
 }
 
-// A cached generator (MLX `"sdxl"` or Candle `"sdxl_detail"`) is borrowed only for the duration of
-// `with_cached_generator`'s callback. Do not inherit the trait-object default `'static` bound here:
-// doing so makes that valid callback borrow appear to escape (E0521).
+// A cached MLX `"sdxl"` generator is borrowed only for the duration of `with_cached_generator`'s
+// callback. Do not inherit the trait-object default `'static` bound here: doing so makes that
+// valid callback borrow appear to escape on macOS (E0521).
 impl DetailTileRefiner for dyn Generator + '_ {
     fn refine_tile(
         &self,
@@ -214,6 +216,51 @@ impl DetailTileRefiner for dyn Generator + '_ {
         cancel: &CancelFlag,
     ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
         detail_refine_tile_generator(self, tile, eng_w, eng_h, params, seed, preview, cancel)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge for Candle `sdxl_detail` (`SW-7058`):
+// At pinned `inference c254600cc656`, `SdxlDetailGenerator` omits `memory_strategy_contract()`
+// and admitted `load_with_memory_context`. Keep `DataDrivenImageRouteResolver`,
+// `GenerationLane::plan`, and `StreamSupervisor`-backed `consume_stream_events`, while executing
+// Candle tiles through `SdxlDetail::load_admitted` so `StagedResidency`, `decode_tiling`, and
+// `enter_attention_memory` are enforced rather than dropped.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+impl DetailTileRefiner for runtime_cuda::calibration::sdxl::SdxlDetail {
+    fn refine_tile(
+        &self,
+        tile: Image,
+        eng_w: u32,
+        eng_h: u32,
+        params: &DetailParams,
+        seed: i64,
+        preview: &gen_core::PreviewSink,
+        cancel: &CancelFlag,
+    ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
+        let request = runtime_cuda::calibration::sdxl::SdxlDetailRequest {
+            prompt: params.prompt.clone(),
+            negative: params.negative.clone(),
+            width: eng_w,
+            height: eng_h,
+            steps: params.steps as usize,
+            guidance: params.guidance,
+            strength: params.strength,
+            control_scale: params.cn_scale,
+            seed: seed as u64,
+            cancel: cancel.clone(),
+            preview: preview.clone(),
+        };
+        let completed = self
+            .generate_with_execution_report(&request, &tile, &tile, &mut |_| {})
+            .map_err(|error| crate::generation_error("detail tile failed", error))?;
+        match completed.generation.output {
+            Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                Ok((images.remove(0).pixels, completed.execution))
+            }
+            _ => Err(WorkerError::Engine(
+                "detail tile returned an incomplete image".into(),
+            )),
+        }
     }
 }
 
@@ -570,7 +617,10 @@ impl RouteResolver<DetailRouteContext> for DetailRouteResolver {
         } else {
             "candle_sdxl_detail".to_owned()
         });
-        input.uses_shared_generator_cache_override = Some(true);
+        // MLX runs through cached `"sdxl"` `dyn Generator`; Candle runs through the admitted
+        // `SdxlDetail::load_admitted` `LaneHooks` compatibility bridge pending `inference` adding
+        // `memory_strategy_contract()` to `SdxlDetailGenerator`.
+        input.uses_shared_generator_cache_override = Some(cfg!(target_os = "macos"));
         crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime()
             .resolve(&input, model_spec)
     }
@@ -716,8 +766,11 @@ impl AttemptPublisher for DetailAttemptPublisher<'_> {
 }
 
 /// Native MLX/Candle tile-ControlNet detail refine (`JobType::ImageDetail`) routed through the
-/// shared `GenerationLane`, cached `dyn Generator` (`"sdxl"` / `"sdxl_detail"`), and
-/// `StreamSupervisor`-backed consumer (`SW-7058`).
+/// shared `GenerationLane` (`DataDrivenImageRouteResolver`) and `StreamSupervisor`-backed
+/// `consume_stream_events` consumer (`SW-7058`). MLX executes through cached `"sdxl"`
+/// `dyn Generator`; Candle executes through the admitted `SdxlDetail::load_admitted` `LaneHooks`
+/// compatibility bridge pending `inference` adding `memory_strategy_contract()` to
+/// `SdxlDetailGenerator`.
 pub(crate) async fn run_image_detail_job(
     api: &ApiClient,
     settings: &Settings,
@@ -837,13 +890,21 @@ pub(crate) async fn run_image_detail_job(
     };
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let (detail_load_spec, detail_memory_receipt) = {
+    let (candle_paths, candle_provider_spec, candle_memory_context, detail_memory_receipt) = {
         // Resolve the exact three descriptor-declared SDXL co-requisites from the Model Manager's
         // installed cache. Detail jobs must never create an ad-hoc cache or download model weights;
         // a packed fallback or missing component fails here, before provider load, with an
         // actionable error.
         let (tokenizer_clip_l, tokenizer_clip_bigg, vae_fp16_fix) =
             resolve_candle_detail_components(&request, settings, &weights_dir)?;
+        let paths = runtime_cuda::calibration::sdxl::SdxlDetailPaths {
+            sdxl_base: weights_dir.clone(),
+            tokenizer_clip_l: tokenizer_clip_l.clone(),
+            tokenizer_clip_bigg: tokenizer_clip_bigg.clone(),
+            vae_fp16_fix: vae_fp16_fix.clone(),
+            tile_controlnet: WeightsSource::File(control_file.clone()),
+            adapters: adapters.clone(),
+        };
         let provider_spec = LoadSpec::new(WeightsSource::Dir(weights_dir.clone()))
             .with_resolved_route(request.model.clone())
             .with_component("tokenizer_clip_l", tokenizer_clip_l)
@@ -876,7 +937,7 @@ pub(crate) async fn run_image_detail_job(
             evaluation.context.predicted_peak_bytes,
             evaluation.context.evidence_revision.clone(),
         );
-        (provider_spec, Some(receipt))
+        (paths, provider_spec, evaluation.context, Some(receipt))
     };
     #[cfg(target_os = "macos")]
     let (detail_load_spec, detail_memory_receipt): (
@@ -955,25 +1016,16 @@ pub(crate) async fn run_image_detail_job(
         >,
     >;
     let detail_output: DetailTileOutputSlot = Arc::new(Mutex::new(None));
-    let detail_engine_id: &'static str = if cfg!(target_os = "macos") {
-        "sdxl"
-    } else {
-        "sdxl_detail"
-    };
-    let detail_load_error = if cfg!(target_os = "macos") {
-        "sdxl detail load failed"
-    } else {
-        "SDXL detail load failed"
-    };
     let blocking = {
         let params_ref = params.clone();
         let cancel = cancel.clone();
         let output_slot = Arc::clone(&detail_output);
-        crate::load_progress::spawn(async move {
+        #[cfg(target_os = "macos")]
+        let blocking = crate::load_progress::spawn(async move {
             crate::generator_cache::with_cached_generator(
-                detail_engine_id,
+                "sdxl",
                 detail_load_spec,
-                detail_load_error,
+                "sdxl detail load failed",
                 move |generator| {
                     let preview_tx = tx.clone();
                     let preview = gen_core::PreviewSink::new(move |frame| {
@@ -1010,7 +1062,51 @@ pub(crate) async fn run_image_detail_job(
                 },
             )
             .await
-        })
+        });
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let blocking = crate::load_progress::spawn_blocking(move || {
+            // Admitted `LaneHooks` compatibility bridge pending `inference` adding
+            // `memory_strategy_contract()` / admitted `load_with_memory_context` to
+            // `SdxlDetailGenerator`: feed the shared `StreamEvent` channel consumed by
+            // `consume_stream_events` so `StagedResidency` and bounded decode stay enforced.
+            let detail = runtime_cuda::calibration::sdxl::SdxlDetail::load_admitted(
+                &candle_paths,
+                &candle_provider_spec,
+                candle_memory_context,
+            )
+            .map_err(|error| crate::generation_error("SDXL detail load failed", error))?;
+            let preview_tx = tx.clone();
+            let preview = gen_core::PreviewSink::new(move |frame| {
+                let _ = preview_tx.try_send(StreamEvent::Preview { index: 0, frame });
+            });
+            let mut on_tile = |done: usize, total: usize| {
+                if tx
+                    .blocking_send(StreamEvent::StageProgress {
+                        index: 0,
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: 0.45 + 0.5 * (done as f64 / total.max(1) as f64),
+                        message: format!("Refining detail tile {done}/{total}."),
+                    })
+                    .is_err()
+                {
+                    cancel.cancel();
+                }
+            };
+            let refined = refine_tiled_detail(
+                &detail,
+                &source,
+                &params_ref,
+                &preview,
+                &cancel,
+                &mut on_tile,
+            )?;
+            *output_slot
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(refined);
+            Ok(())
+        });
+        blocking
     };
 
     let mut sink = DetailOutputSink {

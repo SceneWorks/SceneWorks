@@ -794,9 +794,10 @@ pub(super) fn compile_prepared_render(
 /// `generate_planned_with_execution` when a pre-load [`gen_core::RenderPlan`] was compiled
 /// (`Some(plan)`) and falling back to `generate_with_execution_report` when `None`.
 ///
-/// Only forwards `context` into the shared memory-strategy scope runner when the generator
-/// declares a `memory_strategy_contract()`, preventing `run_with_scope` from rejecting an
-/// optimized selection on route wrappers that do not implement `prepare_memory_execution()`.
+/// Fails closed if the caller passes an admitted [`gen_core::MemoryRunContext`] (`Some(context)`)
+/// to a generator that omits `memory_strategy_contract()`: silently dropping an admitted memory
+/// context would disable `StagedResidency`, bounded decode tiling, and attention caps while still
+/// stamping bounded `memoryStrategyRung` / `memoryReceipt` metadata onto outputs.
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_planned_or_direct_single_image(
@@ -811,19 +812,25 @@ pub(super) fn execute_planned_or_direct_single_image(
     ExecutionIdentity,
     Option<gen_core::PagExecutionReport>,
 )> {
-    let scoped_context = context.filter(|_| generator.memory_strategy_contract().is_some());
+    if context.is_some() && generator.memory_strategy_contract().is_none() {
+        return Err(WorkerError::Engine(format!(
+            "{lane}: generator `{}` does not declare a memory_strategy_contract(); refusing to \
+             drop the admitted MemoryRunContext",
+            generator.descriptor().id
+        )));
+    }
     let completed = match plan {
         Some(plan) => crate::memory_strategy::generate_with_scope_execution_report_planned(
             generator,
             request,
             plan,
-            scoped_context,
+            context,
             on_progress,
         ),
         None => crate::memory_strategy::generate_with_scope_execution_report(
             generator,
             request,
-            scoped_context,
+            context,
             on_progress,
         ),
     }
@@ -3620,5 +3627,150 @@ mod hires_report_tests {
         assert!(sdxl_imported.contains("drive_hires_passes("));
         assert!(sdxl_imported.contains("generate_with_scope_execution_report_planned("));
         assert!(memory_src.contains("HiresRefinement::REFERENCE_COUNT"));
+    }
+}
+
+#[cfg(all(test, native_lane))]
+mod execute_single_image_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ContractlessGenerator {
+        descriptor: gen_core::ModelDescriptor,
+        generate_calls: AtomicUsize,
+    }
+
+    impl Generator for ContractlessGenerator {
+        fn descriptor(&self) -> &gen_core::ModelDescriptor {
+            &self.descriptor
+        }
+
+        fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
+            Ok(())
+        }
+
+        fn generate(
+            &self,
+            _req: &GenerationRequest,
+            _on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<GenerationOutput> {
+            self.generate_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(GenerationOutput::Images(vec![Image {
+                width: 64,
+                height: 64,
+                pixels: vec![0; 64 * 64 * 3],
+            }]))
+        }
+    }
+
+    fn admitted_context() -> gen_core::MemoryRunContext {
+        gen_core::MemoryRunContext {
+            selection: gen_core::MemorySelection {
+                strategy: gen_core::MemoryStrategy::StagedResidency,
+                parameters: Default::default(),
+                tier: gen_core::MemoryNumericTier {
+                    precision: gen_core::Precision::Bf16,
+                    quant: None,
+                    component_precision_floors: &[],
+                },
+            },
+            optimization_authority: gen_core::MemoryOptimizationAuthority::Calibrated,
+            calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+            calibration_fingerprint: "test-fingerprint".into(),
+            load_shape: gen_core::LoadShape::DeferredMaterialization,
+            mode: gen_core::MemoryMode::Edit,
+            has_reference: true,
+            use_pid: false,
+            has_phases: false,
+            geometry: gen_core::MemoryGeometry {
+                width: 512,
+                height: 512,
+                batch: 1,
+                frames: 1,
+                reference_count: 1,
+            },
+            reference_resources: None,
+            overlay: None,
+            budget: gen_core::MemoryBudget {
+                total_bytes: 16 * 1024 * 1024 * 1024,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            predicted_peak_bytes: 8 * 1024 * 1024 * 1024,
+            cache_state: gen_core::MemoryCacheState::Cold,
+            evidence_revision: "test-rev".into(),
+            low_res_start: None,
+        }
+    }
+
+    #[test]
+    fn execute_planned_or_direct_single_image_fails_closed_without_memory_contract() {
+        let generator = ContractlessGenerator {
+            descriptor: gen_core::ModelDescriptor {
+                id: "sdxl_edit",
+                family: "sdxl",
+                backend: "candle",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities::default(),
+                denoiser_output_latent_space: None,
+                control_kinds: None,
+                encoder_contract: None,
+                required_components: &[],
+            },
+            generate_calls: AtomicUsize::new(0),
+        };
+        let mut request = GenerationRequest {
+            prompt: "a lighthouse".into(),
+            width: 512,
+            height: 512,
+            count: 1,
+            ..Default::default()
+        };
+        let context = admitted_context();
+        let mut noop = |_progress: Progress| {};
+
+        // With an admitted MemoryRunContext, a generator lacking `memory_strategy_contract()`
+        // MUST fail closed before running any generation rather than silently dropping the context.
+        let err = execute_planned_or_direct_single_image(
+            &generator,
+            &mut request,
+            None,
+            Some(&context),
+            "SDXL edit",
+            &mut noop,
+        )
+        .expect_err("admitted context must fail closed on contractless generator");
+        match err {
+            WorkerError::Engine(message) => {
+                assert!(
+                    message.contains("memory_strategy_contract()"),
+                    "unexpected error message: {message}"
+                );
+                assert!(
+                    message.contains("sdxl_edit"),
+                    "error should identify generator id: {message}"
+                );
+            }
+            other => panic!("expected WorkerError::Engine, got {other:?}"),
+        }
+        assert_eq!(
+            generator.generate_calls.load(Ordering::SeqCst),
+            0,
+            "fail-closed check must reject before invoking generate()"
+        );
+
+        // Without an admitted context (`None`), direct execution still succeeds.
+        let (image, _exec, _pag) = execute_planned_or_direct_single_image(
+            &generator,
+            &mut request,
+            None,
+            None,
+            "SDXL edit",
+            &mut noop,
+        )
+        .expect("unscoped execution without MemoryRunContext should succeed");
+        assert_eq!((image.width, image.height), (64, 64));
+        assert_eq!(generator.generate_calls.load(Ordering::SeqCst), 1);
     }
 }

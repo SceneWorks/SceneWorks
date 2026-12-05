@@ -175,49 +175,6 @@ const QWEN_EDIT_CANDLE_LIGHTNING_LORA_FILE: &str =
 pub(super) const QWEN_EDIT_CANDLE_LIGHTNING_LORA_REVISION: &str =
     "d74eba145674fd7e31b949324e148e21e7118abd";
 
-/// Compatibility bridge for the epic's one-final-pin rule. The feature branch still compiles against
-/// the pre-SC-20798 inference pin, where the bespoke Qwen provider has only `load_with_spec`/`generate`.
-/// The paired inference PR adds inherent methods with these exact signatures; Rust prefers those after
-/// the final epic pin. Optimized admission below is separately gated on the v2 provider fingerprint, so
-/// this fallback can only carry the conservative resident selection under the old pin.
-#[allow(dead_code)]
-trait QwenEditMemoryContextCompat: Sized {
-    fn load_with_memory_context(
-        paths: &QwenEditPaths,
-        spec: &gen_core::LoadSpec,
-        context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Self>;
-
-    fn generate_with_memory_context(
-        &self,
-        context: &gen_core::MemoryRunContext,
-        request: &QwenEditRequest,
-        references: &[Image],
-        on_progress: &mut dyn FnMut(gen_core::Progress),
-    ) -> gen_core::Result<Image>;
-}
-
-#[allow(dead_code)]
-impl QwenEditMemoryContextCompat for QwenEdit {
-    fn load_with_memory_context(
-        paths: &QwenEditPaths,
-        spec: &gen_core::LoadSpec,
-        _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Self> {
-        Ok(Self::load_with_spec(paths, spec)?)
-    }
-
-    fn generate_with_memory_context(
-        &self,
-        _context: &gen_core::MemoryRunContext,
-        request: &QwenEditRequest,
-        references: &[Image],
-        on_progress: &mut dyn FnMut(gen_core::Progress),
-    ) -> gen_core::Result<Image> {
-        Ok(self.generate(request, references, on_progress)?)
-    }
-}
-
 /// Qwen-Image-Edit model ids the candle edit route accepts. The base variants map to the single edit
 /// engine (the architecture is identical; `-2511` only flips `zero_cond_t`, which `QwenEdit` auto-detects
 /// from `transformer/config.json`). The `-2511_lightning` distill is the same `-2511` base with the

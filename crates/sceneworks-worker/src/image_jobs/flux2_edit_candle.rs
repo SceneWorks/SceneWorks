@@ -2,7 +2,6 @@ use super::adapters::resolve_adapters;
 use super::admit_candle_base;
 use super::artifact_resolution::model_repo;
 use super::artifact_resolution::resolve_weights_dir;
-use super::conditioning::build_reference_conditioning;
 use super::conditioning::candle_conditioned_edit_work;
 use super::conditioning::load_reference_image;
 use super::events::consume_gen_events;
@@ -16,15 +15,15 @@ use super::mlx_model;
 use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
-use super::render::compile_render_plan;
-use super::render::execute_planned_or_direct_single_image;
-use super::render::send_execution_and_pag_report;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_reported;
-use super::stream::start_cached_gen_stream_prepared;
+use super::stream::start_gen_stream;
 use super::CandleBaseEvidence;
-use super::GenerationRequest;
+use super::Flux2Edit;
+use super::Flux2EditPaths;
+use super::Flux2EditRequest;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
@@ -515,85 +514,58 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     let total = work.len();
     let negative = request.negative_prompt.clone();
     let enhance = PromptEnhance::from_resolved(request)?;
-    let edit_engine_id: &'static str = if is_dev {
-        "flux2_dev_edit"
-    } else {
-        "flux2_klein_9b_edit"
-    };
-    let adapter_count = adapters.len();
-    let build_flux2_edit_request =
-        move |seed: i64,
-              prompt: String,
-              negative: &str,
-              refs: &[Image],
-              sampling: &gen_core::GenerationRequest,
-              enhance: &PromptEnhance,
-              prompt_enhancement: gen_core::PromptEnhancementSink,
-              preview: gen_core::PreviewSink,
-              cancel: &gen_core::CancelFlag| {
-            let mut req = GenerationRequest {
-                prompt,
-                negative_prompt: (!negative.is_empty()).then(|| negative.to_owned()),
-                width,
-                height,
-                count: 1,
-                seed: Some(seed as u64),
-                steps: Some(steps),
-                guidance: Some(guidance),
-                sampler: sampling.sampler.clone(),
-                scheduler: sampling.scheduler.clone(),
-                scheduler_shift: sampling.scheduler_shift,
-                memory: Some(generation_memory),
-                conditioning: build_reference_conditioning(refs),
-                preview,
-                cancel: cancel.clone(),
-                ..Default::default()
-            };
-            req.features.pag = sampling.features.pag.clone();
-            if use_pid {
-                req.features.pid = Some(gen_core::PidParams::enabled());
-            }
-            enhance.apply(&mut req, prompt_enhancement);
-            req
-        };
-    let planning_work = work.clone();
-    let planning_negative = negative.clone();
-    let planning_sampling = sampling.clone();
-    let planning_enhance = enhance.clone();
-    let plan_spec = strategy_spec.clone();
-    let (cancel, rx, blocking) = start_cached_gen_stream_prepared(
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to `Flux2EditGenerator`,
+    // execute through `Flux2Edit::load_with_memory_context` + `generate_with_memory_context*`.
+    let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
-        edit_engine_id,
-        adapter_count,
-        strategy_spec,
-        "FLUX.2 edit load failed".to_owned(),
-        move |planning_cancel| {
-            let registry = crate::inference_runtime::media();
-            let plans = planning_work
-                .into_iter()
-                .map(|(seed, prompt)| {
-                    let req = build_flux2_edit_request(
-                        seed,
-                        prompt,
-                        &planning_negative,
-                        &references,
-                        &planning_sampling,
-                        &planning_enhance,
-                        gen_core::PromptEnhancementSink::default(),
-                        gen_core::PreviewSink::default(),
-                        planning_cancel,
-                    );
-                    compile_render_plan(registry, edit_engine_id, &plan_spec, &req)
-                })
-                .collect::<WorkerResult<Vec<_>>>()?;
-            if planning_cancel.is_cancelled() {
-                return Err(WorkerError::Canceled(
-                    "FLUX.2 edit generation canceled before load".into(),
-                ));
+        "flux2_edit",
+        0,
+        move || {
+            let paths = Flux2EditPaths {
+                root: flux2_base,
+                adapters,
+            };
+            let model = if is_dev {
+                match &memory_context {
+                    Some(context) => Flux2Edit::load_dev_with_memory_context(
+                        &paths,
+                        quant,
+                        &strategy_spec,
+                        context,
+                    ),
+                    None => Flux2Edit::load_dev_with_memory_spec(
+                        &paths,
+                        quant,
+                        &strategy_spec,
+                        generation_memory,
+                    ),
+                }
+            } else {
+                match &memory_context {
+                    Some(context) => {
+                        Flux2Edit::load_klein_with_memory_context(&paths, &strategy_spec, context)
+                    }
+                    None => Flux2Edit::load_klein_with_memory_spec(
+                        &paths,
+                        &strategy_spec,
+                        generation_memory,
+                    ),
+                }
             }
-            Ok((references, plans))
+            .map_err(|error| crate::generation_error("FLUX.2 edit load failed", error))?;
+            // Attach the optional PiD decoder (sc-8044): `Some` only when opted in AND snapshots cached.
+            let model = match &pid_weights {
+                Some(pid) => model.with_pid(pid).map_err(|error| {
+                    crate::generation_error("FLUX.2 edit PiD decoder load failed", error)
+                })?,
+                None => model,
+            };
+            Ok((model, references, memory_context))
         },
-        move |generator, (references, plans), tx, cancel| {
+        move |(model, references, memory_context), tx, cancel| {
+            // A typed fault classified mid-run must not let the model destructor touch the device.
+            let model = crate::DeviceOwned::new(model);
             drive_gen_items_reported(
                 tx.clone(),
                 work,
@@ -601,37 +573,81 @@ pub(super) async fn generate_candle_flux2_edit_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let enhancement_sink = if enhance.enabled {
-                        prompt_enhancement.for_prompt(&prompt)
-                    } else {
-                        gen_core::PromptEnhancementSink::default()
+                    let req = Flux2EditRequest {
+                        prompt: prompt.clone(),
+                        negative: negative.clone(),
+                        width,
+                        height,
+                        steps: steps as usize,
+                        sampler: sampling.sampler.as_deref().map(str::to_owned),
+                        scheduler: sampling.scheduler.as_deref().map(str::to_owned),
+                        scheduler_shift: sampling.scheduler_shift,
+                        guidance,
+                        pag: sampling.features.pag.clone(),
+                        seed: seed as u64,
+                        // PiD opt-in (sc-8044): in lockstep with the `with_pid` load above.
+                        use_pid,
+                        enhance_prompt: enhance.enabled,
+                        enhance_max_tokens: enhance.max_tokens,
+                        enhance_temperature: enhance.temperature,
+                        prompt_enhancement: if enhance.enabled {
+                            prompt_enhancement.for_prompt(&prompt)
+                        } else {
+                            gen_core::PromptEnhancementSink::default()
+                        },
+                        preview: preview.clone(),
+                        cancel: cancel.clone(),
                     };
-                    let mut req = build_flux2_edit_request(
-                        seed,
-                        prompt,
-                        &negative,
-                        &references,
-                        &sampling,
-                        &enhance,
-                        enhancement_sink,
-                        preview,
-                        &cancel,
-                    );
-                    let render_plan = plans.get(index).and_then(Option::as_ref);
-                    let (out, execution, pag) = match execute_planned_or_direct_single_image(
-                        generator,
-                        &mut req,
-                        render_plan,
-                        memory_context.as_ref(),
-                        "FLUX.2 edit",
-                        on_progress,
-                    ) {
-                        Ok(result) => result,
-                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
+                    let result = match memory_context.as_ref() {
+                        Some(context) => model.generate_with_memory_context_with_execution_report(
+                            context,
+                            &req,
+                            &references,
+                            &mut *on_progress,
+                        ),
+                        None => model.generate_with_execution_report(
+                            &req,
+                            &references,
+                            &mut *on_progress,
+                        ),
+                    };
+                    let completed = match result {
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "FLUX.2 edit generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => return Err(error),
+                        Err(error) => {
+                            return Err(crate::generation_error(
+                                "FLUX.2 edit generation failed",
+                                error,
+                            ));
+                        }
                     };
-                    let _ = send_execution_and_pag_report(&tx, index, execution, pag.as_ref())?;
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "FLUX.2 edit returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_pag_execution_report(
+                        &mut facts,
+                        completed.generation.pag.as_ref(),
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )

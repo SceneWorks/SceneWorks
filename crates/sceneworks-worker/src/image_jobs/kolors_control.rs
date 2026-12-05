@@ -1,5 +1,9 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
+use super::candle_strict_control::{
+    completed_control_image, start_admitted_strict_control_stream, AdmittedCandleStrictControl,
+    StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 #[cfg(target_os = "macos")]
 use super::kolors::kolors_control_raw_settings;
@@ -18,15 +22,13 @@ use super::sampling::resolved_option_or_manifest_u32;
 use super::strict_control::trusted_control_weight_revision;
 use super::CancelFlag;
 use super::CandleStrictControl;
-use super::Conditioning;
-use super::ControlKind;
-use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
+use super::KolorsControl;
 use super::KolorsControlPaths;
-use super::LoadSpec;
-use super::WeightsSource;
+use super::KolorsControlRequest;
+use super::Progress;
 use crate::conditioning_fit::{ConditioningAdmission, ConditioningFootprint};
 use crate::ensure_hf_cached_file;
 use crate::resolve_app_managed_model_dir;
@@ -354,8 +356,8 @@ impl CandleStrictControl for KolorsStrictControl {
         KOLORS_CONTROL_ENGINE
     }
 
-    fn load_error_context(&self) -> &'static str {
-        "Kolors strict-pose control load failed"
+    fn stream_tag(&self) -> &'static str {
+        "kolors_control"
     }
 
     fn out_width(&self) -> u32 {
@@ -367,7 +369,7 @@ impl CandleStrictControl for KolorsStrictControl {
     }
 
     /// The Kolors base tier dir + the ControlNet overlay, plus the PiD decoder pair when this
-    /// generation opted in — every path held co-resident (sc-16069).
+    /// generation opted in — every path [`Self::load`] holds co-resident (sc-16069).
     fn conditioning_admission(&self) -> ConditioningAdmission {
         let mut overlays = vec![self.controlnet.as_path()];
         overlays.extend(crate::conditioning_fit::pid_paths(self.pid.as_ref()));
@@ -380,52 +382,78 @@ impl CandleStrictControl for KolorsStrictControl {
         ))
     }
 
-    fn load_spec(&self) -> LoadSpec {
-        let mut spec = LoadSpec::new(WeightsSource::Dir(self.kolors_base.clone()))
-            .with_control(WeightsSource::File(self.controlnet.clone()))
-            .with_adapters(self.adapters.clone());
-        if let Some(pid) = &self.pid {
-            spec = spec.with_pid(pid.checkpoint.clone(), pid.gemma.clone());
-        }
-        spec
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_admitted_strict_control_stream(self, ctx)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge pending `inference` adding `memory_strategy_contract()`
+// / admitted `load_with_memory_context` to `KolorsControlGenerator` (`SW-7058`).
+impl AdmittedCandleStrictControl for KolorsStrictControl {
+    type Model = KolorsControl;
+
+    fn load(&self) -> WorkerResult<Self::Model> {
+        let paths = KolorsControlPaths {
+            kolors_base: self.kolors_base.clone(),
+            controlnet: self.controlnet.clone(),
+            adapters: self.adapters.clone(),
+        };
+        KolorsControl::load_with_memory_context_and_pid(
+            &paths,
+            self.pid.as_ref(),
+            self.memory_context.clone(),
+        )
+        .map_err(|error| crate::generation_error("Kolors strict-pose control load failed", error))
     }
 
-    fn memory_context(&self) -> Option<&gen_core::MemoryRunContext> {
-        Some(&self.memory_context)
-    }
-
-    fn build_request(
+    fn generate_one(
         &self,
+        model: &Self::Model,
         control: &Image,
-        control_kind: &ControlKind,
+        // This lane renders without a pre-load plan (`requires_preload_plan` is false).
+        _plan: Option<&gen_core::RenderPlan>,
         seed: u64,
         cancel: &CancelFlag,
+        // `KolorsControlRequest` has no `preview` field yet — candle Kolors is not preview-wired
+        // upstream (epic 16948 Tier 1, sc-16954, which covers SDXL + kolors + instantid). `no_candle_image_lane_defaults_its_preview_sink`
+        // sweeps this file, so the guard fails the moment the field appears without being fed.
         preview: &gen_core::PreviewSink,
-    ) -> GenerationRequest {
-        let mut req = GenerationRequest {
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
+        let req = KolorsControlRequest {
             prompt: self.prompt.clone(),
-            negative_prompt: (!self.negative.is_empty()).then(|| self.negative.clone()),
+            negative: self.negative.clone(),
             width: self.width,
             height: self.height,
-            count: 1,
-            seed: Some(seed),
-            steps: Some(self.steps),
-            guidance: Some(self.guidance),
-            sampler: self.sampler.clone().map(Into::into),
-            scheduler: self.scheduler.clone().map(Into::into),
-            conditioning: vec![Conditioning::Control {
-                image: control.clone(),
-                kind: control_kind.clone(),
-                scale: Some(self.control_scale),
-            }],
+            steps: self.steps as usize,
+            guidance: self.guidance,
+            control_scale: self.control_scale,
+            seed,
+            sampler: self.sampler.clone(),
+            scheduler: self.scheduler.clone(),
+            // PiD opt-in (sc-8044): in lockstep with the `with_pid` load — `is_some()` ⇒ decoder loaded.
+            use_pid: self.pid.is_some(),
             preview: preview.clone(),
             cancel: cancel.clone(),
-            ..Default::default()
         };
-        if self.pid.is_some() {
-            req.features.pid = Some(gen_core::PidParams::enabled());
-        }
-        req
+        let completed = model
+            .generate_with_memory_context_with_execution_report(
+                &self.memory_context,
+                &req,
+                control,
+                on_progress,
+            )
+            .map_err(|error| {
+                super::render::generation_error("Kolors strict-pose generation failed", error)
+            })?;
+        completed_control_image(completed)
     }
 }
 

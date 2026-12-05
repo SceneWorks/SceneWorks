@@ -1,5 +1,8 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
+use super::candle_strict_control::{
+    start_cached_strict_control_stream, CachedCandleStrictControl, StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
 #[cfg(target_os = "macos")]
@@ -403,8 +406,8 @@ impl CandleStrictControl for QwenStrictControl {
         QWEN_CONTROL_ENGINE
     }
 
-    fn load_error_context(&self) -> &'static str {
-        "Qwen 2512-Fun strict-control load failed"
+    fn stream_tag(&self) -> &'static str {
+        "qwen_control"
     }
 
     fn out_width(&self) -> u32 {
@@ -462,6 +465,23 @@ impl CandleStrictControl for QwenStrictControl {
             )
         };
         ConditioningAdmission::Floor(footprint.with_workspace_bytes(pag_workspace_bytes))
+    }
+
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_cached_strict_control_stream(self, ctx)
+    }
+}
+
+impl CachedCandleStrictControl for QwenStrictControl {
+    fn load_error_context(&self) -> &'static str {
+        "Qwen 2512-Fun strict-control load failed"
     }
 
     fn load_spec(&self) -> LoadSpec {

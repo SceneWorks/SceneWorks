@@ -1,6 +1,9 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
 use super::artifact_resolution::krea_model_subdir_in_roots;
+use super::candle_strict_control::{
+    start_cached_strict_control_stream, CachedCandleStrictControl, StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_text_style_gain;
 #[cfg(target_os = "macos")]
@@ -620,8 +623,8 @@ impl CandleStrictControl for KreaStrictControl {
         KREA_CONTROL_ENGINE
     }
 
-    fn load_error_context(&self) -> &'static str {
-        "Krea 2 strict-pose control load failed"
+    fn stream_tag(&self) -> &'static str {
+        "krea_control"
     }
 
     fn out_width(&self) -> u32 {
@@ -636,6 +639,23 @@ impl CandleStrictControl for KreaStrictControl {
         ConditioningAdmission::GatedInPreamble {
             gate: "krea_control_fit",
         }
+    }
+
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_cached_strict_control_stream(self, ctx)
+    }
+}
+
+impl CachedCandleStrictControl for KreaStrictControl {
+    fn load_error_context(&self) -> &'static str {
+        "Krea 2 strict-pose control load failed"
     }
 
     fn load_spec(&self) -> LoadSpec {

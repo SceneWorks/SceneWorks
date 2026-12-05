@@ -1,5 +1,9 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
+use super::candle_strict_control::{
+    completed_control_image, start_admitted_strict_control_stream, AdmittedCandleStrictControl,
+    StrictControlStreamContext,
+};
 use super::load_policy::apply_candle_image_load_shape;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::candle_certified_artifact_path;
@@ -15,13 +19,14 @@ use super::sampling::resolved_option_or_manifest_u32;
 use super::strict_control::trusted_control_weight_revision;
 use super::CancelFlag;
 use super::CandleStrictControl;
-use super::Conditioning;
-use super::ControlKind;
-use super::GenerationRequest;
+use super::Flux2Control;
+use super::Flux2ControlPaths;
+use super::Flux2ControlRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::LoadSpec;
+use super::Progress;
+use super::Quant;
 use crate::conditioning_fit::{ConditioningAdmission, ConditioningFootprint};
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
@@ -337,6 +342,7 @@ fn flux2_control_candle_raw_settings(
 pub(super) struct Flux2StrictControl {
     base: PathBuf,
     control: PathBuf,
+    quant: Option<Quant>,
     prompt: String,
     width: u32,
     height: u32,
@@ -347,6 +353,10 @@ pub(super) struct Flux2StrictControl {
     memory: gen_core::GenerationMemory,
     memory_spec: gen_core::LoadSpec,
     memory_context: Option<gen_core::MemoryRunContext>,
+    /// Per-generation PiD decoder weights (epic 7840, sc-8044): `Some` only when this generation opted in
+    /// (`advanced.usePid`) AND the `flux2` PiD + Gemma snapshots are cached. Threaded into `with_pid` at
+    /// load; `use_pid` on the request is `is_some()` so the two stay in lockstep (the engine rejects a
+    /// mismatch). `None` ⇒ native FLUX.2 VAE decode.
     pid: Option<gen_core::PidWeights>,
     adapters: Vec<gen_core::AdapterSpec>,
 }
@@ -357,6 +367,7 @@ pub(super) fn flux2_strict_control_test_fixture(path: PathBuf) -> Flux2StrictCon
     Flux2StrictControl {
         base: path.clone(),
         control: path,
+        quant: None,
         prompt: "p".to_owned(),
         width: 512,
         height: 512,
@@ -381,8 +392,8 @@ impl CandleStrictControl for Flux2StrictControl {
         FLUX2_CONTROL_CANDLE_ENGINE
     }
 
-    fn load_error_context(&self) -> &'static str {
-        "FLUX.2-dev strict-pose control load failed"
+    fn stream_tag(&self) -> &'static str {
+        "flux2_control"
     }
 
     fn out_width(&self) -> u32 {
@@ -393,8 +404,8 @@ impl CandleStrictControl for Flux2StrictControl {
         self.height
     }
 
-    /// The FLUX.2-dev base tier dir + the Fun-Controlnet-Union overlay, plus the PiD decoder pair
-    /// when this generation opted in (sc-16069).
+    /// The FLUX.2-dev base tier dir + the Fun-Controlnet-Union overlay, plus the PiD decoder pair when
+    /// this generation opted in — every path [`Self::load`] holds co-resident (sc-16069).
     fn conditioning_admission(&self) -> ConditioningAdmission {
         let mut overlays = vec![self.control.as_path()];
         overlays.extend(crate::conditioning_fit::pid_paths(self.pid.as_ref()));
@@ -421,48 +432,96 @@ impl CandleStrictControl for Flux2StrictControl {
         ))
     }
 
-    fn load_spec(&self) -> LoadSpec {
-        self.memory_spec.clone()
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_admitted_strict_control_stream(self, ctx)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge pending `inference` adding `memory_strategy_contract()`
+// / admitted `load_with_memory_context` to `Flux2ControlGenerator` (`SW-7058`).
+impl AdmittedCandleStrictControl for Flux2StrictControl {
+    type Model = Flux2Control;
+
+    fn load(&self) -> WorkerResult<Self::Model> {
+        let paths = Flux2ControlPaths {
+            root: self.base.clone(),
+            control: self.control.clone(),
+            adapters: self.adapters.clone(),
+        };
+        let loaded = match &self.memory_context {
+            Some(context) => Flux2Control::load_with_memory_context(
+                &paths,
+                self.quant,
+                &self.memory_spec,
+                context,
+            ),
+            None => Flux2Control::load_with_memory_spec(
+                &paths,
+                self.quant,
+                &self.memory_spec,
+                self.memory,
+            ),
+        };
+        let model = loaded.map_err(|error| {
+            crate::generation_error("FLUX.2-dev strict-pose control load failed", error)
+        })?;
+        // Attach the optional PiD decoder (sc-8044): `Some` only when opted in AND the snapshots are cached.
+        match &self.pid {
+            Some(pid) => model.with_pid(pid).map_err(|error| {
+                crate::generation_error("FLUX.2 control PiD decoder load failed", error)
+            }),
+            None => Ok(model),
+        }
     }
 
-    fn memory_context(&self) -> Option<&gen_core::MemoryRunContext> {
-        self.memory_context.as_ref()
-    }
-
-    fn build_request(
+    fn generate_one(
         &self,
+        model: &Self::Model,
         control: &Image,
-        control_kind: &ControlKind,
+        // This lane renders without a pre-load plan (`requires_preload_plan` is false).
+        _plan: Option<&gen_core::RenderPlan>,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-    ) -> GenerationRequest {
-        let mut req = GenerationRequest {
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
+        let req = Flux2ControlRequest {
             prompt: self.prompt.clone(),
             width: self.width,
             height: self.height,
-            count: 1,
-            seed: Some(seed),
-            steps: Some(self.steps),
-            guidance: Some(self.guidance),
-            sampler: self.sampling.sampler.clone(),
-            scheduler: self.sampling.scheduler.clone(),
+            steps: self.steps as usize,
+            sampler: self.sampling.sampler.as_deref().map(str::to_owned),
+            scheduler: self.sampling.scheduler.as_deref().map(str::to_owned),
             scheduler_shift: self.sampling.scheduler_shift,
-            memory: Some(self.memory),
-            conditioning: vec![Conditioning::Control {
-                image: control.clone(),
-                kind: control_kind.clone(),
-                scale: Some(self.control_scale),
-            }],
+            guidance: self.guidance,
+            control_scale: self.control_scale,
+            pag: self.sampling.features.pag.clone(),
+            seed,
+            // PiD opt-in (sc-8044): in lockstep with the `with_pid` load — `is_some()` ⇒ decoder loaded.
+            use_pid: self.pid.is_some(),
             preview: preview.clone(),
             cancel: cancel.clone(),
-            ..Default::default()
         };
-        req.features.pag = self.sampling.features.pag.clone();
-        if self.pid.is_some() {
-            req.features.pid = Some(gen_core::PidParams::enabled());
-        }
-        req
+        let generated = match self.memory_context.as_ref() {
+            Some(context) => model.generate_with_memory_context_with_execution_report(
+                context,
+                &req,
+                control,
+                on_progress,
+            ),
+            None => model.generate_with_execution_report(&req, control, on_progress),
+        };
+        let completed = generated.map_err(|error| {
+            super::render::generation_error("FLUX.2-dev strict-pose generation failed", error)
+        })?;
+        completed_control_image(completed)
     }
 }
 
@@ -642,6 +701,7 @@ pub(super) async fn generate_candle_flux2_control_stream(
     let provider = Flux2StrictControl {
         base,
         control,
+        quant,
         prompt: request.prompt.clone(),
         width,
         height,

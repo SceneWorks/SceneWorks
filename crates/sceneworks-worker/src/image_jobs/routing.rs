@@ -952,9 +952,10 @@ impl ImageRoute {
             | ImageRoute::QwenEdit
             | ImageRoute::KreaEdit
             | ImageRoute::SensenovaEdit => (ImageRouteClass::Edit, None, None, true),
-            ImageRoute::PulidFlux | ImageRoute::InstantId => {
-                (ImageRouteClass::IpAdapter, None, None, true)
-            }
+            ImageRoute::PulidFlux => (ImageRouteClass::IpAdapter, None, None, true),
+            // InstantID runs through its admitted `LaneHooks` bridge pending `inference` adding
+            // `memory_strategy_contract()` / `load_with_memory_context` to `InstantIdGenerator`.
+            ImageRoute::InstantId => (ImageRouteClass::IpAdapter, None, None, false),
             ImageRoute::SdxlAdvanced => {
                 let class = if request.mode == "edit_image" {
                     ImageRouteClass::Edit
@@ -1365,17 +1366,24 @@ impl CandleImageRoute {
                 None,
                 true,
             ),
-            CandleImageRoute::QwenControl
-            | CandleImageRoute::KolorsControl
-            | CandleImageRoute::ZimageControl
-            | CandleImageRoute::Flux2Control
-            | CandleImageRoute::Flux1Control
-            | CandleImageRoute::KreaControl => {
+            CandleImageRoute::QwenControl | CandleImageRoute::KreaControl => {
                 (ImageRouteClass::Control { kind: None }, None, None, true)
             }
-            CandleImageRoute::SdxlEdit
-            | CandleImageRoute::Flux2Edit
-            | CandleImageRoute::QwenEdit
+            // Admitted `LaneHooks` compatibility bridge pending `inference` adding
+            // `memory_strategy_contract()` / admitted `load_with_memory_context*` on these
+            // bespoke Candle control `dyn Generator` wrappers.
+            CandleImageRoute::KolorsControl
+            | CandleImageRoute::ZimageControl
+            | CandleImageRoute::Flux2Control
+            | CandleImageRoute::Flux1Control => {
+                (ImageRouteClass::Control { kind: None }, None, None, false)
+            }
+            // Admitted `LaneHooks` compatibility bridge for bespoke Candle edit wrappers lacking
+            // `memory_strategy_contract()`.
+            CandleImageRoute::SdxlEdit | CandleImageRoute::Flux2Edit => {
+                (ImageRouteClass::Edit, None, None, false)
+            }
+            CandleImageRoute::QwenEdit
             | CandleImageRoute::SenseNovaEdit
             | CandleImageRoute::ZimageEdit
             | CandleImageRoute::MossImageEdit
@@ -1383,12 +1391,14 @@ impl CandleImageRoute {
             | CandleImageRoute::MinimaxH3ImageEdit
             | CandleImageRoute::KolorsEdit
             | CandleImageRoute::KreaEdit => (ImageRouteClass::Edit, None, None, true),
+            // Admitted `LaneHooks` compatibility bridge for bespoke Candle identity/IP wrappers
+            // lacking `memory_strategy_contract()`.
             CandleImageRoute::SdxlIpAdapter
             | CandleImageRoute::KolorsIpAdapter
             | CandleImageRoute::FluxIpAdapter
             | CandleImageRoute::Pulid
-            | CandleImageRoute::InstantId
-            | CandleImageRoute::Flux3Reference => (ImageRouteClass::IpAdapter, None, None, true),
+            | CandleImageRoute::InstantId => (ImageRouteClass::IpAdapter, None, None, false),
+            CandleImageRoute::Flux3Reference => (ImageRouteClass::IpAdapter, None, None, true),
             CandleImageRoute::KreaTurboOnRaw => (
                 ImageRouteClass::TextToImage,
                 Some("krea_2_turbo".to_owned()),

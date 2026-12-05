@@ -115,13 +115,44 @@ use runtime_cuda::calibration::instantid::{
 };
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda::utilities::instantid_geometry::{BodyPoint, FACE_RESTORE_PROMPT};
-// Memory-contract path descriptors retained only for pre-load contract derivation on Kolors and
-// PuLID; execution for all migrated Candle image routes runs through cached `dyn Generator`
-// (`SW-7058`, `LANE-3`, `REG-6`).
+// Admitted `LaneHooks` compatibility bridge imports (`SW-7058`, `REG-6`):
+// At pinned `inference c254600cc656`, the 12 bespoke Candle/InstantID `dyn Generator` route
+// wrappers (`sdxl_detail`, `sdxl_edit`, `sdxl_ip_adapter`, `flux2_dev_edit`, `flux2_klein_9b_edit`,
+// `pulid_flux`, `instantid`, `kolors_ip_adapter`, `kolors_control`, `flux1_dev_control`,
+// `flux1_dev_ip_adapter`/`flux1_schnell_ip_adapter`, `flux2_dev_control`,
+// `z_image_turbo_control`/`z_image_control`) omit `memory_strategy_contract()` /
+// `prepare_memory_execution()` / admitted `load_with_memory_context*`. Routing them through
+// cached `dyn Generator` would drop `StagedResidency`, `decode_tiling`, `enter_attention_memory`,
+// and load-time `GenerationMemory`. Keep them routed via `DataDrivenImageRouteResolver`,
+// `GenerationLane::plan`, and `StreamSupervisor`-backed consumers while executing through their
+// admitted `load_admitted` / `load_with_memory_context*` / `generate_with_memory_context*` hooks
+// imported from the `runtime_cuda::calibration` facade (zero `runtime_*::providers` imports).
+// Candle `qwen_image_edit*`, `qwen_image_control`, `krea_2_turbo_control`, `sdxl_control`,
+// `starvector_*`, and all standard T2I/I2I/imported/MLX routes stay on cached `dyn Generator`.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::kolors::{IpAdapterKolorsPaths, KolorsControlPaths};
+use runtime_cuda::calibration::flux::{
+    Flux1ControlPaths, Flux1ControlRequest, Flux1DevControl, IpAdapterFlux, IpAdapterFluxPaths,
+    IpAdapterFluxRequest,
+};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::pulid::PulidFluxPaths;
+use runtime_cuda::calibration::flux2::{
+    Flux2Control, Flux2ControlPaths, Flux2ControlRequest, Flux2Edit, Flux2EditPaths,
+    Flux2EditRequest,
+};
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use runtime_cuda::calibration::kolors::{
+    IpAdapterKolors, IpAdapterKolorsPaths, IpAdapterKolorsRequest, KolorsControl,
+    KolorsControlPaths, KolorsControlRequest,
+};
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use runtime_cuda::calibration::pulid::{PulidFlux, PulidFluxPaths, PulidFluxRequest};
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use runtime_cuda::calibration::sdxl::{
+    IpAdapterSdxl, IpAdapterSdxlPaths, IpAdapterSdxlRequest, SdxlEdit, SdxlEditPaths,
+    SdxlEditRequest,
+};
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use runtime_cuda::calibration::z_image::{ZImageControl, ZImageControlPaths, ZImageControlRequest};
 
 /// The stub adapter id recorded on generated assets (matches the contract fixture
 /// `tests/fixtures/rust_migration_contracts/sidecars/asset-image.sceneworks.json`).

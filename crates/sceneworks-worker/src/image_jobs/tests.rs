@@ -21082,19 +21082,13 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
     let ip = include_str!("kolors_ipadapter.rs");
     let control = include_str!("kolors_control.rs");
 
-    for (route, source, dispatch_marker, memory_marker) in [
+    for (route, source, dispatch_marker) in [
         (
             "IP-Adapter",
             ip,
-            "start_cached_gen_stream(",
-            "execute_planned_or_direct_single_image(",
+            "IpAdapterKolors::load_with_memory_context",
         ),
-        (
-            "ControlNet",
-            control,
-            "run_candle_strict_control(",
-            "fn memory_context(&self)",
-        ),
+        ("ControlNet", control, "run_candle_strict_control("),
     ] {
         let selector = source
             .find("evaluate_shared_bespoke_image(")
@@ -21112,7 +21106,7 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
             "KOLORS_BASE_REVISION",
             "KOLORS_REQUEST_EVIDENCE_REVISION",
             "image_memory_strategy_selected",
-            memory_marker,
+            "generate_with_memory_context",
         ] {
             assert!(source.contains(marker), "{route} omitted {marker}");
         }
@@ -24297,15 +24291,20 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         .split_once("pub(super) async fn run_candle_strict_control")
         .expect("the shared strict-control driver")
         .1;
+    let gate_pos = preamble
+        .find("admit_conditioning_overlay(")
+        .expect("the gate call is inside the driver");
     assert!(
-        preamble
-            .find("admit_conditioning_overlay(")
-            .expect("the gate call is inside the driver")
+        gate_pos
             < preamble
                 .find("start_cached_gen_stream_prepared(")
-                .expect("the driver starts a generation stream"),
-        "the conditioning gate must run BEFORE the load stream starts, or it is not a PRE-flight check \
-         (sc-16069)"
+                .expect("the driver starts cached strict-control streams")
+            && gate_pos
+                < preamble
+                    .find("start_gen_stream_with_cancel(")
+                    .expect("the driver starts admitted strict-control streams"),
+        "the conditioning gate must run BEFORE either load stream starts, or it is not a PRE-flight \
+         check (sc-16069)"
     );
     // The trait method carries no default, so a new strict-control lane cannot compile without
     // declaring how it is admitted. Pin that: a `{` after the signature would be a default body, which is
@@ -30028,33 +30027,24 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
     let detail = include_str!("detail.rs");
     let base = include_str!("candle.rs");
     let render = include_str!("render.rs");
-    for (label, source, route_id) in [
-        ("edit", edit, "\"sdxl_edit\""),
-        ("ip", ip, "\"sdxl_ip_adapter\""),
-    ] {
+    for (label, source) in [("edit", edit), ("ip", ip)] {
         assert!(
             source.contains("let adapters = resolve_adapters(request, settings)?;"),
             "{label} must resolve the request's ordered adapter stack"
         );
         assert!(
-            source.contains("adapters.clone()") || source.contains("adapters,"),
-            "{label} must pass the resolved stack into the provider LoadSpec"
+            source.contains("adapters,"),
+            "{label} must pass the resolved stack into the provider constructor"
         );
         assert!(
             !source.contains("adapters: Vec::new()"),
             "{label} must not drop adapters at the provider boundary"
         );
         assert!(source.contains("admit_sdxl_bespoke_memory("));
-        assert!(
-            source.contains("start_cached_gen_stream(") && source.contains(route_id),
-            "{label} must load through the cached `{route_id}` dyn Generator route"
-        );
+        assert!(source.contains("load_admitted("));
     }
     assert!(detail.contains("admit_sdxl_bespoke_memory("));
-    assert!(
-        detail.contains("with_cached_generator(") && detail.contains("\"sdxl_detail\""),
-        "detail must load Candle through the cached `sdxl_detail` dyn Generator route"
-    );
+    assert!(detail.contains("SdxlDetail::load_admitted("));
     assert!(detail.contains("TILE_CONTROLNET_REVISION"));
     // sc-20799: an overridden `tileControlNetRepo` is a previously-working user control. It must
     // still run — conservatively, as an UNCERTIFIED artifact that can borrow no packaged receipt —

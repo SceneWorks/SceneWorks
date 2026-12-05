@@ -12,8 +12,6 @@ use super::pick_loadable_tier;
 use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
-use super::render::execute_planned_or_direct_single_image;
-use super::render::send_execution_report;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
@@ -21,7 +19,6 @@ use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_cached_gen_stream;
 use super::stream::start_gen_stream;
 use super::tier_components_present;
 #[cfg(test)]
@@ -31,9 +28,7 @@ use super::AdapterSpec;
 use super::BodyPoint;
 #[cfg(target_os = "macos")]
 use super::BodyPoint;
-use super::Conditioning;
 use super::GenerationOutput;
-use super::GenerationRequest;
 use super::Image;
 use super::ImageOutputTarget;
 use super::ImagePlan;
@@ -50,7 +45,6 @@ use super::InstantIdPaths;
 use super::InstantIdRequest;
 #[cfg(target_os = "macos")]
 use super::InstantIdRequest;
-use super::LoadSpec;
 #[cfg(target_os = "macos")]
 use super::Quant;
 #[cfg(not(target_os = "macos"))]
@@ -618,64 +612,6 @@ enum InstantIdAction {
     Angle([(f32, f32); 5]),
     /// `generate_pose` — MultiControlNet IdentityNet + OpenPose on these COCO-18 keypoints (square).
     Pose(Vec<BodyPoint>),
-}
-
-/// Whether an InstantID job can execute through the registered cached `"instantid"` `dyn Generator`
-/// (`SW-7058`, `LANE-3` / `REG-6`).
-///
-/// At pinned `inference c254600cc656`, `mlx-gen-instantid` and `candle-gen-instantid` register a
-/// `dyn Generator` wrapper for reference-only `InstantId` generation (`InstantIdMode::Identity`
-/// without `face_restore`), while three InstantID action modes are not yet represented in
-/// `gen_core::FamilyExtensions`:
-/// 1. `InstantIdAction::Pose(Vec<BodyPoint>)` (MultiControlNet IdentityNet + OpenPose body keypoints)
-/// 2. `InstantIdAction::Angle([(f32, f32); 5])` (5-point facial keypoint preset generation)
-/// 3. `face_restore` (ADetailer-style second-pass `restore_face` re-render)
-///
-/// Those three modes route through the narrow, explicitly documented `InstantIdLaneHooks` branch
-/// below (with zero `runtime_*::providers` imports).
-fn instantid_uses_cached_generator(
-    mode: &InstantIdMode,
-    face_restore: bool,
-    sdxl_base: &Path,
-    scrfd_path: &Path,
-    arcface_path: &Path,
-    #[cfg(target_os = "macos")] quant_bits: Option<i32>,
-) -> Option<PathBuf> {
-    if !matches!(mode, InstantIdMode::Identity) || face_restore {
-        return None;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        // The registered MLX `"instantid"` loader packed-detects `q4`/`q8` turnkeys automatically
-        // but does not invoke on-the-fly `.quantize(bits)` on a dense base directory.
-        let is_packed_tier_dir = matches!(
-            sdxl_base.file_name().and_then(|name| name.to_str()),
-            Some("q4" | "q8")
-        );
-        if quant_bits.is_some() && !is_packed_tier_dir {
-            return None;
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = sdxl_base;
-    let face_dir = scrfd_path.parent()?;
-    if arcface_path.parent() != Some(face_dir)
-        || scrfd_path.file_name().and_then(|n| n.to_str()) != Some(INSTANTID_SCRFD_FILE)
-        || arcface_path.file_name().and_then(|n| n.to_str()) != Some(INSTANTID_ARCFACE_FILE)
-    {
-        return None;
-    }
-    Some(face_dir.to_path_buf())
-}
-
-/// Narrow `LaneHooks` marker for InstantID action modes not yet representable in
-/// `gen_core::FamilyExtensions` (`Pose`, `Angle`, `restore_face`) at pinned `inference c254600cc656`.
-enum InstantIdLaneHooks {
-    /// Reference-only identity generation routed onto cached `dyn Generator` (`"instantid"`).
-    CachedGenerator { face_dir: PathBuf },
-    /// Extended InstantID actions (`Pose(Vec<BodyPoint>)`, `Angle([(f32, f32); 5])`, `restore_face`)
-    /// or non-canonical face layout / MLX on-the-fly dense quantize.
-    ExtendedActionHooks,
 }
 
 /// Bridge the worker's gallery-normalized keypoints (`openpose_skeleton::Keypoint = Option<(f32,
@@ -1523,15 +1459,14 @@ pub(super) async fn generate_instantid_stream(
     // runs). Resolve the three from the manifest coRequisites, stage them under their component ids, and
     // build the gated `SdxlComponents` here; a missing/misconfigured one fails the job before the load.
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let sdxl_component_sources = resolve_sdxl_components(&request.model_manifest_entry, settings)?;
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let sdxl = {
-        let (tokenizer_clip_l, tokenizer_clip_bigg, vae_fp16_fix) = &sdxl_component_sources;
+        let (tokenizer_clip_l, tokenizer_clip_bigg, vae_fp16_fix) =
+            resolve_sdxl_components(&request.model_manifest_entry, settings)?;
         SdxlComponents::from_spec(
             &gen_core::LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::new()))
-                .with_component(COMPONENT_TOKENIZER_CLIP_L, tokenizer_clip_l.clone())
-                .with_component(COMPONENT_TOKENIZER_CLIP_BIGG, tokenizer_clip_bigg.clone())
-                .with_component(COMPONENT_VAE_FP16_FIX, vae_fp16_fix.clone()),
+                .with_component(COMPONENT_TOKENIZER_CLIP_L, tokenizer_clip_l)
+                .with_component(COMPONENT_TOKENIZER_CLIP_BIGG, tokenizer_clip_bigg)
+                .with_component(COMPONENT_VAE_FP16_FIX, vae_fp16_fix),
         )
         .map_err(|error| {
             crate::provider_error(error, |error| {
@@ -1644,416 +1579,372 @@ pub(super) async fn generate_instantid_stream(
     let load_memory_identity = memory_identity.clone();
     let load_memory_context = memory_context.clone();
 
-    let lane_hooks = match instantid_uses_cached_generator(
-        &mode,
-        face_restore,
-        &sdxl_base,
-        &scrfd_path,
-        &arcface_path,
-        #[cfg(target_os = "macos")]
-        quant_bits,
-    ) {
-        Some(face_dir) => InstantIdLaneHooks::CachedGenerator { face_dir },
-        None => InstantIdLaneHooks::ExtendedActionHooks,
-    };
-
-    let (cancel, rx, blocking) = match lane_hooks {
-        InstantIdLaneHooks::CachedGenerator { face_dir } => {
-            let mut spec = LoadSpec::new(WeightsSource::Dir(sdxl_base))
-                .with_control(controlnet)
-                .with_ip_adapter(WeightsSource::File(ip_adapter))
-                .with_adapters(adapters);
-            spec.identity = Some(gen_core::IdentityWeights {
-                encoder: None,
-                eva: None,
-                face_dir: Some(WeightsSource::Dir(face_dir.clone())),
-            });
-            #[cfg(native_lane)]
-            if let Some(pid) = &pid_weights {
-                spec = spec.with_pid(pid.checkpoint.clone(), pid.gemma.clone());
-            }
-            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-            {
-                let (tokenizer_clip_l, tokenizer_clip_bigg, vae_fp16_fix) = sdxl_component_sources;
-                spec = spec
-                    .with_component(COMPONENT_TOKENIZER_CLIP_L, tokenizer_clip_l)
-                    .with_component(COMPONENT_TOKENIZER_CLIP_BIGG, tokenizer_clip_bigg)
-                    .with_component(COMPONENT_VAE_FP16_FIX, vae_fp16_fix);
-                let _ = sdxl;
-            }
-            let _ = (load_memory_identity, load_memory_context, openpose);
-            start_cached_gen_stream(
-                job.id.clone(),
-                "instantid",
-                adapter_count,
-                spec,
-                "InstantID load failed".to_owned(),
-                move |generator, tx, cancel| {
-                    let facts_tx = tx.clone();
-                    #[cfg(native_lane)]
-                    let scorer =
-                        crate::face_likeness::build_face_likeness_scorer(&face_dir, &reference)?;
-                    drive_gen_items_scored(
-                        tx,
-                        work,
-                        move |index, (seed, prompt, _action), preview, on_progress| {
-                            if cancel.is_cancelled() {
-                                return Ok(None);
-                            }
-                            let mut req = GenerationRequest {
-                                prompt,
-                                negative_prompt: (!negative_prompt.is_empty())
-                                    .then(|| negative_prompt.clone()),
-                                width,
-                                height,
-                                count: 1,
-                                seed: Some(seed as u64),
-                                steps: Some(steps),
-                                guidance: Some(guidance),
-                                control_scale: Some(controlnet_scale),
-                                sampler: sampler.clone().map(Into::into),
-                                scheduler: scheduler.clone().map(Into::into),
-                                conditioning: vec![Conditioning::Reference {
-                                    image: reference.clone(),
-                                    strength: Some(ip_scale),
-                                }],
-                                preview,
-                                cancel: cancel.clone(),
-                                ..Default::default()
-                            };
-                            #[cfg(native_lane)]
-                            if use_pid {
-                                req.features.pid = Some(gen_core::PidParams::enabled());
-                            }
-                            let (out, execution, _pag) =
-                                match execute_planned_or_direct_single_image(
-                                    generator,
-                                    &mut req,
-                                    None,
-                                    Some(&memory_context),
-                                    "InstantID",
-                                    on_progress,
-                                ) {
-                                    Ok(result) => result,
-                                    Err(error @ WorkerError::ProcessPoisoned(_)) => {
-                                        return Err(error)
-                                    }
-                                    Err(_) if cancel.is_cancelled() => return Ok(None),
-                                    Err(error) => return Err(error),
-                                };
-                            let _ = send_execution_report(&facts_tx, index, execution)?;
-                            #[cfg(native_lane)]
-                            let face_likeness = scorer
-                                .as_ref()
-                                .map(|scorer| {
-                                    crate::face_likeness::score_generated_image(
-                                        Some(scorer),
-                                        &Image {
-                                            width: out.width,
-                                            height: out.height,
-                                            pixels: out.pixels.clone(),
-                                        },
-                                        Some(face_likeness_source_ref.as_str()),
-                                    )
-                                })
-                                .transpose()?
-                                .flatten();
-                            #[cfg(not(native_lane))]
-                            let face_likeness = None;
-                            Ok(Some((
-                                seed,
-                                out.width,
-                                out.height,
-                                out.pixels,
-                                face_likeness,
-                            )))
-                        },
-                    )
-                },
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): at pinned `inference c254600cc656`,
+    // `InstantIdGenerator` (MLX & Candle) omits `memory_strategy_contract()` / admitted
+    // `load_with_memory_context` as well as Pose/Angle/restore_face hooks. Keep routing through
+    // `DataDrivenImageRouteResolver` / `GenerationLane::plan` / `consume_gen_events` while
+    // executing through `InstantId::load_with_memory_context` + `begin_memory_request`.
+    let (cancel, rx, blocking) = start_gen_stream(
+        job.id.clone(),
+        "instantid",
+        adapter_count,
+        move || {
+            let paths = InstantIdPaths {
+                sdxl_base,
+                identitynet: controlnet,
+                ip_adapter,
+                // User LoRA/LoKr adapters (sc-6038), resolved above and merged onto the SDXL UNet by
+                // both engine lanes (mlx-gen #477 / candle-gen #86 both carry the field; worker mlx
+                // pin now 19d5522, candle pin c98609f). Populated for BOTH backends — superseding the
+                // earlier candle-only `Vec::new()` stopgap from #730.
+                adapters,
+                // The caller-staged SDXL components as an `SdxlComponents` (candle only — see above).
+                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+                sdxl,
+                // c6d prices the full Candle composition at load time. The two resident overlays
+                // added to that contract by sc-22657 are the OpenPose SDXL ControlNet held beside
+                // IdentityNet on the pose route and the f32 SCRFD + ArcFace face stack retained for
+                // the whole request. Seed both already-resolved sources here so
+                // `load_with_memory_context` charges them once in `overlay_bytes`; the later
+                // `with_openpose` / `with_face` calls re-seal those same sources onto the same
+                // composition, preserving the documented load order without duplicate pricing.
+                // The MLX `InstantIdPaths` carries neither field, hence the candle gate.
+                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+                openpose: openpose.clone(),
+                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+                face_dir: Some(
+                    scrfd_path
+                        .parent()
+                        .unwrap_or(scrfd_path.as_path())
+                        .to_path_buf(),
+                ),
+            };
+            // Admitted load (sc-20799): the provider revalidates the exact route/composition/budget
+            // handshake and RETAINS it, which is what makes `begin_memory_request` reachable per
+            // item. There is no unadmitted fallback — a refusal here fails the job. The MLX entry
+            // takes the numeric tier (its contract validates the tier request-by-request); the
+            // candle entry is dense-only and takes none.
+            #[cfg(target_os = "macos")]
+            let model = InstantId::load_with_memory_context(
+                &paths,
+                memory_tier,
+                load_memory_identity,
+                load_memory_context,
             )
-        }
-        InstantIdLaneHooks::ExtendedActionHooks => start_gen_stream(
-            job.id.clone(),
-            "instantid",
-            adapter_count,
-            move || {
-                let paths = InstantIdPaths {
-                    sdxl_base,
-                    identitynet: controlnet,
-                    ip_adapter,
-                    // User LoRA/LoKr adapters (sc-6038), resolved above and merged onto the SDXL UNet by
-                    // both engine lanes (mlx-gen #477 / candle-gen #86 both carry the field; worker mlx
-                    // pin now 19d5522, candle pin c98609f). Populated for BOTH backends — superseding the
-                    // earlier candle-only `Vec::new()` stopgap from #730.
-                    adapters,
-                    // The caller-staged SDXL components as an `SdxlComponents` (candle only — see above).
-                    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-                    sdxl,
-                    // c6d prices the full Candle composition at load time. The two resident overlays
-                    // added to that contract by sc-22657 are the OpenPose SDXL ControlNet held beside
-                    // IdentityNet on the pose route and the f32 SCRFD + ArcFace face stack retained for
-                    // the whole request. Seed both already-resolved sources here so
-                    // `load_with_memory_context` charges them once in `overlay_bytes`; the later
-                    // `with_openpose` / `with_face` calls re-seal those same sources onto the same
-                    // composition, preserving the documented load order without duplicate pricing.
-                    // The MLX `InstantIdPaths` carries neither field, hence the candle gate.
-                    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-                    openpose: openpose.clone(),
-                    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-                    face_dir: Some(
-                        scrfd_path
-                            .parent()
-                            .unwrap_or(scrfd_path.as_path())
-                            .to_path_buf(),
-                    ),
-                };
-                // Admitted load (sc-20799): the provider revalidates the exact route/composition/budget
-                // handshake and RETAINS it, which is what makes `begin_memory_request` reachable per
-                // item. There is no unadmitted fallback — a refusal here fails the job. The MLX entry
-                // takes the numeric tier (its contract validates the tier request-by-request); the
-                // candle entry is dense-only and takes none.
+            .map_err(|error| crate::generation_error("InstantID load failed", error))?;
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            let model = InstantId::load_with_memory_context(
+                &paths,
+                load_memory_identity,
+                load_memory_context,
+            )
+            .map_err(|error| crate::generation_error("InstantID load failed", error))?;
+            // Attach OpenPose (pose mode) BEFORE quantize so it quantizes with the stack; quantize
+            // before with_face (the engine's documented order). `with_openpose` is backend-neutral
+            // (both engines take `&WeightsSource` and consume+return `self`).
+            let model = match &openpose {
+                Some(source) => model.with_openpose(source).map_err(|error| {
+                    crate::generation_error("InstantID OpenPose load failed", error)
+                })?,
+                None => model,
+            };
+            // Quantization is an MLX-only knob — the candle InstantID stack runs dense f16 and has no
+            // `quantize` method (the candle lane already forced `quant_bits` out, above).
+            #[cfg(target_os = "macos")]
+            let model = match quant_bits {
+                Some(bits) => model
+                    .quantize(bits)
+                    .map_err(|error| crate::generation_error("InstantID quantize failed", error))?,
+                None => model,
+            };
+            // Attach the SCRFD + ArcFace face stack. The MLX engine loads the two weight files
+            // explicitly; the candle FaceEmbedder (sc-5490) loads the pair from THEIR DIRECTORY by the
+            // canonical `scrfd_10g.safetensors` + `arcface_iresnet100.safetensors` names (exactly what
+            // `ensure_instantid_weights` stages), so it takes the dir, not the two paths.
+            #[cfg(target_os = "macos")]
+            let model = {
+                let scrfd = crate::image_jobs::read_weights(&scrfd_path).map_err(|error| {
+                    WorkerError::Engine(format!("InstantID SCRFD weights {scrfd_path:?}: {error}"))
+                })?;
+                let arcface = crate::image_jobs::read_weights(&arcface_path).map_err(|error| {
+                    WorkerError::Engine(format!(
+                        "InstantID ArcFace weights {arcface_path:?}: {error}"
+                    ))
+                })?;
+                let with_face = model.with_face(&scrfd, &arcface);
+                with_face.map_err(|error| crate::generation_error("InstantID face stack", error))?
+            };
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            let model = {
+                let face_dir = scrfd_path.parent().unwrap_or(scrfd_path.as_path());
+                // `arcface_path` is staged in the same dir; `with_face(dir)` resolves it by name.
+                let _ = &arcface_path;
+                let with_face = model.with_face(face_dir);
+                with_face.map_err(|error| crate::generation_error("InstantID face stack", error))?
+            };
+            // Attach the optional PiD super-resolving decoder (epic 7840, sc-8371 mlx / sc-8373 candle):
+            // the `sdxl` student InstantID reuses (it composes the SDXL VAE). `pid_weights` is `Some`
+            // only when this generation opted in AND the snapshots are cached, so this is a no-op for a
+            // native-VAE generation. Both face backends expose the same `with_pid(&PidWeights)` seam, so
+            // one arm serves the mlx and candle lanes.
+            // `mut` since the pinned inference revision: both engines' `largest_face` took `&self`
+            // and now takes `&mut self` (candle-gen-instantid/src/model.rs:870,
+            // mlx-gen-instantid/src/model.rs:830). It now brackets the detection in
+            // `prepare_conditioning_phase()` / `release_conditioning_components()`, so the call
+            // stages the conditioning components in and back out rather than assuming them
+            // resident — inference epic sc-20762's staged memory lifecycle.
+            #[cfg(native_lane)]
+            let mut model = match &pid_weights {
+                Some(pid) => model.with_pid(pid).map_err(|error| {
+                    crate::generation_error("InstantID PiD decoder load failed", error)
+                })?,
+                None => model,
+            };
+            // Face-restore needs the reference identity embedding (imposed on the re-rendered crop).
+            // Detect it once on the raw reference. The candle `largest_face` takes the neutral
+            // `gen_core::Image`; the MLX engine takes raw RGB bytes + dims.
+            let restore_embedding = if face_restore {
                 #[cfg(target_os = "macos")]
-                let model = InstantId::load_with_memory_context(
-                    &paths,
-                    memory_tier,
-                    load_memory_identity,
-                    load_memory_context,
-                )
-                .map_err(|error| crate::generation_error("InstantID load failed", error))?;
-                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-                let model = InstantId::load_with_memory_context(
-                    &paths,
-                    load_memory_identity,
-                    load_memory_context,
-                )
-                .map_err(|error| crate::generation_error("InstantID load failed", error))?;
-                // Attach OpenPose (pose mode) BEFORE quantize so it quantizes with the stack; quantize
-                // before with_face (the engine's documented order). `with_openpose` is backend-neutral
-                // (both engines take `&WeightsSource` and consume+return `self`).
-                let model = match &openpose {
-                    Some(source) => model.with_openpose(source).map_err(|error| {
-                        crate::generation_error("InstantID OpenPose load failed", error)
-                    })?,
-                    None => model,
-                };
-                // Quantization is an MLX-only knob — the candle InstantID stack runs dense f16 and has no
-                // `quantize` method (the candle lane already forced `quant_bits` out, above).
-                #[cfg(target_os = "macos")]
-                let model = match quant_bits {
-                    Some(bits) => model.quantize(bits).map_err(|error| {
-                        crate::generation_error("InstantID quantize failed", error)
-                    })?,
-                    None => model,
-                };
-                // Attach the SCRFD + ArcFace face stack. The MLX engine loads the two weight files
-                // explicitly; the candle FaceEmbedder (sc-5490) loads the pair from THEIR DIRECTORY by the
-                // canonical `scrfd_10g.safetensors` + `arcface_iresnet100.safetensors` names (exactly what
-                // `ensure_instantid_weights` stages), so it takes the dir, not the two paths.
-                #[cfg(target_os = "macos")]
-                let model = {
-                    let scrfd = crate::image_jobs::read_weights(&scrfd_path).map_err(|error| {
-                        WorkerError::Engine(format!(
-                            "InstantID SCRFD weights {scrfd_path:?}: {error}"
-                        ))
-                    })?;
-                    let arcface =
-                        crate::image_jobs::read_weights(&arcface_path).map_err(|error| {
-                            WorkerError::Engine(format!(
-                                "InstantID ArcFace weights {arcface_path:?}: {error}"
+                let embedding = model
+                    .largest_face(
+                        &reference.pixels,
+                        reference.height as usize,
+                        reference.width as usize,
+                    )
+                    .map_err(|error| {
+                        crate::provider_error(error, |error| {
+                            WorkerError::InvalidPayload(format!(
+                                "InstantID face-restore reference: {error}"
                             ))
-                        })?;
-                    let with_face = model.with_face(&scrfd, &arcface);
-                    with_face
-                        .map_err(|error| crate::generation_error("InstantID face stack", error))?
-                };
+                        })
+                    })?
+                    .embedding;
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-                let model = {
-                    let face_dir = scrfd_path.parent().unwrap_or(scrfd_path.as_path());
-                    // `arcface_path` is staged in the same dir; `with_face(dir)` resolves it by name.
-                    let _ = &arcface_path;
-                    let with_face = model.with_face(face_dir);
-                    with_face
-                        .map_err(|error| crate::generation_error("InstantID face stack", error))?
-                };
-                // Attach the optional PiD super-resolving decoder (epic 7840, sc-8371 mlx / sc-8373 candle):
-                // the `sdxl` student InstantID reuses (it composes the SDXL VAE). `pid_weights` is `Some`
-                // only when this generation opted in AND the snapshots are cached, so this is a no-op for a
-                // native-VAE generation. Both face backends expose the same `with_pid(&PidWeights)` seam, so
-                // one arm serves the mlx and candle lanes.
-                // `mut` since the pinned inference revision: both engines' `largest_face` took `&self`
-                // and now takes `&mut self` (candle-gen-instantid/src/model.rs:870,
-                // mlx-gen-instantid/src/model.rs:830). It now brackets the detection in
-                // `prepare_conditioning_phase()` / `release_conditioning_components()`, so the call
-                // stages the conditioning components in and back out rather than assuming them
-                // resident — inference epic sc-20762's staged memory lifecycle.
-                #[cfg(native_lane)]
-                let mut model = match &pid_weights {
-                    Some(pid) => model.with_pid(pid).map_err(|error| {
-                        crate::generation_error("InstantID PiD decoder load failed", error)
-                    })?,
-                    None => model,
-                };
-                // Face-restore needs the reference identity embedding (imposed on the re-rendered crop).
-                // Detect it once on the raw reference. The candle `largest_face` takes the neutral
-                // `gen_core::Image`; the MLX engine takes raw RGB bytes + dims.
-                let restore_embedding = if face_restore {
-                    #[cfg(target_os = "macos")]
-                    let embedding = model
-                        .largest_face(
-                            &reference.pixels,
-                            reference.height as usize,
-                            reference.width as usize,
+                let embedding = model
+                    .largest_face(&reference)
+                    .map_err(|error| {
+                        crate::provider_error(error, |error| {
+                            WorkerError::InvalidPayload(format!(
+                                "InstantID face-restore reference: {error}"
+                            ))
+                        })
+                    })?
+                    .embedding;
+                Some(embedding)
+            } else {
+                None
+            };
+            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
+            // included): a classified fault then forgets it instead of running its destructor.
+            let model = crate::DeviceOwned::new(model);
+            // Identity-likeness scorer (epic 4406, sc-4409 angles / sc-4410 poses / sc-4411 plain
+            // With-Character): for EVERY InstantID character_image job — single identity (the plain
+            // With-Character generation, sc-4411), an angle set, OR a pose set — embed the source
+            // identity face ONCE here and reuse it across every output image, through the SHARED
+            // generator-agnostic seam (the same `build_face_likeness_scorer` the FLUX.2 / Qwen /
+            // SenseNova lanes call). It loads a SEPARATE SCRFD + ArcFace stack from the engine's
+            // `with_face`, but from the SAME staged antelopev2 bundle, so no extra weights. All three
+            // modes carry the character `referenceAssetId` (InstantID requires a reference face), so the
+            // scorer is always built — the plain identity case is the general With-Character scoring
+            // sc-4411 wires. Construction is non-fatal (weights / no source face → `None` → scores
+            // omitted; generation still renders).
+            #[cfg(native_lane)]
+            let scorer: Option<crate::face_likeness::FaceLikenessScorer> = {
+                let face_weights_dir = scrfd_path.parent().unwrap_or(scrfd_path.as_path());
+                crate::face_likeness::build_face_likeness_scorer(face_weights_dir, &reference)?
+            };
+            #[cfg(not(native_lane))]
+            let scorer: Option<()> = None;
+            Ok((model, reference, restore_embedding, scorer))
+        },
+        move |(model, reference, restore_embedding, scorer), tx, cancel| {
+            let facts_tx = tx.clone();
+            // The candle `generate*` / `restore_face` take `&mut self` (each call sets the face IP
+            // tokens on the UNet before the denoise), so the per-item closure mutates `model`; the MLX
+            // engine's are `&self`. Bind `mut` for the candle lane and allow the unused-mut on macOS.
+            #[allow(unused_mut)]
+            let mut model = model;
+            // The scorer + its source-ref are moved into the per-item closure below; they live for
+            // the whole set so the source identity is embedded exactly ONCE (at construction, above)
+            // and reused across every angle.
+            drive_gen_items_scored(
+                tx,
+                work,
+                move |index, (seed, prompt, action), _preview, on_progress| {
+                    if cancel.is_cancelled() {
+                        return Ok(None);
+                    }
+                    // Per-step progress → GenEvent::Step, so `consume_gen_events` streams step
+                    // updates, fires `image_inference_start`, and polls the cancel API (sc-4382 —
+                    // without Step events an InstantID job could never be cancelled).
+                    // Angle + pose sets use a square canvas (the engine forces `req.height =
+                    // req.width` for the canonical landmark/skeleton — the sc-2009 kps-aspect rule);
+                    // single identity keeps the requested W×H (the engine letterboxes the reference).
+                    let req = InstantIdRequest {
+                        prompt,
+                        negative: negative_prompt.clone(),
+                        width,
+                        height,
+                        steps: steps as usize,
+                        guidance,
+                        ip_adapter_scale: ip_scale,
+                        controlnet_scale,
+                        openpose_scale,
+                        seed: seed as u64,
+                        // PiD opt-in (sc-8371 mlx / sc-8373 candle): both engines' `InstantIdRequest`
+                        // carry this field; the engine errors if set without a `with_pid` load, so the
+                        // two stay in lockstep — `use_pid` is `pid_weights.is_some()`.
+                        #[cfg(native_lane)]
+                        use_pid,
+                        sampler: sampler.clone(),
+                        scheduler: scheduler.clone(),
+                        cancel: cancel.clone(),
+                    };
+                    // ONE execution handle per generated item, held across BOTH engine calls for that
+                    // item. The admitted identity carries `face_restore` as `has_phases`, i.e. the
+                    // context that was admitted already describes the restore pass — so the restore
+                    // re-render belongs INSIDE this handle, not in a second one it was never admitted
+                    // for. `prepare_memory_execution` re-checks the route/composition and the
+                    // request's own geometry + PiD route against the admitted context, so a request
+                    // that crossed its admission fails here rather than allocating.
+                    let scope = model
+                        .prepare_memory_execution(
+                            &memory_context,
+                            &memory_identity,
+                            &req,
+                            memory_route,
                         )
                         .map_err(|error| {
                             crate::provider_error(error, |error| {
                                 WorkerError::InvalidPayload(format!(
-                                    "InstantID face-restore reference: {error}"
+                                    "InstantID memory request refused: {error}"
                                 ))
                             })
-                        })?
-                        .embedding;
-                    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-                    let embedding = model
-                        .largest_face(&reference)
-                        .map_err(|error| {
-                            crate::provider_error(error, |error| {
-                                WorkerError::InvalidPayload(format!(
-                                    "InstantID face-restore reference: {error}"
-                                ))
-                            })
-                        })?
-                        .embedding;
-                    Some(embedding)
-                } else {
-                    None
-                };
-                // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
-                // included): a classified fault then forgets it instead of running its destructor.
-                let model = crate::DeviceOwned::new(model);
-                // Identity-likeness scorer (epic 4406, sc-4409 angles / sc-4410 poses / sc-4411 plain
-                // With-Character): for EVERY InstantID character_image job — single identity (the plain
-                // With-Character generation, sc-4411), an angle set, OR a pose set — embed the source
-                // identity face ONCE here and reuse it across every output image, through the SHARED
-                // generator-agnostic seam (the same `build_face_likeness_scorer` the FLUX.2 / Qwen /
-                // SenseNova lanes call). It loads a SEPARATE SCRFD + ArcFace stack from the engine's
-                // `with_face`, but from the SAME staged antelopev2 bundle, so no extra weights. All three
-                // modes carry the character `referenceAssetId` (InstantID requires a reference face), so the
-                // scorer is always built — the plain identity case is the general With-Character scoring
-                // sc-4411 wires. Construction is non-fatal (weights / no source face → `None` → scores
-                // omitted; generation still renders).
-                #[cfg(native_lane)]
-                let scorer: Option<crate::face_likeness::FaceLikenessScorer> = {
-                    let face_weights_dir = scrfd_path.parent().unwrap_or(scrfd_path.as_path());
-                    crate::face_likeness::build_face_likeness_scorer(face_weights_dir, &reference)?
-                };
-                #[cfg(not(native_lane))]
-                let scorer: Option<()> = None;
-                Ok((model, reference, restore_embedding, scorer))
-            },
-            move |(model, reference, restore_embedding, scorer), tx, cancel| {
-                let facts_tx = tx.clone();
-                // The candle `generate*` / `restore_face` take `&mut self` (each call sets the face IP
-                // tokens on the UNet before the denoise), so the per-item closure mutates `model`; the MLX
-                // engine's are `&self`. Bind `mut` for the candle lane and allow the unused-mut on macOS.
-                #[allow(unused_mut)]
-                let mut model = model;
-                // The scorer + its source-ref are moved into the per-item closure below; they live for
-                // the whole set so the source identity is embedded exactly ONCE (at construction, above)
-                // and reused across every angle.
-                drive_gen_items_scored(
-                    tx,
-                    work,
-                    move |index, (seed, prompt, action), _preview, on_progress| {
-                        if cancel.is_cancelled() {
+                        })?;
+                    let stage = match &action {
+                        InstantIdAction::Identity => "identity",
+                        InstantIdAction::Angle(_) => "angle",
+                        InstantIdAction::Pose(_) => "pose",
+                    };
+                    let result = match &action {
+                        InstantIdAction::Identity => model.generate_with_execution_report(
+                            &req,
+                            &reference,
+                            &mut *on_progress,
+                        ),
+                        InstantIdAction::Angle(kps) => model
+                            .generate_with_kps_with_execution_report(
+                                &req,
+                                &reference,
+                                kps,
+                                &mut *on_progress,
+                            ),
+                        InstantIdAction::Pose(keypoints) => model
+                            .generate_pose_with_execution_report(
+                                &req,
+                                &reference,
+                                keypoints,
+                                &mut *on_progress,
+                            ),
+                    };
+                    let completed = match result {
+                        Ok(completed) => completed,
+                        // A cancel tripped mid-denoise surfaces as the engine's cancelled error —
+                        // stop cleanly (consume_gen_events posts the Canceled update). The scope
+                        // still gets its terminal `finish`, which is what synchronizes the device and
+                        // releases the request-local allocations. A cleanup error on an already-
+                        // failing path is not allowed to mask the reason we are leaving.
+                        // A poisoned process keeps its fatal class even when cancellation raced it, and
+                        // its scope is never finished: like the shared memory-strategy seam, nothing may
+                        // submit more device work after the provider declared the process unsafe.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            std::mem::forget(scope);
+                            return Err(super::render::generation_error(
+                                "InstantID generation failed",
+                                error,
+                            ));
+                        }
+                        Err(_) if cancel.is_cancelled() => {
+                            crate::finish_scope_after_failure(
+                                scope,
+                                |scope| scope.finish(gen_core::MemoryRunOutcome::Canceled),
+                                "InstantID memory scope cleanup failed",
+                            )?;
                             return Ok(None);
                         }
-                        // Per-step progress → GenEvent::Step, so `consume_gen_events` streams step
-                        // updates, fires `image_inference_start`, and polls the cancel API (sc-4382 —
-                        // without Step events an InstantID job could never be cancelled).
-                        // Angle + pose sets use a square canvas (the engine forces `req.height =
-                        // req.width` for the canonical landmark/skeleton — the sc-2009 kps-aspect rule);
-                        // single identity keeps the requested W×H (the engine letterboxes the reference).
-                        let req = InstantIdRequest {
-                            prompt,
+                        Err(error) => {
+                            let message = format!("InstantID generation failed: {error}");
+                            crate::finish_scope_after_failure(
+                                scope,
+                                |scope| {
+                                    scope.finish(gen_core::MemoryRunOutcome::Error {
+                                        message: message.clone(),
+                                    })
+                                },
+                                "InstantID memory scope cleanup failed",
+                            )?;
+                            return Err(WorkerError::Engine(message));
+                        }
+                    };
+                    let mut out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            crate::finish_scope_after_failure(
+                                scope,
+                                |scope| {
+                                    scope.finish(gen_core::MemoryRunOutcome::Error {
+                                        message: "InstantID returned an incomplete image".into(),
+                                    })
+                                },
+                                "InstantID memory scope cleanup failed",
+                            )?;
+                            return Err(WorkerError::Engine(
+                                "InstantID returned an incomplete image".into(),
+                            ));
+                        }
+                    };
+                    let base_execution = completed.execution;
+                    let mut execution_stages = Vec::new();
+                    // Optional ADetailer-style face-restore re-render (sc-3380), imposing the
+                    // reference identity on the cropped face with the gender-neutral restore prompt.
+                    if let Some(embedding) = &restore_embedding {
+                        let restore_req = InstantIdRequest {
+                            prompt: FACE_RESTORE_PROMPT.to_owned(),
                             negative: negative_prompt.clone(),
-                            width,
-                            height,
+                            width: INSTANTID_FACE_RESTORE_SIDE,
+                            height: INSTANTID_FACE_RESTORE_SIDE,
                             steps: steps as usize,
                             guidance,
                             ip_adapter_scale: ip_scale,
                             controlnet_scale,
                             openpose_scale,
                             seed: seed as u64,
-                            // PiD opt-in (sc-8371 mlx / sc-8373 candle): both engines' `InstantIdRequest`
-                            // carry this field; the engine errors if set without a `with_pid` load, so the
-                            // two stay in lockstep — `use_pid` is `pid_weights.is_some()`.
+                            // Face-restore re-render always decodes on the native VAE (sc-8371 mlx /
+                            // sc-8373 candle): the engine forces this internally too (its paste-back
+                            // assumes a side×side crop a 4× PiD decode would corrupt), but be explicit
+                            // at the seam.
                             #[cfg(native_lane)]
-                            use_pid,
+                            use_pid: false,
                             sampler: sampler.clone(),
                             scheduler: scheduler.clone(),
                             cancel: cancel.clone(),
                         };
-                        // ONE execution handle per generated item, held across BOTH engine calls for that
-                        // item. The admitted identity carries `face_restore` as `has_phases`, i.e. the
-                        // context that was admitted already describes the restore pass — so the restore
-                        // re-render belongs INSIDE this handle, not in a second one it was never admitted
-                        // for. `prepare_memory_execution` re-checks the route/composition and the
-                        // request's own geometry + PiD route against the admitted context, so a request
-                        // that crossed its admission fails here rather than allocating.
-                        let scope = model
-                            .prepare_memory_execution(
-                                &memory_context,
-                                &memory_identity,
-                                &req,
-                                memory_route,
-                            )
-                            .map_err(|error| {
-                                crate::provider_error(error, |error| {
-                                    WorkerError::InvalidPayload(format!(
-                                        "InstantID memory request refused: {error}"
-                                    ))
-                                })
-                            })?;
-                        let stage = match &action {
-                            InstantIdAction::Identity => "identity",
-                            InstantIdAction::Angle(_) => "angle",
-                            InstantIdAction::Pose(_) => "pose",
-                        };
-                        let result = match &action {
-                            InstantIdAction::Identity => model.generate_with_execution_report(
-                                &req,
-                                &reference,
-                                &mut *on_progress,
-                            ),
-                            InstantIdAction::Angle(kps) => model
-                                .generate_with_kps_with_execution_report(
-                                    &req,
-                                    &reference,
-                                    kps,
-                                    &mut *on_progress,
-                                ),
-                            InstantIdAction::Pose(keypoints) => model
-                                .generate_pose_with_execution_report(
-                                    &req,
-                                    &reference,
-                                    keypoints,
-                                    &mut *on_progress,
-                                ),
-                        };
-                        let completed = match result {
+                        let restored = match model.restore_face_with_execution_report(
+                            &restore_req,
+                            &out,
+                            embedding,
+                            &mut *on_progress,
+                        ) {
                             Ok(completed) => completed,
-                            // A cancel tripped mid-denoise surfaces as the engine's cancelled error —
-                            // stop cleanly (consume_gen_events posts the Canceled update). The scope
-                            // still gets its terminal `finish`, which is what synchronizes the device and
-                            // releases the request-local allocations. A cleanup error on an already-
-                            // failing path is not allowed to mask the reason we are leaving.
                             // A poisoned process keeps its fatal class even when cancellation raced it, and
                             // its scope is never finished: like the shared memory-strategy seam, nothing may
                             // submit more device work after the provider declared the process unsafe.
                             Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
                                 std::mem::forget(scope);
                                 return Err(super::render::generation_error(
-                                    "InstantID generation failed",
+                                    "InstantID face-restore failed",
                                     error,
                                 ));
                             }
@@ -2066,7 +1957,7 @@ pub(super) async fn generate_instantid_stream(
                                 return Ok(None);
                             }
                             Err(error) => {
-                                let message = format!("InstantID generation failed: {error}");
+                                let message = format!("InstantID face-restore failed: {error}");
                                 crate::finish_scope_after_failure(
                                     scope,
                                     |scope| {
@@ -2076,10 +1967,10 @@ pub(super) async fn generate_instantid_stream(
                                     },
                                     "InstantID memory scope cleanup failed",
                                 )?;
-                                return Err(WorkerError::Engine(message));
+                                return Err(WorkerError::InvalidPayload(message));
                             }
                         };
-                        let mut out = match completed.generation.output {
+                        out = match restored.generation.output {
                             Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
                                 images.remove(0)
                             }
@@ -2088,194 +1979,106 @@ pub(super) async fn generate_instantid_stream(
                                     scope,
                                     |scope| {
                                         scope.finish(gen_core::MemoryRunOutcome::Error {
-                                            message: "InstantID returned an incomplete image"
-                                                .into(),
-                                        })
+                                    message: "InstantID face-restore returned an incomplete image"
+                                        .into(),
+                                })
                                     },
                                     "InstantID memory scope cleanup failed",
                                 )?;
                                 return Err(WorkerError::Engine(
-                                    "InstantID returned an incomplete image".into(),
+                                    "InstantID face-restore returned an incomplete image".into(),
                                 ));
                             }
                         };
-                        let base_execution = completed.execution;
-                        let mut execution_stages = Vec::new();
-                        // Optional ADetailer-style face-restore re-render (sc-3380), imposing the
-                        // reference identity on the cropped face with the gender-neutral restore prompt.
-                        if let Some(embedding) = &restore_embedding {
-                            let restore_req = InstantIdRequest {
-                                prompt: FACE_RESTORE_PROMPT.to_owned(),
-                                negative: negative_prompt.clone(),
-                                width: INSTANTID_FACE_RESTORE_SIDE,
-                                height: INSTANTID_FACE_RESTORE_SIDE,
-                                steps: steps as usize,
-                                guidance,
-                                ip_adapter_scale: ip_scale,
-                                controlnet_scale,
-                                openpose_scale,
-                                seed: seed as u64,
-                                // Face-restore re-render always decodes on the native VAE (sc-8371 mlx /
-                                // sc-8373 candle): the engine forces this internally too (its paste-back
-                                // assumes a side×side crop a 4× PiD decode would corrupt), but be explicit
-                                // at the seam.
-                                #[cfg(native_lane)]
-                                use_pid: false,
-                                sampler: sampler.clone(),
-                                scheduler: scheduler.clone(),
-                                cancel: cancel.clone(),
-                            };
-                            let restored = match model.restore_face_with_execution_report(
-                                &restore_req,
-                                &out,
-                                embedding,
-                                &mut *on_progress,
-                            ) {
-                                Ok(completed) => completed,
-                                // A poisoned process keeps its fatal class even when cancellation raced it, and
-                                // its scope is never finished: like the shared memory-strategy seam, nothing may
-                                // submit more device work after the provider declared the process unsafe.
-                                Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
-                                    std::mem::forget(scope);
-                                    return Err(super::render::generation_error(
-                                        "InstantID face-restore failed",
-                                        error,
-                                    ));
-                                }
-                                Err(_) if cancel.is_cancelled() => {
-                                    crate::finish_scope_after_failure(
-                                        scope,
-                                        |scope| scope.finish(gen_core::MemoryRunOutcome::Canceled),
-                                        "InstantID memory scope cleanup failed",
-                                    )?;
-                                    return Ok(None);
-                                }
-                                Err(error) => {
-                                    let message = format!("InstantID face-restore failed: {error}");
-                                    crate::finish_scope_after_failure(
-                                        scope,
-                                        |scope| {
-                                            scope.finish(gen_core::MemoryRunOutcome::Error {
-                                                message: message.clone(),
-                                            })
-                                        },
-                                        "InstantID memory scope cleanup failed",
-                                    )?;
-                                    return Err(WorkerError::InvalidPayload(message));
-                                }
-                            };
-                            out = match restored.generation.output {
-                                Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                                    images.remove(0)
-                                }
-                                _ => {
-                                    crate::finish_scope_after_failure(
-                                        scope,
-                                        |scope| {
-                                            scope.finish(gen_core::MemoryRunOutcome::Error {
-                                    message: "InstantID face-restore returned an incomplete image"
-                                        .into(),
-                                })
-                                        },
-                                        "InstantID memory scope cleanup failed",
-                                    )?;
-                                    return Err(WorkerError::Engine(
-                                        "InstantID face-restore returned an incomplete image"
-                                            .into(),
-                                    ));
-                                }
-                            };
-                            execution_stages = vec![
-                                sceneworks_core::execution_receipt::ExecutionStageBinding {
-                                    stage: stage.into(),
-                                    execution: serde_json::to_value(&base_execution)
-                                        .map_err(WorkerError::Json)?,
-                                },
-                                sceneworks_core::execution_receipt::ExecutionStageBinding {
-                                    stage: "restore_face".into(),
-                                    execution: serde_json::to_value(restored.execution)
-                                        .map_err(WorkerError::Json)?,
-                                },
-                            ];
-                        }
-                        // Both engine calls for this item are done: run the scope's terminal cleanup
-                        // (synchronize + release the request-local allocations) and drop it, so the next
-                        // item begins from a released state. A cleanup failure fails the job — it means
-                        // the release the admission promised did not happen.
-                        crate::finish_scope(scope, |scope| {
-                            scope.finish(gen_core::MemoryRunOutcome::Complete)
-                        })
-                        .map_err(|error| {
-                            crate::generation_error("InstantID memory scope cleanup failed", error)
-                        })?;
-                        let execution = if execution_stages.is_empty() {
-                            base_execution
-                        } else {
-                            gen_core::generator::ExecutionIdentity::unavailable(
+                        execution_stages = vec![
+                            sceneworks_core::execution_receipt::ExecutionStageBinding {
+                                stage: stage.into(),
+                                execution: serde_json::to_value(&base_execution)
+                                    .map_err(WorkerError::Json)?,
+                            },
+                            sceneworks_core::execution_receipt::ExecutionStageBinding {
+                                stage: "restore_face".into(),
+                                execution: serde_json::to_value(restored.execution)
+                                    .map_err(WorkerError::Json)?,
+                            },
+                        ];
+                    }
+                    // Both engine calls for this item are done: run the scope's terminal cleanup
+                    // (synchronize + release the request-local allocations) and drop it, so the next
+                    // item begins from a released state. A cleanup failure fails the job — it means
+                    // the release the admission promised did not happen.
+                    crate::finish_scope(scope, |scope| {
+                        scope.finish(gen_core::MemoryRunOutcome::Complete)
+                    })
+                    .map_err(|error| {
+                        crate::generation_error("InstantID memory scope cleanup failed", error)
+                    })?;
+                    let execution = if execution_stages.is_empty() {
+                        base_execution
+                    } else {
+                        gen_core::generator::ExecutionIdentity::unavailable(
                             gen_core::generator::ExecutionUnavailable {
                                 code: "instantid_face_restore_composite_replay_unavailable".into(),
                                 detail: "the final image combines an InstantID render with a separate face restoration pass".into(),
                                 missing_facts: vec!["cross-stage crop and paste-back replay contract".into()],
                             },
                         )
-                        };
-                        let mut facts = JsonObject::new();
+                    };
+                    let mut facts = JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(execution).map_err(WorkerError::Json)?,
+                    );
+                    if !execution_stages.is_empty() {
                         facts.insert(
-                            "workerExecutionReport".into(),
-                            serde_json::to_value(execution).map_err(WorkerError::Json)?,
+                            "workerExecutionStages".into(),
+                            serde_json::to_value(execution_stages).map_err(WorkerError::Json)?,
                         );
-                        if !execution_stages.is_empty() {
-                            facts.insert(
-                                "workerExecutionStages".into(),
-                                serde_json::to_value(execution_stages)
-                                    .map_err(WorkerError::Json)?,
-                            );
-                        }
-                        let _ = facts_tx
-                            .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
-                        // Identity-likeness post-pass (sc-4409 angles / sc-4410 poses / sc-4411 plain
-                        // With-Character): score this finished image against the per-job cached source
-                        // embedding, on this blocking thread (the `!Send` face stack lives here). CRITICAL
-                        // ordering (sc-4410): this runs AFTER the optional face-restore re-render above, so
-                        // `out` is the FINAL post-restore image — the score reflects exactly what the user
-                        // sees. `score_or_null` makes per-image scoring non-fatal (a backend error → a
-                        // logged `null`), and a full-body / turned / profile result with no reliable frontal
-                        // face records an honest `detected:false` N/A — never a misleading low number. `None`
-                        // scorer (a failed construction) ⇒ no block ⇒ the field is omitted. The Image build +
-                        // pixel clone is paid ONLY when a scorer exists.
-                        #[cfg(native_lane)]
-                        let face_likeness = scorer
-                            .as_ref()
-                            .map(|scorer| {
-                                crate::face_likeness::score_generated_image(
-                                    Some(scorer),
-                                    &Image {
-                                        width: out.width,
-                                        height: out.height,
-                                        pixels: out.pixels.clone(),
-                                    },
-                                    Some(face_likeness_source_ref.as_str()),
-                                )
-                            })
-                            .transpose()?
-                            .flatten();
-                        #[cfg(not(native_lane))]
-                        let face_likeness: Option<JsonObject> = {
-                            let _ = (&scorer, &face_likeness_source_ref);
-                            None
-                        };
-                        Ok(Some((
-                            seed,
-                            out.width,
-                            out.height,
-                            out.pixels,
-                            face_likeness,
-                        )))
-                    },
-                )
-            },
-        ),
-    };
+                    }
+                    let _ = facts_tx
+                        .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    // Identity-likeness post-pass (sc-4409 angles / sc-4410 poses / sc-4411 plain
+                    // With-Character): score this finished image against the per-job cached source
+                    // embedding, on this blocking thread (the `!Send` face stack lives here). CRITICAL
+                    // ordering (sc-4410): this runs AFTER the optional face-restore re-render above, so
+                    // `out` is the FINAL post-restore image — the score reflects exactly what the user
+                    // sees. `score_or_null` makes per-image scoring non-fatal (a backend error → a
+                    // logged `null`), and a full-body / turned / profile result with no reliable frontal
+                    // face records an honest `detected:false` N/A — never a misleading low number. `None`
+                    // scorer (a failed construction) ⇒ no block ⇒ the field is omitted. The Image build +
+                    // pixel clone is paid ONLY when a scorer exists.
+                    #[cfg(native_lane)]
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                Some(face_likeness_source_ref.as_str()),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
+                    #[cfg(not(native_lane))]
+                    let face_likeness: Option<JsonObject> = {
+                        let _ = (&scorer, &face_likeness_source_ref);
+                        None
+                    };
+                    Ok(Some((
+                        seed,
+                        out.width,
+                        out.height,
+                        out.pixels,
+                        face_likeness,
+                    )))
+                },
+            )
+        },
+    );
 
     consume_gen_events(
         api,
