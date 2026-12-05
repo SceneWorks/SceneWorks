@@ -33,8 +33,8 @@
 # tests/fixtures/describer-compare/images.json with Qwen4-35B-A3B and then Qwen3.8-27B at the same
 # MLX tier (qwen38_describer_gpu_smoke::describer_comparison_on_mlx) and writes comparison.json and
 # comparison.md into the evidence. describer_compare_provision.py downloads whatever of both tiers
-# and both entries' block drafts is missing. The cap covers the larger model (Qwen4); bf16 needs
-# 110 GiB free before the run. QWEN38_DRY_RUN=true (compare only) lists both snapshots on Hugging
+# and both entries' block drafts is missing. The cap covers the larger model's peak plus headroom
+# (40 / 60 / 90 GiB); as for the describer, the run needs cap + 10 GiB free before it starts. QWEN38_DRY_RUN=true (compare only) lists both snapshots on Hugging
 # Face and runs the metadata-only plan test, then stops: nothing is downloaded and no model loads.
 #
 # Inputs (env): QWEN38_JOB = describer | expander | compare, QWEN38_DRY_RUN = true | false, QWEN38_FRESH_HUB = true | false (default false),
@@ -121,10 +121,15 @@ case "$tier" in
   bf16) cap_gib=90 ;;
   *) echo "::error::QWEN38_TIER must be q4, q8 or bf16, got $tier"; exit 1 ;;
 esac
-# compare: Qwen4's MLX floors (32 / 64 / 96 GB, floor = ceil(peak / 0.9)) put its peak near 29 / 58 /
-# 87 GiB, above Qwen3.8's; the two models run one after the other, never together.
+# compare: the cap is the larger of the two models' MLX peaks plus ~16-20 GiB of headroom for the
+# real images and what the first model leaves cached; the two run one after the other, never
+# together. Qwen4's MLX floors (32 / 64 / 96 GB) are the smallest Mac each tier passed on, not
+# peak / 0.9; its measured peaks are ~22 / 37.6 / 69.9 GiB (catalog resident bf16 72.76 GB).
+# Qwen3.8's floors (27 / 40 / 66 GB = ceil(peak / 0.9)) put its peaks near 24 / 36 / 59 GiB. So:
+# q4 24 + 16 = 40, q8 37.6 + ~22 = 60, bf16 69.9 + ~20 = 90, and the same cap + 10 GiB free gate as
+# the describer job (bf16 needs 100 GiB free, as the describer's bf16 does).
 if [[ "$job" == compare ]]; then
-  case "$tier" in q4) cap_gib=44 ;; q8) cap_gib=72 ;; bf16) cap_gib=100 ;; esac
+  case "$tier" in q4) cap_gib=40 ;; q8) cap_gib=60 ;; bf16) cap_gib=90 ;; esac
 fi
 
 # ---- the pinned tier, from the catalog row (registry specs.json), into the task-owned hub ----------
