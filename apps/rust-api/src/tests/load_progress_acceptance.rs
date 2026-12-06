@@ -826,6 +826,61 @@ fn frozen_weights(case: &str, settings: &Settings) -> Result<Option<Value>> {
         .map(|model| snapshot_inventory(settings, model))
         .transpose()
 }
+async fn serve_acceptance_app(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    stopped: tokio::sync::oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = stopped.await;
+    })
+    .await
+}
+
+#[tokio::test]
+async fn acceptance_listener_allows_a_real_loopback_catalog_source() {
+    let scratch = tempfile::tempdir().unwrap();
+    let settings = test_settings(&scratch);
+    let source = scratch.path().join("local-videos");
+    std::fs::create_dir(&source).unwrap();
+    let catalog_path = settings.data_dir.join("catalog");
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_acceptance_app(listener, app, stopped));
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .post(format!("http://{address}/api/v1/catalogs"))
+        .json(&json!({"name":"Loopback catalog","path":catalog_path,
+            "sourceConfig":{"kind":"local_videos","paths":[source],"options":{}}}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        state.catalog_scan_supervisor.wait_for_idle(),
+    )
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(
+        body["id"].as_str().is_some_and(|id| !id.is_empty()),
+        "{body}"
+    );
+}
+
 async fn run(case: &str) {
     assert_eq!(
         std::env::var("LOAD_PROGRESS_CASE").as_deref(),
@@ -944,13 +999,7 @@ async fn run(case: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
-    });
+    let server = tokio::spawn(serve_acceptance_app(listener, app, stopped));
     let api = Api {
         client: reqwest::Client::builder()
             .no_proxy()
