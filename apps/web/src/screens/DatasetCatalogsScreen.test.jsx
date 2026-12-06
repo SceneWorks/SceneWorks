@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../appConfirm.jsx";
+import { setMediaTicket } from "../api.js";
 import { AppContext } from "../context/AppContext.js";
 import { ScreenActiveContext } from "../context/ScreenActiveContext.js";
 import { resetNavigationPreferenceQueueForTests } from "../uiPreferences.js";
@@ -275,6 +276,7 @@ describe("DatasetCatalogsScreen", () => {
 
   afterEach(async () => {
     await act(async () => root?.unmount());
+    setMediaTicket("");
     await resetNavigationPreferenceQueueForTests();
     container.remove();
     vi.unstubAllGlobals();
@@ -977,6 +979,7 @@ describe("DatasetCatalogsScreen", () => {
           startFrame: 3, endFrame: 12, frameCount: 20, startUs: 375000,
           endUs: 1500000, durationUs: 2500000,
         },
+        videoQuality: { state: "measured", flags: { transition: true }, transitionAtUs: 875000 },
       },
     };
     const originalFetch = fetch.getMockImplementation();
@@ -985,11 +988,15 @@ describe("DatasetCatalogsScreen", () => {
       if (path.endsWith("/curation/query")) return response({ items: [record], reviews: [], totalCount: 1 });
       if (path.endsWith("/video-shots")) {
         requests.push({ path, body: JSON.parse(options.body) });
+        const revision = requests.filter((entry) => entry.path.endsWith("/video-shots")).length;
         record = {
           ...record,
           metadata: {
             ...record.metadata,
-            acquisition: { availability: "available", contentHash: "edited-shot-hash" },
+            acquisition: {
+              availability: "available",
+              contentHash: revision === 1 ? "edited-shot-hash" : `edited-shot-hash-${revision}`,
+            },
             videoShot: { ...record.metadata.videoShot, endFrame: 8, endUs: 1000000 },
           },
         };
@@ -1011,6 +1018,18 @@ describe("DatasetCatalogsScreen", () => {
     await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
     expect(video.currentTime).toBe(0.375);
     expect(button("Split at playhead").disabled).toBe(false);
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
+    await act(async () => button("Preview transition at 0:00.875").click());
+    expect(video.currentTime).toBe(0.875);
+    await act(async () => {
+      video.currentTime = 0.5;
+      video.dispatchEvent(new Event("seeked"));
+      setMediaTicket("rotated-ticket");
+    });
+    expect(new URL(video.src).searchParams.get("ticket")).toBe("rotated-ticket");
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
+    expect(video.currentTime).toBe(0.5);
+    expect(pause).toHaveBeenCalledTimes(1);
     await act(async () => {
       video.currentTime = 0.625;
       button("Split at playhead").click();
@@ -1029,6 +1048,14 @@ describe("DatasetCatalogsScreen", () => {
       recordId: "shot-1", expectedContentHash: "edited-shot-hash", operation: "trim",
       start: { frame: 3 }, end: { atUs: 750000 },
     });
+    await act(async () => setMediaTicket("pending-ticket"));
+    await act(async () => button("Preview transition at 0:00.875").click());
+    await act(async () => button("Apply trim").click());
+    expect(requests.filter((entry) => entry.path.endsWith("/video-shots"))).toHaveLength(3);
+    const newestVideo = container.querySelector("video");
+    await act(async () => newestVideo.dispatchEvent(new Event("loadedmetadata")));
+    expect(newestVideo.currentTime).toBe(0.375);
+    pause.mockRestore();
   });
 
   it("checks and filters shot findings without changing review decisions", async () => {

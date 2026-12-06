@@ -13,7 +13,7 @@ use super::super::inspect::{
 };
 use super::super::VideoShot;
 use super::similarity::{SAMPLE_BYTES, SAMPLE_HEIGHT, SAMPLE_STRIDE, SAMPLE_WIDTH};
-use super::{AudioEvidence, AudioState, Flag, Report};
+use super::{check_running, AudioEvidence, AudioState, Flag, Report};
 
 const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const AUDIO_SAMPLE_RATE: u64 = 8_000;
@@ -31,6 +31,7 @@ const LOW_LUMA_CHANGE: f32 = 2.0;
 const FROZEN_LUMA_CHANGE: f32 = 0.25;
 const FROZEN_MIN_US: u64 = 350_000;
 const INTERIOR_SCENE_SCORE: f32 = 10.0;
+const CANCELLATION_CHECK_INTERVAL: usize = 1024;
 
 #[derive(Debug, Default)]
 struct Frame {
@@ -400,64 +401,70 @@ pub(super) async fn audio(
     }
 }
 
-fn average(values: impl Iterator<Item = f32>) -> Option<f64> {
-    let (sum, count) = values.fold((0.0, 0), |(sum, count), value| {
-        (sum + f64::from(value), count + 1)
-    });
-    (count > 0).then(|| sum / f64::from(count))
+#[derive(Default)]
+struct Mean {
+    sum: f64,
+    count: usize,
 }
 
-fn time_fraction(samples: impl Iterator<Item = (Option<bool>, u64)>) -> Option<f64> {
-    let (positive, measured) =
-        samples.fold(
-            (0, 0),
-            |(positive, measured), (finding, duration)| match finding {
-                Some(true) => (positive + duration, measured + duration),
-                Some(false) => (positive, measured + duration),
-                None => (positive, measured),
-            },
-        );
-    (measured > 0).then(|| positive as f64 / measured as f64)
-}
-
-fn longest_frozen(frames: &[Frame], durations: &[u64]) -> Option<u64> {
-    let mut run = 0;
-    let mut longest = 0;
-    let mut measured = false;
-    for (frame, duration) in frames.iter().skip(1).zip(durations.iter().skip(1)) {
-        if let Some(difference) = frame.luma_change {
-            measured = true;
-            run = if difference <= FROZEN_LUMA_CHANGE {
-                run + duration
-            } else {
-                0
-            };
-            longest = longest.max(run);
-        } else {
-            run = 0;
+impl Mean {
+    fn add(&mut self, value: Option<f32>) {
+        if let Some(value) = value {
+            self.sum += f64::from(value);
+            self.count += 1;
         }
     }
-    measured.then_some(longest)
+
+    fn value(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.sum / self.count as f64)
+    }
 }
 
-fn shot_audio(shot: VideoShot, audio: &AudioMeasurements) -> AudioEvidence {
+#[derive(Default)]
+struct DurationFraction {
+    finding: u64,
+    measured: u64,
+}
+
+impl DurationFraction {
+    fn add(&mut self, finding: Option<bool>, duration: u64) {
+        if let Some(finding) = finding {
+            self.finding += if finding { duration } else { 0 };
+            self.measured += duration;
+        }
+    }
+
+    fn value(&self) -> Option<f64> {
+        (self.measured > 0).then(|| self.finding as f64 / self.measured as f64)
+    }
+}
+
+fn shot_audio(
+    shot: VideoShot,
+    audio: &AudioMeasurements,
+    cancellation: &CancellationToken,
+) -> io::Result<AudioEvidence> {
     let AudioMeasurements::Track(audio) = audio else {
         let status = if matches!(audio, AudioMeasurements::NoTrack) {
             AudioState::NoTrack
         } else {
             AudioState::Unmeasured
         };
-        return AudioEvidence::missing(status);
+        return Ok(AudioEvidence::missing(status));
     };
     let start = audio.partition_point(|window| window.end_us <= shot.start_us);
     let silence = 10_f64.powf(SILENCE_DBFS / 10.0);
     let mut weighted_power = 0.0;
     let mut measured = 0;
     let mut silent = 0;
-    for window in audio[start..]
+    for (index, window) in audio[start..]
         .iter()
         .take_while(|window| window.start_us < shot.end_us)
+        .enumerate()
     {
+        if index.is_multiple_of(CANCELLATION_CHECK_INTERVAL) {
+            check_running(cancellation)?;
+        }
         let Some(power) = window.power else { continue };
         let overlap = window
             .end_us
@@ -470,10 +477,10 @@ fn shot_audio(shot: VideoShot, audio: &AudioMeasurements) -> AudioEvidence {
         }
     }
     if measured == 0 {
-        return AudioEvidence::missing(AudioState::Unmeasured);
+        return Ok(AudioEvidence::missing(AudioState::Unmeasured));
     }
     let power = weighted_power / measured as f64;
-    AudioEvidence {
+    Ok(AudioEvidence {
         state: if silent == measured {
             AudioState::Silent
         } else {
@@ -481,7 +488,7 @@ fn shot_audio(shot: VideoShot, audio: &AudioMeasurements) -> AudioEvidence {
         },
         rms_dbfs: (power > 0.0).then(|| 10.0 * power.log10()),
         silent_fraction: Some(silent as f64 / measured as f64),
-    }
+    })
 }
 
 pub(super) fn shot_report(
@@ -489,116 +496,124 @@ pub(super) fn shot_report(
     timeline: &[u64],
     video: &VideoMeasurements,
     audio: &AudioMeasurements,
-) -> Report {
+    cancellation: &CancellationToken,
+) -> io::Result<Report> {
     let frames = &video.frames[shot.start_frame..shot.end_frame];
-    let durations = timeline[shot.start_frame..=shot.end_frame]
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .collect::<Vec<_>>();
-    let fraction = |predicate: fn(&Frame) -> Option<bool>, skip: usize| {
-        time_fraction(
-            frames
-                .iter()
-                .zip(durations.iter().copied())
-                .skip(skip)
-                .map(|(frame, duration)| (predicate(frame), duration)),
-        )
-    };
-    let mut report = Report::new();
-    let blur = average(frames.iter().filter_map(|frame| frame.blur_width));
-    report.metric("blurWidthPx", blur);
-    report.set(
-        Flag::Blur,
-        blur.map(|value| value >= BLUR_WIDTH_PX),
-        "Blur cannot be measured on these frames.",
-    );
-
-    let still = fraction(
-        |frame| frame.luma_change.map(|value| value <= LOW_LUMA_CHANGE),
-        1,
-    );
-    let frozen = longest_frozen(frames, &durations);
-    report.metric("lowMotionFraction", still);
-    report.metric(
-        "longestFreezeSeconds",
-        frozen.map(|value| value as f64 / 1_000_000.0),
-    );
-    report.set(
-        Flag::Still,
-        still.map(|value| value >= 0.8),
-        "Too few frames to measure motion.",
-    );
-    report.set(
-        Flag::Frozen,
-        frozen.map(|value| value >= FROZEN_MIN_US),
-        "Too few frames to measure freezing.",
-    );
-
-    let black = fraction(
-        |frame| {
+    let mut blur = Mean::default();
+    let mut blocks = Mean::default();
+    let mut still = DurationFraction::default();
+    let mut black = DurationFraction::default();
+    let mut bars = DurationFraction::default();
+    let mut duplicates = DurationFraction::default();
+    let mut frozen_run = 0;
+    let mut longest_freeze: Option<u64> = None;
+    let mut scene_measured = false;
+    let mut transition: Option<(f32, u64)> = None;
+    for (index, frame) in frames.iter().enumerate() {
+        if index.is_multiple_of(CANCELLATION_CHECK_INTERVAL) {
+            check_running(cancellation)?;
+        }
+        let frame_index = shot.start_frame + index;
+        let duration = timeline[frame_index + 1] - timeline[frame_index];
+        blur.add(frame.blur_width);
+        blocks.add(frame.block_score);
+        black.add(
             frame
                 .black_percent
-                .map(|value| f64::from(value) >= BLACK_PIXEL_PERCENT)
-        },
-        0,
-    );
-    report.metric("blackFraction", black);
-    report.set(
-        Flag::Black,
-        black.map(|value| value >= 0.1),
-        "Black levels were unavailable.",
-    );
+                .map(|value| f64::from(value) >= BLACK_PIXEL_PERCENT),
+            duration,
+        );
+        bars.add(frame.bars(), duration);
+        if index > 0 {
+            still.add(
+                frame.luma_change.map(|value| value <= LOW_LUMA_CHANGE),
+                duration,
+            );
+            duplicates.add(frame.exact_repeat(), duration);
+            frozen_run = match frame.luma_change {
+                Some(change) if change <= FROZEN_LUMA_CHANGE => frozen_run + duration,
+                _ => 0,
+            };
+            if frame.luma_change.is_some() {
+                longest_freeze = Some(longest_freeze.unwrap_or_default().max(frozen_run));
+            }
+        }
+        if let Some(score) = frame
+            .scene_score
+            .filter(|_| index >= 2 && index + 1 < frames.len())
+        {
+            scene_measured = true;
+            if score >= INTERIOR_SCENE_SCORE
+                && transition.is_none_or(|(previous, _)| score >= previous)
+            {
+                transition = Some((score, frame.at_us));
+            }
+        }
+    }
 
-    let bars = fraction(Frame::bars, 0);
-    report.metric("letterboxFraction", bars);
-    report.set(
-        Flag::Letterbox,
-        bars.map(|value| value >= 0.8),
-        "Frame edges could not be measured.",
-    );
+    let mut report = Report::new();
+    for (flag, name, measurement, threshold, reason) in [
+        (
+            Flag::Blur,
+            "blurWidthPx",
+            blur.value(),
+            BLUR_WIDTH_PX,
+            "Blur cannot be measured on these frames.",
+        ),
+        (
+            Flag::Still,
+            "lowMotionFraction",
+            still.value(),
+            0.8,
+            "Too few frames to measure motion.",
+        ),
+        (
+            Flag::Frozen,
+            "longestFreezeSeconds",
+            longest_freeze.map(|value| value as f64 / 1_000_000.0),
+            FROZEN_MIN_US as f64 / 1_000_000.0,
+            "Too few frames to measure freezing.",
+        ),
+        (
+            Flag::Black,
+            "blackFraction",
+            black.value(),
+            0.1,
+            "Black levels were unavailable.",
+        ),
+        (
+            Flag::Letterbox,
+            "letterboxFraction",
+            bars.value(),
+            0.8,
+            "Frame edges could not be measured.",
+        ),
+        (
+            Flag::DuplicateFrames,
+            "duplicateFrameFraction",
+            duplicates.value(),
+            0.15,
+            "Too few comparable frames.",
+        ),
+        (
+            Flag::Compression,
+            "blockScore",
+            blocks.value(),
+            BLOCK_SCORE,
+            "Block scores were unavailable.",
+        ),
+    ] {
+        report.metric(name, measurement);
+        report.set(flag, measurement.map(|value| value >= threshold), reason);
+    }
 
-    let duplicates = fraction(Frame::exact_repeat, 1);
-    report.metric("duplicateFrameFraction", duplicates);
-    report.set(
-        Flag::DuplicateFrames,
-        duplicates.map(|value| value >= 0.15),
-        "Too few comparable frames.",
-    );
-
-    let block = average(frames.iter().filter_map(|frame| frame.block_score));
-    report.metric("blockScore", block);
-    report.set(
-        Flag::Compression,
-        block.map(|value| value >= BLOCK_SCORE),
-        "Block scores were unavailable.",
-    );
-
-    let interior = frames
-        .get(2..frames.len().saturating_sub(1))
-        .unwrap_or_default();
-    report.transition_at_us = interior
-        .iter()
-        .filter(|frame| {
-            frame
-                .scene_score
-                .is_some_and(|score| score >= INTERIOR_SCENE_SCORE)
-        })
-        .max_by(|a, b| {
-            a.scene_score
-                .unwrap_or_default()
-                .total_cmp(&b.scene_score.unwrap_or_default())
-        })
-        .map(|frame| frame.at_us);
+    report.transition_at_us = transition.map(|(_, time)| time);
     report.set(
         Flag::Transition,
-        interior
-            .iter()
-            .any(|frame| frame.scene_score.is_some())
-            .then_some(report.transition_at_us.is_some()),
+        scene_measured.then_some(transition.is_some()),
         "Too few interior frames to look for missed transitions.",
     );
-
-    report.audio = shot_audio(shot, audio);
+    report.audio = shot_audio(shot, audio, cancellation)?;
     let silence = report.audio.silent_fraction;
     let low = match report.audio.state {
         AudioState::Silent => Some(false),
@@ -617,7 +632,7 @@ pub(super) fn shot_report(
             "No sound level could be measured in this shot.",
         );
     }
-    report
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -713,8 +728,8 @@ mod tests {
         let silence = audio(&blurred, "mov", &cancel).await.unwrap();
         let none = audio(&normal, "mov", &cancel).await.unwrap();
         let tone = audio(&audible, "mov", &cancel).await.unwrap();
-        let clear = shot_report(shot, &timeline, &clean, &none);
-        let distorted = shot_report(shot, &timeline, &soft, &silence);
+        let clear = shot_report(shot, &timeline, &clean, &none, &cancel).unwrap();
+        let distorted = shot_report(shot, &timeline, &soft, &silence, &cancel).unwrap();
         assert!(distorted.measurements["blurWidthPx"] > clear.measurements["blurWidthPx"]);
         assert_eq!(distorted.flags.get(&Flag::Blur), Some(&true));
         assert_eq!(distorted.flags.get(&Flag::Letterbox), Some(&true));
@@ -722,10 +737,10 @@ mod tests {
         assert!(matches!(clear.audio.state, AudioState::NoTrack));
         assert!(matches!(distorted.audio.state, AudioState::Silent));
         assert_eq!(distorted.flags.get(&Flag::Silence), Some(&true));
-        let tone = shot_audio(shot, &tone);
+        let tone = shot_audio(shot, &tone, &cancel).unwrap();
         assert!(matches!(tone.state, AudioState::Measured));
         assert!((-27.0..-13.0).contains(&tone.rms_dbfs.unwrap()));
-        let unmeasured = shot_audio(shot, &AudioMeasurements::Unavailable);
+        let unmeasured = shot_audio(shot, &AudioMeasurements::Unavailable, &cancel).unwrap();
         assert!(matches!(unmeasured.state, AudioState::Unmeasured));
     }
 
@@ -733,14 +748,14 @@ mod tests {
     fn finite_statistics_and_vfr_intervals_drive_shot_findings() {
         let timeline = [0, 200_000, 450_000, 650_000, 700_000, 800_000, 900_000];
         let mut frames = Vec::new();
-        for n in 0..6 {
+        for (n, &at_us) in timeline[..6].iter().enumerate() {
             frames.push(Frame {
                 luma_change: Some(if n == 4 { 25.0 } else { 0.0 }),
                 blue_change: Some(0.0),
                 red_change: Some(0.0),
                 black_percent: Some(if n == 1 { 100.0 } else { 0.0 }),
                 block_score: Some(31.0),
-                at_us: timeline[n],
+                at_us,
                 scene_score: Some(if n == 4 { 15.5 } else { 0.0 }),
                 ..Frame::default()
             });
@@ -750,7 +765,14 @@ mod tests {
             samples: HashMap::new(),
         };
         let shot = VideoShot::new(&timeline, 0, 6, false).unwrap();
-        let report = shot_report(shot, &timeline, &video, &AudioMeasurements::Unavailable);
+        let report = shot_report(
+            shot,
+            &timeline,
+            &video,
+            &AudioMeasurements::Unavailable,
+            &CancellationToken::new(),
+        )
+        .unwrap();
         for flag in [
             Flag::Black,
             Flag::Frozen,

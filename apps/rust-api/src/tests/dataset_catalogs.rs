@@ -4631,6 +4631,35 @@ async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
     assert_eq!(std::fs::read(&cuts).unwrap(), original);
 
     let quality_uri = format!("{prefix}/video-quality");
+    let (_, before_cancel) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    let decoded = crate::catalogs::local_videos::cancel_after_video_quality_decode(
+        state.settings.config_dir.clone(),
+    );
+    let (status, started) = request(app.clone(), "POST", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let decoded_shots = tokio::time::timeout(Duration::from_secs(15), decoded)
+        .await
+        .expect("quality reached aggregation after bundled FFmpeg decode")
+        .unwrap();
+    assert!(
+        decoded_shots >= 3,
+        "the decoded source includes overlapping edits"
+    );
+    assert_eq!(
+        request(app.clone(), "DELETE", &quality_uri, Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (status, cancelled) = request(app.clone(), "GET", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cancelled["state"], "interrupted", "{cancelled}");
+    let (_, after_cancel) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    assert_eq!(after_cancel["items"], before_cancel["items"]);
+    assert_eq!(after_cancel["reviews"], before_cancel["reviews"]);
+    assert_eq!(std::fs::read(&cuts).unwrap(), original);
+
     let (status, started) = request(app.clone(), "POST", &quality_uri, Value::Null).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
     wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;

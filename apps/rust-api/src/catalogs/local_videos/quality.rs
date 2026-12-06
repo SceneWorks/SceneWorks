@@ -407,13 +407,15 @@ fn analyze(
     let records = findings
         .into_iter()
         .map(|item| {
+            check_running(cancellation)?;
             Ok((
                 item.id,
                 item.fingerprint,
-                serde_json::to_value(item.report)?,
+                serde_json::to_value(item.report).map_err(io::Error::other)?,
             ))
         })
-        .collect::<Result<Vec<_>, serde_json::Error>>()?;
+        .collect::<io::Result<Vec<_>>>()?;
+    check_running(cancellation)?;
     catalog.write_video_quality(&records, &serde_json::to_string(status)?)
 }
 
@@ -465,6 +467,8 @@ fn analyze_source(
     }
     run_measurements(
         runtime,
+        #[cfg(test)]
+        config_root,
         staged.file.path(),
         format.demuxer,
         timeline,
@@ -475,6 +479,7 @@ fn analyze_source(
 
 fn run_measurements(
     runtime: &Handle,
+    #[cfg(test)] config_root: &Path,
     input: &Path,
     format: &str,
     timeline: Vec<u64>,
@@ -491,11 +496,15 @@ fn run_measurements(
         cancellation,
     ))?;
     let audio = runtime.block_on(measure::audio(input, format, cancellation))?;
-    Ok(shots
+    #[cfg(test)]
+    pause_after_decode_for_test(runtime, config_root, shots.len(), cancellation)?;
+    shots
         .iter()
         .zip(shot_samples)
         .map(|(record, indices)| {
-            let mut report = measure::shot_report(record.shot, &timeline, &video, &audio);
+            check_running(cancellation)?;
+            let mut report =
+                measure::shot_report(record.shot, &timeline, &video, &audio, cancellation)?;
             let samples = indices
                 .iter()
                 .filter_map(|index| video.samples.get(index).map(Vec::as_slice))
@@ -506,12 +515,51 @@ fn run_measurements(
                 similarity::persistent_overlay(&samples),
                 "Too few distinct samples to assess persistent overlays.",
             );
-            Finding {
+            Ok(Finding {
                 id: record.id.clone(),
                 fingerprint: record.fingerprint.clone(),
                 report,
                 signature,
-            }
+            })
         })
-        .collect())
+        .collect()
+}
+
+#[cfg(test)]
+type DecodePause = (std::path::PathBuf, tokio::sync::oneshot::Sender<usize>);
+
+#[cfg(test)]
+static DECODE_PAUSE: parking_lot::Mutex<Option<DecodePause>> = parking_lot::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn cancel_after_video_quality_decode(
+    root: std::path::PathBuf,
+) -> tokio::sync::oneshot::Receiver<usize> {
+    let (ready, receiver) = tokio::sync::oneshot::channel();
+    assert!(DECODE_PAUSE.lock().replace((root, ready)).is_none());
+    receiver
+}
+
+#[cfg(test)]
+fn pause_after_decode_for_test(
+    runtime: &Handle,
+    root: &Path,
+    shot_count: usize,
+    cancellation: &CancellationToken,
+) -> io::Result<()> {
+    let pause = DECODE_PAUSE.lock().take_if(|(path, _)| path == root);
+    if let Some((_, ready)) = pause {
+        if ready.send(shot_count).is_ok() {
+            runtime
+                .block_on(async {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(15),
+                        cancellation.cancelled(),
+                    )
+                    .await
+                })
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?;
+        }
+    }
+    Ok(())
 }

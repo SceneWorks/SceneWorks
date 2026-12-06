@@ -8,6 +8,8 @@ mod quality;
 #[cfg(test)]
 pub(crate) use curation::edit_shot;
 pub(crate) use curation::{catalog_record_video, edit_video_shot};
+#[cfg(test)]
+pub(crate) use quality::cancel_after_video_quality_decode;
 pub(crate) use quality::{cancel_video_quality, get_video_quality, start_video_quality};
 
 use std::collections::{HashMap, HashSet};

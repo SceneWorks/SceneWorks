@@ -356,6 +356,11 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     };
   }, []);
   const selectedRecordId = selectedRecord?.id;
+  const selectedRecordHash = selectedRecord?.metadata?.acquisition?.contentHash;
+  useEffect(() => {
+    setQualitySeek((request) => (request && request.recordId === selectedRecordId
+      && request.contentHash === selectedRecordHash ? request : null));
+  }, [selectedRecordId, selectedRecordHash]);
   useEffect(() => {
     const review = selectedRecordId ? reviews[selectedRecordId] : null;
     setRejectionReason(
@@ -974,7 +979,9 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
               key={`${selectedRecord.id}:${selectedRecord.metadata.acquisition.contentHash}`}
               onEdit={(operation) => editVideoShot(selectedRecord, operation)}
               record={selectedRecord}
-              seekRequest={qualitySeek?.recordId === selectedRecord.id ? qualitySeek : null}
+              seekRequest={qualitySeek?.recordId === selectedRecordId
+                && qualitySeek.contentHash === selectedRecordHash ? qualitySeek : null}
+              onSeekHandled={(handled) => setQualitySeek((request) => request === handled ? null : request)}
             />
           ) : null}
           {localVideo ? (
@@ -984,7 +991,9 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
                 setQuery(next);
                 run(next);
               }}
-              onPreview={(microseconds) => setQualitySeek({ recordId: selectedRecord.id, microseconds })}
+              onPreview={(microseconds) => setQualitySeek({
+                recordId: selectedRecordId, contentHash: selectedRecordHash, microseconds,
+              })}
             />
           ) : null}
           {(!local || selectedRecord.metadata?.caption) ? <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p> : null}
