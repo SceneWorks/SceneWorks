@@ -556,21 +556,8 @@ pub fn resolve_training_output_dir_under(
     .map_err(WorkerError::InvalidPayload)
 }
 
+use sceneworks_core::training_paths::training_resume_bundle_step;
 pub use sceneworks_core::training_paths::{latest_training_resume_step, training_resume_stem};
-
-/// The step of a resume bundle of `stem`'s run — `{stem}-step{NNNNNN}.resume.safetensors`, or a Wan
-/// MoE expert's `{stem}-{high,low}_noise-step{NNNNNN}.resume.safetensors` (the engine's
-/// `checkpoint::resume_snapshot_filename` / `resume_stem`) — or `None` for any other file.
-fn training_resume_bundle_step(name: &str, stem: &str) -> Option<u32> {
-    let rest = name.strip_prefix(stem)?;
-    let rest = ["-step", "-high_noise-step", "-low_noise-step"]
-        .iter()
-        .find_map(|marker| rest.strip_prefix(marker))?;
-    let digits = rest.strip_suffix(".resume.safetensors")?;
-    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
-}
 
 /// Discover a verified native MOSS state, distinguishing an absent checkpoint from
 /// a corrupt latest bundle. The caller must first confine the job output directory.

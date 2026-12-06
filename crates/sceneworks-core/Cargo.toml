@@ -14,7 +14,6 @@ model-inference-proof = []
 
 [dependencies]
 sceneworks-options = { path = "../sceneworks-options" }
-futures-util = { workspace = true, default-features = true }
 parquet = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-tls", "json", "stream"] }
 tokio = { workspace = true, features = ["fs", "net", "rt", "sync", "time", "process", "io-util", "macros"] }

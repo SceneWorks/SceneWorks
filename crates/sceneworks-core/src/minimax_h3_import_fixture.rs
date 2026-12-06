@@ -116,12 +116,32 @@ pub fn stage_managed_minimax_h3_import_source_with_tier(
     partition: &str,
     component_tier: &str,
 ) -> ManagedMiniMaxH3Import {
+    stage_managed_minimax_h3_import_source_with_tier_and_configs(
+        data_dir,
+        model_id,
+        layout,
+        partition,
+        component_tier,
+        false,
+        write_shared_configs,
+    )
+}
+
+pub fn stage_managed_minimax_h3_import_source_with_tier_and_configs(
+    data_dir: &Path,
+    model_id: &str,
+    layout: &str,
+    partition: &str,
+    component_tier: &str,
+    include_registered_fl2va_weights: bool,
+    write_configs: impl Fn(&Path, &Path),
+) -> ManagedMiniMaxH3Import {
     assert!(matches!(component_tier, "q4" | "q8" | "bf16"));
     let cache_root = crate::hf_home::test_support::CacheRootGuard::new_if_unregistered(
         data_dir.to_owned(),
         data_dir.join("cache/fixture-hub"),
     );
-    stage_component_snapshots(data_dir);
+    stage_component_snapshots_with(data_dir, include_registered_fl2va_weights, write_configs);
     let source = data_dir.join("models/incoming").join(model_id);
     write_minimax_h3_dit_dir(&source);
     let mut files = vec![
@@ -474,7 +494,41 @@ fn component_snapshot(data_dir: &Path, repo: &str, revision: &str) -> PathBuf {
         .join(revision)
 }
 
+pub fn restage_component_snapshots(data_dir: &Path) {
+    restage_component_snapshots_with(data_dir, false, write_shared_configs);
+}
+
+pub fn restage_component_snapshots_with(
+    data_dir: &Path,
+    include_registered_fl2va_weights: bool,
+    write_configs: impl Fn(&Path, &Path),
+) {
+    assert!(
+        crate::hf_home::model_source_library(data_dir)
+            .root()
+            .starts_with(data_dir.parent().unwrap()),
+        "fixture reset must never address a real/shared HF cache"
+    );
+    for repo in ["MiniMaxAI/MiniMax-H3", "SceneWorks/minimax-h3-mlx"] {
+        let root = crate::hf_home::model_source_library(data_dir)
+            .repository_root(repo)
+            .expect("fixture component repository");
+        if root.exists() {
+            std::fs::remove_dir_all(&root).expect("fixture snapshot reset removes the repo tree");
+        }
+    }
+    stage_component_snapshots_with(data_dir, include_registered_fl2va_weights, write_configs);
+}
+
 pub fn stage_component_snapshots(data_dir: &Path) {
+    stage_component_snapshots_with(data_dir, false, write_shared_configs);
+}
+
+pub fn stage_component_snapshots_with(
+    data_dir: &Path,
+    include_registered_fl2va_weights: bool,
+    write_configs: impl Fn(&Path, &Path),
+) {
     let library = crate::hf_home::model_source_library(data_dir);
     assert!(
         library.root().starts_with(data_dir.parent().unwrap()),
@@ -511,11 +565,14 @@ pub fn stage_component_snapshots(data_dir: &Path) {
         } else {
             scratch_tiers.join(tier).join("text_encoder")
         };
-        write_shared_configs(&scratch_base, &encoder);
+        write_configs(&scratch_base, &encoder);
         write_companion(&scratch_tiers.join(tier).join("transformer_ref"));
         write_companion(&scratch_tiers.join(tier).join("transformer"));
     }
     write_companion(&scratch_base.join("transformer"));
+    if include_registered_fl2va_weights {
+        write_registered_fl2va_weights(&scratch_base);
+    }
     copy_missing(&scratch_base, &base);
     copy_missing(&scratch_tiers, &tiers);
 }

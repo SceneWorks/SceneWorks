@@ -269,7 +269,7 @@ mod desktop_worker_modes {
         let mut command = isolated_api_command(temp.path());
         command
             .env("SCENEWORKS_RUN_UTILITY_INPROCESS", "true")
-            .env("SCENEWORKS_INPROCESS_UTILITY_WORKERS", "1")
+            .env("SCENEWORKS_UTILITY_WORKERS", "1")
             .stdout(Stdio::from(log_file.try_clone().unwrap()))
             .stderr(Stdio::from(log_file));
         let mut child = ChildGuard::new(command.spawn().unwrap());

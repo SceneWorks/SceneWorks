@@ -1193,9 +1193,10 @@ pub(crate) fn huggingface_receipt_weights(
     huggingface_receipt_weights_with_revision(data_dir, repo, model_id, variant, None, repair)
 }
 
+pub(crate) use sceneworks_core::produced_artifacts::huggingface_receipt_weights_dir_at_revision;
+#[cfg(any(test, native_lane))]
 pub(crate) use sceneworks_core::produced_artifacts::{
-    huggingface_receipt_weights_dir_at_revision, huggingface_receipt_weights_with_revision,
-    ProvenanceRepair,
+    huggingface_receipt_weights_with_revision, ProvenanceRepair,
 };
 
 #[cfg(test)]
@@ -1204,11 +1205,12 @@ pub(crate) use sceneworks_core::produced_artifacts::{
 };
 
 #[cfg(test)]
-use sceneworks_core::hf_snapshot::resolve_huggingface_snapshot_dir;
-#[cfg(any(windows, test))]
-use sceneworks_core::hf_snapshot::materialize_snapshot_hardlinks;
+use sceneworks_core::hf_snapshot::{
+    materialize_snapshot_hardlinks, resolve_huggingface_snapshot_dir,
+};
 
 /// Stamp an unstamped receipt in place and return the baseline that was established.
+#[cfg(any(test, native_lane))]
 fn establish_receipt_tree_stamp(
     marker: &Path,
     receipt: &Value,

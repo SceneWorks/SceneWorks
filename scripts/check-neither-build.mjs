@@ -20,10 +20,11 @@
 //   * macOS host: `target_os` is pinned to "macos", so a native clippy ALWAYS compiles `base.rs` and
 //     can never see the trap. Run the identical clippy inside a Linux `rust` container instead.
 //
-// Either way the lint is `cargo clippy -p sceneworks-worker -p sceneworks-rust-api --all-targets --
-// -D warnings` — the parity lane's clippy, scoped to the two crates that carry the gated code
-// (`sceneworks-worker` holds the whole trap class; `sceneworks-rust-api` is included as belt-and-
-// suspenders since it links the same contract types).
+// Either way the lint is `cargo clippy -p sceneworks-worker -p sceneworks-rust-api --all-targets
+// --features sceneworks-rust-api/worker-test-support -- -D warnings` — the parity lane's clippy,
+// scoped to the two crates that carry the gated code (`sceneworks-worker` holds the whole trap
+// class; `sceneworks-rust-api` is included with `worker-test-support` as belt-and-suspenders since
+// it links the same contract types and worker-backed API tests).
 //
 // DISK (macOS/Docker path only): the target volume is keyed by checkout, so every worktree that has
 // ever run this check owns a 30-42 GB Docker volume, and nothing prunes them — including the
@@ -63,6 +64,8 @@ const CLIPPY_ARGS = [
   "-p",
   "sceneworks-rust-api",
   "--all-targets",
+  "--features",
+  "sceneworks-rust-api/worker-test-support",
   "--",
   "-D",
   "warnings",

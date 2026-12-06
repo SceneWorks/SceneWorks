@@ -258,7 +258,14 @@ pub(super) fn ltx_available(request: &VideoRequest, settings: &Settings) -> bool
 /// `notapalindrome/ltx23-mlx-av-q4` + `mlx-community/gemma-3-12b-it-bf16` mirrors). One repo with
 /// the LTX `q4/` (default) + `q8/` (opt-in) checkpoint subdirs — each the full audio+I2V component
 /// set — plus the bundled `gemma/` text encoder the engine reads via `$LTX_GEMMA_DIR`.
-pub(super) const LTX_BUNDLE_REPO: &str = "SceneWorks/ltx-2.3-mlx";
+///
+/// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up; bumped in sc-13870
+/// and sc-18853 for dense `bf16/`). Re-exported from `sceneworks_core::text_encoder_selection` so
+/// API and worker share one owner.
+#[cfg(any(native_lane, test))]
+pub(super) use sceneworks_core::text_encoder_selection::{
+    bundled_ltx_gemma_dir, LTX_BUNDLE_REPO, LTX_BUNDLE_REVISION,
+};
 /// The LTX-2.5 rehost contains shared Gemma-4/enhancer components plus nested
 /// `distilled/{q4,q8,bf16}` and `dev/{q4,q8,bf16}` packed transformer roots.
 /// A publishing revision and measured byte receipts are deliberately owned by
@@ -270,17 +277,6 @@ pub(super) const LTX25_BUNDLE_REPO: &str = "SceneWorks/ltx-2.5-mlx";
 /// can never replace the published artifact at runtime.
 #[cfg(native_lane)]
 pub(super) const LTX25_BUNDLE_REVISION: &str = "081658ce6886cacba20817ce0359bbefef706ff2";
-/// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up). The bundle repo is a
-/// hard-coded const (no manifest/payload override reaches the on-demand `q8/*` + `bf16/*` fetches), so
-/// pulling the mutable `main` branch would let an upstream re-push silently swap a checkpoint we load.
-/// Pin the exact commit for defense-in-depth (mirrors the SeedVR2/Real-ESRGAN pins, sc-8879/sc-9682).
-/// The native downloader still verifies each file's own hash on download. Bumped in sc-13870 to the
-/// packed-q4 + Gemma revision validated by the candle training and inference round-trip.
-///
-/// Bumped again in sc-18853 to the direct-child revision that adds the dense `bf16/` tier. The old
-/// pin predates that directory, so its `bf16/*` fetch resolved no files. The newer revision changes
-/// no q4/q8/gemma paths and must stay aligned with every `ltx_2_3` manifest download row.
-pub(super) const LTX_BUNDLE_REVISION: &str = "01df27d308466533aa09d251e3aebdcc627d07eb";
 
 /// The only older LTX bundle snapshot whose contents are allowed to complement the current pin.
 /// [`LTX_BUNDLE_REVISION`] is a proven strict superset of this direct parent: its only additions are
@@ -341,6 +337,7 @@ pub(super) fn ltx25_dir_is_complete(dir: &Path) -> bool {
 /// this same core predicate, so it cannot admit a snapshot the worker rejects. Used so runtime option
 /// discovery and eros provisioning never accept filename-only placeholders, path escapes, or
 /// half-downloaded snapshots.
+#[cfg(any(native_lane, test))]
 pub(super) fn ltx_gemma_dir_is_complete(dir: &Path) -> bool {
     sceneworks_core::safetensors::gemma_text_encoder_dir_is_complete(dir)
 }
@@ -584,40 +581,6 @@ pub(super) fn portable_ltx_gemma_dir() -> WorkerResult<PathBuf> {
                 "portable LTX Gemma is incomplete at its verified path".to_owned(),
             )
         })
-}
-
-/// The complete Gemma-3 text encoder managed with a resolved LTX dir, if present (sc-5608).
-///
-/// Normally the SceneWorks bundle ships it beside the selected `q4/`/`q8/` checkpoint dir as
-/// `<snapshot>/gemma`. Hugging Face can retain different filtered downloads in different snapshot
-/// revisions, though: a tier may resolve from `snapshots/<tier-rev>/q8` while the co-requisite lives
-/// at `snapshots/<gemma-rev>/gemma`. After checking the selected snapshot, scan sibling revisions so
-/// that valid managed layout still resolves one `LoadSpec::text_encoder` (sc-14377). A local/legacy
-/// conversion is not under a `snapshots/` directory and therefore keeps the old sibling-only
-/// behavior.
-pub(super) fn bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf> {
-    let selected_snapshot = model_dir.parent()?;
-    let gemma = selected_snapshot.join("gemma");
-    if ltx_gemma_dir_is_complete(&gemma) {
-        return Some(gemma);
-    }
-
-    let snapshots = selected_snapshot.parent()?;
-    if snapshots.file_name().and_then(|name| name.to_str()) != Some("snapshots") {
-        return None;
-    }
-
-    let mut revisions: Vec<PathBuf> = std::fs::read_dir(snapshots)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && path != selected_snapshot)
-        .collect();
-    revisions.sort();
-    revisions
-        .into_iter()
-        .map(|snapshot| snapshot.join("gemma"))
-        .find(|candidate| ltx_gemma_dir_is_complete(candidate))
 }
 
 /// The operator `$LTX_GEMMA_DIR` override as an existence-checked gemma snapshot path (pure over the

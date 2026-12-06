@@ -39,19 +39,24 @@ use serde_json::Value;
 use serde_json::{json, Map};
 
 pub(crate) use sceneworks_core::iris_task_training::{
-    catalog_id_for, installed_generation_text_encoder, iris_depth_parent_export_dir,
-    restore_init_is_parent, restore_training_resources, shape_task_config_resolved,
+    catalog_id_for, installed_generation_text_encoder, restore_init_is_parent,
+    restore_training_resources,
 };
 pub use sceneworks_core::iris_task_training::{
     check_degraded_sidecar, check_depth_sidecar, check_restore_degradation,
     iris_generation_backbone_dir, iris_task_dataset_report, iris_task_training_unavailable,
-    iris_training_install_refusal, task_item, task_objective, trained_task_export_dir,
-    IrisInstallRefusal, TaskLoadInputs,
+    iris_training_install_refusal, task_objective, IrisInstallRefusal, TaskLoadInputs,
+};
+#[cfg(native_lane)]
+pub(crate) use sceneworks_core::iris_task_training::{
+    iris_depth_parent_export_dir, shape_task_config_resolved,
 };
 #[cfg(test)]
 pub(crate) use sceneworks_core::iris_task_training::{
     shape_task_config, sw_config_to_engine, TEST_TRAINING_RESOURCES,
 };
+#[cfg(any(native_lane, test))]
+pub(crate) use sceneworks_core::iris_task_training::{task_item, trained_task_export_dir};
 
 const DEPTH_SUBDIR: &str = "depth";
 const RESTORE_SUBDIR: &str = "upscaler";

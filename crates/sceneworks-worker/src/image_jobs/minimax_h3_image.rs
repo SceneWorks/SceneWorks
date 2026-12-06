@@ -26,11 +26,14 @@ use gen_core::LoadSpec;
 #[cfg(test)]
 use gen_core::{Quant, WeightsSource};
 
+#[cfg(native_lane)]
+pub(crate) use sceneworks_core::minimax_h3_image::is_model;
+#[cfg(any(test, native_lane))]
+pub(crate) use sceneworks_core::minimax_h3_image::tier_of_dir;
 #[cfg(test)]
 use sceneworks_core::minimax_h3_image::{
     co_requisite_rows, primary_row, DIT_COMPONENT, MODEL_ID, TEXT_ENCODER_COMPONENT,
 };
-pub(crate) use sceneworks_core::minimax_h3_image::{is_model, tier_of_dir};
 
 fn explicit_tier(request: &ImageRequest) -> WorkerResult<Option<&'static str>> {
     sceneworks_core::minimax_h3_image::explicit_tier_in(

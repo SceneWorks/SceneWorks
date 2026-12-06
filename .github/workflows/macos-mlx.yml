@@ -417,7 +417,7 @@ jobs:
       # default member, not just the worker. A step failure aborts the job, so tests first
       # would mean an unrelated red test skips the lint entirely.
       - name: Clippy (macOS default feature set, every default member)
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --features sceneworks-rust-api/worker-test-support -- -D warnings
       # sceneworks-memory-adapter is NOT a workspace default member, so the step above
       # cannot reach it. Its Candle twin is guarded on windows-candle.yml.
       - name: Clippy the MLX memory adapter (memory-mlx-adapter)

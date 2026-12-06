@@ -59,9 +59,11 @@ use std::io::Write;
 // non-training default build doesn't carry an unused-import warning.
 #[cfg(native_lane)]
 use gen_core::{
-    CancelFlag, LoadSpec, LrSchedule, NetworkType, Precision, TrainingConfig, TrainingItem,
-    TrainingOutput, TrainingProgress, TrainingRequest, WeightsSource,
+    CancelFlag, LoadSpec, Precision, TrainingConfig, TrainingItem, TrainingOutput,
+    TrainingProgress, TrainingRequest, WeightsSource,
 };
+#[cfg(all(test, native_lane))]
+use gen_core::{LrSchedule, NetworkType};
 
 /// Model-less terminal witness. Uses the exact production config mapper and pure contracts;
 /// reads ONLY the frozen config JSON, never weights, tensors, registries or devices.
@@ -2461,10 +2463,8 @@ fn normalize_train_dtype(value: &str) -> String {
 fn map_training_config(
     config: &sceneworks_core::training::TrainingConfig,
 ) -> WorkerResult<TrainingConfig> {
-    let options =
-        sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(config, "", "")
-            .map_err(WorkerError::InvalidPayload)?;
-    map_training_config_resolved(config, &options)
+    sceneworks_core::training_engine::map_training_config(config)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 #[cfg(native_lane)]
@@ -2472,173 +2472,19 @@ fn map_training_config_resolved(
     config: &sceneworks_core::training::TrainingConfig,
     options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<TrainingConfig> {
-    let resolved = &options.common;
-    Ok(TrainingConfig {
-        rank: config.rank,
-        alpha: sceneworks_core::training::training_alpha_f32(&config.alpha)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?,
-        learning_rate: config
-            .learning_rate
-            .as_f64()
-            .expect("validated learning rate") as f32,
-        steps: config.steps,
-        batch_size: config.batch_size,
-        gradient_accumulation: config.gradient_accumulation,
-        resolution: config.resolution,
-        save_every: config.save_every,
-        seed: config.seed.max(0) as u64,
-        optimizer: config.optimizer.clone(),
-        lr_scheduler: LrSchedule::parse(&resolved.lr_scheduler),
-        network_type: NetworkType::parse(&resolved.network_type),
-        trigger_word: config.trigger_word.clone(),
-        // The portable owner validates this opaque engine ABI before native execution.
-        model_options: options.model_options_wire.as_json_for_engine().clone(),
-        resolution_buckets: map_resolution_buckets(options.buckets.as_ref()),
-        aspect_ratio_buckets: map_aspect_ratio_buckets(options.buckets.as_ref()),
-        // Installed auxiliary models and provider-native structures remain local.
-        depth_anchoring: Default::default(),
-        perceptual_decoder_dir: None,
-        body_losses: Default::default(),
-        identity_loss: Default::default(),
-        face_landmark_loss: Default::default(),
-        face_analysis_dir: None,
-        subject_mask_loss: None,
-        vae_anchor: Default::default(),
-        latent_lpips: Default::default(),
-        training_adapter: None,
-        weight_decay: resolved.weight_decay,
-        lr_warmup_steps: resolved.lr_warmup_steps,
-        decompose_factor: resolved.decompose_factor,
-        lora_target_modules: resolved.lora_target_modules.clone(),
-        timestep_type: resolved.timestep_type.clone(),
-        timestep_bias: resolved.timestep_bias.clone(),
-        loss_type: resolved.loss_type.clone(),
-        train_dtype: resolved.train_dtype.clone(),
-        gradient_checkpointing: resolved.gradient_checkpointing,
-        full_finetune: resolved.full_finetune,
-        sample_every: resolved.sample_every,
-        sample_steps: resolved.sample_steps,
-        sample_guidance_scale: resolved.sample_guidance_scale,
-        resume: resolved.resume,
-        weight_noise_sigma: resolved.weight_noise_sigma,
-        gradient_noise_eta: resolved.gradient_noise_eta,
-        gradient_noise_gamma: resolved.gradient_noise_gamma,
-        cache_latents: resolved.cache_latents,
-        cache_text_embeddings: resolved.cache_text_embeddings,
-        memory_limit_bytes: resolved.memory_limit_bytes,
-        memory_limit_fraction: resolved.memory_limit_fraction,
-        control_type: resolved.control_type.clone(),
-        sample_prompts: resolved.sample_prompts.clone(),
-    })
-}
-
-/// Map the owner's validated square buckets onto the engine ABI.
-#[cfg(native_lane)]
-fn map_resolution_buckets(
-    buckets: Option<&ResolutionBucketConfig>,
-) -> Vec<gen_core::ResolutionBucket> {
-    match buckets {
-        None | Some(ResolutionBucketConfig::AspectRatio(_)) => Vec::new(),
-        Some(ResolutionBucketConfig::Legacy(buckets)) => buckets
-            .iter()
-            .map(|bucket| gen_core::ResolutionBucket {
-                resolution: bucket.resolution,
-                repeats: bucket.repeats,
-            })
-            .collect(),
-    }
-}
-
-/// Keep the additive rectangular list separate from the legacy square list.
-#[cfg(native_lane)]
-fn map_aspect_ratio_buckets(
-    buckets: Option<&ResolutionBucketConfig>,
-) -> Vec<gen_core::AspectRatioBucket> {
-    match buckets {
-        None | Some(ResolutionBucketConfig::Legacy(_)) => Vec::new(),
-        Some(ResolutionBucketConfig::AspectRatio(buckets)) => buckets
-            .iter()
-            .map(|bucket| gen_core::AspectRatioBucket {
-                width: bucket.width,
-                height: bucket.height,
-                repeats: bucket.repeats,
-            })
-            .collect(),
-    }
-}
-
-/// Whether the candle (Windows/CUDA + Linux/NVIDIA) backend MUST run this family with gradient
-/// checkpointing, because a dense backward over its base DiT OOMs. UNLIKE MLX/torch, candle's matmul
-/// backward materializes a gradient for the FROZEN base weight too, so a dense backward over a
-/// multi-billion-parameter DiT OOMs even alone on a 96 GB card (epic 5164: the candle Z-Image trainer
-/// got checkpointing in sc-5246, and the Wan A14B trainer needs it too). Scoped to exactly the
-/// candle-trainable big-DiT families: Z-Image, LTX-2.3, both Wan A14B MoE variants, and Qwen Image
-/// 2.1 (sc-24160). The dense
-/// Wan TI2V-5B trainer can honor the submitted value and is not forced. Krea 2 Raw is a 12B DiT
-/// (epic 7565 P4, sc-8614) —
-/// the same dense-backward OOM class, so it is forced too (the sc-7900 big-DiT backstop). SDXL's
-/// smaller U-Net fits a dense backward (the `candle_sdxl_real_weights` smoke trains it with
-/// checkpointing off) and Lens is small, so neither is forced — both honor the plan's value.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn candle_requires_gradient_checkpointing(plan: &TrainingPlan) -> bool {
-    match plan.target.kernel.as_str() {
-        "z_image_lora" => true,
-        // Krea 2 Raw is a 12B DiT — a dense backward materializes ~another model of frozen-weight
-        // grads on candle and OOMs, so force checkpointing on (sc-8614 / sc-7900 backstop).
-        "krea_lora" => true,
-        // Krea pose-ControlNet trains a control branch on the same frozen 12B DiT — same OOM risk,
-        // so force checkpointing on (sc-10163).
-        "krea_control" => true,
-        // LTX-2.3 is a 22B DiT. Its candle trainer supports packed-q4 bases, but a dense backward
-        // still materializes frozen-weight gradients unless checkpointing is forced.
-        "ltx_mlx_lora" => true,
-        "wan_moe_lora" => matches!(
-            plan.target.base_model.as_str(),
-            "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
-        ),
-        // Qwen Image 2.1 (sc-24160) trains LoRA/LoKr over its dense bf16 multi-billion-parameter
-        // MMDiT — the same frozen-weight-gradient OOM class, so force checkpointing on.
-        // sc-24162: the instruction-edit kernel trains the same MMDiT (plus reference tokens).
-        "qwen_image_2_1_lora" | "qwen_image_2_1_edit_lora" => true,
-        _ => false,
-    }
+    sceneworks_core::training_engine::map_training_config_resolved(config, options)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Apply backend-specific safety overrides to the mapped engine [`TrainingConfig`] before it reaches
-/// the trainer. On candle, force gradient checkpointing on for the big-DiT families that can't do a
-/// dense backward (see [`candle_requires_gradient_checkpointing`]): every preset already defaults the
-/// cross-platform "Gradient Checkpointing" UI box ON, but the user can turn it OFF — harmless on the
-/// macOS MLX path (bf16 alone fits) yet a guaranteed OOM on candle for these families — and a thin /
-/// legacy submit that omits the key leaves the worker's `map_training_config` default (`false`) in
-/// force. Forcing it here makes a real off-Mac Z-Image / Krea Raw / Wan A14B run impossible to configure
-/// into a dense-backward OOM. Those safety overrides are Candle-only. Both backends receive the
-/// same owner-resolved MOSS options bag and adapter-training sampler default.
+/// the trainer (delegated to `sceneworks_core::training_engine::finalize_training_config_for_backend`).
 #[cfg(native_lane)]
 fn finalize_training_config(config: TrainingConfig, plan: &TrainingPlan) -> TrainingConfig {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let mut config = config;
-        if candle_requires_gradient_checkpointing(plan) && !config.gradient_checkpointing {
-            tracing::info!(
-                event = "candle_training_force_gradient_checkpointing",
-                kernel = %plan.target.kernel,
-                base_model = %plan.target.base_model,
-                "candle big-DiT training family requires gradient checkpointing; overriding the plan's \
-                 gradientCheckpointing=false to avoid a dense-backward CUDA OOM"
-            );
-            config.gradient_checkpointing = true;
-        }
-        // The Candle LTX trainer intentionally uses f32; the shared MLX default stays bf16.
-        if plan.target.kernel == "ltx_mlx_lora" {
-            config.train_dtype = "f32".to_owned();
-        }
-        config
-    }
-    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
-    {
-        let _ = plan;
-        config
-    }
+    sceneworks_core::training_engine::finalize_training_config_for_backend(
+        config,
+        plan,
+        cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
+    )
 }
 
 /// The engine [`TrainingConfig`] a plan trains with: the shared mapping, the backend finalization

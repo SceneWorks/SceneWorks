@@ -136,7 +136,7 @@ pub fn training_resume_stem(file_name: &str) -> &str {
 
 /// The step of a resume bundle of `stem`'s run — `{stem}-step{NNNNNN}.resume.safetensors`, or a Wan
 /// MoE expert's `{stem}-{high,low}_noise-step{NNNNNN}.resume.safetensors` — or `None` for any other file.
-fn training_resume_bundle_step(name: &str, stem: &str) -> Option<u32> {
+pub fn training_resume_bundle_step(name: &str, stem: &str) -> Option<u32> {
     let rest = name.strip_prefix(stem)?;
     let rest = ["-step", "-high_noise-step", "-low_noise-step"]
         .iter()

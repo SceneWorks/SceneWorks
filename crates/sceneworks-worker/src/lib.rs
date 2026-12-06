@@ -96,6 +96,7 @@ pub use sceneworks_core::minimax_h3_image::{
     minimax_h3_image_installed_render_tier, minimax_h3_image_render_tier_dir,
     minimax_h3_image_training_base, minimax_h3_image_training_install_refusal,
 };
+#[cfg(any(test, native_lane))]
 pub(crate) use sceneworks_core::produced_artifacts::flux3_snapshot_member;
 pub use sceneworks_core::produced_artifacts::{
     flux3_converted_bundle_check, flux3_receipted_snapshot, flux3_runtime_bundle_check,
