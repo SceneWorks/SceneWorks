@@ -1799,6 +1799,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         overall_allocator_envelope_bytes: measured["overallDevicePeakDelta"],
         underived_reason: None,
         component_bytes: None,
+        architecture_facts: None,
         // The retained corpus this fixture replays predates the structural-exemption fact and
         // carries no structurally-exempt cell, so every replayed row keeps the staged-only law.
         staged_residency_structurally_not_applicable: false,
@@ -4122,6 +4123,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
                 .to_owned(),
         ),
         component_bytes: None,
+        architecture_facts: None,
         staged_residency_structurally_not_applicable: false,
         staged_residency_unconditional: false,
     }

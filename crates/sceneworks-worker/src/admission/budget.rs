@@ -1274,6 +1274,25 @@ pub(crate) fn probe_mlx_total_unified_bytes() -> Result<u64, BudgetUnavailable> 
     }
 }
 
+/// Unified-memory operational reserve in bytes for a host with `total_gib` GiB (`SW-7417`, `E4`).
+pub fn mlx_unified_reserve_bytes(total_gib: f64) -> u64 {
+    gib_to_bytes_rounded(crate::fit_gate::legacy_unified_reserve(total_gib).gb)
+}
+
+/// Probe the co-located macOS MLX host's total unified capacity less the SW-F352 reserve
+/// (`SW-7417`, `E4`). Honours `SCENEWORKS_MLX_MEMORY_CAP_GB`.
+pub fn probe_mlx_total_unified_capacity(
+) -> Result<sceneworks_core::admission::HostCapacity, BudgetUnavailable> {
+    let total_gib = probe_mlx_total_unified_gib()?;
+    let total_bytes = probe_mlx_total_unified_bytes()?;
+    let reserve_bytes = mlx_unified_reserve_bytes(total_gib);
+    Ok(sceneworks_core::admission::HostCapacity::new(
+        BudgetDomain::UnifiedMemory,
+        total_bytes,
+        reserve_bytes,
+    ))
+}
+
 /// Metal recommended working-set ceiling in bytes on macOS (`None` if zero or unavailable).
 #[cfg(target_os = "macos")]
 pub(crate) fn mlx_working_set_ceiling_bytes() -> Option<u64> {

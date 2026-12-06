@@ -357,6 +357,14 @@ async fn run_utility_job_inner(
                 };
                 (label, error)
             })?;
+        // SW-7417 (MMA-1 / E3): check the catalog-only minimum against the live budget BEFORE the
+        // source guard, downloader, or evictor touches any model file. Refuses only where today's
+        // catalog-only refusal rule refuses (e.g. Iris training); emits a job memory warning
+        // otherwise and continues to today's decision point unchanged.
+        if let Some(warning) = evaluate_worker_pre_guard_minimum(settings, &job).await? {
+            job.memory_warning = Some(warning.clone());
+            progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
         // sc-19708: the ONE pre-loader guard. Typed model-source admission happens here for every
         // job type, before any handler runs; handlers never carry availability or cache policy.
         //
@@ -495,6 +503,92 @@ async fn run_utility_job_inner(
     // the active job's truthful failure and the supervisor's replacement.
     if settings.gpu_id != "mlx" || mlx_worker_recovery::global().can_claim() {
         let _ = heartbeat(api, settings, WorkerStatus::Idle, None).await;
+    }
+}
+
+/// Pre-source-guard minimum-memory check (`SW-7417`, `E3`, `E5`).
+///
+/// Evaluates the job's minimum from catalog/store data alone against a non-evicting live budget
+/// probe before `begin_source_guard_before_fetch_cancelable`, any download, or any eviction.
+async fn evaluate_worker_pre_guard_minimum(
+    settings: &Settings,
+    job: &JobSnapshot,
+) -> Result<Option<crate::admission::MemoryWarning>, (&'static str, WorkerError)> {
+    let backend = crate::portable_runtime_backend(settings);
+    let visible_devices = crate::iris_dist::visible_training_devices(settings);
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let decision = if backend == "mlx" {
+        let budget = crate::admission::budget::MlxBackendBudget::total_capacity();
+        evaluate_worker_pre_guard_minimum_with_budget(
+            &job.job_type,
+            &job.payload,
+            backend,
+            visible_devices,
+            store,
+            &budget,
+        )
+    } else {
+        let probe =
+            crate::admission::budget::CandleBackendBudget::cached_preflight(&settings.gpu_id)
+                .with_reserve_gb(0.0)
+                .probe_async(crate::admission::AdmissionPhase::Plan, "")
+                .await;
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            probe,
+            0,
+            crate::admission::MarginPolicy::ZERO,
+        );
+        evaluate_worker_pre_guard_minimum_with_budget(
+            &job.job_type,
+            &job.payload,
+            backend,
+            visible_devices,
+            store,
+            &budget,
+        )
+    };
+    match decision {
+        crate::admission::PreGuardDecision::Abstain { .. }
+        | crate::admission::PreGuardDecision::Fits { .. } => Ok(None),
+        crate::admission::PreGuardDecision::Warn { warning, .. } => Ok(Some(warning)),
+        crate::admission::PreGuardDecision::Refuse { refusal, .. } => Err((
+            pre_guard_failure_label(&job.job_type),
+            crate::admission::refusal_to_worker_error(refusal),
+        )),
+    }
+}
+
+/// Pure, injectable worker pre-guard minimum evaluation shared by production dispatch and tests.
+pub(crate) fn evaluate_worker_pre_guard_minimum_with_budget(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    visible_devices: u64,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    budget: &dyn crate::admission::BackendBudget,
+) -> crate::admission::PreGuardDecision {
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let providers = crate::admission::pre_guard_refusal_rule_providers();
+    let provider_refs: Vec<&dyn crate::admission::RefusalRuleProvider> =
+        providers.iter().map(|p| p.as_ref()).collect();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, backend, store)
+        .with_visible_devices(visible_devices);
+    crate::admission::evaluate_pre_guard_minimum(&ctx, &registry, &provider_refs, budget)
+}
+
+fn pre_guard_failure_label(job_type: &JobType) -> &'static str {
+    match job_type {
+        JobType::LoraTrain | JobType::ControlTraining => "Training failed.",
+        JobType::ImageGenerate | JobType::ImageEdit | JobType::ImageDetail => {
+            "Image generation failed."
+        }
+        JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge => {
+            "Video generation failed."
+        }
+        JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
+        JobType::TrainingCaption => "Training captioning failed.",
+        _ => "Job admission refused.",
     }
 }
 
@@ -1739,4 +1833,325 @@ async fn cancel_barrier_409_finalizes_standalone_job_canceled_and_survives_idle_
     assert!(recovery.can_claim());
 
     server.abort();
+}
+
+#[cfg(test)]
+mod minimum_admission_pre_guard_tests {
+    use super::*;
+    use crate::admission::{
+        AdmissionDecision, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
+        AdmissionRouteFamily, BackendBudget, BudgetDomain, CandidateFeature, DomainBudget,
+        EvidenceBasis, EvidenceCoverage, ExactReplayPin, MarginPolicy, MemoryBudgetSnapshot,
+        MemoryWarning, MemoryWarningPhase, PreGuardDecision, PricingPlan,
+    };
+    use gen_core::{MemoryCacheState, MemoryPhase, MemoryStrategy, MemoryStrategyParameters};
+    use serde_json::json;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    /// Drive the exact pre-guard -> warning -> source guard -> downloader -> evictor -> handler
+    /// sequence with caller-supplied stubs so tests fail immediately if a forbidden stage is
+    /// entered after an early refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_pre_guard_sequence_with_stubs<FGuard, FDownload, FEvict, FHandler>(
+        job: &mut JobSnapshot,
+        backend: &str,
+        visible_devices: u64,
+        budget: &dyn BackendBudget,
+        mut source_guard: FGuard,
+        mut downloader: FDownload,
+        mut evictor: FEvict,
+        mut handler: FHandler,
+    ) -> Result<(), Box<AdmissionRefusal>>
+    where
+        FGuard: FnMut(&JobSnapshot) -> bool,
+        FDownload: FnMut(&JobSnapshot),
+        FEvict: FnMut(&JobSnapshot),
+        FHandler: FnMut(&JobSnapshot),
+    {
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+        match evaluate_worker_pre_guard_minimum_with_budget(
+            &job.job_type,
+            &job.payload,
+            backend,
+            visible_devices,
+            store,
+            budget,
+        ) {
+            PreGuardDecision::Refuse { refusal, .. } => return Err(Box::new(refusal)),
+            PreGuardDecision::Warn { warning, .. } => {
+                job.memory_warning = Some(warning);
+            }
+            PreGuardDecision::Fits { .. } | PreGuardDecision::Abstain { .. } => {}
+        }
+        let needs_download = source_guard(job);
+        if needs_download {
+            downloader(job);
+        }
+        evictor(job);
+        handler(job);
+        Ok(())
+    }
+
+    fn stub_job(job_type: JobType, payload: serde_json::Value) -> JobSnapshot {
+        JobSnapshot {
+            id: "job-mma1-test".to_owned(),
+            job_type,
+            status: JobStatus::Running,
+            project_id: Some("proj-1".to_owned()),
+            project_name: Some("Project".to_owned()),
+            payload: payload.as_object().cloned().expect("object payload"),
+            result: JsonObject::new(),
+            requested_gpu: "mlx".to_owned(),
+            assigned_gpu: Some("mlx".to_owned()),
+            worker_id: Some("worker-1".to_owned()),
+            progress: serde_json::Number::from(0),
+            stage: ProgressStage::Preparing,
+            message: String::new(),
+            error: None,
+            eta_seconds: None,
+            elapsed_seconds: None,
+            attempts: 1,
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            cancel_requested: false,
+            created_at: "2026-12-06T00:00:00Z".to_owned(),
+            updated_at: "2026-12-06T00:00:00Z".to_owned(),
+            started_at: Some("2026-12-06T00:00:00Z".to_owned()),
+            completed_at: None,
+            canceled_at: None,
+            last_heartbeat_at: None,
+            peak_gpu_memory_pct: None,
+            peak_gpu_load_pct: None,
+            backend: Some("mlx".to_owned()),
+            title: None,
+            memory_warning: None,
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn ac1_iris_training_below_minimum_refuses_before_source_guard_downloader_and_evictor() {
+        let mut job = stub_job(
+            JobType::LoraTrain,
+            json!({
+                "dryRun": false,
+                "plan": {
+                    "target": {
+                        "kernel": sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+                        "baseModel": "iris_3b"
+                    },
+                    "config": {
+                        "rank": 16,
+                        "alpha": 16,
+                        "learningRate": 0.0001,
+                        "steps": 100,
+                        "batchSize": 1,
+                        "gradientAccumulation": 1,
+                        "resolution": 1024,
+                        "saveEvery": 50,
+                        "seed": 42,
+                        "optimizer": "adamw",
+                        "advanced": {
+                            "networkType": "full"
+                        }
+                    }
+                }
+            }),
+        );
+        // 32 GiB Mac (24 GiB usable after 8 GiB OS reserve): well below Iris full-1024 MLX floor.
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::UnifiedMemory, 32 * GIB, 0, 0, 8 * GIB),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+
+        let refusal = execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "mlx",
+            1,
+            &budget,
+            |_job| panic!("AC1 violation: source guard must NEVER be called on Iris early refusal"),
+            |_job| panic!("AC1 violation: downloader must NEVER be called on Iris early refusal"),
+            |_job| panic!("AC1 violation: evictor must NEVER be called on Iris early refusal"),
+            |_job| panic!("AC1 violation: handler must NEVER be called on Iris early refusal"),
+        )
+        .expect_err("undersized Iris training job must be refused before source guard");
+
+        assert_eq!(refusal.model.as_deref(), Some("iris_3b"));
+        assert_eq!(refusal.tier.as_deref(), Some("full"));
+        assert_eq!(refusal.backend.as_deref(), Some("mlx"));
+        assert!(refusal.minimum_bytes.is_some_and(|b| b > 24 * GIB));
+        assert_eq!(refusal.budget_bytes, Some(24 * GIB));
+        assert_eq!(refusal.basis, Some(EvidenceBasis::Floor));
+        assert!(refusal.message.contains("iris_3b"), "{}", refusal.message);
+        assert!(refusal.message.contains("full"), "{}", refusal.message);
+        assert!(refusal.message.contains("mlx"), "{}", refusal.message);
+        assert!(refusal.message.contains("floor"), "{}", refusal.message);
+        assert!(job.memory_warning.is_none());
+    }
+
+    #[test]
+    fn ac2_minimax_h3_image_below_minimum_warns_and_runs_to_todays_decision_point() {
+        let mut job = stub_job(
+            JobType::ImageGenerate,
+            json!({
+                "model": "minimax_h3_image",
+                "width": 1024,
+                "height": 1024,
+                "count": 1,
+                "variant": "q4"
+            }),
+        );
+        // 1 GiB live budget is strictly below minimax_h3_image MLX q4 optimized minimum (~2.02 GB).
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::UnifiedMemory, GIB, 0, 0, 0),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+
+        let trace = std::cell::RefCell::new(Vec::new());
+        let mut handler_saw_warning: Option<MemoryWarning> = None;
+        execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "mlx",
+            1,
+            &budget,
+            |_job| {
+                trace.borrow_mut().push("source_guard");
+                false
+            },
+            |_job| trace.borrow_mut().push("downloader"),
+            |_job| trace.borrow_mut().push("evictor"),
+            |job| {
+                trace.borrow_mut().push("handler");
+                handler_saw_warning = job.memory_warning.clone();
+            },
+        )
+        .expect("minimax_h3_image below minimum must warn and continue to today's decision point");
+
+        assert_eq!(
+            trace.into_inner(),
+            vec!["source_guard", "evictor", "handler"]
+        );
+        let warning = handler_saw_warning.expect("warning must be attached to the job record");
+        assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+        assert_eq!(warning.model.as_deref(), Some("minimax_h3_image"));
+        assert_eq!(warning.tier.as_deref(), Some("q4"));
+        assert_eq!(warning.backend.as_deref(), Some("mlx"));
+        assert_eq!(warning.basis, EvidenceBasis::Measured);
+        assert_eq!(warning.budget_bytes, GIB);
+        assert!(warning.minimum_bytes > GIB);
+        assert!(warning.message.contains("run out of memory"));
+        assert!(warning.message.contains("slow the machine"));
+    }
+
+    #[test]
+    fn ac2_minimax_h3_image_replay_pinned_keeps_todays_pinned_behaviour() {
+        let mut job = stub_job(
+            JobType::ImageGenerate,
+            json!({
+                "model": "minimax_h3_image",
+                "width": 1024,
+                "height": 1024,
+                "count": 1,
+                "variant": "q4",
+                "advanced": {
+                    "memoryStrategy": {
+                        "rung": "staged_residency"
+                    }
+                }
+            }),
+        );
+        // Budget below the pinned `staged_residency` rung (15 GiB) and even below optimized (~2.02 GB):
+        // pre-guard must NOT early-refuse or rewrite the rung; today's pipeline enforces the pin
+        // and returns `replay_unavailable`.
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::UnifiedMemory, GIB, 0, 0, 0),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+
+        let mut reached_lane_decision = false;
+        execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "mlx",
+            1,
+            &budget,
+            |_job| false,
+            |_job| {},
+            |_job| {},
+            |job| {
+                reached_lane_decision = true;
+                // Today's exact-replay pipeline evaluates the pinned rung (`staged_residency`) and
+                // refuses with `replay_unavailable` rather than switching to `bounded_transformer_residency`.
+                let staged_candidate = CandidateFeature::equivalent(
+                    None,
+                    MemoryStrategy::StagedResidency,
+                    MemoryStrategyParameters::default(),
+                    PricingPlan::single_stage(
+                        "staged",
+                        MemoryPhase::Denoise,
+                        BudgetDomain::UnifiedMemory,
+                        15 * GIB,
+                        EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                        EvidenceBasis::Measured,
+                    ),
+                    "staged_residency",
+                );
+                let opt_candidate = CandidateFeature::equivalent(
+                    None,
+                    MemoryStrategy::BoundedTransformerResidency,
+                    MemoryStrategyParameters::default(),
+                    PricingPlan::single_stage(
+                        "optimized",
+                        MemoryPhase::Denoise,
+                        BudgetDomain::UnifiedMemory,
+                        512 * 1024 * 1024,
+                        EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                        EvidenceBasis::Measured,
+                    ),
+                    "bounded_transformer_residency",
+                );
+                let request = AdmissionRequest::new(
+                    "minimax_h3_image",
+                    "mlx",
+                    "q4",
+                    BudgetDomain::UnifiedMemory,
+                    vec![staged_candidate, opt_candidate],
+                )
+                .with_profile(&sceneworks_core::admission::route_admission_profile(
+                    AdmissionRouteFamily::MlxImageRequest,
+                ))
+                .with_exact_replay(ExactReplayPin::for_strategy(
+                    MemoryStrategy::StagedResidency,
+                ));
+                let decision = AdmissionPipeline::admit_plan(&request, &budget);
+                match decision {
+                    AdmissionDecision::Refuse(refusal) => {
+                        assert_eq!(refusal.reason_code, "replay_unavailable");
+                        assert!(refusal.replay_unavailable.is_some());
+                    }
+                    other => panic!(
+                        "replay-pinned minimax_h3_image must keep replay_unavailable, got {other:?}"
+                    ),
+                }
+                assert!(job.memory_warning.is_some());
+            },
+        )
+        .expect("pre-guard must let replay-pinned request reach today's decision point");
+        assert!(reached_lane_decision);
+    }
 }

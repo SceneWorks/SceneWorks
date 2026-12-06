@@ -1,4 +1,4 @@
-import { JOB_PATHS, submitJobRequest } from "./api/jobs.js";
+import { formatMemoryWarning, JOB_PATHS, submitJobRequest } from "./api/jobs.js";
 
 import { handleModelLibraryRejection, modelLibraryContext } from "./modelLibrary.js";
 import { upsertJobNewest } from "./sorters.js";
@@ -76,6 +76,7 @@ export function makeCreateJob({
   requestedGpu,
   setJobs,
   setError,
+  onWarning,
   beforeCreate,
   afterCreate,
 }) {
@@ -114,10 +115,13 @@ export function makeCreateJob({
         method: "POST",
         body: JSON.stringify(body),
       });
+      const memoryWarning = job?.memoryWarning ?? null;
+      const warning = formatMemoryWarning(memoryWarning);
+      if (warning) onWarning?.(warning, job);
       afterCreate?.(job, ...args);
       setJobs((items) => upsertJobNewest(items, job));
       setError("");
-      return { job };
+      return memoryWarning ? { job, memoryWarning, warning } : { job };
     } catch (err) {
       if (detailed && (signal?.aborted || !shouldContinue())) return { cancelled: true };
       const message = err?.message || (typeof err === "string" ? err : "Could not create job.");

@@ -14,8 +14,56 @@ export const JOB_PATHS = Object.freeze({
   cancelImageAiAnalysisSubmission: (projectId, requestId) =>
     `/api/v1/projects/${encodeURIComponent(projectId)}/ai-analysis/submissions/${encodeURIComponent(requestId)}/cancel`,
 });
-export function submitJobRequest(path, token, options) {
-  return apiFetch(path, token, options);
+const submitWarningListeners = new Set();
+
+const BYTES_PER_GIB = 1024 ** 3;
+
+export function formatMemoryWarning(warning) {
+  if (!warning || typeof warning !== "object") return null;
+  if (typeof warning.message === "string" && warning.message.trim()) {
+    return warning.message.trim();
+  }
+  const minBytes = Number(warning.minimumBytes);
+  const budgetBytes = Number(warning.budgetBytes);
+  if (!Number.isFinite(minBytes) || !Number.isFinite(budgetBytes)) return null;
+  const minGib = (minBytes / BYTES_PER_GIB).toFixed(1);
+  const budgetGib = (budgetBytes / BYTES_PER_GIB).toFixed(1);
+  const basis = warning.basis ? ` (${warning.basis})` : "";
+  const budgetLabel = warning.phase === "submit" ? "capacity" : "available memory";
+  const subject = warning.model
+    ? (warning.tier ? `${warning.model} (${warning.tier})` : warning.model)
+    : "This job";
+  const isMacUnified = warning.domain === "unified_memory" || String(warning.backend ?? "").toLowerCase() === "mlx";
+  if (isMacUnified) {
+    return `${subject} needs at least ${minGib} GiB${basis}, above this Mac's ${budgetLabel} of ${budgetGib} GiB. It may run out of memory and slow the machine before the memory guard stops it.`;
+  }
+  return `${subject} needs at least ${minGib} GiB${basis}, above the ${budgetLabel} of ${budgetGib} GiB. It may run out of memory.`;
+}
+
+export function jobMemoryWarning(job) {
+  const warning = job?.memoryWarning ?? null;
+  const text = formatMemoryWarning(warning);
+  return warning && text ? { warning, text } : null;
+}
+
+export function subscribeJobSubmitWarnings(listener) {
+  submitWarningListeners.add(listener);
+  return () => submitWarningListeners.delete(listener);
+}
+
+export function notifyJobSubmitWarning(job) {
+  const details = jobMemoryWarning(job);
+  if (!details) return null;
+  for (const listener of submitWarningListeners) {
+    listener(details.warning, job, details.text);
+  }
+  return details;
+}
+
+export async function submitJobRequest(path, token, options) {
+  const result = await apiFetch(path, token, options);
+  notifyJobSubmitWarning(result);
+  return result;
 }
 export function submitImageEditorJob(path, token, body) {
   return submitJobRequest(path, token, {

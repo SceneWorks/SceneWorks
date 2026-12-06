@@ -1,3 +1,4 @@
+import { formatMemoryWarning } from "../api/jobs.js";
 import { jobFailureMessage } from "../generationRefusal.js";
 import React, { useState } from "react";
 import { Icon } from "../components/Icons.jsx";
@@ -105,6 +106,7 @@ export function SimpleJobCard({ job, onCancel, onDismiss }) {
   const hasProgress = Number.isFinite(progress) && progress > 0;
   const cancelable = jobIsCancelable(job);
   const error = errorStatuses.has(job.status) ? String(jobFailureMessage(job)).trim() : "";
+  const memoryWarningText = formatMemoryWarning(job.memoryWarning);
   // A running job with no progress reading yet gets an indeterminate bar rather than a
   // 0% one, so "working" is distinguishable from "stuck at zero" (mirrors the advanced
   // WorkerProgressCard).
@@ -154,6 +156,15 @@ export function SimpleJobCard({ job, onCancel, onDismiss }) {
         ) : null}
       </div>
       {!terminalStatuses.has(job.status) && job.message ? <p className="su-job-message">{job.message}</p> : null}
+      {memoryWarningText ? (
+        <p
+          className="su-job-warning"
+          data-memory-warning-phase={job.memoryWarning?.phase ?? ""}
+          role="status"
+        >
+          {memoryWarningText}
+        </p>
+      ) : null}
       {error ? <p className="su-job-error">{error}</p> : null}
       {showBar ? (
         <div

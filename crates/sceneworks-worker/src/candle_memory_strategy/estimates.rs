@@ -630,6 +630,7 @@ pub(crate) fn floor_pseudo_anchor(
         overall_allocator_envelope_bytes: staged_floor_bytes,
         underived_reason: None,
         component_bytes: None,
+        architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
         staged_residency_structurally_not_applicable: false,

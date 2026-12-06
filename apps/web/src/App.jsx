@@ -1,3 +1,4 @@
+import { subscribeJobSubmitWarnings } from "./api/jobs.js";
 import { jobsApi } from "./api/jobsResources.js";
 import { retainPageJobs, pageNeedsJobDetails } from "./pageJobState.js";
 import { useImageBatchController } from "./hooks/useImageBatchController.js";
@@ -410,6 +411,11 @@ export function App() {
   // Back-compat: the existing setError(msg)/setError("") call sites map onto the
   // "general" notice kind — a truthy message replaces it, "" dismisses only it.
   const setError = useCallback((message) => pushNotice("general", message), [pushNotice]);
+  const pushMemoryWarning = useCallback((message) => pushNotice("memory-warning", message), [pushNotice]);
+  useEffect(
+    () => subscribeJobSubmitWarnings((_warning, _job, text) => pushMemoryWarning(text)),
+    [pushMemoryWarning],
+  );
   const [studioSettingsRefusal, setStudioSettingsRefusal] = useState(null);
   // Domain loaders and mutations own separate notice slots. A successful Models
   // request must never erase a Training or Characters failure (sc-14783).
@@ -910,7 +916,7 @@ export function App() {
   const backgroundImageBatch = useImageBatchController({ activeProject, jobs, jobAction, cancelJobs });
 
   const { createVideoJob, context: jobCreatorsContext } = useJobCreators({
-    token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
+    token, activeProject, requestedGpu, setJobs, setError, onWarning: pushMemoryWarning, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
   });
 
   const { setCharacters, refreshCharacters, context: charactersContext } = useCharacters({
@@ -2014,20 +2020,27 @@ export function App() {
             pushed once and never re-pushed, so without an X it sat above every screen for
             the rest of the session. Dismissing removes only this kind; the same kind
             failing again re-raises it. */}
-        {notices.map((notice) => (
-          <div className="notice error" key={notice.kind} role="alert">
-            <span className="notice-message">{notice.message}</span>
-            <button
-              aria-label="Dismiss this message"
-              className="notice-dismiss"
-              onClick={() => dismissNoticeKind(notice.kind)}
-              title="Dismiss"
-              type="button"
+        {notices.map((notice) => {
+          const isWarning = notice.kind === "memory-warning";
+          return (
+            <div
+              className={isWarning ? "notice warning" : "notice error"}
+              key={notice.kind}
+              role={isWarning ? "status" : "alert"}
             >
-              <Icon.Close size={15} />
-            </button>
-          </div>
-        ))}
+              <span className="notice-message">{notice.message}</span>
+              <button
+                aria-label="Dismiss this message"
+                className="notice-dismiss"
+                onClick={() => dismissNoticeKind(notice.kind)}
+                title="Dismiss"
+                type="button"
+              >
+                <Icon.Close size={15} />
+              </button>
+            </div>
+          );
+        })}
 
         {workflowEmbedNoticeOpen ? (
           <WorkflowEmbedDecisionModal

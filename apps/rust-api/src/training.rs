@@ -3299,10 +3299,13 @@ async fn enqueue_training_submission(
         training_job_type,
         source_job_id,
     } = prepared;
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(&state, &training_job_type, &job_payload)
+            .await?;
     let portable_binding =
         portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job_with_id_and_portable_binding(
+        let mut job = store.create_job_with_id_and_portable_binding(
             job_id,
             CreateJob {
                 job_type: training_job_type,
@@ -3316,7 +3319,11 @@ async fn enqueue_training_submission(
                 initial_status: None,
             },
             portable_binding.as_ref(),
-        )
+        )?;
+        if let Some(warning) = memory_warning.as_ref() {
+            job = store.set_job_memory_warning(&job.id, Some(warning))?;
+        }
+        Ok(job)
     })
     .await?;
     publish(&state, "job.updated", &job);

@@ -10,9 +10,14 @@
 use gen_core::{MemoryCacheState, MemoryStrategy};
 use sceneworks_core::admission::{
     AdmissionDecision, AdmissionPhase, AdmissionRouteFamily, BudgetDomain, BudgetUnavailable,
-    DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+    DomainBudget, EvidenceBasis, LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot,
+    PreGuardRefusalEligibility, RefusalRuleContext, RefusalRuleProvider,
 };
+use sceneworks_core::contracts::{JobType, JsonObject};
+use sceneworks_core::training::iris::is_iris_training_kernel;
 use sceneworks_core::training::TrainingConfig;
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::budget::gib_to_bytes_rounded;
 use super::image::SnapshotBackendBudget;
@@ -191,5 +196,109 @@ pub fn admit_iris_training_api(base_model: &str, config: &TrainingConfig) -> Adm
             MemoryStrategy::Resident,
             &probe,
         )
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IrisPlanTargetSubset {
+    kernel: String,
+    base_model: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IrisPlanSubset {
+    target: IrisPlanTargetSubset,
+    config: TrainingConfig,
+}
+
+fn parse_iris_plan_subset(payload: &JsonObject) -> Option<IrisPlanSubset> {
+    if payload
+        .get("dryRun")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let plan: IrisPlanSubset = serde_json::from_value(payload.get("plan")?.clone()).ok()?;
+    is_iris_training_kernel(&plan.target.kernel).then_some(plan)
+}
+
+/// Today's-refusal-rule provider for Iris-3B training (`SW-7417`, `E3`, `E10`).
+///
+/// Iris training's legacy refusal rule reads only catalog data (`IRIS_MEMORY_FLOORS_GIB`,
+/// `ranks_per_device`, REPA teacher, activation checkpointing, and host capacity), so it is
+/// classified [`PreGuardRefusalEligibility::CatalogOnly`] and evaluates directly before the
+/// source guard, downloader, and evictor.
+pub struct IrisTrainingRefusalRuleProvider;
+
+impl RefusalRuleProvider for IrisTrainingRefusalRuleProvider {
+    fn lane_id(&self) -> &'static str {
+        "training_iris"
+    }
+
+    fn eligibility(
+        &self,
+        job_type: &JobType,
+        payload: &JsonObject,
+    ) -> Option<PreGuardRefusalEligibility> {
+        if !matches!(job_type, JobType::LoraTrain) {
+            return None;
+        }
+        parse_iris_plan_subset(payload).map(|_| PreGuardRefusalEligibility::CatalogOnly)
+    }
+
+    fn evaluate_refusal(&self, ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+        let Some(plan) = parse_iris_plan_subset(ctx.payload) else {
+            return LegacyRefusalVerdict::Allow;
+        };
+        let lane = if ctx.minimum.backend == "mlx" {
+            "mlx"
+        } else {
+            "candle"
+        };
+        let capacity_gib = ctx.total_capacity_bytes.map(super::budget::bytes_to_gib);
+        match admit_iris_training_worker(
+            lane,
+            &plan.target.base_model,
+            &plan.config,
+            ctx.visible_devices,
+            capacity_gib,
+        ) {
+            AdmissionDecision::Refuse(refusal) => LegacyRefusalVerdict::Refuse(refusal),
+            AdmissionDecision::Admit(_) | AdmissionDecision::NotRouted { .. } => {
+                LegacyRefusalVerdict::Allow
+            }
+        }
+    }
+}
+
+/// Deferred-to-lane refusal-rule provider for image jobs (`SW-7417`, `D8`, `D12`, `E3`).
+///
+/// Candle and MLX image refusal rules read installed tiers / model files / loaded provider
+/// contracts, so pre-guard never refuses them early: below-minimum requests emit a job warning
+/// and continue to today's decision point unchanged.
+pub struct ImageDeferredRefusalRuleProvider;
+
+impl RefusalRuleProvider for ImageDeferredRefusalRuleProvider {
+    fn lane_id(&self) -> &'static str {
+        "image_deferred"
+    }
+
+    fn eligibility(
+        &self,
+        job_type: &JobType,
+        _payload: &JsonObject,
+    ) -> Option<PreGuardRefusalEligibility> {
+        matches!(
+            job_type,
+            JobType::ImageGenerate | JobType::ImageEdit | JobType::ImageDetail
+        )
+        .then_some(PreGuardRefusalEligibility::DeferredToLane)
+    }
+
+    fn evaluate_refusal(&self, _ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+        LegacyRefusalVerdict::Allow
     }
 }

@@ -75,6 +75,11 @@ pub(crate) async fn create_generation_job_with_binding(
     if let Some(binding) = download_binding.as_mut().and_then(Value::as_object_mut) {
         binding.insert("payload".to_owned(), json!(payload));
     }
+    // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
+    // `capture_portable_model_binding` touches any installed model file. Never refuses; attaches
+    // any below-capacity warning to the created job record and submit response.
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(&state, &job_type, &payload).await?;
     let portable_binding =
         if let Some((_, parent_binding)) = vector_replay_raster_source(&state, &payload).await? {
             let frozen = serde_json::from_value(parent_binding).map_err(|error| {
@@ -106,7 +111,7 @@ pub(crate) async fn create_generation_job_with_binding(
         })
         .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job_with_portable_binding_once(
+        let mut job = store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type,
                 project_id,
@@ -123,7 +128,11 @@ pub(crate) async fn create_generation_job_with_binding(
             portable_binding.as_ref(),
             job_id.as_deref(),
             from_image_editor,
-        )
+        )?;
+        if let Some(warning) = memory_warning.as_ref() {
+            job = store.set_job_memory_warning(&job.id, Some(warning))?;
+        }
+        Ok(job)
     })
     .await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
