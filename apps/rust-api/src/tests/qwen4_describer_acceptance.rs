@@ -821,13 +821,20 @@ async fn refuse_unfit_tier(
                 && message.contains("but this worker has"),
             format!("{name}: not refused for memory: {message}"),
         )?;
-        let loads: Vec<_> = progress_messages(&ledger.rows.lock().unwrap(), &id)
+        // Refused before the source guard: no file was verified and nothing began to load, so
+        // the job posted no byte progress and never entered the loading stage.
+        let rows = ledger.rows.lock().unwrap().clone();
+        let loads: Vec<_> = progress_messages(&rows, &id)
             .into_iter()
             .filter(|m| has_bytes(&m.to_lowercase()))
             .collect();
+        let progress_route = format!("/api/v1/jobs/{id}/progress");
+        let loading = rows.iter().any(|row| {
+            row["route"] == progress_route.as_str() && row["request"]["stage"] == "loading_model"
+        });
         require(
-            loads.is_empty(),
-            format!("{name}: weights loaded before the refusal: {loads:?}"),
+            loads.is_empty() && !loading,
+            format!("{name}: files were verified or loaded before the refusal: {loads:?}"),
         )?;
         if route == inputs.batch {
             let items = api
@@ -944,9 +951,11 @@ async fn describe_from_images(
         let run = execute(api, worker, &job, "completed", root, name, tier).await?;
         let result = &run["result"];
         let text = field(result, "refinedPrompt")?.trim();
+        // The refine result names the model that ran, not its tier: `execute` already proved the
+        // worker's route loads this tier's own files.
         require(
-            !text.contains("<think>") && result["executionIdentity"]["variant"] == tier,
-            format!("{name}: leaked reasoning or another tier ran"),
+            !text.contains("<think>") && result["executionIdentity"]["model"] == DESCRIBER.repo,
+            format!("{name}: leaked reasoning or another model ran"),
         )?;
         if name == "prompt-from-image" {
             require(

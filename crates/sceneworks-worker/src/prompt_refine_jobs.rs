@@ -984,6 +984,41 @@ pub(crate) fn vision_image_ref(
 // A build with neither native provider never advertises the capability, so the job never arrives.
 // ----------------------------------------------------------------------------------------------
 
+/// The tiered describer and tier whose memory floor a "Prompt from image" job checks before its
+/// load, decided from the payload alone, as [`parse_refine_request`] decides its `floor_check`: a
+/// vision task on a tiered describer whose floor it checks ([`floor_checked_from_image`]). `None`
+/// for every other model and task, and for a payload that request's parse refuses.
+///
+/// [`floor_checked_from_image`]: sceneworks_core::dataset_batch_describe::TieredDescriber::floor_checked_from_image
+#[cfg(native_lane)]
+pub(crate) fn vision_describer_floor_check(
+    payload: &JsonObject,
+) -> Option<(
+    &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+    &'static str,
+)> {
+    let payload =
+        sceneworks_core::request_validation::resolve("promptRefine", payload, &JsonObject::new())
+            .ok()?;
+    let task = RefineTask::from_payload(payload.get("task").and_then(Value::as_str));
+    if !task.is_vision() {
+        return None;
+    }
+    // A vision task has no expander and no Qwen rewriter, so its model is the payload's or the
+    // default refiner.
+    let model =
+        crate::payload::trimmed_string(payload.get("model")).unwrap_or(DEFAULT_REFINE_MODEL);
+    let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(model))
+        .filter(|describer| describer.floor_checked_from_image)?;
+    let requested = match payload.get("variant") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(tier)) => Some(tier.as_str()),
+        Some(_) => return None,
+    };
+    let tier = describer.resolve_tier(requested).ok()?;
+    Some((describer, tier))
+}
+
 #[cfg(native_lane)]
 pub(crate) async fn run_prompt_refine_job(
     api: &ApiClient,

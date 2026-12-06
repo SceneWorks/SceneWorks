@@ -345,6 +345,18 @@ async fn run_utility_job_inner(
                 ));
             }
         }
+        // SW-F394 (E7, E11): a describer tier this worker cannot hold is refused before the guard
+        // below hash-verifies its files (up to the whole tier), under the handler's own label.
+        crate::batch_describe_jobs::refuse_unfit_describer_before_verification(settings, &job)
+            .await
+            .map_err(|error| {
+                let label = if job.job_type == JobType::DatasetBatchDescribe {
+                    "Dataset batch describe failed."
+                } else {
+                    "Prompt refinement failed."
+                };
+                (label, error)
+            })?;
         // sc-19708: the ONE pre-loader guard. Typed model-source admission happens here for every
         // job type, before any handler runs; handlers never carry availability or cache policy.
         //

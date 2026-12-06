@@ -1173,6 +1173,25 @@ fn the_family_allow_list_scanner_recognises_the_shapes_it_must_judge() {
 /// a bare `.await` is exactly how the Krea bf16 lost-heartbeat incident swept a healthy worker.
 /// Source-structure assertion in the same style as the dispatch-matrix test above: behavior lives
 /// in the wrapper's own test; this pins the wiring at initial admission and after a cold fetch.
+/// SW-F394 (E7, E11): a describer tier the worker cannot hold is refused before the source guard,
+/// whose first pass may hash-verify the whole tier. Behaviour is pinned by
+/// `an_unfit_describer_tier_is_refused_before_any_file_is_verified_or_loaded`; this pins the order.
+#[test]
+fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
+    let code = code_without_comments_or_literals(UTILITY_DISPATCH);
+    let function = code
+        .split_once("async fn run_utility_job_inner(")
+        .expect("worker must declare run_utility_job")
+        .1;
+    let (before_guard, _) = function
+        .split_once("begin_source_guard_before_fetch_cancelable(")
+        .expect("run_utility_job must admit every job through the source guard");
+    assert!(
+        before_guard.contains("refuse_unfit_describer_before_verification("),
+        "the describer fit refusal must run before the source guard"
+    );
+}
+
 #[test]
 fn the_source_guard_await_is_wrapped_in_the_heartbeat_keepalive() {
     let code = code_without_comments_or_literals(UTILITY_DISPATCH);

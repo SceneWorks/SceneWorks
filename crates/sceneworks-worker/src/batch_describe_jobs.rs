@@ -427,6 +427,93 @@ pub(crate) async fn tiered_describer_memory_admission(
     }
 }
 
+/// The tiered describer and tier a job's handler checks against this worker's memory before its
+/// load ([`tiered_describer_memory_admission`]), read from the payload alone: a batch describe on
+/// any tiered describer (not a measure-only one, which loads nothing), and "Prompt from image" on a
+/// describer whose floor it checks. `None` for every other job, and for a payload the handler
+/// would refuse anyway (its own parse reports why).
+#[cfg(native_lane)]
+pub(crate) fn describer_fit_check(
+    job_type: &JobType,
+    payload: &JsonObject,
+) -> Option<(&'static TieredDescriber, &'static str)> {
+    match job_type {
+        JobType::DatasetBatchDescribe => {
+            if payload.get("measureOnly").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            let DescribeModel::Tiered(describer) =
+                DescribeModel::from_payload(payload.get("model").and_then(Value::as_str)).ok()?
+            else {
+                return None;
+            };
+            let requested = match payload.get("variant") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(tier)) => Some(tier.as_str()),
+                Some(_) => return None,
+            };
+            let tier = describer.resolve_tier(requested).ok()?;
+            Some((describer, tier))
+        }
+        JobType::PromptRefine => crate::prompt_refine_jobs::vision_describer_floor_check(payload),
+        _ => None,
+    }
+}
+
+/// SW-F394 (E7, E11): refuse a describer tier this worker cannot hold BEFORE the dispatcher's
+/// source guard hash-verifies its files, which on a host without a recorded verdict reads the whole
+/// tier (34-114 GB for Qwen4). A request that cannot fit is refused at once, never after a full
+/// verification. The floor is the catalog entry the API attached to the job, never the files.
+///
+/// MLX makes the handler's own check: the tier's floor against total unified memory, which nothing
+/// resident changes. Candle refuses here only what can never fit: the predicted peak against the
+/// card's (capped) total. Free VRAM, a warm refine cache and evicting the generator stay with the
+/// handler's [`tiered_describer_memory_admission`] after the guard, so a tier that fits the card is
+/// admitted exactly as before.
+#[cfg(native_lane)]
+pub(crate) async fn refuse_unfit_describer_before_verification(
+    settings: &Settings,
+    job: &JobSnapshot,
+) -> WorkerResult<()> {
+    let Some((describer, tier)) = describer_fit_check(&job.job_type, &job.payload) else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = settings;
+        describer_fit_refusal(
+            describer,
+            tier,
+            describer_tier_floor_gb(&job.payload, describer, "mlx", tier),
+            crate::fit_gate::unified_total_gb(),
+        )
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        let Some(needed_gb) = describer_catalog_entry(&job.payload, describer)
+            .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier))
+        else {
+            return Ok(());
+        };
+        let card = crate::refine_model_cache::fresh_card_budget(&settings.gpu_id).await?;
+        describer_fit_refusal(
+            describer,
+            tier,
+            Some(needed_gb),
+            card.map(|card| card.total_gb),
+        )
+    }
+}
+
+/// Without a native lane no describer runs, so there is nothing to refuse.
+#[cfg(not(native_lane))]
+pub(crate) async fn refuse_unfit_describer_before_verification(
+    _settings: &Settings,
+    _job: &JobSnapshot,
+) -> WorkerResult<()> {
+    Ok(())
+}
+
 /// The messages one image is described with: the system text is the instruction followed by the
 /// fixed output contract; the user turn is the asset's `[USER]` text (the image rides beside it).
 #[cfg(native_lane)]

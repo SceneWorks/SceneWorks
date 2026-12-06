@@ -436,7 +436,9 @@ pub(crate) async fn candle_refiner_budget(
 
 /// A fresh reading of the card, off the async runtime.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-async fn fresh_card_budget(gpu_id: &str) -> WorkerResult<Option<crate::fit_gate::VramBudget>> {
+pub(crate) async fn fresh_card_budget(
+    gpu_id: &str,
+) -> WorkerResult<Option<crate::fit_gate::VramBudget>> {
     let gpu_id = gpu_id.to_owned();
     crate::load_progress::spawn_blocking(move || {
         crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)

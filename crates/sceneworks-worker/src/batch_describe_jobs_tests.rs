@@ -5450,3 +5450,147 @@ fn a_fast_content_edit_narrows_the_schema_to_the_drafts_fields() {
     assert!(!schema.accepts(r#"{"description":"A room."}"#));
     assert!(!schema.accepts(r#"{"description":"A room.","style":"","pose":[]}"#));
 }
+
+/// A job of `job_type` whose payload is `payload` plus the describer's shipped catalog entry.
+fn describer_job(job_type: &str, describer: &TieredDescriber, payload: Value) -> JobSnapshot {
+    let mut payload = payload;
+    payload["modelManifestEntries"] =
+        json!([crate::test_env::shipped_catalog_entry(describer.model_id)]);
+    serde_json::from_value(json!({
+        "id": "job_fit", "type": job_type, "status": "running", "payload": payload,
+        "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+        "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+        "createdAt": "2026-12-05T00:00:00Z", "updatedAt": "2026-12-05T00:00:00Z"
+    }))
+    .unwrap()
+}
+
+/// The fit check before the source guard reads the same tier the batch handler checks, from the
+/// payload alone, and only for jobs whose handler checks one.
+#[test]
+fn the_fit_check_before_verification_reads_the_tier_its_handler_checks() {
+    use sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS;
+    let stage = bare_stage();
+    for describer in TIERED_DESCRIBERS {
+        for requested in describer
+            .tiers
+            .iter()
+            .map(|tier| json!(tier))
+            .chain([Value::Null])
+        {
+            let mut payload = payload(&stage, None);
+            payload["model"] = json!(describer.repo);
+            payload["variant"] = requested.clone();
+            let parsed =
+                parse_batch_describe_request(&stage.settings, payload.as_object().unwrap())
+                    .unwrap();
+            let DescribeModel::Tiered(handled) = parsed.model else {
+                panic!("{} is not tiered", describer.repo)
+            };
+            let expected = (handled, parsed.tier.unwrap_or(handled.default_tier));
+            assert_eq!(
+                describer_fit_check(&JobType::DatasetBatchDescribe, payload.as_object().unwrap()),
+                Some(expected),
+                "{} {requested}",
+                describer.model_id
+            );
+        }
+        let measure = json!({"model": describer.repo, "measureOnly": true});
+        assert_eq!(
+            describer_fit_check(&JobType::DatasetBatchDescribe, measure.as_object().unwrap()),
+            None
+        );
+        let unreadable = json!({"model": describer.repo, "variant": 4});
+        assert_eq!(
+            describer_fit_check(
+                &JobType::DatasetBatchDescribe,
+                unreadable.as_object().unwrap()
+            ),
+            None
+        );
+    }
+    let captioner = json!({"model": VISION_CAPTIONER_REPO});
+    assert_eq!(
+        describer_fit_check(
+            &JobType::DatasetBatchDescribe,
+            captioner.as_object().unwrap()
+        ),
+        None
+    );
+    let qwen4 = json!({"model": QWEN4_35B_A3B_DESCRIBER.repo, "variant": "q4"});
+    assert_eq!(
+        describer_fit_check(&JobType::ImageGenerate, qwen4.as_object().unwrap()),
+        None
+    );
+}
+
+/// SW-F394 (E7, E11): on a worker capped below every Qwen4 floor, a batch describe and both
+/// "Prompt from image" tasks are refused by the check that runs before the source guard, with no
+/// tier file on disk at all: nothing was verified or loaded, or the job would have failed as not
+/// installed instead. Uncapped, the same jobs pass the check and go on to the guard as before.
+#[tokio::test]
+async fn an_unfit_describer_tier_is_refused_before_any_file_is_verified_or_loaded() {
+    #[cfg(target_os = "macos")]
+    let cap_env = crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV;
+    #[cfg(not(target_os = "macos"))]
+    let cap_env = crate::vram_gate::CUDA_VRAM_CAP_ENV;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let hub = data.join("hub");
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), hub.clone());
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.clone();
+    let describer = &QWEN4_35B_A3B_DESCRIBER;
+    let jobs = |tier: &str| {
+        [
+            describer_job(
+                "dataset_batch_describe",
+                describer,
+                json!({"model": describer.repo, "variant": tier}),
+            ),
+            describer_job(
+                "prompt_refine",
+                describer,
+                json!({"task": "image_describe", "model": describer.repo, "variant": tier,
+                    "imagePath": "absent.png"}),
+            ),
+            describer_job(
+                "prompt_refine",
+                describer,
+                json!({"task": "image_caption", "model": describer.repo, "variant": tier,
+                    "imagePath": "absent.png"}),
+            ),
+        ]
+    };
+    {
+        let _cap = crate::test_env::EnvVars::set(&[(cap_env, "4")]);
+        for tier in describer.tiers {
+            for job in jobs(tier) {
+                let error = refuse_unfit_describer_before_verification(&settings, &job)
+                    .await
+                    .expect_err("a 4 GB worker holds no Qwen4 tier")
+                    .to_string();
+                assert!(
+                    error.contains(&format!(
+                        "The {tier} tier of the {} needs ",
+                        describer.display_name()
+                    )) && error.contains("but this worker has 4.0 GB"),
+                    "{tier} {:?}: {error}",
+                    job.job_type
+                );
+            }
+        }
+    }
+    {
+        let _cap = crate::test_env::EnvVars::set(&[(cap_env, "4096")]);
+        for tier in describer.tiers {
+            for job in jobs(tier) {
+                refuse_unfit_describer_before_verification(&settings, &job)
+                    .await
+                    .unwrap_or_else(|error| panic!("{tier} {:?}: {error}", job.job_type));
+            }
+        }
+    }
+    assert!(!hub.exists(), "the check read or wrote the hub");
+}
