@@ -189,21 +189,42 @@ async fn sensenova_direct_admission(
     let tier = sensenova_mlx_tier_key(request, weights_dir);
     let predicted_peak_gb = sensenova_manifest_peak_gb(&request.model_manifest_entry, "mlx", tier);
     let total_gb = crate::admission::budget::probe_mlx_total_unified_gib().ok();
-    let decision = crate::admission::with_refusal_message(
-        crate::admission::utility::admit_sensenova_direct("mlx", tier, predicted_peak_gb, total_gb),
-        |_| {
-            format!(
-                "SenseNova-U1 {tier} needs {:.1} GB of unified memory including headroom, but this Mac has {:.1} GB",
-                predicted_peak_gb.unwrap_or(0.0),
-                total_gb.unwrap_or(0.0)
-            )
-        },
+    let model_id = sensenova_model_id(request);
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &model_id,
+        &request.model_manifest_entry,
+        "mlx",
+        tier,
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        0,
+        &request.mode,
+        exact_replay_pin.is_some(),
     );
+    let resolved = crate::admission::utility::admit_sensenova_direct_with_minimum(
+        "mlx",
+        tier,
+        predicted_peak_gb,
+        total_gb,
+        None,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+    );
+    let decision = crate::admission::with_refusal_message(resolved.decision, |_| {
+        format!(
+            "SenseNova-U1 {tier} needs {:.1} GB of unified memory including headroom, but this Mac has {:.1} GB",
+            predicted_peak_gb.unwrap_or(0.0),
+            total_gb.unwrap_or(0.0)
+        )
+    });
     if let crate::admission::AdmissionDecision::Refuse(refusal) = decision {
         return Err(crate::admission::refusal_to_worker_error(refusal));
     }
     Ok(Some(SenseNovaDirectAdmission {
-        model_id: sensenova_model_id(request),
+        model_id,
         tier,
         total_gb,
         free_gb: total_gb,
@@ -254,15 +275,40 @@ async fn sensenova_direct_admission(
     } else {
         None
     };
-    let decision = crate::admission::with_refusal_message(
-        crate::admission::utility::admit_sensenova_direct(
-            "candle",
-            tier,
-            predicted_peak_gb,
-            budget.map(|b| b.free_gb),
-        ),
-        |_| {
-            match predicted_peak_gb {
+    let model_id = sensenova_model_id(request);
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &model_id,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        0,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let resolved = crate::admission::utility::admit_sensenova_direct_with_minimum(
+        "candle",
+        tier,
+        predicted_peak_gb,
+        budget.map(|b| b.free_gb),
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+    );
+    let decision = crate::admission::with_refusal_message(resolved.decision, |_| {
+        match predicted_peak_gb {
             None => format!(
                 "SenseNova-U1 has no Candle memory declaration for its resolved {tier} tier"
             ),
@@ -271,8 +317,7 @@ async fn sensenova_direct_admission(
                 budget.map_or(peak, |b| b.free_gb)
             ),
         }
-        },
-    );
+    });
     if let crate::admission::AdmissionDecision::Refuse(refusal) = decision {
         return Err(crate::admission::refusal_to_worker_error(refusal));
     }
@@ -281,7 +326,7 @@ async fn sensenova_direct_admission(
         .map(|budget| (budget.total_gb, budget.free_gb))
         .unwrap_or((predicted_peak_gb, predicted_peak_gb));
     Ok(Some(SenseNovaDirectAdmission {
-        model_id: sensenova_model_id(request),
+        model_id,
         tier,
         total_gb: Some(total_gb),
         free_gb: Some(free_gb),

@@ -21200,8 +21200,9 @@ fn candle_sana_routes_pin_dense_artifacts_and_admit_both_hires_contexts() {
         final_selector.contains("hires_fix.is_some(), hires_fix.is_some(),"),
         "SANA Hires final pass must carry worker multipass and typed hasPhases authority"
     );
-    assert!(final_selector.contains("evaluate_shared_image_priced_and_pag("));
-    assert!(final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag("));
+    assert!(
+        final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag_and_minimum(")
+    );
     assert!(final_selector.contains("Some(&references.resources)"));
     let first_mode = source
         .split_once("let first_pass_shared_memory = if hires_fix.is_some()")
@@ -23911,7 +23912,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "Flux3Reference",
             "candle.rs",
             include_str!("candle.rs"),
-            "evaluate_shared_image_priced_with_resources_and_pag(",
+            "evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
         ),
         (
             "MossImageEdit",
@@ -30475,6 +30476,11 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
         + render_selectors
             .match_indices(
                 "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(",
+            )
+            .count()
+        + render_selectors
+            .match_indices(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
             )
             .count();
     assert_eq!(

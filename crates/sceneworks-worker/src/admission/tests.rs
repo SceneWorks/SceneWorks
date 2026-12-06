@@ -1537,13 +1537,13 @@ fn mlx_run_tightening_preserves_selector_allowance_for_estimate_backed_rungs() {
 fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_admit_peak() {
     let mlx_src = include_str!("../image_jobs/mlx.rs");
     let mlx_plan = mlx_src
-        .find("admit_mlx_image_plan(")
+        .find("admit_mlx_image_plan_with_minimum(")
         .expect("MLX image stream must run Plan admission before load");
     let mlx_cache = mlx_src
         .find("start_cached_gen_stream_with_request_state_using_prepared(")
         .expect("MLX image stream cache entry");
     let mlx_run = mlx_src
-        .find("admit_mlx_image_run(")
+        .find("admit_mlx_image_run_with_minimum(")
         .expect("MLX image stream must run Run admission inside cache closure");
     let mlx_stamp = mlx_src
         .find("stamp_memory_decision(")
@@ -1559,7 +1559,7 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
 
     let candle_src = include_str!("../image_jobs/candle.rs");
     let candle_plan = candle_src
-        .find("admit_candle_image_plan_passes(")
+        .find("admit_candle_image_plan_passes_with_minimum(")
         .expect("Candle image stream must run Plan admission for refinement and independent first pass before load");
     let candle_w4a8 = candle_src
         .find("refuse_w4a8_block_streaming(")
@@ -1576,7 +1576,7 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
         .map(|offset| candle_cache + offset)
         .expect("Candle Run must re-probe live VRAM inside cache closure via admission::budget");
     let candle_run = candle_src
-        .find("admit_candle_image_run_passes(")
+        .find("admit_candle_image_run_passes_with_minimum(")
         .expect("Candle image stream must run Run admission for both refinement and independent first pass inside cache closure");
     let candle_sync = candle_src[candle_run..]
         .find("generation_memory = admitted_run.generation_memory;")
@@ -3123,4 +3123,904 @@ fn tiered_describer_admissions_record_their_own_route_labels() {
         assert_eq!(plan.route_id, route_id);
         assert_eq!(plan.binding_stage_id, stage_id);
     }
+}
+
+fn sample_mma3_minimum(
+    model_id: &str,
+    backend: &str,
+    tier: &str,
+    domain: BudgetDomain,
+    minimum_bytes: u64,
+    basis: EvidenceBasis,
+    optimized_strategy: MemoryStrategy,
+) -> sceneworks_core::admission::ComputedMinimum {
+    let optimized_parameters = match optimized_strategy {
+        MemoryStrategy::BoundedDecode => MemoryStrategyParameters {
+            stage_residency: Some(true),
+            decode_tile_edge: Some(512),
+            decode_overlap: Some(64),
+            ..Default::default()
+        },
+        MemoryStrategy::StagedResidency => MemoryStrategyParameters {
+            stage_residency: Some(true),
+            ..Default::default()
+        },
+        _ => MemoryStrategyParameters::default(),
+    };
+    sceneworks_core::admission::ComputedMinimum {
+        job_kind: sceneworks_core::admission::MinimumJobKind::Image,
+        model_id: model_id.to_owned(),
+        tier: tier.to_owned(),
+        backend: backend.to_owned(),
+        domain,
+        minimum_bytes,
+        basis,
+        source_anchor_id: None,
+        reserve_rule: sceneworks_core::admission::MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+        optimized_strategy,
+        optimized_parameters,
+    }
+}
+
+/// SW-7419 / MMA-3 AC1 (MLX):
+/// With the live budget 1 byte above a cell's minimum, an MLX residency weights-floor refusal and
+/// an MLX request refusal under today's lane estimate are admitted with the optimized composition
+/// and zero warning; 1 byte below the minimum still refuses where today's rule refuses.
+#[test]
+fn mma3_ac1_mlx_residency_weights_floor_and_request_admit_at_minimum_plus_one() {
+    use super::image::*;
+    let minimum_bytes = 8 * GIB;
+    let minimum = sample_mma3_minimum(
+        "flux1_dev",
+        "mlx",
+        "q4",
+        BudgetDomain::UnifiedMemory,
+        minimum_bytes,
+        EvidenceBasis::Measured,
+        MemoryStrategy::BoundedDecode,
+    );
+
+    // 1. MLX residency weights floor: legacy rejects (15 GiB total weights / 4 GiB text encoder =>
+    //    11 GiB staged DiT > 10 GiB available after 2 GiB reserve on a 12 GiB Mac).
+    let mac_budget = Some(crate::mlx_fit_gate::MlxMemoryBudget { total_gb: 12.0 });
+    let legacy_residency =
+        crate::mlx_fit_gate::decide_residency(15 * GIB, 4 * GIB, mac_budget, true);
+    assert!(
+        matches!(
+            legacy_residency,
+            crate::mlx_fit_gate::ResidencyOutcome::Reject { .. }
+        ),
+        "fixture must exercise a legacy MLX residency weights-floor rejection"
+    );
+
+    // At minimum + 1: admitted with Sequential residency (optimized composition), zero warning!
+    let above = crate::mlx_fit_gate::decide_residency_with_minimum(
+        15 * GIB,
+        4 * GIB,
+        mac_budget,
+        true,
+        2.0,
+        Some(minimum_bytes + 1),
+        Some(&minimum),
+        None,
+    );
+    assert_eq!(
+        above.outcome,
+        crate::mlx_fit_gate::ResidencyOutcome::Sequential,
+        "AC1: MLX residency weights floor at minimum + 1 must admit optimized sequential composition"
+    );
+    assert!(above.warning.is_none());
+
+    // At minimum - 1: today's rule refuses => still refuses below minimum.
+    let below = crate::mlx_fit_gate::decide_residency_with_minimum(
+        15 * GIB,
+        4 * GIB,
+        mac_budget,
+        true,
+        2.0,
+        Some(minimum_bytes - 1),
+        Some(&minimum),
+        None,
+    );
+    assert!(
+        matches!(
+            below.outcome,
+            crate::mlx_fit_gate::ResidencyOutcome::Reject { .. }
+        ),
+        "below minimum where today's residency rule refuses must still refuse"
+    );
+
+    // 2. MLX Plan + Run admission: lane estimate prices 14 GiB while live budget is minimum + 1.
+    let make_over_budget_mlx_eval = |live_budget_bytes: u64, cache_state: MemoryCacheState| {
+        let total = 16 * GIB;
+        let reserve = 2 * GIB;
+        let committed = total
+            .saturating_sub(reserve)
+            .saturating_sub(live_budget_bytes);
+        crate::mlx_fit_gate::MlxRequestEvaluation {
+            memory: GenerationMemory::default(),
+            prefix_kv_cache: None,
+            decode_quality_decisions: Vec::new(),
+            admitted_peak_bytes: 14 * GIB,
+            process_limit_bytes: Some(total - reserve),
+            equivalent_candidates: Vec::new(),
+            context: sample_run_context(
+                MemoryStrategy::Resident,
+                MemoryStrategyParameters::default(),
+                MemoryOptimizationAuthority::Estimated,
+                total,
+                committed,
+                reserve,
+                14 * GIB,
+                cache_state,
+            ),
+        }
+    };
+
+    // Legacy Plan refuses 14 GiB on (minimum + 1) live budget.
+    let plan_eval_above = make_over_budget_mlx_eval(minimum_bytes + 1, MemoryCacheState::Cold);
+    assert!(
+        admit_mlx_image_plan("flux1_dev", "q4", &plan_eval_above, None).is_err(),
+        "fixture must refuse under legacy MLX Plan admission"
+    );
+
+    // Minimum-aware Plan at minimum + 1 admits with optimized composition, no warning, and stamps
+    // minimumBytes / minimumBasis on AdmittedPlan (E5 single-writer contract).
+    let plan_admitted =
+        admit_mlx_image_plan_with_minimum("flux1_dev", "q4", plan_eval_above, None, Some(&minimum))
+            .expect("AC1: MLX Plan at minimum + 1 must admit with optimized composition");
+    assert_eq!(
+        plan_admitted.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert_eq!(
+        plan_admitted.admitted_plan.minimum_bytes,
+        Some(minimum_bytes)
+    );
+    assert_eq!(
+        plan_admitted.admitted_plan.minimum_basis,
+        Some(EvidenceBasis::Measured)
+    );
+    assert!(plan_admitted.warning.is_none());
+
+    // E5 single-writer check: stamping writes minimum metadata into advanced.memoryStrategy and
+    // never puts memoryWarning into the payload.
+    let mut advanced = serde_json::Map::new();
+    stamp_memory_decision(&mut advanced, &plan_admitted.admitted_plan);
+    let ms = advanced
+        .get("memoryStrategy")
+        .expect("advanced.memoryStrategy stamped");
+    assert_eq!(
+        ms.get("minimumBytes").and_then(serde_json::Value::as_u64),
+        Some(minimum_bytes)
+    );
+    assert_eq!(
+        ms.get("minimumBasis").and_then(serde_json::Value::as_str),
+        Some("measured")
+    );
+    assert!(!advanced.contains_key("memoryWarning"));
+
+    // Run at minimum + 1 also admits with optimized GenerationMemory controls enabled!
+    let run_eval_above = make_over_budget_mlx_eval(minimum_bytes + 1, MemoryCacheState::Warm);
+    let run_admitted = admit_mlx_image_run_with_minimum(
+        &plan_admitted.admitted_plan,
+        "flux1_dev",
+        "q4",
+        run_eval_above,
+        MemoryCacheState::Warm,
+        None,
+        Some(&minimum),
+    )
+    .expect("AC1: MLX Run at minimum + 1 must admit with optimized composition");
+    assert_eq!(
+        run_admitted.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(run_admitted.evaluation.memory.stage_residency);
+    assert!(run_admitted.evaluation.memory.tile_vae_decode);
+    assert!(run_admitted.warning.is_none());
+
+    // Plan at minimum - 1 refuses (legacy refuses & below minimum).
+    let plan_eval_below = make_over_budget_mlx_eval(minimum_bytes - 1, MemoryCacheState::Cold);
+    assert!(
+        admit_mlx_image_plan_with_minimum(
+            "flux1_dev",
+            "q4",
+            plan_eval_below,
+            None,
+            Some(&minimum),
+        )
+        .is_err(),
+        "MLX Plan at minimum - 1 where legacy refuses must still refuse"
+    );
+}
+
+/// SW-7419 / MMA-3 AC1 (Candle) + AC2 (Candle unmeasured Unknown tier below minimum):
+/// - At `minimum + 1`, a Candle job that today's lane estimate refuses is admitted with the
+///   optimized composition and no warning.
+/// - At `minimum - 1`, an unmeasured Candle tier (admitted today as `Unknown`, `predicted_peak_gb:
+///   None`) is NOT refused (zero new refusal) and emits a below-minimum `MemoryWarning` at Plan
+///   (`Claim`) and Run (`Run`).
+#[test]
+fn mma3_ac1_and_ac2_candle_main_override_and_unmeasured_unknown_warning() {
+    use super::image::*;
+    let minimum_bytes = 8 * GIB;
+    let minimum = sample_mma3_minimum(
+        "sdxl",
+        "candle",
+        "bf16",
+        BudgetDomain::DeviceVram,
+        minimum_bytes,
+        EvidenceBasis::AnchorDerived,
+        MemoryStrategy::BoundedDecode,
+    );
+    let reserve_gb = 2.0;
+    let reserve_bytes = 2 * GIB;
+
+    let budget_for_live = |live_bytes: u64| crate::fit_gate::VramBudget {
+        free_gb: (live_bytes + reserve_bytes) as f64 / crate::fit_gate::BYTES_PER_GIB,
+        total_gb: 16.0,
+    };
+
+    // 1. AC1: Candle job whose lane estimate (14 GiB) exceeds live budget (`minimum + 1`).
+    let over_ctx = sample_run_context(
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Estimated,
+        16 * GIB,
+        6 * GIB - 1,
+        reserve_bytes,
+        14 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let budget_above = budget_for_live(minimum_bytes + 1);
+    let plan_params_above = CandleImageAdmissionParams {
+        engine_id: "sdxl",
+        tier: "bf16",
+        use_sequential: false,
+        generation_memory: None,
+        context: Some(&over_ctx),
+        predicted_peak_gb: Some(14.0),
+        admitted_peak_bytes: Some(14 * GIB),
+        peak_includes_reserve: false,
+        raw_budget: Some(budget_above),
+        credited_budget: Some(budget_above),
+        reclaimable_gb: 0.0,
+        reserve_gb,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &[],
+    };
+    assert!(
+        admit_candle_image_plan(&plan_params_above).is_err(),
+        "fixture must refuse under legacy Candle Plan admission"
+    );
+    let admitted_above = admit_candle_image_plan_with_minimum(&plan_params_above, Some(&minimum))
+        .expect("AC1: Candle Plan at minimum + 1 must admit with optimized composition");
+    assert_eq!(
+        admitted_above.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(admitted_above.use_sequential);
+    assert!(admitted_above
+        .generation_memory
+        .is_some_and(|m| m.stage_residency && m.tile_vae_decode));
+    assert_eq!(
+        admitted_above.admitted_plan.minimum_bytes,
+        Some(minimum_bytes)
+    );
+    assert_eq!(
+        admitted_above.admitted_plan.minimum_basis,
+        Some(EvidenceBasis::AnchorDerived)
+    );
+    assert!(admitted_above.warning.is_none());
+
+    // Run at minimum + 1 also admits with optimized composition and no warning.
+    let run_above = admit_candle_image_run_with_minimum(
+        &admitted_above.admitted_plan,
+        &CandleImageAdmissionParams {
+            cache_state: MemoryCacheState::Warm,
+            ..plan_params_above
+        },
+        Some(&minimum),
+    )
+    .expect("AC1: Candle Run at minimum + 1 must admit with optimized composition");
+    assert_eq!(
+        run_above.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(run_above.warning.is_none());
+
+    // Below minimum (`minimum - 1`) where legacy refuses => still refuses!
+    let budget_below = budget_for_live(minimum_bytes - 1);
+    let plan_params_below = CandleImageAdmissionParams {
+        raw_budget: Some(budget_below),
+        credited_budget: Some(budget_below),
+        ..plan_params_above
+    };
+    assert!(
+        admit_candle_image_plan_with_minimum(&plan_params_below, Some(&minimum)).is_err(),
+        "Candle Plan at minimum - 1 where legacy refuses must still refuse"
+    );
+
+    // 2. AC2: Candle job on an unmeasured tier (`predicted_peak_gb: None`, admitted today as
+    //    `Unknown`) at `minimum - 1` MUST NOT be refused — runs with the warning!
+    let unknown_params_below = CandleImageAdmissionParams {
+        engine_id: "sdxl",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: None,
+        context: None,
+        predicted_peak_gb: None,
+        admitted_peak_bytes: None,
+        peak_includes_reserve: true,
+        raw_budget: Some(budget_below),
+        credited_budget: Some(budget_below),
+        reclaimable_gb: 0.0,
+        reserve_gb,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &[],
+    };
+    let unknown_plan = admit_candle_image_plan_with_minimum(&unknown_params_below, Some(&minimum))
+        .expect("AC2: unmeasured Candle tier below minimum must NOT be refused");
+    let claim_warning = unknown_plan
+        .warning
+        .as_ref()
+        .expect("AC2: unmeasured Candle tier below minimum must emit Claim warning");
+    assert_eq!(claim_warning.phase, MemoryWarningPhase::Claim);
+    assert_eq!(claim_warning.minimum_bytes, minimum_bytes);
+    assert_eq!(claim_warning.budget_bytes, minimum_bytes - 1);
+    assert_eq!(claim_warning.basis, EvidenceBasis::AnchorDerived);
+
+    // Run phase also admits with Run-phase warning (zero new refusal).
+    let unknown_run = admit_candle_image_run_with_minimum(
+        &unknown_plan.admitted_plan,
+        &CandleImageAdmissionParams {
+            cache_state: MemoryCacheState::Warm,
+            ..unknown_params_below
+        },
+        Some(&minimum),
+    )
+    .expect("AC2: unmeasured Candle Run below minimum must NOT be refused");
+    let run_warning = unknown_run
+        .warning
+        .as_ref()
+        .expect("AC2: unmeasured Candle Run below minimum must emit Run warning");
+    assert_eq!(run_warning.phase, MemoryWarningPhase::Run);
+    assert_eq!(run_warning.minimum_bytes, minimum_bytes);
+
+    // Same unmeasured tier at `minimum + 1`: admitted with NO warning.
+    let unknown_above = admit_candle_image_plan_with_minimum(
+        &CandleImageAdmissionParams {
+            raw_budget: Some(budget_above),
+            credited_budget: Some(budget_above),
+            ..unknown_params_below
+        },
+        Some(&minimum),
+    )
+    .expect("unmeasured tier above minimum admits");
+    assert!(unknown_above.warning.is_none());
+}
+
+/// SW-7419 / MMA-3 (E5 replay pin invariance + §6 posture invariant):
+/// - Replay pins (`exact_replay_memory_pin`) keep today's exact refusal/admit behaviour unchanged,
+///   even at `minimum + 1`.
+/// - `admission/image.rs` preserves `RouteFailurePolicy::legacy_ordinary()` unchanged (§6).
+#[test]
+fn mma3_e5_exact_replay_pin_invariance_and_section6_legacy_ordinary_preserved() {
+    use super::image::*;
+    let minimum_bytes = 8 * GIB;
+    let mut minimum = sample_mma3_minimum(
+        "flux1_dev",
+        "mlx",
+        "q4",
+        BudgetDomain::UnifiedMemory,
+        minimum_bytes,
+        EvidenceBasis::Measured,
+        MemoryStrategy::BoundedDecode,
+    );
+    let pin = ExactReplayPin::for_strategy(MemoryStrategy::Resident);
+
+    // MLX residency weights floor with replay pin keeps legacy Reject even at minimum + 1.
+    let pinned_res = crate::mlx_fit_gate::decide_residency_with_minimum(
+        15 * GIB,
+        4 * GIB,
+        Some(crate::mlx_fit_gate::MlxMemoryBudget { total_gb: 12.0 }),
+        true,
+        2.0,
+        Some(minimum_bytes + 1),
+        Some(&minimum),
+        Some(&pin),
+    );
+    assert!(
+        matches!(
+            pinned_res.outcome,
+            crate::mlx_fit_gate::ResidencyOutcome::Reject { .. }
+        ),
+        "E5: exact replay pin must keep legacy residency rejection unchanged even at minimum + 1"
+    );
+    assert!(pinned_res.warning.is_none());
+
+    // Candle Plan with replay pin keeps legacy Refusal unchanged even at minimum + 1.
+    minimum.backend = "candle".to_owned();
+    minimum.domain = BudgetDomain::DeviceVram;
+    minimum.exact_replay_pinned = true;
+    let budget_above = crate::fit_gate::VramBudget {
+        free_gb: (minimum_bytes + 1 + 2 * GIB) as f64 / crate::fit_gate::BYTES_PER_GIB,
+        total_gb: 16.0,
+    };
+    let over_ctx = sample_run_context(
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Calibrated,
+        16 * GIB,
+        6 * GIB - 1,
+        2 * GIB,
+        14 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let pinned_candle = admit_candle_image_plan_with_minimum(
+        &CandleImageAdmissionParams {
+            engine_id: "sdxl",
+            tier: "bf16",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&over_ctx),
+            predicted_peak_gb: Some(14.0),
+            admitted_peak_bytes: Some(14 * GIB),
+            peak_includes_reserve: false,
+            raw_budget: Some(budget_above),
+            credited_budget: Some(budget_above),
+            reclaimable_gb: 0.0,
+            reserve_gb: 2.0,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: Some(&pin),
+            equivalent_candidates: &[],
+        },
+        Some(&minimum),
+    );
+    assert!(
+        pinned_candle.is_err(),
+        "E5: exact replay pin must keep legacy Candle refusal unchanged even at minimum + 1"
+    );
+
+    // §6: `RouteFailurePolicy::legacy_ordinary()` MUST remain unchanged in `admission/image.rs`.
+    let image_rs = include_str!("image.rs");
+    let legacy_ordinary_count = image_rs
+        .matches("RouteFailurePolicy::legacy_ordinary()")
+        .count();
+    assert!(
+        legacy_ordinary_count >= 2,
+        "§6: admission/image.rs must keep RouteFailurePolicy::legacy_ordinary() unchanged for MLX and Candle bridges (found {legacy_ordinary_count})"
+    );
+}
+
+/// SW-7419 / MMA-3 full route-family coverage matrix:
+/// Exercises every remaining image route family at `minimum + 1` (admit without refusal/warning)
+/// and `minimum - 1` (refuse ONLY where today's rule refuses; warn where today's rule admits;
+/// never override structural / missing-calibration / probe-unavailable / domain-mismatched cases).
+#[test]
+fn mma3_all_16_image_route_families_minimum_plus_one_and_minus_one() {
+    use super::image::*;
+    let min_bytes = 8 * GIB;
+    let candle_min = sample_mma3_minimum(
+        "sdxl",
+        "candle",
+        "bf16",
+        BudgetDomain::DeviceVram,
+        min_bytes,
+        EvidenceBasis::AnchorDerived,
+        MemoryStrategy::StagedResidency,
+    );
+    let mlx_min = sample_mma3_minimum(
+        "minimax_h3_image",
+        "mlx",
+        "q4",
+        BudgetDomain::UnifiedMemory,
+        min_bytes,
+        EvidenceBasis::Measured,
+        MemoryStrategy::StagedResidency,
+    );
+
+    // 1. MLX bespoke edit & control (`admit_mlx_bespoke_request_with_minimum`):
+    let mlx_bespoke_above = admit_mlx_bespoke_request_with_minimum(
+        "flux1_control",
+        "q4",
+        Some(14 * GIB),
+        Some(min_bytes + 1),
+        EvidenceBasis::Measured,
+        Some(&mlx_min),
+        None,
+    );
+    assert!(mlx_bespoke_above.decision.admitted().is_some());
+    assert!(mlx_bespoke_above.warning.is_none());
+    let mlx_bespoke_below = admit_mlx_bespoke_request_with_minimum(
+        "flux1_control",
+        "q4",
+        Some(14 * GIB),
+        Some(min_bytes - 1),
+        EvidenceBasis::Measured,
+        Some(&mlx_min),
+        None,
+    );
+    assert!(mlx_bespoke_below.decision.refusal().is_some());
+
+    // 2. MLX residency policy bridge (`admit_mlx_residency_policy_with_minimum`):
+    let mlx_res_above = admit_mlx_residency_policy_with_minimum(
+        "flux1_dev",
+        Some(14.0),
+        Some(12.0),
+        true,
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(mlx_res_above.decision.admitted().is_some());
+    assert!(mlx_res_above.warning.is_none());
+    let mlx_res_below = admit_mlx_residency_policy_with_minimum(
+        "flux1_dev",
+        Some(14.0),
+        Some(12.0),
+        true,
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(mlx_res_below.decision.refusal().is_some());
+
+    // 3. Candle bespoke shared ladder / image detail (`admit_candle_bespoke_shared_ladder_with_minimum`):
+    let bespoke_ladder_above = admit_candle_bespoke_shared_ladder_with_minimum(
+        "sdxl",
+        "bf16",
+        Some(14 * GIB),
+        Some(min_bytes + 1),
+        EvidenceBasis::AnchorDerived,
+        Some(&candle_min),
+        None,
+    );
+    assert!(bespoke_ladder_above.decision.admitted().is_some());
+    assert!(bespoke_ladder_above.warning.is_none());
+    let bespoke_ladder_below = admit_candle_bespoke_shared_ladder_with_minimum(
+        "sdxl",
+        "bf16",
+        Some(14 * GIB),
+        Some(min_bytes - 1),
+        EvidenceBasis::AnchorDerived,
+        Some(&candle_min),
+        None,
+    );
+    assert!(bespoke_ladder_below.decision.refusal().is_some());
+    // Unpriced structural refusal (needed_bytes: None) is NEVER overridden by minimum!
+    let bespoke_unpriced = admit_candle_bespoke_shared_ladder_with_minimum(
+        "sdxl",
+        "bf16",
+        None,
+        Some(min_bytes + 1),
+        EvidenceBasis::Unpriced,
+        Some(&candle_min),
+        None,
+    );
+    assert!(bespoke_unpriced.decision.refusal().is_some());
+
+    // 4. Candle bespoke base floor (`admit_candle_base_load_with_minimum`):
+    let base_above = admit_candle_base_load_with_minimum(
+        "sdxl",
+        "bf16",
+        Some(14.0),
+        Some(12.0),
+        true,
+        Some(10.0),
+        Some(min_bytes + 1),
+        EvidenceBasis::Floor,
+        Some(&candle_min),
+        None,
+    );
+    assert!(base_above.decision.admitted().is_some());
+    assert!(base_above.warning.is_none());
+    let base_below = admit_candle_base_load_with_minimum(
+        "sdxl",
+        "bf16",
+        Some(14.0),
+        Some(12.0),
+        true,
+        Some(10.0),
+        Some(min_bytes - 1),
+        EvidenceBasis::Floor,
+        Some(&candle_min),
+        None,
+    );
+    assert!(base_below.decision.refusal().is_some());
+
+    // 5. Candle conditioning gate (`admit_candle_conditioning_floor_with_minimum`):
+    let cond_above = admit_candle_conditioning_floor_with_minimum(
+        "flux1_control",
+        Some(14.0),
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(cond_above.decision.admitted().is_some());
+    assert!(cond_above.warning.is_none());
+    let cond_below = admit_candle_conditioning_floor_with_minimum(
+        "flux1_control",
+        Some(14.0),
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(cond_below.decision.refusal().is_some());
+
+    // 6. Candle Krea control floor-first (`admit_candle_krea_control_floor_first_with_minimum`):
+    //    Preserves FloorFirst: floor refusal + ladder refusal overridden at minimum + 1, refused at
+    //    minimum - 1.
+    let krea_above = admit_candle_krea_control_floor_first_with_minimum(
+        "krea_control",
+        Some(14.0),
+        Some(16.0),
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(krea_above.decision.admitted().is_some());
+    assert!(krea_above.warning.is_none());
+    let krea_below = admit_candle_krea_control_floor_first_with_minimum(
+        "krea_control",
+        Some(14.0),
+        Some(16.0),
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(krea_below.decision.refusal().is_some());
+
+    // 7. Imported checkpoint warm workspace (DeviceVram) + phase host RAM (HostRam domain isolation):
+    let warm_above = admit_imported_warm_workspace_with_minimum(
+        "sdxl_imported",
+        14 * GIB,
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(warm_above.decision.admitted().is_some());
+    let warm_below = admit_imported_warm_workspace_with_minimum(
+        "sdxl_imported",
+        14 * GIB,
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(warm_below.decision.refusal().is_some());
+    // HostRam vs DeviceVram discrete domain isolation: a DeviceVram minimum MUST NEVER override a
+    // HostRam refusal!
+    let host_ram_isolated = admit_imported_phase_host_ram_with_minimum(
+        "krea_multiphase",
+        14 * GIB,
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(
+        host_ram_isolated.decision.refusal().is_some(),
+        "discrete DeviceVram minimum must NEVER override a HostRam phase refusal"
+    );
+
+    // 8. MOSS image (`admit_moss_image_with_minimum` & `select_moss_fitting_batch_with_minimum`):
+    let moss_budget_above = gen_core::MemoryBudget {
+        total_bytes: 16 * GIB,
+        committed_bytes: 6 * GIB - 1,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 2 * GIB,
+    };
+    let moss_budget_below = gen_core::MemoryBudget {
+        total_bytes: 16 * GIB,
+        committed_bytes: 6 * GIB + 1,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 2 * GIB,
+    };
+    assert_eq!(moss_budget_above.effective_bytes(), min_bytes + 1);
+    assert_eq!(moss_budget_below.effective_bytes(), min_bytes - 1);
+    let moss_above = admit_moss_image_with_minimum(
+        "candle",
+        14 * GIB,
+        0,
+        moss_budget_above,
+        Some(&candle_min),
+        None,
+    );
+    assert!(moss_above.decision.admitted().is_some());
+    let moss_below = admit_moss_image_with_minimum(
+        "candle",
+        14 * GIB,
+        0,
+        moss_budget_below,
+        Some(&candle_min),
+        None,
+    );
+    assert!(moss_below.decision.refusal().is_some());
+    let moss_batch_above = select_moss_fitting_batch_with_minimum(
+        "candle",
+        &[14 * GIB, 20 * GIB],
+        2,
+        0,
+        moss_budget_above,
+        Some(&candle_min),
+        None,
+    )
+    .expect("MOSS batch at minimum + 1 must admit single image via minimum override");
+    assert_eq!(moss_batch_above.0, 1);
+
+    // 9. InstantID (`admit_instantid_with_minimum`):
+    let instantid_above = admit_instantid_with_minimum(
+        "candle",
+        "bf16",
+        true,
+        14 * GIB,
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(instantid_above.decision.admitted().is_some());
+    let instantid_below = admit_instantid_with_minimum(
+        "candle",
+        "bf16",
+        true,
+        14 * GIB,
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(instantid_below.decision.refusal().is_some());
+    // Missing calibration is a structural refusal and MUST NEVER be overridden even at minimum + 1!
+    let instantid_no_cal = admit_instantid_with_minimum(
+        "candle",
+        "bf16",
+        false,
+        4 * GIB,
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(
+        instantid_no_cal.decision.refusal().is_some(),
+        "structural missing-calibration InstantID refusal must never be overridden"
+    );
+
+    // 10. SenseNova direct (MLX & Candle):
+    let sn_mlx_above = utility::admit_sensenova_direct_with_minimum(
+        "mlx",
+        "q4",
+        Some(14.0),
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(sn_mlx_above.decision.admitted().is_some());
+    let sn_candle_below = utility::admit_sensenova_direct_with_minimum(
+        "candle",
+        "bf16",
+        Some(14.0),
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(sn_candle_below.decision.refusal().is_some());
+
+    // 11. Iris restoration (`admit_iris_restoration_with_minimum`):
+    let iris_restore_above = utility::admit_iris_restoration_with_minimum(
+        "mlx",
+        14.0,
+        2.0,
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(iris_restore_above.decision.admitted().is_some());
+    let iris_restore_below = utility::admit_iris_restoration_with_minimum(
+        "mlx",
+        14.0,
+        2.0,
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(iris_restore_below.decision.refusal().is_some());
+
+    // 12. Iris depth (`admit_iris_depth_with_minimum`):
+    let depth_above = utility::admit_iris_depth_with_minimum(
+        "candle",
+        14.0,
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(depth_above.decision.admitted().is_some());
+    let depth_below = utility::admit_iris_depth_with_minimum(
+        "candle",
+        14.0,
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(depth_below.decision.refusal().is_some());
+    // Probe-unavailable fail-closed posture MUST NEVER be overridden (E10)!
+    let depth_probe_unavail =
+        utility::admit_iris_depth_with_minimum("candle", 14.0, None, None, Some(&candle_min), None);
+    assert_eq!(
+        depth_probe_unavail
+            .decision
+            .refusal()
+            .map(|r| r.reason_code.as_str()),
+        Some("budget_probe_unavailable")
+    );
+
+    // 13. DLSS 5 (`admit_dlss5_with_minimum`):
+    let dlss_above = utility::admit_dlss5_with_minimum(
+        14.0,
+        Some(10.0),
+        Some(min_bytes + 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(dlss_above.decision.admitted().is_some());
+    let dlss_below = utility::admit_dlss5_with_minimum(
+        14.0,
+        Some(10.0),
+        Some(min_bytes - 1),
+        Some(&candle_min),
+        None,
+    );
+    assert!(dlss_below.decision.refusal().is_some());
+
+    // 14. StarVector (`admit_starvector_memory_with_minimum`):
+    let sv_above = utility::admit_starvector_memory_with_minimum(
+        "starvector_8b",
+        "mlx",
+        14 * GIB,
+        Some(min_bytes + 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(sv_above.decision.admitted().is_some());
+    let sv_below = utility::admit_starvector_memory_with_minimum(
+        "starvector_8b",
+        "mlx",
+        14 * GIB,
+        Some(min_bytes - 1),
+        Some(&mlx_min),
+        None,
+    );
+    assert!(sv_below.decision.refusal().is_some());
+    // StarVector probe-unavailable fail-closed posture MUST NEVER be overridden (E10)!
+    let sv_probe_unavail = utility::admit_starvector_memory_with_minimum(
+        "starvector_8b",
+        "mlx",
+        14 * GIB,
+        None,
+        Some(&mlx_min),
+        None,
+    );
+    assert_eq!(
+        sv_probe_unavail
+            .decision
+            .refusal()
+            .map(|r| r.reason_code.as_str()),
+        Some("budget_probe_unavailable")
+    );
 }

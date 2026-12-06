@@ -1610,6 +1610,22 @@ pub(super) async fn generate_sdxl_imported_stream(
         prototype.negative_prompt.as_deref(),
     );
     #[cfg(target_os = "macos")]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(target_os = "macos")]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        "bf16",
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        0,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(target_os = "macos")]
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         descriptor.id,
@@ -1637,7 +1653,19 @@ pub(super) async fn generate_sdxl_imported_stream(
                 tx,
                 cancel,
                 Some(&checkpoint),
-                crate::mlx_fit_gate::evaluate_request,
+                |generator, plan, inputs, cache_state, load_policy, warm, external| {
+                    crate::mlx_fit_gate::evaluate_request_with_minimum(
+                        generator,
+                        plan,
+                        inputs,
+                        cache_state,
+                        load_policy,
+                        warm,
+                        external,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )
+                },
             )
         },
     );
@@ -1658,8 +1686,25 @@ pub(super) async fn generate_sdxl_imported_stream(
         0
     };
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        "bf16",
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        0,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission =
-        prepare_sdxl_imported_candle_floor(&request.model, settings, &spec, hires_workspace_bytes)?;
+        prepare_sdxl_imported_candle_floor(&request.model, settings, &spec, hires_workspace_bytes)?
+            .with_minimum(cell_minimum);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let incoming_reclaimable_weight_bytes = cold_admission.reclaimable_weight_bytes();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

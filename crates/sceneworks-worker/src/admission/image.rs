@@ -5,15 +5,20 @@
 //! MLX (`mlx_fit_gate`) and Candle (`vram_gate` / `candle_memory_strategy`) image streams into the
 //! exact same [`AdmissionPipeline`] without adding unapproved refusals (`ADM-7`).
 
+use std::collections::BTreeMap;
+
 use gen_core::{
     GenerationMemory, MemoryCacheState, MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext,
     MemoryStrategy, MemoryStrategyParameters,
 };
 use sceneworks_core::admission::{
+    compute_image_cell_minimum, extract_imported_checkpoint_family,
+    extract_imported_checkpoint_weight_bytes, is_imported_checkpoint_transformer_only,
     strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
     AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
-    CandidateFeature, DomainBudget, EvidenceBasis, EvidenceCoverage, ExactReplayPin, MarginPolicy,
-    MemoryBudgetSnapshot, PricingPlan, RouteFailurePolicy,
+    CandidateFeature, ComputedMinimum, DomainBudget, EvidenceBasis, EvidenceCoverage,
+    ExactReplayPin, ImageCellMinimumRequest, MarginPolicy, MemoryBudgetSnapshot, MemoryWarning,
+    MemoryWarningPhase, MinimumResolution, PricingPlan, RouteFailurePolicy,
 };
 
 use crate::{JsonObject, WorkerError, WorkerResult};
@@ -201,7 +206,7 @@ fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
     super::refusal_to_worker_error(refusal)
 }
 
-fn generation_memory_for_strategy(
+pub(crate) fn generation_memory_for_strategy(
     strategy: MemoryStrategy,
     parameters: MemoryStrategyParameters,
 ) -> GenerationMemory {
@@ -318,6 +323,327 @@ pub fn admit_image_run(
     }
 }
 
+/// Result of minimum-aware image route admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`, `E6`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MinimumAwareAdmission {
+    pub decision: AdmissionDecision,
+    pub warning: Option<MemoryWarning>,
+}
+
+/// Compute the catalog-only minimum for an image route cell from the packaged anchor store with
+/// zero model-file reads (`SW-7419` / `MMA-3`, `E1`, `E2`, `D5`, `E7`).
+#[allow(clippy::too_many_arguments)]
+pub fn image_cell_minimum_for_manifest(
+    model_id: &str,
+    manifest_entry: &JsonObject,
+    backend: &str,
+    tier: &str,
+    width: u32,
+    height: u32,
+    batch: u32,
+    reference_count: u32,
+    overlay_bytes: u64,
+    mode: &str,
+    exact_replay_pinned: bool,
+) -> Option<ComputedMinimum> {
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors()?;
+    let mut wrapper = JsonObject::new();
+    wrapper.insert(
+        "modelManifestEntry".to_owned(),
+        serde_json::Value::Object(manifest_entry.clone()),
+    );
+    let imported_family = extract_imported_checkpoint_family(&wrapper);
+    let imported_weight_bytes = extract_imported_checkpoint_weight_bytes(&wrapper);
+    let imported_transformer_only = is_imported_checkpoint_transformer_only(&wrapper);
+    match compute_image_cell_minimum(
+        &ImageCellMinimumRequest {
+            model_id,
+            imported_family: imported_family.as_deref(),
+            imported_weight_bytes,
+            imported_transformer_only,
+            backend,
+            tier,
+            width,
+            height,
+            batch,
+            reference_count,
+            overlay_bytes,
+            mode,
+            exact_replay_pinned,
+            unpriced_overlay: false,
+        },
+        store,
+    ) {
+        MinimumResolution::Resolved(min) => Some(min),
+        MinimumResolution::None { .. } => None,
+    }
+}
+
+fn enrich_refusal_with_minimum(
+    refusal: AdmissionRefusal,
+    minimum: &ComputedMinimum,
+    live_budget_bytes: u64,
+) -> AdmissionRefusal {
+    refusal.with_minimum_context(
+        minimum.model_id.clone(),
+        minimum.tier.clone(),
+        minimum.backend.clone(),
+        minimum.minimum_bytes,
+        live_budget_bytes,
+        minimum.basis,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_optimized_minimum_admitted_plan(
+    route_id: &str,
+    backend: &str,
+    tier: &str,
+    phase: AdmissionPhase,
+    minimum: &ComputedMinimum,
+    live_budget_bytes: u64,
+    cache_state: MemoryCacheState,
+    strategy: MemoryStrategy,
+    parameters: MemoryStrategyParameters,
+    reselected_at_run: bool,
+) -> AdmittedPlan {
+    let mut domain_peaks = BTreeMap::new();
+    domain_peaks.insert(minimum.domain, minimum.minimum_bytes);
+    let plan_digest = AdmittedPlan::compute_plan_digest(
+        route_id,
+        backend,
+        tier,
+        strategy,
+        &parameters,
+        None,
+        minimum.basis,
+        &domain_peaks,
+        false,
+    );
+    AdmittedPlan {
+        route_id: route_id.to_owned(),
+        backend: backend.to_owned(),
+        phase,
+        tier: tier.to_owned(),
+        strategy,
+        parameters,
+        selected_feature_id: None,
+        parameter_summary: format!("{parameters:?}"),
+        evidence_basis: minimum.basis,
+        binding_domain: minimum.domain,
+        binding_stage_id: "minimum_optimized_composition".to_owned(),
+        priced_peak_bytes: minimum.minimum_bytes,
+        domain_peaks,
+        budget_snapshot: Some(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(minimum.domain, live_budget_bytes, 0, 0, 0),
+            cache_state,
+        )),
+        unpriced_legacy_admitted: false,
+        reselected_at_run,
+        skipped_non_equivalent: Vec::new(),
+        plan_digest,
+        minimum_bytes: Some(minimum.minimum_bytes),
+        minimum_basis: Some(minimum.basis),
+    }
+}
+
+/// Apply the MMA-3 minimum-memory admission rule (`D4`, `D8`, `E5`, `E6`, `E10`) on top of an
+/// image route family's legacy [`AdmissionDecision`].
+///
+/// - Exact-replay pins (`exact_replay.is_some()`), absent minimums (`D3`), unavailable live budget
+///   probes (`E10`), and domain mismatches (e.g. `HostRam` vs `DeviceVram`, `MEM-3`) leave the
+///   legacy decision completely unchanged with no warning.
+/// - At or above the minimum (`live_budget_bytes >= min.minimum_bytes`, `D4`):
+///   - Legacy `Admit(plan)` keeps the lane's cheapest fitting composition and stamps
+///     `minimum_bytes` / `minimum_basis` with no warning.
+///   - Legacy `Refuse(refusal)` with `reason_code == "insufficient_memory"` is overridden with an
+///     `Admit` at the cell's optimized composition (`E6`), with no warning. Non-memory structural
+///     refusals (`replay_unavailable`, `geometry_envelope_exceeded`, `unpriced_recipe`,
+///     `invalid_pricing_plan`, `budget_probe_unavailable`) are never overridden.
+/// - Strictly below the minimum (`live_budget_bytes < min.minimum_bytes`, `D8`, `E5`):
+///   - Legacy `Admit(plan)` is NEVER refused: it runs in the optimized composition (when
+///     `engage_optimized_below_minimum` is true and the optimized strategy is deeper than `plan`),
+///     stamps `minimum_bytes` / `minimum_basis`, and emits a [`MemoryWarning`].
+///   - Legacy `Refuse(refusal)` keeps today's refusal enriched with minimum context.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_image_minimum_policy(
+    legacy: AdmissionDecision,
+    route_id: &str,
+    backend: &str,
+    tier: &str,
+    domain: BudgetDomain,
+    phase: AdmissionPhase,
+    warning_phase: MemoryWarningPhase,
+    cache_state: MemoryCacheState,
+    minimum: Option<&ComputedMinimum>,
+    live_budget_bytes: Option<u64>,
+    exact_replay: Option<&ExactReplayPin>,
+    optimized_override: Option<(MemoryStrategy, MemoryStrategyParameters)>,
+    engage_optimized_below_minimum: bool,
+    plan_strategy_for_reselect: Option<(MemoryStrategy, MemoryStrategyParameters)>,
+) -> MinimumAwareAdmission {
+    if exact_replay.is_some() {
+        return MinimumAwareAdmission {
+            decision: legacy,
+            warning: None,
+        };
+    }
+    let Some(min) = minimum else {
+        return MinimumAwareAdmission {
+            decision: legacy,
+            warning: None,
+        };
+    };
+    if min.exact_replay_pinned || min.domain != domain {
+        return MinimumAwareAdmission {
+            decision: legacy,
+            warning: None,
+        };
+    }
+    let Some(live_budget_bytes) = live_budget_bytes else {
+        return MinimumAwareAdmission {
+            decision: legacy,
+            warning: None,
+        };
+    };
+    let (opt_strategy, opt_parameters) =
+        optimized_override.unwrap_or((min.optimized_strategy, min.optimized_parameters));
+
+    if live_budget_bytes >= min.minimum_bytes {
+        match legacy {
+            AdmissionDecision::Admit(mut plan) => {
+                plan.minimum_bytes = Some(min.minimum_bytes);
+                plan.minimum_basis = Some(min.basis);
+                MinimumAwareAdmission {
+                    decision: AdmissionDecision::Admit(plan),
+                    warning: None,
+                }
+            }
+            AdmissionDecision::Refuse(refusal)
+                if refusal.reason_code == "insufficient_memory"
+                    && refusal.replay_unavailable.is_none() =>
+            {
+                let reselected_at_run = phase == AdmissionPhase::Run
+                    && plan_strategy_for_reselect
+                        .is_some_and(|(s, p)| s != opt_strategy || p != opt_parameters);
+                let admitted = build_optimized_minimum_admitted_plan(
+                    route_id,
+                    backend,
+                    tier,
+                    phase,
+                    min,
+                    live_budget_bytes,
+                    cache_state,
+                    opt_strategy,
+                    opt_parameters,
+                    reselected_at_run,
+                );
+                super::record_admitted_memory_context(&admitted);
+                tracing::info!(
+                    event = "image_admission_minimum_override_admitted",
+                    route = %admitted.route_id,
+                    backend = %admitted.backend,
+                    tier = %admitted.tier,
+                    phase = phase.as_key(),
+                    rung = admitted.rung_key(),
+                    minimum_bytes = min.minimum_bytes,
+                    live_budget_bytes,
+                    basis = min.basis.as_key(),
+                    "live budget covers cell minimum; admitting optimized composition instead of refusing (D4)"
+                );
+                MinimumAwareAdmission {
+                    decision: AdmissionDecision::Admit(admitted),
+                    warning: None,
+                }
+            }
+            other => MinimumAwareAdmission {
+                decision: other,
+                warning: None,
+            },
+        }
+    } else {
+        // Strictly below minimum (D8 + E5).
+        match legacy {
+            AdmissionDecision::Admit(mut plan) => {
+                plan.minimum_bytes = Some(min.minimum_bytes);
+                plan.minimum_basis = Some(min.basis);
+                if engage_optimized_below_minimum
+                    && opt_strategy.is_optimized()
+                    && !plan.strategy.is_optimized()
+                {
+                    plan.strategy = opt_strategy;
+                    plan.parameters = opt_parameters;
+                    plan.parameter_summary = format!("{opt_parameters:?}");
+                    if phase == AdmissionPhase::Run
+                        && plan_strategy_for_reselect
+                            .is_some_and(|(s, p)| s != opt_strategy || p != opt_parameters)
+                    {
+                        plan.reselected_at_run = true;
+                    }
+                    plan.plan_digest = AdmittedPlan::compute_plan_digest(
+                        &plan.route_id,
+                        &plan.backend,
+                        &plan.tier,
+                        plan.strategy,
+                        &plan.parameters,
+                        plan.selected_feature_id.as_deref(),
+                        plan.evidence_basis,
+                        &plan.domain_peaks,
+                        plan.unpriced_legacy_admitted,
+                    );
+                }
+                let warning = MemoryWarning::below_minimum(
+                    Some(min.model_id.clone()),
+                    Some(min.tier.clone()),
+                    Some(min.backend.clone()),
+                    min.domain,
+                    min.minimum_bytes,
+                    min.basis,
+                    live_budget_bytes,
+                    warning_phase,
+                );
+                tracing::warn!(
+                    event = "image_admission_below_minimum_warning",
+                    route = %plan.route_id,
+                    backend = %plan.backend,
+                    tier = %plan.tier,
+                    phase = warning_phase.as_key(),
+                    rung = plan.rung_key(),
+                    minimum_bytes = min.minimum_bytes,
+                    live_budget_bytes,
+                    basis = min.basis.as_key(),
+                    "live budget is below cell minimum, but legacy rule admits; proceeding with warning (D8/E5)"
+                );
+                MinimumAwareAdmission {
+                    decision: AdmissionDecision::Admit(plan),
+                    warning: Some(warning),
+                }
+            }
+            AdmissionDecision::Refuse(refusal) => MinimumAwareAdmission {
+                decision: AdmissionDecision::Refuse(enrich_refusal_with_minimum(
+                    refusal,
+                    min,
+                    live_budget_bytes,
+                )),
+                warning: None,
+            },
+            other => MinimumAwareAdmission {
+                decision: other,
+                warning: None,
+            },
+        }
+    }
+}
+
+/// Execution payload returned by the MLX Plan-phase minimum-aware admission bridge.
+#[derive(Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct AdmittedMlxImagePlan {
+    pub(crate) evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
+    pub(crate) admitted_plan: AdmittedPlan,
+    pub(crate) warning: Option<MemoryWarning>,
+}
+
 /// Execution payload returned by the MLX Run-phase admission bridge so generation consumes
 /// precisely the admitted plan.
 #[derive(Debug)]
@@ -325,6 +651,7 @@ pub fn admit_image_run(
 pub(crate) struct AdmittedMlxImageRun {
     pub(crate) evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
     pub(crate) admitted_plan: AdmittedPlan,
+    pub(crate) warning: Option<MemoryWarning>,
 }
 
 /// Build the MLX [`ImagePlanAdmissionInput`] and [`SnapshotBackendBudget`] from an
@@ -465,7 +792,7 @@ fn sync_mlx_evaluation_from_admitted_plan(
 }
 
 /// Route MLX image pre-load (`Plan`) admission through [`AdmissionPipeline::admit_plan`].
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admit_mlx_image_plan(
     engine_id: &str,
     tier: &str,
@@ -482,24 +809,146 @@ pub(crate) fn admit_mlx_image_plan(
     admit_image_plan(&input, &budget)
 }
 
+/// Minimum-aware MLX image pre-load (`Plan`) admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`,
+/// `E6`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn admit_mlx_image_plan_with_minimum(
+    engine_id: &str,
+    tier: &str,
+    mut evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
+    exact_replay: Option<&ExactReplayPin>,
+    minimum: Option<&ComputedMinimum>,
+) -> WorkerResult<AdmittedMlxImagePlan> {
+    let (input, budget) = mlx_admission_input_and_budget(
+        engine_id,
+        tier,
+        &evaluation,
+        MemoryCacheState::Cold,
+        exact_replay,
+    );
+    let request = input.into_admission_request();
+    let legacy = AdmissionPipeline::admit_plan(&request, &budget);
+    let live_budget_bytes = Some(evaluation.context.budget.effective_bytes());
+    let resolved = apply_image_minimum_policy(
+        legacy,
+        engine_id,
+        "mlx",
+        tier,
+        BudgetDomain::UnifiedMemory,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        live_budget_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    );
+    let admitted_plan = match resolved.decision {
+        AdmissionDecision::Admit(admitted) => {
+            super::record_admitted_memory_context(&admitted);
+            admitted
+        }
+        AdmissionDecision::Refuse(refusal) => return Err(refusal_to_worker_error(refusal)),
+        AdmissionDecision::NotRouted { route_id, reason } => {
+            return Err(refusal_to_worker_error(
+                AdmissionRefusal::invalid_plan(
+                    &route_id,
+                    AdmissionPhase::Plan,
+                    BudgetDomain::UnifiedMemory,
+                    reason.clone(),
+                )
+                .with_message(reason),
+            ));
+        }
+    };
+    sync_mlx_evaluation_from_admitted_plan(&mut evaluation, &admitted_plan, MemoryCacheState::Cold);
+    Ok(AdmittedMlxImagePlan {
+        evaluation,
+        admitted_plan,
+        warning: resolved.warning,
+    })
+}
+
 /// Route MLX image in-cache (`Run`) admission through [`AdmissionPipeline::admit_run`], returning
 /// precisely the admitted execution controls and plan.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admit_mlx_image_run(
+    plan_admitted: &AdmittedPlan,
+    engine_id: &str,
+    tier: &str,
+    evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
+    cache_state: MemoryCacheState,
+    exact_replay: Option<&ExactReplayPin>,
+) -> WorkerResult<AdmittedMlxImageRun> {
+    admit_mlx_image_run_with_minimum(
+        plan_admitted,
+        engine_id,
+        tier,
+        evaluation,
+        cache_state,
+        exact_replay,
+        None,
+    )
+}
+
+/// Minimum-aware MLX image in-cache (`Run`) admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`,
+/// `E6`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn admit_mlx_image_run_with_minimum(
     plan_admitted: &AdmittedPlan,
     engine_id: &str,
     tier: &str,
     mut evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
     cache_state: MemoryCacheState,
     exact_replay: Option<&ExactReplayPin>,
+    minimum: Option<&ComputedMinimum>,
 ) -> WorkerResult<AdmittedMlxImageRun> {
     let (input, budget) =
         mlx_admission_input_and_budget(engine_id, tier, &evaluation, cache_state, exact_replay);
-    let admitted_plan = admit_image_run(plan_admitted, &input, &budget)?;
+    let request = input.into_admission_request();
+    let legacy = AdmissionPipeline::admit_run(plan_admitted, &request, &budget);
+    let live_budget_bytes = Some(evaluation.context.budget.effective_bytes());
+    let resolved = apply_image_minimum_policy(
+        legacy,
+        engine_id,
+        "mlx",
+        tier,
+        BudgetDomain::UnifiedMemory,
+        AdmissionPhase::Run,
+        MemoryWarningPhase::Run,
+        cache_state,
+        minimum,
+        live_budget_bytes,
+        exact_replay,
+        None,
+        true,
+        Some((plan_admitted.strategy, plan_admitted.parameters)),
+    );
+    let admitted_plan = match resolved.decision {
+        AdmissionDecision::Admit(admitted) => {
+            super::record_admitted_memory_context(&admitted);
+            admitted
+        }
+        AdmissionDecision::Refuse(refusal) => return Err(refusal_to_worker_error(refusal)),
+        AdmissionDecision::NotRouted { route_id, reason } => {
+            return Err(refusal_to_worker_error(
+                AdmissionRefusal::invalid_plan(
+                    &route_id,
+                    AdmissionPhase::Run,
+                    BudgetDomain::UnifiedMemory,
+                    reason.clone(),
+                )
+                .with_message(reason),
+            ));
+        }
+    };
     sync_mlx_evaluation_from_admitted_plan(&mut evaluation, &admitted_plan, cache_state);
     Ok(AdmittedMlxImageRun {
         evaluation,
         admitted_plan,
+        warning: resolved.warning,
     })
 }
 
@@ -540,6 +989,7 @@ pub(crate) struct AdmittedCandleImageExecution {
     pub(crate) predicted_peak_gb: Option<f64>,
     pub(crate) admitted_peak_bytes: Option<u64>,
     pub(crate) peak_includes_reserve: bool,
+    pub(crate) warning: Option<MemoryWarning>,
 }
 
 /// Live Candle `Run`-phase VRAM budget derived inside the cache closure from a fresh device probe
@@ -831,6 +1281,7 @@ fn candle_admission_input_and_budget(
 fn sync_candle_execution_from_admitted_plan(
     params: &CandleImageAdmissionParams<'_>,
     admitted_plan: AdmittedPlan,
+    warning: Option<MemoryWarning>,
 ) -> AdmittedCandleImageExecution {
     let (primary_strategy, primary_parameters) = candle_primary_strategy_and_params(params);
     if admitted_plan.strategy == primary_strategy && admitted_plan.parameters == primary_parameters
@@ -847,6 +1298,7 @@ fn sync_candle_execution_from_admitted_plan(
             predicted_peak_gb: params.predicted_peak_gb,
             admitted_peak_bytes: params.admitted_peak_bytes,
             peak_includes_reserve: params.peak_includes_reserve,
+            warning,
         };
     }
 
@@ -876,6 +1328,7 @@ fn sync_candle_execution_from_admitted_plan(
             predicted_peak_gb: Some(cand.predicted_peak_gb),
             admitted_peak_bytes: (cand.admitted_peak_bytes > 0).then_some(cand.admitted_peak_bytes),
             peak_includes_reserve: cand.peak_includes_reserve,
+            warning,
         }
     } else {
         let derived_memory = if admitted_plan.strategy == MemoryStrategy::Resident {
@@ -909,8 +1362,84 @@ fn sync_candle_execution_from_admitted_plan(
             predicted_peak_gb,
             admitted_peak_bytes,
             peak_includes_reserve: params.peak_includes_reserve,
+            warning,
         }
     }
+}
+
+/// Apply a `D4` / `E6` minimum-memory optimized composition override to a Candle image request's
+/// mutable execution controls when the live VRAM budget covers `minimum` but a legacy lane
+/// estimate would otherwise refuse (`SW-7419` / `MMA-3`).
+///
+/// Returns the resulting `use_sequential` flag (`true` only when `sequential_capable` and the
+/// optimized composition engages `stage_residency`). Clamps `stream_transformer_blocks = false`
+/// when `w4a8_active` is true (W4A8 forbids block streaming).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn apply_candle_minimum_override(
+    minimum: &ComputedMinimum,
+    sequential_capable: bool,
+    w4a8_active: bool,
+    generation_memory: &mut Option<GenerationMemory>,
+    adapted_peak_gb: &mut Option<f64>,
+    admitted_peak_bytes: &mut Option<u64>,
+    peak_includes_reserve: &mut bool,
+) -> bool {
+    let mut mem =
+        generation_memory_for_strategy(minimum.optimized_strategy, minimum.optimized_parameters);
+    if !sequential_capable {
+        mem.stage_residency = false;
+    }
+    if w4a8_active {
+        mem.stream_transformer_blocks = false;
+        mem.transformer_window_size = None;
+    }
+    let use_sequential = mem.stage_residency;
+    *generation_memory = if minimum.optimized_strategy == MemoryStrategy::Resident
+        && !mem.stage_residency
+        && !mem.tile_vae_decode
+        && !mem.chunk_attention
+        && !mem.stream_transformer_blocks
+    {
+        None
+    } else {
+        Some(mem)
+    };
+    *adapted_peak_gb = Some(minimum.minimum_bytes as f64 / crate::fit_gate::BYTES_PER_GIB);
+    *admitted_peak_bytes = Some(minimum.minimum_bytes);
+    *peak_includes_reserve = false;
+    tracing::info!(
+        event = "candle_image_minimum_override_admitted",
+        model = %minimum.model_id,
+        tier = %minimum.tier,
+        strategy = ?minimum.optimized_strategy,
+        use_sequential,
+        minimum_bytes = minimum.minimum_bytes,
+        basis = minimum.basis.as_key(),
+        "live Candle VRAM budget covers cell minimum; selecting optimized composition instead of legacy refusal (D4)"
+    );
+    use_sequential
+}
+
+/// Compute the live effective Candle VRAM budget in bytes for comparing against a [`ComputedMinimum`].
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn candle_effective_live_budget_bytes(
+    params: &CandleImageAdmissionParams<'_>,
+    minimum: Option<&ComputedMinimum>,
+) -> Option<u64> {
+    let (_, credited) = (params.raw_budget?, params.credited_budget?);
+    let free_bytes = gb_to_bytes(credited.free_gb).min(gb_to_bytes(credited.total_gb));
+    let default_reserve = gb_to_bytes(params.reserve_gb);
+    let effective_reserve = minimum.map_or(default_reserve, |m| {
+        m.reserve_rule.resolve_reserve_bytes(default_reserve)
+    });
+    Some(free_bytes.saturating_sub(effective_reserve))
 }
 
 /// Route Candle image pre-load (`Plan`) admission through [`AdmissionPipeline::admit_plan`],
@@ -922,11 +1451,61 @@ fn sync_candle_execution_from_admitted_plan(
 pub(crate) fn admit_candle_image_plan(
     params: &CandleImageAdmissionParams<'_>,
 ) -> WorkerResult<AdmittedCandleImageExecution> {
+    admit_candle_image_plan_with_minimum(params, None)
+}
+
+/// Minimum-aware Candle image pre-load (`Plan`) admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`,
+/// `E6`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn admit_candle_image_plan_with_minimum(
+    params: &CandleImageAdmissionParams<'_>,
+    minimum: Option<&ComputedMinimum>,
+) -> WorkerResult<AdmittedCandleImageExecution> {
     let (input, budget) = candle_admission_input_and_budget(params);
-    let admitted_plan = admit_image_plan(&input, &budget)?;
+    let request = input.into_admission_request();
+    let legacy = AdmissionPipeline::admit_plan(&request, &budget);
+    let live_budget_bytes = candle_effective_live_budget_bytes(params, minimum);
+    let resolved = apply_image_minimum_policy(
+        legacy,
+        params.engine_id,
+        "candle",
+        params.tier,
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        params.cache_state,
+        minimum,
+        live_budget_bytes,
+        params.exact_replay,
+        None,
+        true,
+        None,
+    );
+    let admitted_plan = match resolved.decision {
+        AdmissionDecision::Admit(admitted) => {
+            super::record_admitted_memory_context(&admitted);
+            admitted
+        }
+        AdmissionDecision::Refuse(refusal) => return Err(refusal_to_worker_error(refusal)),
+        AdmissionDecision::NotRouted { route_id, reason } => {
+            return Err(refusal_to_worker_error(
+                AdmissionRefusal::invalid_plan(
+                    &route_id,
+                    AdmissionPhase::Plan,
+                    BudgetDomain::DeviceVram,
+                    reason.clone(),
+                )
+                .with_message(reason),
+            ));
+        }
+    };
     Ok(sync_candle_execution_from_admitted_plan(
         params,
         admitted_plan,
+        resolved.warning,
     ))
 }
 
@@ -940,11 +1519,62 @@ pub(crate) fn admit_candle_image_run(
     plan_admitted: &AdmittedPlan,
     params: &CandleImageAdmissionParams<'_>,
 ) -> WorkerResult<AdmittedCandleImageExecution> {
+    admit_candle_image_run_with_minimum(plan_admitted, params, None)
+}
+
+/// Minimum-aware Candle image in-cache (`Run`) admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`,
+/// `E6`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn admit_candle_image_run_with_minimum(
+    plan_admitted: &AdmittedPlan,
+    params: &CandleImageAdmissionParams<'_>,
+    minimum: Option<&ComputedMinimum>,
+) -> WorkerResult<AdmittedCandleImageExecution> {
     let (input, budget) = candle_admission_input_and_budget(params);
-    let admitted_plan = admit_image_run(plan_admitted, &input, &budget)?;
+    let request = input.into_admission_request();
+    let legacy = AdmissionPipeline::admit_run(plan_admitted, &request, &budget);
+    let live_budget_bytes = candle_effective_live_budget_bytes(params, minimum);
+    let resolved = apply_image_minimum_policy(
+        legacy,
+        params.engine_id,
+        "candle",
+        params.tier,
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Run,
+        MemoryWarningPhase::Run,
+        params.cache_state,
+        minimum,
+        live_budget_bytes,
+        params.exact_replay,
+        None,
+        true,
+        Some((plan_admitted.strategy, plan_admitted.parameters)),
+    );
+    let admitted_plan = match resolved.decision {
+        AdmissionDecision::Admit(admitted) => {
+            super::record_admitted_memory_context(&admitted);
+            admitted
+        }
+        AdmissionDecision::Refuse(refusal) => return Err(refusal_to_worker_error(refusal)),
+        AdmissionDecision::NotRouted { route_id, reason } => {
+            return Err(refusal_to_worker_error(
+                AdmissionRefusal::invalid_plan(
+                    &route_id,
+                    AdmissionPhase::Run,
+                    BudgetDomain::DeviceVram,
+                    reason.clone(),
+                )
+                .with_message(reason),
+            ));
+        }
+    };
     Ok(sync_candle_execution_from_admitted_plan(
         params,
         admitted_plan,
+        resolved.warning,
     ))
 }
 
@@ -970,9 +1600,26 @@ pub(crate) fn admit_candle_image_plan_passes(
     refinement_params: &CandleImageAdmissionParams<'_>,
     first_pass_params: Option<&CandleImageAdmissionParams<'_>>,
 ) -> WorkerResult<AdmittedCandleImagePasses> {
-    let refinement = admit_candle_image_plan(refinement_params)?;
+    admit_candle_image_plan_passes_with_minimum(refinement_params, first_pass_params, None, None)
+}
+
+/// Minimum-aware multi-pass Candle `Plan` admission (`SW-7419` / `MMA-3`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn admit_candle_image_plan_passes_with_minimum(
+    refinement_params: &CandleImageAdmissionParams<'_>,
+    first_pass_params: Option<&CandleImageAdmissionParams<'_>>,
+    refinement_minimum: Option<&ComputedMinimum>,
+    first_pass_minimum: Option<&ComputedMinimum>,
+) -> WorkerResult<AdmittedCandleImagePasses> {
+    let refinement = admit_candle_image_plan_with_minimum(refinement_params, refinement_minimum)?;
     let first_pass = match first_pass_params {
-        Some(params) => Some(admit_candle_image_plan(params)?),
+        Some(params) => Some(admit_candle_image_plan_with_minimum(
+            params,
+            first_pass_minimum.or(refinement_minimum),
+        )?),
         None => None,
     };
     Ok(AdmittedCandleImagePasses {
@@ -997,9 +1644,38 @@ pub(crate) fn admit_candle_image_run_passes(
     refinement_params: &CandleImageAdmissionParams<'_>,
     first_pass: Option<(&AdmittedPlan, &CandleImageAdmissionParams<'_>)>,
 ) -> WorkerResult<AdmittedCandleImagePasses> {
-    let refinement = admit_candle_image_run(refinement_plan, refinement_params)?;
+    admit_candle_image_run_passes_with_minimum(
+        refinement_plan,
+        refinement_params,
+        first_pass,
+        None,
+        None,
+    )
+}
+
+/// Minimum-aware multi-pass Candle `Run` admission (`SW-7419` / `MMA-3`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn admit_candle_image_run_passes_with_minimum(
+    refinement_plan: &AdmittedPlan,
+    refinement_params: &CandleImageAdmissionParams<'_>,
+    first_pass: Option<(&AdmittedPlan, &CandleImageAdmissionParams<'_>)>,
+    refinement_minimum: Option<&ComputedMinimum>,
+    first_pass_minimum: Option<&ComputedMinimum>,
+) -> WorkerResult<AdmittedCandleImagePasses> {
+    let refinement = admit_candle_image_run_with_minimum(
+        refinement_plan,
+        refinement_params,
+        refinement_minimum,
+    )?;
     let first_pass = match first_pass {
-        Some((plan, params)) => Some(admit_candle_image_run(plan, params)?),
+        Some((plan, params)) => Some(admit_candle_image_run_with_minimum(
+            plan,
+            params,
+            first_pass_minimum.or(refinement_minimum),
+        )?),
         None => None,
     };
     Ok(AdmittedCandleImagePasses {
@@ -1662,5 +2338,467 @@ pub fn admit_mlx_bespoke_request(
         evidence_basis,
         MemoryStrategy::Resident,
         &budget,
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// SW-7419 (MMA-3): Minimum-aware wrappers for all remaining image route families
+// ---------------------------------------------------------------------------------------------
+
+/// Minimum-aware MLX load-time residency policy (`MlxImageResidencyPolicy`, `D4`, `D8`, `E5`, `E6`).
+///
+/// When `live_budget_bytes >= minimum.minimum_bytes` (`D4`), refuses are never issued even when
+/// the legacy peak or weights floor refuses: the optimized residency composition (`Sequential`
+/// when sequential-capable or optimized strategy stages, else `Resident`) is admitted with no
+/// warning. Below the minimum (`D8`), refuses only when the legacy rule refuses and warns
+/// otherwise.
+#[allow(clippy::too_many_arguments)]
+pub fn admit_mlx_residency_policy_with_minimum(
+    route_id: &str,
+    resident_needed_gb: Option<f64>,
+    sequential_needed_gb: Option<f64>,
+    sequential_capable: bool,
+    available_total_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_mlx_residency_policy(
+        route_id,
+        resident_needed_gb,
+        sequential_needed_gb,
+        sequential_capable,
+        available_total_gb,
+    );
+    let effective_live_bytes = live_budget_bytes.or_else(|| {
+        available_total_gb.map(|total_gb| {
+            let total = super::budget::gib_to_bytes_rounded(total_gb);
+            let default_reserve = super::budget::mlx_unified_reserve_bytes(total_gb);
+            let reserve = minimum.map_or(default_reserve, |m| {
+                m.reserve_rule.resolve_reserve_bytes(default_reserve)
+            });
+            total.saturating_sub(reserve)
+        })
+    });
+    let optimized_override = minimum.map(|m| {
+        if sequential_capable && !m.optimized_strategy.is_optimized() {
+            (
+                MemoryStrategy::StagedResidency,
+                MemoryStrategyParameters {
+                    stage_residency: Some(true),
+                    ..Default::default()
+                },
+            )
+        } else {
+            (m.optimized_strategy, m.optimized_parameters)
+        }
+    });
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "mlx",
+        minimum.map_or("load_residency", |m| m.tier.as_str()),
+        BudgetDomain::UnifiedMemory,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        optimized_override,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware Candle bespoke base/catalog or uncataloged floor admission
+/// (`CandleBespokeBaseFloor`, `D4`, `D8`, `E5`, `E6`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_candle_base_load_with_minimum(
+    route_id: &str,
+    tier: &str,
+    resident_needed_gb: Option<f64>,
+    sequential_needed_gb: Option<f64>,
+    sequential_capable: bool,
+    free_vram_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    evidence_basis: EvidenceBasis,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_candle_base_load(
+        route_id,
+        tier,
+        resident_needed_gb,
+        sequential_needed_gb,
+        sequential_capable,
+        free_vram_gb,
+        evidence_basis,
+    );
+    let effective_live_bytes =
+        live_budget_bytes.or_else(|| free_vram_gb.map(super::budget::gib_to_bytes_rounded));
+    let optimized_override = minimum.map(|m| {
+        if !sequential_capable && m.optimized_strategy == MemoryStrategy::StagedResidency {
+            (
+                MemoryStrategy::Resident,
+                MemoryStrategyParameters::default(),
+            )
+        } else {
+            (m.optimized_strategy, m.optimized_parameters)
+        }
+    });
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "candle",
+        tier,
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        optimized_override,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware Candle conditioning-overlay weights floor admission (`CandleConditioningGate`,
+/// `D4`, `D8`, `E5`, `E6`).
+pub fn admit_candle_conditioning_floor_with_minimum(
+    route_id: &str,
+    floor_gb: Option<f64>,
+    free_vram_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_candle_conditioning_floor(route_id, floor_gb, free_vram_gb);
+    let effective_live_bytes =
+        live_budget_bytes.or_else(|| free_vram_gb.map(super::budget::gib_to_bytes_rounded));
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "candle",
+        minimum.map_or("overlay_floor", |m| m.tier.as_str()),
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware Candle Krea pose-ControlNet admission (`CandleKreaControl`, preserving
+/// `EvaluationOrder::FloorFirst` per `ADM-7`, `D4`, `D8`, `E5`, `E6`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_candle_krea_control_floor_first_with_minimum(
+    route_id: &str,
+    floor_gb: Option<f64>,
+    ladder_peak_gb: Option<f64>,
+    free_vram_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy =
+        admit_candle_krea_control_floor_first(route_id, floor_gb, ladder_peak_gb, free_vram_gb);
+    let effective_live_bytes =
+        live_budget_bytes.or_else(|| free_vram_gb.map(super::budget::gib_to_bytes_rounded));
+    let optimized_override = Some((
+        MemoryStrategy::BoundedAttention,
+        MemoryStrategyParameters {
+            stage_residency: Some(true),
+            ..Default::default()
+        },
+    ));
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "candle",
+        minimum.map_or("krea_control", |m| m.tier.as_str()),
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        optimized_override,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware imported/multiphase Candle warm workspace admission
+/// (`ImportedCheckpointWarmWorkspace`, `D4`, `D8`, `E5`, `E6`).
+pub fn admit_imported_warm_workspace_with_minimum(
+    route_id: &str,
+    needed_bytes: u64,
+    free_vram_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_imported_warm_workspace(route_id, needed_bytes, free_vram_gb);
+    let effective_live_bytes =
+        live_budget_bytes.or_else(|| free_vram_gb.map(super::budget::gib_to_bytes_rounded));
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "candle",
+        minimum.map_or("warm", |m| m.tier.as_str()),
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Run,
+        MemoryWarningPhase::Run,
+        MemoryCacheState::Warm,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware imported/multiphase Candle host-RAM admission (`ImportedCheckpointWarmWorkspace`,
+/// `BudgetDomain::HostRam`). Never merges device-VRAM minimums into the discrete host-RAM domain.
+pub fn admit_imported_phase_host_ram_with_minimum(
+    route_id: &str,
+    needed_bytes: u64,
+    available_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_imported_phase_host_ram(route_id, needed_bytes, available_bytes);
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "candle",
+        minimum.map_or("host", |m| m.tier.as_str()),
+        BudgetDomain::HostRam,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        available_bytes,
+        exact_replay,
+        None,
+        false,
+        None,
+    )
+}
+
+/// Minimum-aware MOSS-Image admission (`MossImage`, `D4`, `D8`, `E5`, `E6`).
+pub fn admit_moss_image_with_minimum(
+    backend: &'static str,
+    peak_bytes: u64,
+    owned_bytes: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let resident = owned_bytes.min(budget.committed_bytes);
+    let live_budget_bytes = budget.effective_bytes().saturating_add(resident);
+    let legacy = admit_moss_image(backend, peak_bytes, owned_bytes, budget);
+    apply_image_minimum_policy(
+        legacy,
+        "moss_image",
+        backend,
+        minimum.map_or("moss", |m| m.tier.as_str()),
+        domain,
+        AdmissionPhase::Run,
+        MemoryWarningPhase::Run,
+        if resident > 0 {
+            MemoryCacheState::Warm
+        } else {
+            MemoryCacheState::Cold
+        },
+        minimum,
+        Some(live_budget_bytes),
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware MOSS-Image batch chooser (`MossImage`, `D4`, `D8`, `E5`, `E6`).
+pub fn select_moss_fitting_batch_with_minimum(
+    backend: &'static str,
+    peaks: &[u64],
+    remaining: usize,
+    owned_bytes: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> Result<(usize, Option<MemoryWarning>), Box<AdmissionRefusal>> {
+    let limit = remaining.min(peaks.len());
+    for images in (1..=limit).rev() {
+        let legacy = admit_moss_image(backend, peaks[images - 1], owned_bytes, budget);
+        if legacy.admitted().is_some() {
+            let resolved = admit_moss_image_with_minimum(
+                backend,
+                peaks[images - 1],
+                owned_bytes,
+                budget,
+                minimum,
+                exact_replay,
+            );
+            return Ok((images, resolved.warning));
+        }
+    }
+    let single_peak = peaks.first().copied().unwrap_or(0);
+    let resolved = admit_moss_image_with_minimum(
+        backend,
+        single_peak,
+        owned_bytes,
+        budget,
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
+        AdmissionDecision::Admit(_) => Ok((1, resolved.warning)),
+        AdmissionDecision::Refuse(refusal) => Err(Box::new(refusal)),
+        AdmissionDecision::NotRouted { .. } => Err(Box::new(AdmissionRefusal::invalid_plan(
+            "moss_image",
+            AdmissionPhase::Run,
+            if backend == "mlx" {
+                BudgetDomain::UnifiedMemory
+            } else {
+                BudgetDomain::DeviceVram
+            },
+            "MOSS-Image batch admission received an empty peak schedule",
+        ))),
+    }
+}
+
+/// Minimum-aware InstantID admission (`InstantId`, MLX & Candle, `D4`, `D8`, `E5`, `E6`).
+///
+/// Missing calibration (`has_calibration == false`) is a structural contract error and is never
+/// overridden by `minimum`.
+#[allow(clippy::too_many_arguments)]
+pub fn admit_instantid_with_minimum(
+    backend: &'static str,
+    tier: &str,
+    has_calibration: bool,
+    predicted_peak_bytes: u64,
+    available_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let legacy = admit_instantid(
+        backend,
+        tier,
+        has_calibration,
+        predicted_peak_bytes,
+        available_bytes,
+    );
+    apply_image_minimum_policy(
+        legacy,
+        "instantid_realvisxl",
+        backend,
+        tier,
+        domain,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        available_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware Candle bespoke shared-ladder admission (`CandleBespokeSharedLadder`, `D4`, `D8`,
+/// `E5`, `E6`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_candle_bespoke_shared_ladder_with_minimum(
+    route_id: &str,
+    tier: &str,
+    needed_bytes: Option<u64>,
+    available_bytes: Option<u64>,
+    evidence_basis: EvidenceBasis,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_candle_bespoke_shared_ladder(
+        route_id,
+        tier,
+        needed_bytes,
+        available_bytes,
+        evidence_basis,
+    );
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "candle",
+        tier,
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        available_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware MLX bespoke request/load admission (`MlxBespokeEditAndControl`, `D4`, `D8`, `E5`,
+/// `E6`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_mlx_bespoke_request_with_minimum(
+    route_id: &str,
+    tier: &str,
+    needed_bytes: Option<u64>,
+    available_bytes: Option<u64>,
+    evidence_basis: EvidenceBasis,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_mlx_bespoke_request(
+        route_id,
+        tier,
+        needed_bytes,
+        available_bytes,
+        evidence_basis,
+    );
+    apply_image_minimum_policy(
+        legacy,
+        route_id,
+        "mlx",
+        tier,
+        BudgetDomain::UnifiedMemory,
+        AdmissionPhase::Run,
+        MemoryWarningPhase::Run,
+        MemoryCacheState::Cold,
+        minimum,
+        available_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
     )
 }

@@ -209,30 +209,59 @@ pub(super) async fn admit_candle_base(
         );
     }
 
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        adapter_resident_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
         .await
         .ok();
     let (plan, budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
-        |budget| match crate::admission::image::admit_candle_base_load(
-            &request.model,
-            tier,
-            needed,
-            sequential_needed,
-            sequential_capable,
-            budget.map(|b| b.free_gb),
-            crate::admission::EvidenceBasis::Measured,
-        ) {
-            crate::admission::AdmissionDecision::Admit(admitted) => {
-                if admitted.strategy == gen_core::MemoryStrategy::StagedResidency {
-                    LoadPlan::Sequential
-                } else {
-                    LoadPlan::Resident
+        |budget| {
+            let live_budget_bytes = budget.map(|b| {
+                let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+                let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+                let res = cell_minimum.as_ref().map_or(default_res, |m| {
+                    m.reserve_rule.resolve_reserve_bytes(default_res)
+                });
+                free_b.saturating_sub(res)
+            });
+            match crate::admission::image::admit_candle_base_load_with_minimum(
+                &request.model,
+                tier,
+                needed,
+                sequential_needed,
+                sequential_capable,
+                budget.map(|b| b.free_gb),
+                live_budget_bytes,
+                crate::admission::EvidenceBasis::Measured,
+                cell_minimum.as_ref(),
+                exact_replay_pin.as_ref(),
+            )
+            .decision
+            {
+                crate::admission::AdmissionDecision::Admit(admitted) => {
+                    if sequential_capable && admitted.strategy.is_optimized() {
+                        LoadPlan::Sequential
+                    } else {
+                        LoadPlan::Resident
+                    }
                 }
+                crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
+                crate::admission::AdmissionDecision::NotRouted { .. } => LoadPlan::Resident,
             }
-            crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
-            crate::admission::AdmissionDecision::NotRouted { .. } => LoadPlan::Resident,
         },
         |raw, reclaimed| raw != reclaimed,
         crate::generator_cache::evict_cached_generator,
@@ -353,10 +382,20 @@ pub(super) struct CachedCandleBaseFloorAdmission {
     pag_workspace_bytes: u64,
     hires_workspace_bytes: u64,
     materialized_hires_weight_bytes: Option<u64>,
+    minimum: Option<crate::admission::ComputedMinimum>,
     runtime: tokio::runtime::Handle,
 }
 
 impl CachedCandleBaseFloorAdmission {
+    #[cfg_attr(not(feature = "backend-candle"), allow(dead_code))]
+    pub(super) fn with_minimum(
+        mut self,
+        minimum: Option<crate::admission::ComputedMinimum>,
+    ) -> Self {
+        self.minimum = minimum;
+        self
+    }
+
     pub(super) fn with_pag_workspace(mut self, bytes: u64) -> Self {
         self.pag_workspace_bytes = bytes;
         self
@@ -443,15 +482,28 @@ impl CachedCandleBaseFloorAdmission {
         let reclaimable_gb = resident_reclaimable_weight_bytes as f64 / BYTES_PER_GIB;
         let budget = cached_floor_budget(raw_budget, resident_reclaimable_weight_bytes);
         let needed = Some(floor_gb);
-        let load_plan = match crate::admission::image::admit_candle_base_load(
+        let live_budget_bytes = budget.map(|b| {
+            let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+            let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+            let res = self.minimum.as_ref().map_or(default_res, |m| {
+                m.reserve_rule.resolve_reserve_bytes(default_res)
+            });
+            free_b.saturating_sub(res)
+        });
+        let load_plan = match crate::admission::image::admit_candle_base_load_with_minimum(
             &self.model,
             "cached_floor",
             needed,
             None,
             false,
             budget.map(|b| b.free_gb),
+            live_budget_bytes,
             crate::admission::EvidenceBasis::Floor,
-        ) {
+            self.minimum.as_ref(),
+            None,
+        )
+        .decision
+        {
             crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
             _ => LoadPlan::Resident,
         };
@@ -523,6 +575,7 @@ pub(super) fn prepare_cached_candle_base_floor(
         pag_workspace_bytes: 0,
         hires_workspace_bytes: 0,
         materialized_hires_weight_bytes: None,
+        minimum: None,
         runtime: tokio::runtime::Handle::current(),
     })
 }
@@ -677,6 +730,7 @@ mod tests {
             pag_workspace_bytes: 0,
             hires_workspace_bytes: 0,
             materialized_hires_weight_bytes: None,
+            minimum: None,
             runtime: runtime.handle().clone(),
         }
         .without_auxiliary_reclaim_credit(170)
@@ -709,6 +763,7 @@ mod tests {
             pag_workspace_bytes: 0,
             hires_workspace_bytes: 0,
             materialized_hires_weight_bytes: None,
+            minimum: None,
             runtime: runtime.handle().clone(),
         };
         let reclaimable_bytes = admission.reclaimable_weight_bytes();
@@ -740,6 +795,7 @@ mod tests {
             pag_workspace_bytes: 0,
             hires_workspace_bytes: 0,
             materialized_hires_weight_bytes: None,
+            minimum: None,
             runtime: runtime.handle().clone(),
         };
         assert_eq!(admission.reclaimable_weight_bytes(), 0);

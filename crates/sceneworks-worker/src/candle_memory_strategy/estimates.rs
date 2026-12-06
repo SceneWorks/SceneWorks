@@ -217,13 +217,13 @@ pub(super) fn synthesize_estimate_floors(
     if receipt_priced && staged_floor_bytes >= resident_peak_bytes {
         return Vec::new();
     }
-    // NOTE (sc-22509, reopened by sc-22666): this lookup now MATCHES packaged anchors. Every
-    // retained corpus is compiled in since epic 22657 E5, so `z_image_turbo:candle` (q4/q8/bf16,
-    // sc-15859) and the qwen candle rows answer here through the shared-image ladder. The
-    // per-model allow-list that used to keep them out is gone; identity and loader-closure
-    // currency are the only guards left, and a cell with no anchor row falls through to
-    // `floor_anchor` below -- the contract-only per-rung ladder (sc-22664), never a bare
-    // manifest scalar repeated across every rung.
+    // NOTE (sc-22509, reopened by sc-22666, updated by SW-7419 / MMA-3): this lookup now MATCHES
+    // packaged anchors. Every retained corpus is compiled in since epic 22657 E5, so
+    // `z_image_turbo:candle` (q4/q8/bf16, sc-15859) and the qwen candle rows answer here through the
+    // shared-image ladder. The per-model allow-list and loader-closure currency check are gone
+    // (sc-22738, E7): model-quant identity is the only guard left, and a cell with no anchor row
+    // falls through to `floor_anchor` below -- the contract-only per-rung ladder (sc-22664), never
+    // a bare manifest scalar repeated across every rung.
     // The geometry the LAW prices — the request's own, except where the manifest's declared
     // activation term already charges the batch and the area (see `law_geometry`).
     let law = law_geometry(manifest, geometry);

@@ -1026,21 +1026,51 @@ pub(super) async fn generate_candle_krea_control_stream(
             } else {
                 needed_gb.max((available_gb + f64::EPSILON).next_up())
             };
-            let decision = crate::admission::with_refusal_message(
-                crate::admission::image::admit_candle_krea_control_floor_first(
+            let exact_replay_pin = request.exact_replay_memory_pin();
+            let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+                &request.model,
+                &request.model_manifest_entry,
+                "candle",
+                tier,
+                request.width,
+                request.height,
+                request.count.max(1),
+                1,
+                0,
+                "edit_image",
+                exact_replay_pin.is_some(),
+            );
+            let live_budget_bytes = {
+                let free_b = crate::admission::budget::gib_to_bytes_rounded(available_gb);
+                let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+                let res = cell_minimum.as_ref().map_or(default_res, |m| {
+                    m.reserve_rule.resolve_reserve_bytes(default_res)
+                });
+                free_b.saturating_sub(res)
+            };
+            let resolved =
+                crate::admission::image::admit_candle_krea_control_floor_first_with_minimum(
                     KREA_CONTROL_ENGINE_ID,
                     None,
                     Some(refusal_peak_gb),
                     Some(available_gb),
-                ),
-                |_| message.clone(),
-            );
-            return Err(match decision {
-                crate::admission::AdmissionDecision::Refuse(refusal) => {
-                    crate::admission::refusal_to_worker_error(refusal)
+                    Some(live_budget_bytes),
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                );
+            match resolved.decision {
+                crate::admission::AdmissionDecision::Admit(_) => {
+                    (gen_core::OffloadPolicy::Sequential, true, true)
                 }
-                _ => WorkerError::InvalidPayload(message),
-            });
+                crate::admission::AdmissionDecision::Refuse(refusal) => {
+                    return Err(crate::admission::refusal_to_worker_error(
+                        refusal.with_message(message),
+                    ));
+                }
+                crate::admission::AdmissionDecision::NotRouted { .. } => {
+                    return Err(WorkerError::InvalidPayload(message));
+                }
+            }
         }
     };
     // SW-7060 / LANE-3: peak residency is recorded automatically by `generator_cache` into

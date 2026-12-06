@@ -8,6 +8,7 @@
 //! - [`evaluate_pre_guard_minimum`] for the worker pre-source-guard check (`E3`).
 //! - [`evaluate_submit_capacity_minimum`] for the API submit-time capacity check (`E4`).
 
+use gen_core::{MemoryStrategy, MemoryStrategyParameters};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,7 +16,7 @@ use crate::contracts::{JobType, JsonObject};
 use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::memory_anchor::{
     gib_to_bytes, inference_canvas, AnchorBackend, MemoryAnchorStore, ModelQuantKey,
-    OptimizedImageScaleRequest, MLX_OS_APP_RESERVE_GB,
+    OptimizedImageScaleRequest, RequestRegime, MLX_OS_APP_RESERVE_GB,
 };
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
@@ -50,6 +51,7 @@ impl MinimumJobKind {
             JobType::ImageGenerate
             | JobType::ImageEdit
             | JobType::ImageDetail
+            | JobType::ImageUpscale
             | JobType::ImageDepth
             | JobType::ImageDlss5
             | JobType::VectorGenerate => Some(Self::Image),
@@ -69,7 +71,6 @@ impl MinimumJobKind {
             | JobType::DatasetUpscale
             | JobType::DatasetSubjectMask
             | JobType::ImageSegment
-            | JobType::ImageUpscale
             | JobType::ModelConvert => Some(Self::OtherModel),
             _ => None,
         }
@@ -169,6 +170,10 @@ pub struct ComputedMinimum {
     pub exact_replay_pinned: bool,
     /// Whether any requested overlay lacked a recorded byte size and was left unpriced (`E2`).
     pub unpriced_overlay: bool,
+    /// Optimized composition (every equivalent measure implemented for this cell engaged at once)
+    /// selected when the lane's own candidates do not fit (`D4`, `E5`, `E6`).
+    pub optimized_strategy: MemoryStrategy,
+    pub optimized_parameters: MemoryStrategyParameters,
 }
 
 /// Result of resolving a job's minimum memory requirement (`D3`).
@@ -252,13 +257,305 @@ impl MinimumRegistry {
     }
 }
 
-/// Image-lane [`MinimumProvider`] (`SW-7417`, `E1`, `E2`, `D5`, `E7`).
+/// Pure, catalog-only request for computing an image cell's minimum (`SW-7419` / `MMA-3`, `E1`,
+/// `E2`, `D5`, `E7`).
+///
+/// Shared by [`ImageMinimumProvider`] (API submit & worker pre-guard) and every worker image lane
+/// (MLX, Candle, bespoke, imported checkpoints, MOSS, InstantID, SenseNova, Iris restoration/depth,
+/// DLSS 5, StarVector) so all phases compute the exact same byte minimum with zero file reads.
+#[derive(Clone, Debug)]
+pub struct ImageCellMinimumRequest<'a> {
+    pub model_id: &'a str,
+    /// Optional checkpoint family (e.g. `"sdxl"`, `"krea_2"`) for imported checkpoints whose
+    /// `model_id` is not a built-in catalog anchor (`E2`).
+    pub imported_family: Option<&'a str>,
+    /// Optional recorded import-record weight size in bytes (`E2`, zero file reads).
+    pub imported_weight_bytes: Option<u64>,
+    /// True when the imported checkpoint replaces only the transformer/DiT component rather than a
+    /// fused full-model checkpoint (such as SDXL).
+    pub imported_transformer_only: bool,
+    pub backend: &'a str,
+    pub tier: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub batch: u32,
+    pub reference_count: u32,
+    pub overlay_bytes: u64,
+    pub mode: &'a str,
+    pub exact_replay_pinned: bool,
+    pub unpriced_overlay: bool,
+}
+
+fn optimized_composition_from_regime(
+    regime: RequestRegime,
+) -> (MemoryStrategy, MemoryStrategyParameters) {
+    let strategy = if regime.transformer_window.is_some() {
+        MemoryStrategy::BoundedTransformerResidency
+    } else if regime.attention_chunk_scores.is_some() {
+        MemoryStrategy::BoundedAttention
+    } else if regime.decode_tile.is_some() {
+        MemoryStrategy::BoundedDecode
+    } else if regime.staged {
+        MemoryStrategy::StagedResidency
+    } else {
+        MemoryStrategy::Resident
+    };
+    let parameters = MemoryStrategyParameters {
+        stage_residency: regime.staged.then_some(true),
+        decode_tile_edge: regime.decode_tile.map(|t| t.edge),
+        decode_overlap: regime.decode_tile.map(|t| t.overlap),
+        attention_chunk_size: None,
+        transformer_window_size: regime.transformer_window,
+        ..MemoryStrategyParameters::default()
+    };
+    (strategy, parameters)
+}
+
+/// Map an imported checkpoint's declared family string to the canonical packaged anchor model id
+/// (`E2`: imported checkpoints of a known family use that family's cell at the same tier).
+pub fn canonical_anchor_model_for_family(family: &str) -> Option<&'static str> {
+    match family.trim().to_ascii_lowercase().as_str() {
+        "sdxl" | "sdxl-base" | "sdxl_base" => Some("sdxl"),
+        "krea" | "krea_2" | "krea-2" | "krea_2_raw" | "krea-2-raw" => Some("krea_2_raw"),
+        "krea_2_turbo" | "krea-2-turbo" => Some("krea_2_turbo"),
+        "flux" | "flux1" | "flux-1" | "flux_dev" | "flux-dev" => Some("flux_dev"),
+        "flux_schnell" | "flux-schnell" => Some("flux_schnell"),
+        "flux2" | "flux-2" | "flux2_dev" | "flux2-dev" => Some("flux2_dev"),
+        "flux2_klein" | "flux2-klein" | "flux2_klein_9b" | "flux2-klein-9b" => {
+            Some("flux2_klein_9b")
+        }
+        "z-image" | "z_image" => Some("z_image"),
+        "z-image-turbo" | "z_image_turbo" => Some("z_image_turbo"),
+        "qwen-image" | "qwen_image" => Some("qwen_image"),
+        "sd3.5" | "sd3_5" | "sd3-5" | "sd3_5_large" => Some("sd3_5_large"),
+        "sana" | "sana_1600m" | "sana-1600m" => Some("sana_1600m"),
+        "chroma" | "chroma1" | "chroma1_hd" => Some("chroma1_hd"),
+        "ideogram" | "ideogram_4" | "ideogram-4" => Some("ideogram_4"),
+        "kolors" => Some("kolors"),
+        "minimax_h3" | "minimax-h3" | "minimax_h3_image" => Some("minimax_h3_image"),
+        _ => None,
+    }
+}
+
+/// Adjust a family cell's minimum bytes by the difference between an imported checkpoint's
+/// recorded weight bytes and the family anchor's corresponding component bytes (`E2`).
+fn adjust_minimum_by_import_weight_delta(
+    family_minimum_bytes: u64,
+    import_weight_bytes: u64,
+    family_component_bytes: u64,
+) -> u64 {
+    if family_component_bytes == 0 || import_weight_bytes == 0 {
+        return family_minimum_bytes;
+    }
+    if import_weight_bytes >= family_component_bytes {
+        family_minimum_bytes.saturating_add(import_weight_bytes - family_component_bytes)
+    } else {
+        family_minimum_bytes
+            .saturating_sub(family_component_bytes - import_weight_bytes)
+            .max(1)
+    }
+}
+
+/// Compute an image cell's minimum directly from the packaged anchor store with zero file reads
+/// (`SW-7419` / `MMA-3`, `E1`, `E2`, `D5`, `E7`).
+///
+/// Supports both built-in catalog models and imported checkpoints of a known family (adjusting the
+/// family cell's minimum by `import_weight_bytes - family_component_bytes` with zero file reads).
+pub fn compute_image_cell_minimum(
+    request: &ImageCellMinimumRequest<'_>,
+    store: &MemoryAnchorStore,
+) -> MinimumResolution {
+    let Some(backend_key) = normalize_backend(request.backend) else {
+        return MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::Image),
+            reason: format!("unsupported backend {}", request.backend),
+        };
+    };
+    let anchor_backend = match backend_key {
+        "mlx" => AnchorBackend::Mlx,
+        "candle" => AnchorBackend::Candle,
+        _ => {
+            return MinimumResolution::None {
+                job_kind: Some(MinimumJobKind::Image),
+                reason: format!("unsupported backend {}", request.backend),
+            };
+        }
+    };
+    let domain = match anchor_backend {
+        AnchorBackend::Mlx => BudgetDomain::UnifiedMemory,
+        AnchorBackend::Candle => BudgetDomain::DeviceVram,
+    };
+
+    let direct_key = ModelQuantKey::image(request.model_id, anchor_backend, request.tier);
+    let direct_anchors = store.anchors_for_model_quant(&direct_key);
+    let has_direct = direct_anchors.optimized.is_some()
+        || direct_anchors.resident.is_some()
+        || direct_anchors.interim_source.is_some();
+
+    let (anchors, imported_from_family) = if has_direct {
+        (direct_anchors, false)
+    } else if let Some(family) = request
+        .imported_family
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let canonical = canonical_anchor_model_for_family(family).or_else(|| {
+            store
+                .anchors
+                .iter()
+                .chain(store.regime_anchors.iter())
+                .find(|a| {
+                    a.backend == anchor_backend
+                        && a.tier == request.tier
+                        && a.model_family.eq_ignore_ascii_case(family)
+                })
+                .map(|a| a.model_id.as_str())
+        });
+        let Some(family_model_id) = canonical else {
+            return MinimumResolution::None {
+                job_kind: Some(MinimumJobKind::Image),
+                reason: format!(
+                    "no optimized or derivable anchor for {} (imported family {family}, {backend_key}/{})",
+                    request.model_id, request.tier
+                ),
+            };
+        };
+        let family_key = ModelQuantKey::image(family_model_id, anchor_backend, request.tier);
+        (store.anchors_for_model_quant(&family_key), true)
+    } else {
+        (direct_anchors, false)
+    };
+
+    let batch = request.batch.max(1);
+    let mut scale_req = OptimizedImageScaleRequest::new(request.width, request.height);
+    scale_req.batch = batch;
+    scale_req.reference_count = request.reference_count;
+    scale_req.overlay_bytes = request.overlay_bytes;
+    scale_req.mode = Some(request.mode.to_owned());
+
+    // 1. Measured optimized anchor (preferred; E1 + E2).
+    if let Some(opt) = anchors.optimized {
+        let facts = opt.resolved_architecture_facts().unwrap_or_default();
+        let Some(derived) = opt.scale_optimized_image_peak(&scale_req, facts) else {
+            return MinimumResolution::None {
+                job_kind: Some(MinimumJobKind::Image),
+                reason: format!("optimized anchor {} could not scale request", opt.id),
+            };
+        };
+        let (optimized_strategy, optimized_parameters) =
+            optimized_composition_from_regime(opt.optimized_request_regime());
+        let mut minimum_bytes = derived.peak_bytes();
+        let mut basis = {
+            let req_canvas = inference_canvas(&opt.provider, request.width, request.height);
+            let anc_canvas =
+                inference_canvas(&opt.provider, opt.geometry.width, opt.geometry.height);
+            let exact_anchor_match = !imported_from_family
+                && req_canvas == anc_canvas
+                && batch == 1
+                && request.reference_count == opt.reference_count
+                && request.overlay_bytes == 0
+                && request.mode == opt.mode;
+            if exact_anchor_match {
+                EvidenceBasis::Measured
+            } else {
+                EvidenceBasis::AnchorDerived
+            }
+        };
+        if imported_from_family {
+            basis = EvidenceBasis::AnchorDerived;
+            if let (Some(import_bytes), Some(components)) = (
+                request.imported_weight_bytes,
+                opt.resolved_component_bytes(),
+            ) {
+                let family_ref = if request.imported_transformer_only {
+                    components.transformer
+                } else {
+                    components.total()
+                };
+                minimum_bytes =
+                    adjust_minimum_by_import_weight_delta(minimum_bytes, import_bytes, family_ref);
+            }
+        }
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::Image,
+            model_id: request.model_id.to_owned(),
+            tier: request.tier.to_owned(),
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes,
+            basis,
+            source_anchor_id: Some(opt.id.clone()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: request.exact_replay_pinned,
+            unpriced_overlay: request.unpriced_overlay,
+            optimized_strategy,
+            optimized_parameters,
+        });
+    }
+
+    // 2. D5 interim minimum: derive optimized composition from a derivable resident/staged
+    //    anchor using its recorded component bytes and architecture facts (zero file reads).
+    if let Some(base) = anchors.resident.or(anchors.interim_source) {
+        if let (Some(components), Some(facts)) = (
+            base.resolved_component_bytes(),
+            base.resolved_architecture_facts(),
+        ) {
+            if let Some(derived) =
+                base.derive_d5_interim_image_minimum(&scale_req, components, facts)
+            {
+                let (optimized_strategy, optimized_parameters) =
+                    optimized_composition_from_regime(base.optimized_request_regime());
+                let mut minimum_bytes = derived.peak_bytes();
+                if imported_from_family {
+                    if let Some(import_bytes) = request.imported_weight_bytes {
+                        let family_ref = if request.imported_transformer_only {
+                            components.transformer
+                        } else {
+                            components.total()
+                        };
+                        minimum_bytes = adjust_minimum_by_import_weight_delta(
+                            minimum_bytes,
+                            import_bytes,
+                            family_ref,
+                        );
+                    }
+                }
+                return MinimumResolution::Resolved(ComputedMinimum {
+                    job_kind: MinimumJobKind::Image,
+                    model_id: request.model_id.to_owned(),
+                    tier: request.tier.to_owned(),
+                    backend: backend_key.to_owned(),
+                    domain,
+                    minimum_bytes,
+                    basis: EvidenceBasis::AnchorDerived,
+                    source_anchor_id: Some(base.id.clone()),
+                    reserve_rule: MinimumReserveRule::BackendDefault,
+                    exact_replay_pinned: request.exact_replay_pinned,
+                    unpriced_overlay: request.unpriced_overlay,
+                    optimized_strategy,
+                    optimized_parameters,
+                });
+            }
+        }
+    }
+
+    MinimumResolution::None {
+        job_kind: Some(MinimumJobKind::Image),
+        reason: format!(
+            "no optimized or derivable anchor for {} ({backend_key}/{})",
+            request.model_id, request.tier
+        ),
+    }
+}
+
+/// Image-lane [`MinimumProvider`] (`SW-7417`, `SW-7419`, `E1`, `E2`, `D5`, `E7`).
 ///
 /// Uses the two-anchor lookup (`ModelQuantKey`) against the packaged anchor store with zero
 /// model-file reads and zero currency checks. Scales a measured optimized anchor to the request
 /// geometry (`width`, `height`, `batch`, references, overlays); when only a resident/staged anchor
 /// is present with recorded `component_bytes` and `architecture_facts`, derives the D5 interim
-/// minimum.
+/// minimum. Imported checkpoints of a known family resolve to that family's cell adjusted by their
+/// import-record weight bytes with zero file reads (`E2`).
 pub struct ImageMinimumProvider;
 
 impl MinimumProvider for ImageMinimumProvider {
@@ -269,32 +566,28 @@ impl MinimumProvider for ImageMinimumProvider {
     fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
         if !matches!(
             ctx.job_type,
-            JobType::ImageGenerate | JobType::ImageEdit | JobType::ImageDetail
+            JobType::ImageGenerate
+                | JobType::ImageEdit
+                | JobType::ImageDetail
+                | JobType::ImageUpscale
+                | JobType::ImageDepth
+                | JobType::ImageDlss5
+                | JobType::VectorGenerate
         ) {
             return None;
         }
-        let backend_key = normalize_backend(ctx.backend)?;
-        let anchor_backend = match backend_key {
-            "mlx" => AnchorBackend::Mlx,
-            "candle" => AnchorBackend::Candle,
-            _ => {
-                return Some(MinimumResolution::None {
-                    job_kind: Some(MinimumJobKind::Image),
-                    reason: format!("unsupported backend {}", ctx.backend),
-                });
-            }
-        };
-        let domain = match anchor_backend {
-            AnchorBackend::Mlx => BudgetDomain::UnifiedMemory,
-            AnchorBackend::Candle => BudgetDomain::DeviceVram,
-        };
-        let Some(model_id) = extract_image_model_id(ctx.payload) else {
+        let Some(model_id) = extract_image_model_id_for_job_type(ctx.job_type, ctx.payload) else {
             return Some(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Image),
                 reason: "image payload names no catalog model id".to_owned(),
             });
         };
-        let Some(tier) = extract_image_tier(ctx.payload) else {
+        let imported_family = extract_imported_checkpoint_family(ctx.payload);
+        let imported_weight_bytes = extract_imported_checkpoint_weight_bytes(ctx.payload);
+        let imported_transformer_only = is_imported_checkpoint_transformer_only(ctx.payload);
+        let Some(tier) =
+            extract_image_tier_for_job_type(ctx.job_type, ctx.payload, imported_family.is_some())
+        else {
             return Some(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Image),
                 reason: format!("image request for {model_id} names no tier"),
@@ -306,8 +599,6 @@ impl MinimumProvider for ImageMinimumProvider {
                 reason: "no anchor store available".to_owned(),
             });
         };
-        let key = ModelQuantKey::image(&model_id, anchor_backend, &tier);
-        let anchors = store.anchors_for_model_quant(&key);
 
         let (width, height) = extract_image_dimensions(ctx.payload, &model_id);
         let batch = ctx
@@ -338,82 +629,25 @@ impl MinimumProvider for ImageMinimumProvider {
             _ => "text_to_image",
         };
 
-        let mut scale_req = OptimizedImageScaleRequest::new(width, height);
-        scale_req.batch = batch;
-        scale_req.reference_count = reference_count;
-        scale_req.overlay_bytes = overlay_bytes;
-        scale_req.mode = Some(mode.to_owned());
-
-        // 1. Measured optimized anchor (preferred; E1 + E2).
-        if let Some(opt) = anchors.optimized {
-            let facts = opt.resolved_architecture_facts().unwrap_or_default();
-            let Some(derived) = opt.scale_optimized_image_peak(&scale_req, facts) else {
-                return Some(MinimumResolution::None {
-                    job_kind: Some(MinimumJobKind::Image),
-                    reason: format!("optimized anchor {} could not scale request", opt.id),
-                });
-            };
-            let req_canvas = inference_canvas(&opt.provider, width, height);
-            let anc_canvas =
-                inference_canvas(&opt.provider, opt.geometry.width, opt.geometry.height);
-            let exact_anchor_match = req_canvas == anc_canvas
-                && batch == 1
-                && reference_count == opt.reference_count
-                && overlay_bytes == 0
-                && mode == opt.mode;
-            let basis = if exact_anchor_match {
-                EvidenceBasis::Measured
-            } else {
-                EvidenceBasis::AnchorDerived
-            };
-            return Some(MinimumResolution::Resolved(ComputedMinimum {
-                job_kind: MinimumJobKind::Image,
-                model_id,
-                tier,
-                backend: backend_key.to_owned(),
-                domain,
-                minimum_bytes: derived.peak_bytes(),
-                basis,
-                source_anchor_id: Some(opt.id.clone()),
-                reserve_rule: MinimumReserveRule::BackendDefault,
+        Some(compute_image_cell_minimum(
+            &ImageCellMinimumRequest {
+                model_id: &model_id,
+                imported_family: imported_family.as_deref(),
+                imported_weight_bytes,
+                imported_transformer_only,
+                backend: ctx.backend,
+                tier: &tier,
+                width,
+                height,
+                batch,
+                reference_count,
+                overlay_bytes,
+                mode,
                 exact_replay_pinned,
                 unpriced_overlay,
-            }));
-        }
-
-        // 2. D5 interim minimum: derive optimized composition from a derivable resident/staged
-        //    anchor using its recorded component bytes and architecture facts (zero file reads).
-        if let Some(base) = anchors.resident.or(anchors.interim_source) {
-            if let (Some(components), Some(facts)) = (
-                base.resolved_component_bytes(),
-                base.resolved_architecture_facts(),
-            ) {
-                if let Some(derived) =
-                    base.derive_d5_interim_image_minimum(&scale_req, components, facts)
-                {
-                    return Some(MinimumResolution::Resolved(ComputedMinimum {
-                        job_kind: MinimumJobKind::Image,
-                        model_id,
-                        tier,
-                        backend: backend_key.to_owned(),
-                        domain,
-                        minimum_bytes: derived.peak_bytes(),
-                        basis: EvidenceBasis::AnchorDerived,
-                        source_anchor_id: Some(base.id.clone()),
-                        reserve_rule: MinimumReserveRule::BackendDefault,
-                        exact_replay_pinned,
-                        unpriced_overlay,
-                    }));
-                }
-            }
-        }
-
-        Some(MinimumResolution::None {
-            job_kind: Some(MinimumJobKind::Image),
-            reason: format!(
-                "no optimized or derivable anchor for {model_id} ({backend_key}/{tier})"
-            ),
-        })
+            },
+            store,
+        ))
     }
 }
 
@@ -510,6 +744,8 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
             reserve_rule,
             exact_replay_pinned: false,
             unpriced_overlay: false,
+            optimized_strategy: MemoryStrategy::Resident,
+            optimized_parameters: MemoryStrategyParameters::default(),
         }))
     }
 }
@@ -892,6 +1128,18 @@ fn normalize_backend(raw: &str) -> Option<&'static str> {
     }
 }
 
+fn extract_image_model_id_for_job_type(job_type: &JobType, payload: &JsonObject) -> Option<String> {
+    if let Some(id) = extract_image_model_id(payload) {
+        return Some(id);
+    }
+    match job_type {
+        JobType::ImageUpscale => Some("iris_3b_restore".to_owned()),
+        JobType::ImageDepth => Some("iris_3b_depth".to_owned()),
+        JobType::ImageDlss5 => Some("dlss5".to_owned()),
+        _ => None,
+    }
+}
+
 fn extract_image_model_id(payload: &JsonObject) -> Option<String> {
     for key in ["model", "modelId"] {
         if let Some(id) = payload
@@ -910,6 +1158,135 @@ fn extract_image_model_id(payload: &JsonObject) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+/// Extract an imported checkpoint's declared family string from payload/manifest metadata with
+/// zero file reads (`E2`).
+pub fn extract_imported_checkpoint_family(payload: &JsonObject) -> Option<String> {
+    let entry_val = payload.get("modelManifestEntry");
+    let candidate = entry_val
+        .and_then(|e| e.get("family"))
+        .or_else(|| entry_val.and_then(|e| e.pointer("/importPlan/summary/family")))
+        .or_else(|| entry_val.and_then(|e| e.pointer("/importPlan/family")))
+        .or_else(|| payload.get("family"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    candidate.map(str::to_owned)
+}
+
+/// Extract an imported checkpoint's recorded weight bytes from its import record / manifest entry
+/// with zero file reads (`E2`).
+pub fn extract_imported_checkpoint_weight_bytes(payload: &JsonObject) -> Option<u64> {
+    let entry_val = payload.get("modelManifestEntry");
+    let candidates = [
+        entry_val.and_then(|e| e.pointer("/importPlan/summary/sizeBytes")),
+        entry_val.and_then(|e| e.pointer("/importPlan/sizeBytes")),
+        entry_val.and_then(|e| e.get("sizeBytes")),
+        entry_val.and_then(|e| e.get("weightBytes")),
+        payload.get("importRecord").and_then(|r| r.get("sizeBytes")),
+        payload
+            .get("importRecord")
+            .and_then(|r| r.get("weightBytes")),
+        payload.get("sizeBytes"),
+        payload.get("weightBytes"),
+    ];
+    for value in candidates.into_iter().flatten() {
+        if let Some(bytes) = value.as_u64().filter(|&b| b > 0) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+/// Return true when an imported checkpoint record explicitly declares a transformer/DiT-only
+/// artifact rather than a fused full-model checkpoint (such as SDXL).
+pub fn is_imported_checkpoint_transformer_only(payload: &JsonObject) -> bool {
+    let entry_val = payload.get("modelManifestEntry");
+    if let Some(shape) = entry_val
+        .and_then(|e| e.get("importSourceShape"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        if matches!(
+            shape.to_ascii_lowercase().as_str(),
+            "transformer" | "dit" | "unet" | "diffusion_model"
+        ) {
+            return true;
+        }
+        if matches!(
+            shape.to_ascii_lowercase().as_str(),
+            "checkpoint" | "fused" | "complete"
+        ) {
+            return false;
+        }
+    }
+    if let Some(roles) = entry_val
+        .and_then(|e| e.pointer("/importPlan/summary/layerRoles"))
+        .and_then(Value::as_array)
+    {
+        if !roles.is_empty()
+            && roles.iter().all(|role| {
+                role.as_str().is_some_and(|r| {
+                    matches!(
+                        r.trim().to_ascii_lowercase().as_str(),
+                        "transformer" | "dit" | "unet" | "diffusion_model"
+                    )
+                })
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn infer_imported_checkpoint_tier(payload: &JsonObject) -> Option<String> {
+    let entry = payload.get("modelManifestEntry").and_then(Value::as_object);
+    let raw_quant = entry
+        .and_then(|e| {
+            e.get("importQuantFormat")
+                .or_else(|| e.get("quant"))
+                .or_else(|| e.get("sourcePrecision"))
+        })
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase());
+    match raw_quant.as_deref() {
+        Some("q4" | "int4" | "nf4" | "nvfp4" | "fp4") => Some("q4".to_owned()),
+        Some(q) if q.starts_with("q8") || q.starts_with("fp8") || q.starts_with("int8") => {
+            Some("q8".to_owned())
+        }
+        Some("bf16" | "fp16" | "f16" | "fp32" | "f32") => Some("bf16".to_owned()),
+        _ => {
+            let is_imported = entry.is_some_and(|e| {
+                e.contains_key("importPlan")
+                    || e.contains_key("importSourceShape")
+                    || e.contains_key("family")
+            });
+            is_imported.then(|| "bf16".to_owned())
+        }
+    }
+}
+
+fn extract_image_tier_for_job_type(
+    job_type: &JobType,
+    payload: &JsonObject,
+    has_imported_family: bool,
+) -> Option<String> {
+    if let Some(tier) = extract_image_tier(payload) {
+        return Some(tier);
+    }
+    if has_imported_family {
+        if let Some(tier) = infer_imported_checkpoint_tier(payload) {
+            return Some(tier);
+        }
+    }
+    match job_type {
+        JobType::ImageUpscale | JobType::ImageDepth => Some("fp16".to_owned()),
+        JobType::ImageDlss5 => Some("native".to_owned()),
+        JobType::VectorGenerate => Some("bf16".to_owned()),
+        _ => None,
+    }
 }
 
 fn extract_image_tier(payload: &JsonObject) -> Option<String> {
@@ -1925,5 +2302,189 @@ mod tests {
             .clone();
         assert!(unpriced_min.unpriced_overlay);
         assert_eq!(unpriced_min.minimum_bytes, base_min.minimum_bytes);
+    }
+
+    #[test]
+    fn mma3_ac2_imported_sdxl_checkpoint_minimum_adjusts_for_import_record_bytes_without_file_reads(
+    ) {
+        let store = packaged_memory_anchors().expect("packaged anchors");
+        let registry = MinimumRegistry::default_providers();
+
+        let base_sdxl = compute_image_cell_minimum(
+            &ImageCellMinimumRequest {
+                model_id: "sdxl",
+                imported_family: None,
+                imported_weight_bytes: None,
+                imported_transformer_only: false,
+                backend: "candle",
+                tier: "bf16",
+                width: 1024,
+                height: 1024,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "image_generation",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            },
+            store,
+        )
+        .resolved()
+        .expect("packaged sdxl candle bf16 minimum")
+        .clone();
+        let sdxl_anchors = store.anchors_for_model_quant(&ModelQuantKey::image(
+            "sdxl",
+            AnchorBackend::Candle,
+            "bf16",
+        ));
+        let anchor = sdxl_anchors
+            .optimized
+            .or(sdxl_anchors.interim_source)
+            .or(sdxl_anchors.resident)
+            .expect("sdxl candle bf16 anchor");
+        let sdxl_total = anchor
+            .component_bytes
+            .expect("sdxl anchor must carry component bytes")
+            .total();
+        assert!(sdxl_total > 0, "sdxl anchor must have component bytes");
+
+        // 1. Larger imported SDXL checkpoint (+1 GiB over packaged SDXL weights) via
+        // `modelManifestEntry.importPlan.summary.sizeBytes`, pointing at a NON-EXISTENT path to
+        // prove zero file reads.
+        let delta = BYTES_PER_GIB;
+        let larger_bytes = sdxl_total + delta;
+        let larger_payload = json_obj(json!({
+            "model": "imported_sdxl_pony_v6",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "modelPath": "/nonexistent/path/must/never/be/read/pony_v6.safetensors",
+            "modelManifestEntry": {
+                "id": "imported_sdxl_pony_v6",
+                "modelFamily": "sdxl",
+                "importPlan": {
+                    "summary": {
+                        "family": "sdxl",
+                        "sizeBytes": larger_bytes
+                    }
+                }
+            }
+        }));
+        let larger_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &larger_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("imported larger sdxl minimum")
+            .clone();
+        assert_eq!(
+            larger_min.minimum_bytes,
+            base_sdxl.minimum_bytes + delta,
+            "imported SDXL checkpoint minimum must equal sdxl cell minimum adjusted by import-record bytes"
+        );
+        assert_eq!(larger_min.basis, EvidenceBasis::AnchorDerived);
+        assert_eq!(larger_min.optimized_strategy, base_sdxl.optimized_strategy);
+        assert_eq!(
+            larger_min.optimized_parameters,
+            base_sdxl.optimized_parameters
+        );
+
+        // 2. Smaller imported SDXL checkpoint (-512 MiB) via top-level `importPlan.sizeBytes`.
+        let shrink = 512 * 1024 * 1024_u64;
+        let smaller_bytes = sdxl_total - shrink;
+        let smaller_payload = json_obj(json!({
+            "model": "imported_sdxl_pruned",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "modelManifestEntry": {
+                "id": "imported_sdxl_pruned",
+                "family": "sdxl",
+                "importPlan": {
+                    "sizeBytes": smaller_bytes
+                }
+            }
+        }));
+        let smaller_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &smaller_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("imported smaller sdxl minimum")
+            .clone();
+        assert_eq!(smaller_min.minimum_bytes, base_sdxl.minimum_bytes - shrink);
+        assert_eq!(smaller_min.basis, EvidenceBasis::AnchorDerived);
+
+        // 3. Exact matching bytes equals the sdxl cell minimum.
+        let exact_payload = json_obj(json!({
+            "model": "imported_sdxl_exact",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "modelManifestEntry": {
+                "id": "imported_sdxl_exact",
+                "importPlan": {
+                    "summary": {
+                        "family": "sdxl",
+                        "sizeBytes": sdxl_total
+                    }
+                }
+            }
+        }));
+        let exact_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &exact_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("imported exact sdxl minimum")
+            .clone();
+        assert_eq!(exact_min.minimum_bytes, base_sdxl.minimum_bytes);
+    }
+
+    #[test]
+    fn mma3_image_minimum_provider_covers_detail_upscale_depth_dlss5_vector() {
+        for job_type in [
+            JobType::ImageGenerate,
+            JobType::ImageEdit,
+            JobType::ImageDetail,
+            JobType::ImageUpscale,
+            JobType::ImageDepth,
+            JobType::ImageDlss5,
+            JobType::VectorGenerate,
+        ] {
+            assert_eq!(
+                MinimumJobKind::for_job_type(&job_type),
+                Some(MinimumJobKind::Image),
+                "{job_type:?} must classify as MinimumJobKind::Image"
+            );
+        }
+        let store = packaged_memory_anchors().expect("packaged anchors");
+        let registry = MinimumRegistry::default_providers();
+        let detail_payload = json_obj(json!({
+            "model": "sdxl",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16"
+        }));
+        let detail_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageDetail,
+                &detail_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("ImageDetail resolves sdxl minimum")
+            .clone();
+        assert!(detail_min.minimum_bytes > 0);
     }
 }

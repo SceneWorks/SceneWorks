@@ -16,7 +16,8 @@
 use gen_core::{MemoryCacheState, MemoryStrategy};
 use sceneworks_core::admission::{
     AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRouteFamily, BudgetDomain,
-    BudgetUnavailable, DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+    BudgetUnavailable, ComputedMinimum, DomainBudget, EvidenceBasis, ExactReplayPin, MarginPolicy,
+    MemoryBudgetSnapshot, MemoryWarningPhase,
 };
 
 use sceneworks_core::dataset_batch_describe::{
@@ -24,7 +25,7 @@ use sceneworks_core::dataset_batch_describe::{
 };
 
 use super::budget::gib_to_bytes_rounded;
-use super::image::SnapshotBackendBudget;
+use super::image::{apply_image_minimum_policy, MinimumAwareAdmission, SnapshotBackendBudget};
 use super::{admit_dual_domain_bytes, admit_single_stage_bytes, gib_pair_to_exact_bytes};
 
 /// Admit SenseNova-U1 direct (Edit / VQA / Interleave) through [`AdmissionPipeline`]
@@ -578,5 +579,201 @@ pub fn admit_refmod_extraction(
         host_needed_bytes,
         EvidenceBasis::Floor,
         &budget,
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// SW-7419 (MMA-3): Minimum-aware bridges for utility-hosted image route families
+// (SenseNova, Iris Restoration, Iris Depth, DLSS 5, StarVector)
+// ---------------------------------------------------------------------------------------------
+
+/// Minimum-aware SenseNova-U1 direct admission (`SenseNovaDirect`, `D4`, `D8`, `E5`, `E6`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_sensenova_direct_with_minimum(
+    backend: &'static str,
+    tier: &str,
+    predicted_peak_gb: Option<f64>,
+    available_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let legacy = admit_sensenova_direct(backend, tier, predicted_peak_gb, available_gb);
+    let effective_live_bytes = live_budget_bytes.or_else(|| {
+        available_gb.map(|avail| {
+            let raw = gib_to_bytes_rounded(avail);
+            if backend == "mlx" {
+                let default_reserve = super::budget::mlx_unified_reserve_bytes(avail);
+                let reserve = minimum.map_or(default_reserve, |m| {
+                    m.reserve_rule.resolve_reserve_bytes(default_reserve)
+                });
+                raw.saturating_sub(reserve)
+            } else {
+                raw
+            }
+        })
+    });
+    apply_image_minimum_policy(
+        legacy,
+        "sensenova_u1",
+        backend,
+        tier,
+        domain,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware Iris-3B Restoration admission (`IrisRestoration`, `D4`, `D8`, `E5`, `E6`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_iris_restoration_with_minimum(
+    backend: &'static str,
+    needed_gb: f64,
+    reserve_gb: f64,
+    total_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let legacy = admit_iris_restoration(backend, needed_gb, reserve_gb, total_gb);
+    let effective_live_bytes = live_budget_bytes.or_else(|| {
+        total_gb.map(|total| {
+            let total_b = gib_to_bytes_rounded(total);
+            let default_reserve = gib_to_bytes_rounded(reserve_gb);
+            let reserve = minimum.map_or(default_reserve, |m| {
+                m.reserve_rule.resolve_reserve_bytes(default_reserve)
+            });
+            total_b.saturating_sub(reserve)
+        })
+    });
+    apply_image_minimum_policy(
+        legacy,
+        "iris_3b_restore",
+        backend,
+        "fp16",
+        domain,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware Iris-3B Monocular Depth admission (`IrisDepth`, `D4`, `D8`, `E5`, `E6`, preserving
+/// fail-closed on unavailable budget probe per `E10`).
+pub fn admit_iris_depth_with_minimum(
+    backend: &'static str,
+    needed_gb: f64,
+    available_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let legacy = admit_iris_depth(backend, needed_gb, available_gb);
+    let effective_live_bytes = live_budget_bytes.or_else(|| available_gb.map(gib_to_bytes_rounded));
+    apply_image_minimum_policy(
+        legacy,
+        "iris_3b_depth",
+        backend,
+        "fp16",
+        domain,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware DLSS 5 pre-flight VRAM admission (`Dlss5`, `D4`, `D8`, `E5`, `E6`).
+pub fn admit_dlss5_with_minimum(
+    needed_gb: f64,
+    free_vram_gb: Option<f64>,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let legacy = admit_dlss5(needed_gb, free_vram_gb);
+    let effective_live_bytes = live_budget_bytes.or_else(|| free_vram_gb.map(gib_to_bytes_rounded));
+    apply_image_minimum_policy(
+        legacy,
+        "dlss5",
+        "candle",
+        "native",
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        effective_live_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
+    )
+}
+
+/// Minimum-aware StarVector static device-memory admission (`VectorStarVector`, `D4`, `D8`, `E5`,
+/// `E6`, preserving fail-closed on unavailable device memory and structural contract checks).
+pub fn admit_starvector_memory_with_minimum(
+    model_id: &str,
+    backend: &'static str,
+    required_bytes: u64,
+    available_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> MinimumAwareAdmission {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let legacy = admit_starvector_memory(model_id, backend, required_bytes, available_bytes);
+    apply_image_minimum_policy(
+        legacy,
+        model_id,
+        backend,
+        "static_floor",
+        domain,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        minimum,
+        available_bytes,
+        exact_replay,
+        None,
+        true,
+        None,
     )
 }

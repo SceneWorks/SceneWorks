@@ -989,7 +989,7 @@ pub(super) fn start_cached_gen_stream_with_request_state_using_prepared<P, D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
@@ -1085,7 +1085,7 @@ pub(super) fn start_cached_gen_stream_with_request_state_using_owned_prepared<P,
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     factory: CachedGeneratorFactory<L>,
     prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
@@ -1112,6 +1112,7 @@ where
         + Send
         + 'static,
 {
+    let load: crate::generator_cache::GeneratorRequestLoad = spec.into();
     let cancel = CancelFlag::new();
     let prepare_cancel = cancel.clone();
     let prepare_job_id = job_id.clone();
@@ -1128,7 +1129,7 @@ where
         crate::generator_cache::with_cached_generator_for_request_using_cache_prepared(
             factory.cache,
             engine_id,
-            spec,
+            load,
             load_error_context,
             move || {
                 trace_flux_owner(&prepare_job_id, engine_id, "prepare_begin");
