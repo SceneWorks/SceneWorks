@@ -139,10 +139,18 @@ impl CatalogDirectory {
     /// process dies during a write, the next generation validates the bytes.
     pub fn write_new(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         use std::io::Write;
+        self.write_new_with(name, |file| file.write_all(bytes))
+    }
+
+    pub(crate) fn write_new_with(
+        &self,
+        name: &str,
+        write: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> io::Result<()> {
         let name = std::ffi::OsStr::new(name);
         validate_component(name)?;
         let mut file = open_child_file(&self.0, name, true)?;
-        let result = file.write_all(bytes).and_then(|()| file.sync_all());
+        let result = write(&mut file).and_then(|()| file.sync_all());
         drop(file);
         if result.is_err() {
             let _ = unlink_child_file(&self.0, name);

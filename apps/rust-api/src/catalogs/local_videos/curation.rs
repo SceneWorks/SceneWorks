@@ -15,7 +15,7 @@ use crate::catalogs::{catalog_call, CancelOnDrop};
 use crate::file_serving::parse_single_byte_range;
 use crate::{ApiError, ApiJson, AppState};
 
-fn source_for_shot(
+pub(super) fn source_for_shot(
     catalog: &Catalog,
     record: &CatalogRecord,
 ) -> Result<(PathBuf, VideoSource, VideoShot), CatalogError> {

@@ -196,7 +196,7 @@ async fn timeline_from_stderr(pipe: ChildStderr) -> io::Result<Inspection> {
     }
 }
 
-fn video_command(input: &Path, format: &str) -> Command {
+pub(super) fn media_command(input: &Path, format: &str) -> Command {
     let mut command = Command::new(ffmpeg_program("ffmpeg"));
     command.args([
         "-hide_banner",
@@ -219,7 +219,13 @@ fn video_command(input: &Path, format: &str) -> Command {
     if format == "mov" {
         command.args(["-enable_drefs", "0", "-use_absolute_path", "0"]);
     }
-    command.arg("-i").arg(input).args([
+    command.arg("-i").arg(input);
+    command
+}
+
+fn video_command(input: &Path, format: &str) -> Command {
+    let mut command = media_command(input, format);
+    command.args([
         "-map",
         "0:v:0",
         "-an",
@@ -300,7 +306,9 @@ pub(super) async fn thumbnail(
     Ok(())
 }
 
-fn process_error(error: sceneworks_core::media_process::ProcessError<io::Error>) -> io::Error {
+pub(super) fn process_error(
+    error: sceneworks_core::media_process::ProcessError<io::Error>,
+) -> io::Error {
     use sceneworks_core::media_process::ProcessError;
     match error {
         ProcessError::Spawn(error) if error.kind() == io::ErrorKind::NotFound => {

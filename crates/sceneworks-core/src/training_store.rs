@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ use crate::dataset_quality::{
     caption_hash, CachedTier0Scalars, DatasetEmbeddings, DatasetFaceRecords, QualityAck,
     QualityCheck,
 };
-use crate::hashing::sha256_bytes;
+use crate::hashing::{sha256_bytes, sha256_reader_with, ReadEvent};
 use crate::project_store::{connect_project_db_migrated, ProjectStoreError, ProjectStoreResult};
 use crate::store_util::{
     atomic_write, ensure_column, is_safe_id, is_safe_relative_path, parse_string_enum, random_hex,
@@ -23,9 +24,9 @@ use crate::store_util::{
 };
 use crate::time::utc_now;
 use crate::training::{
-    caption_with_trigger_words, max_training_reference_images, Caption, CaptionMode, CaptionSource,
-    TrainingDataset, TrainingDatasetItem, TrainingDatasetReference, TrainingDatasetStatus,
-    TrainingModality, TRAINING_CONTRACT_SCHEMA_VERSION,
+    max_training_reference_images, Caption, CaptionMode, CaptionSource, TrainingDataset,
+    TrainingDatasetItem, TrainingDatasetReference, TrainingDatasetStatus, TrainingModality,
+    TRAINING_CONTRACT_SCHEMA_VERSION,
 };
 
 /// Which Iris training sidecar of a dataset item ([`TrainingDatasetStore::set_iris_item_sidecar`]).
@@ -440,12 +441,18 @@ impl TrainingDatasetStore {
         }
         let name = validated_dataset_name(&input.name)?;
         let modality = input.modality.unwrap_or(TrainingModality::Image);
-        validate_supported_modality(&modality)?;
+        let media_subdir = match modality {
+            TrainingModality::Video if protected_source.is_some() => "videos",
+            _ => {
+                validate_supported_modality(&modality)?;
+                "images"
+            }
+        };
         let dataset_id = format!("ds_{}", random_hex(16)?);
         let output = ExternalDatasetOutput::create(
             &self.project_path,
             &dataset_id,
-            "images",
+            media_subdir,
             protected_source,
         )?;
         let now = utc_now();
@@ -527,6 +534,13 @@ impl TrainingDatasetStore {
             dataset.character_id = Some(character_id);
         }
         if let Some(mut items) = input.items {
+            if dataset.modality == TrainingModality::Video {
+                update_video_dataset_items(&mut dataset, items, &input.preserve_caption_item_ids)?;
+                dataset.version = dataset.version.saturating_add(1);
+                dataset.updated_at = utc_now();
+                self.save_dataset(&dataset)?;
+                return Ok(dataset);
+            }
             // Resolve preservation against the current manifest inside the store mutation,
             // not a frontend GET followed by PATCH that can race a completed caption job.
             for item in &mut items {
@@ -1863,7 +1877,7 @@ fn write_dataset_caption_sidecars(
     for item in &dataset.items {
         let image_path = dataset_item_path(project_path, dataset, item)?;
         let caption_path = image_path.with_extension("txt");
-        let text = caption_with_trigger_words(&item.caption.text, &item.caption.trigger_words);
+        let text = item.caption.effective_text();
         if text.trim().is_empty() {
             // An uncaptioned image has no sidecar, including after an explicit caption clear.
             match fs::remove_file(&caption_path) {
@@ -1905,7 +1919,7 @@ fn materialize_items(
         )?;
         // Stage captions beside the images before the directory swap, so a save neither
         // loses generated sidecars nor creates files for uncaptioned images.
-        let text = caption_with_trigger_words(&item.caption.text, &item.caption.trigger_words);
+        let text = item.caption.effective_text();
         if !text.trim().is_empty() {
             write_text(
                 &media_dir.join(format!("{}.txt", item.id)),
@@ -2052,7 +2066,6 @@ fn materialize_external_item(
     item_id: String,
     now: &str,
 ) -> ProjectStoreResult<TrainingDatasetItem> {
-    validate_supported_modality(modality)?;
     crate::training::iris::validate_item_iris_extras(&input.extra)
         .map_err(ProjectStoreError::BadRequest)?;
     crate::training::iris::curricula::validate_item_split(&input.extra)
@@ -2070,44 +2083,35 @@ fn materialize_external_item(
             "Verified dataset source must be a regular file".to_owned(),
         ));
     }
-    ensure_supported_item_mime(&source_path, modality)?;
-    let item = input.item;
-    if !item.references.is_empty() {
+    if !input.item.references.is_empty()
+        || (*modality == TrainingModality::Video && input.item.control_image_path.is_some())
+    {
         return Err(ProjectStoreError::BadRequest(
             "Catalog-materialized dataset items cannot carry edit reference images".to_owned(),
         ));
     }
-    let bytes = fs::read(&source_path)?;
-    let source_kind = crate::media_convert::sniff_image_kind(&bytes).ok_or_else(|| {
-        ProjectStoreError::BadRequest("Verified dataset source was not an image".to_owned())
-    })?;
-    if !source_kind.is_natively_supported() {
-        return Err(ProjectStoreError::BadRequest(
-            "Verified dataset source must use PNG, JPEG, or WebP".to_owned(),
-        ));
-    }
-    let extension = format!(".{}", source_kind.canonical().0);
-    let relative_path = format!("images/{item_id}{extension}");
+    let (relative_path, content_hash) = if *modality == TrainingModality::Video {
+        let filename = format!("{item_id}.mp4");
+        let mut file = fs::File::open(&source_path)?;
+        let mut header = [0; 12];
+        file.read_exact(&mut header)?;
+        if &header[4..8] != b"ftyp" || input.expected_width == 0 || input.expected_height == 0 {
+            return Err(ProjectStoreError::BadRequest(
+                "Verified clip must be an MP4 with measured dimensions".to_owned(),
+            ));
+        }
+        file.rewind()?;
+        copy_verified_video(media_dir, &filename, file, &input.expected_content_hash)?;
+        (
+            format!("videos/{filename}"),
+            input.expected_content_hash.clone(),
+        )
+    } else {
+        copy_verified_image(media_dir, &source_path, &input, &item_id)?
+    };
+    let item = input.item;
     let control_image_path = validated_control_image_path(item.control_image_path)?;
     let caption = item.caption.unwrap_or_default();
-    let size = imagesize::blob_size(&bytes).map_err(|_| {
-        ProjectStoreError::BadRequest(
-            "Verified dataset image dimensions could not be read".to_owned(),
-        )
-    })?;
-    if size.width != input.expected_width as usize || size.height != input.expected_height as usize
-    {
-        return Err(ProjectStoreError::BadRequest(
-            "Persisted dataset image dimensions changed during materialization".to_owned(),
-        ));
-    }
-    let content_hash = sha256_bytes(&bytes);
-    if content_hash != input.expected_content_hash {
-        return Err(ProjectStoreError::BadRequest(
-            "Persisted dataset image failed content verification".to_owned(),
-        ));
-    }
-    media_dir.write_new(&format!("{item_id}{extension}"), &bytes)?;
     Ok(TrainingDatasetItem {
         id: item_id,
         asset_id: None,
@@ -2133,6 +2137,126 @@ fn materialize_external_item(
         added_at: now.to_owned(),
         extra: forward_compatible_item_extra(input.extra),
     })
+}
+
+fn copy_verified_image(
+    media_dir: &CatalogDirectory,
+    source_path: &Path,
+    input: &ExternalTrainingDatasetItemInput,
+    item_id: &str,
+) -> ProjectStoreResult<(String, String)> {
+    ensure_supported_item_mime(source_path, &TrainingModality::Image)?;
+    let bytes = fs::read(source_path)?;
+    let source_kind = crate::media_convert::sniff_image_kind(&bytes).ok_or_else(|| {
+        ProjectStoreError::BadRequest("Verified dataset source was not an image".to_owned())
+    })?;
+    if !source_kind.is_natively_supported() {
+        return Err(ProjectStoreError::BadRequest(
+            "Verified dataset source must use PNG, JPEG, or WebP".to_owned(),
+        ));
+    }
+    let extension = format!(".{}", source_kind.canonical().0);
+    let relative_path = format!("images/{item_id}{extension}");
+    let size = imagesize::blob_size(&bytes).map_err(|_| {
+        ProjectStoreError::BadRequest(
+            "Verified dataset image dimensions could not be read".to_owned(),
+        )
+    })?;
+    if size.width != input.expected_width as usize || size.height != input.expected_height as usize
+    {
+        return Err(ProjectStoreError::BadRequest(
+            "Persisted dataset image dimensions changed during materialization".to_owned(),
+        ));
+    }
+    let content_hash = sha256_bytes(&bytes);
+    if content_hash != input.expected_content_hash {
+        return Err(ProjectStoreError::BadRequest(
+            "Persisted dataset image failed content verification".to_owned(),
+        ));
+    }
+    media_dir.write_new(&format!("{item_id}{extension}"), &bytes)?;
+    Ok((relative_path, content_hash))
+}
+
+fn copy_verified_video(
+    directory: &CatalogDirectory,
+    filename: &str,
+    source: fs::File,
+    expected_hash: &str,
+) -> io::Result<()> {
+    directory.write_new_with(filename, |file| {
+        let (hash, _) = sha256_reader_with(source, |_, event| {
+            if let ReadEvent::After(bytes) = event {
+                file.write_all(bytes)?;
+            }
+            Ok(())
+        })?;
+        if hash != expected_hash {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Verified clip bytes changed",
+            ));
+        }
+        Ok(())
+    })
+}
+
+// A video item is already encoded, verified and owned by this dataset. Studio edits
+// may change its caption/order/display name, but cannot replace its media or provenance.
+fn update_video_dataset_items(
+    dataset: &mut TrainingDataset,
+    inputs: Vec<TrainingDatasetItemInput>,
+    preserve_caption_item_ids: &[String],
+) -> ProjectStoreResult<()> {
+    let ids = assign_item_ids(inputs.iter())?;
+    let mut saved: HashMap<_, _> = std::mem::take(&mut dataset.items)
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    let now = utc_now();
+    dataset.items = ids
+        .into_iter()
+        .zip(inputs)
+        .map(|(id, input)| {
+            let mut item = saved.remove(&id).ok_or_else(|| {
+                ProjectStoreError::BadRequest(
+                    "Add verified video clips from Dataset Catalogs.".to_owned(),
+                )
+            })?;
+            if input.id.as_deref() != Some(id.as_str())
+                || input.asset_id.is_some()
+                || !input.references.is_empty()
+                || input.control_image_path.is_some()
+                || input.path.as_ref().is_some_and(|path| {
+                    *path != item.path
+                        && *path != format!("training/datasets/{}/{}", dataset.id, item.path)
+                })
+            {
+                return Err(ProjectStoreError::BadRequest(
+                    "Video edits must refer to existing dataset clips.".to_owned(),
+                ));
+            }
+            if let Some(display_name) = input.display_name {
+                item.display_name = display_name;
+            }
+            if let Some(caption) = input
+                .caption
+                .filter(|_| !preserve_caption_item_ids.contains(&id))
+            {
+                validate_caption_input_mode(Some(&caption))?;
+                item.caption = Caption {
+                    text: caption.text,
+                    source: caption.source.unwrap_or(CaptionSource::Manual),
+                    trigger_words: caption.trigger_words,
+                    mode: caption.mode,
+                    updated_at: Some(now.clone()),
+                    extra: Default::default(),
+                };
+            }
+            Ok(item)
+        })
+        .collect::<ProjectStoreResult<_>>()?;
+    Ok(())
 }
 
 /// Resolves every input's item ID up front. Explicit IDs are validated and must be unique; an

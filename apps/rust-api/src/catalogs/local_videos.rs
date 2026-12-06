@@ -1,12 +1,21 @@
 //! Local video catalogs index presentation timestamps and JPEG previews. Original
 //! media remains in its selected source folder and all shot edits are metadata.
 
+mod captions;
+mod clip_media;
 mod curation;
 mod inspect;
+mod training_dataset;
 
+pub(crate) use captions::{
+    get_video_caption, persist_completed_motion_caption, queue_motion_caption, update_video_caption,
+};
 #[cfg(test)]
 pub(crate) use curation::edit_shot;
 pub(crate) use curation::{catalog_record_video, edit_video_shot};
+pub(crate) use training_dataset::{
+    build_video_dataset, export_video_dataset, preview_video_dataset,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
@@ -100,6 +109,14 @@ impl VideoShot {
             duration_us: timeline[timeline.len() - 1],
             manual,
         })
+    }
+}
+
+fn check_cancelled(token: &CancellationToken) -> io::Result<()> {
+    if token.is_cancelled() {
+        Err(io::ErrorKind::Interrupted.into())
+    } else {
+        Ok(())
     }
 }
 

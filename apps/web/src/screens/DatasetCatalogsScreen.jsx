@@ -9,6 +9,8 @@ import { catalogThumbnailUrl } from "../api/media.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { CatalogImageShortlist } from "./CatalogImageShortlist.jsx";
+import { CatalogVideoDataset } from "./CatalogVideoDataset.jsx";
+import { CatalogVideoCaption } from "./CatalogVideoCaption.jsx";
 import { RequiredModelsNotice } from "../components/RequiredModelsNotice.jsx";
 import { PERSON_DETECT_MODEL_ID, POSE_DETECT_MODEL_ID } from "../constants.js";
 import { missingRequiredModels } from "../modelEligibility.js";
@@ -778,6 +780,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
       {sourceKind === LOCAL_IMAGE_SOURCE_KIND ? (
         <CatalogImageShortlist key={catalogId} catalogId={catalogId} token={token} projects={projects} />
       ) : null}
+      {localVideo ? <CatalogVideoDataset key={catalogId} catalogId={catalogId} token={token} projects={projects} /> : null}
       {!local ? <form className="catalog-materialize-form" noValidate onSubmit={materializeResults}>
         <div className="catalog-section-heading">
           <div>
@@ -938,6 +941,10 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
               onEdit={(operation) => editVideoShot(selectedRecord, operation)}
               record={selectedRecord}
             />
+          ) : null}
+          {localVideo && reviewable(selectedRecord) && selectedRecord.metadata?.videoShot ? (
+            <CatalogVideoCaption catalogId={catalogId} record={selectedRecord} token={token}
+              key={`caption:${selectedRecord.id}:${selectedRecord.metadata.acquisition.contentHash}`} />
           ) : null}
           {(!local || selectedRecord.metadata?.caption) ? <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p> : null}
           {!local ? <code>{JSON.stringify(selectedRecord.metadata?.analysis ?? {}, null, 2)}</code> : null}

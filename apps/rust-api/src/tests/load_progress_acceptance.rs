@@ -18,6 +18,7 @@ mod sensenova_product;
 
 #[path = "qwen4_describer_acceptance.rs"]
 mod qwen4_describer;
+pub(super) use qwen4_describer::{fresh_hub as fresh_qwen4_hub, seed_q4_describer_without_weights};
 
 type Result<T> = std::result::Result<T, String>;
 fn require(ok: bool, message: impl Into<String>) -> Result<()> {

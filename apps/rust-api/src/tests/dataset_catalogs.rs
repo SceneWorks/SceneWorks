@@ -4756,3 +4756,465 @@ async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
         .unwrap();
     assert_eq!(preview.status(), StatusCode::NOT_FOUND);
 }
+
+async fn create_video_catalog_fixture(
+    app: &axum::Router,
+    state: &crate::AppState,
+    temporary: &tempfile::TempDir,
+    audio_variants: bool,
+) -> (String, std::path::PathBuf, Vec<Value>) {
+    let source = temporary.path().join("owned-video-source");
+    std::fs::create_dir_all(&source).unwrap();
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let fixtures: &[(&str, &str, Option<&str>)] = if audio_variants {
+        &[
+            (
+                "adjacent.mp4",
+                "segments",
+                Some("sine=frequency=740:sample_rate=16000:duration=1"),
+            ),
+            (
+                "silent.mp4",
+                "0.5",
+                Some("anullsrc=r=16000:cl=stereo:d=0.5"),
+            ),
+            ("no-audio.mp4", "0.5", None),
+            ("short.mp4", "0.167", None),
+            (
+                "rejected.mp4",
+                "0.5",
+                Some("sine=frequency=220:sample_rate=16000:duration=0.5"),
+            ),
+        ]
+    } else {
+        &[("motion.mp4", "1", None)]
+    };
+    for &(name, duration, audio) in fixtures {
+        let mut command = std::process::Command::new(&ffmpeg);
+        command.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-filter_complex_threads",
+            "1",
+        ]);
+        if duration == "segments" {
+            command.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=96x64:r=24:d=0.5",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=white:s=96x64:r=24:d=0.5",
+            ]);
+        } else {
+            command.args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=green:s=96x64:r=24:d={duration}"),
+            ]);
+        }
+        if let Some(audio) = audio {
+            command.args(["-f", "lavfi", "-i", audio]);
+        }
+        if duration == "segments" {
+            command.args([
+                "-filter_complex",
+                "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+                "-map",
+                "[v]",
+                "-map",
+                "2:a",
+            ]);
+        }
+        if name == "silent.mp4" {
+            command.args(["-vf", "select=not(eq(n\\,3)+eq(n\\,6))", "-fps_mode", "vfr"]);
+        }
+        let output = command
+            .args([
+                "-c:v", "mpeg4", "-g", "1", "-threads", "1", "-c:a", "aac", "-ac", "2",
+            ])
+            .arg(source.join(name))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let (status, catalog) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({
+            "name": "Video clips", "path": temporary.path().join("video-catalog"),
+            "sourceConfig": {"kind":"local_videos", "paths":[source], "options":{}},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{catalog}");
+    let prefix = format!("/api/v1/catalogs/{}", catalog["id"].as_str().unwrap());
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, fixtures.len() as u64).await;
+    let (_, page) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/curation/query"),
+        json!({"limit":20}),
+    )
+    .await;
+    (prefix, source, page["items"].as_array().unwrap().clone())
+}
+
+#[tokio::test]
+async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offline() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let (app, state) = create_app_with_state(test_settings(&temporary)).unwrap();
+    let (prefix, source, records) =
+        create_video_catalog_fixture(&app, &state, &temporary, true).await;
+    let mut captioned_record = None;
+    for record in &records {
+        let record_id = record["id"].as_str().unwrap();
+        let relative = &record["metadata"]["localSource"]["relativePath"];
+        let hash = &record["metadata"]["acquisition"]["contentHash"];
+        let decision = if relative == "rejected.mp4" {
+            "exclude"
+        } else {
+            "include"
+        };
+        let (status, result) = request(
+            app.clone(),
+            "PUT",
+            &format!("{prefix}/records/{record_id}/review"),
+            json!({"decision":decision, "expectedContentHash": hash}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        if relative == "adjacent.mp4" && record["metadata"]["videoShot"]["startFrame"] == 0 {
+            let (status, result) = request(
+                app.clone(),
+                "PUT",
+                &format!("{prefix}/records/{record_id}/video-caption"),
+                json!({"text":"First shot in black", "expectedContentHash":hash}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{result}");
+            captioned_record = Some(record_id);
+        }
+    }
+    let captioned_record = captioned_record.unwrap();
+    let preview_path = format!("{prefix}/video-dataset/preview");
+    let mut profile = json!({"target":"ltx25", "geometry":{"width":512,"height":512,"frames":9,"fps":24},
+        "trimEnd":false,"perSourceCap":1});
+    let (status, preview) = request(app.clone(), "POST", &preview_path, profile.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert!(
+        preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["omission"] == "end_trim_required"),
+        "{preview}"
+    );
+    profile["trimEnd"] = json!(true);
+    let (status, preview) = request(app.clone(), "POST", &preview_path, profile.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let rows = preview["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5, "{preview}");
+    assert!(
+        rows.iter()
+            .any(|row| row["relativePath"] == "short.mp4" && row["omission"] == "too_short"),
+        "{preview}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["relativePath"] == "no-audio.mp4" && row["omission"] == "missing_audio"),
+        "{preview}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["relativePath"] == "adjacent.mp4" && row["omission"] == "source_cap"),
+        "{preview}"
+    );
+    assert!(
+        rows.iter().any(|row| row["relativePath"] == "silent.mp4"
+            && row["hasAudio"] == true
+            && row["omission"].is_null()),
+        "{preview}"
+    );
+    let chosen = rows
+        .iter()
+        .find(|row| row["recordId"] == captioned_record)
+        .unwrap();
+    assert_eq!(chosen["outputRange"]["endFrame"], 9);
+    assert_eq!(chosen["outputRange"]["endUs"], 375_000);
+    assert_eq!(chosen["caption"], "First shot in black");
+
+    let mut portable = profile.clone();
+    portable["target"] = json!("portable_mp4");
+    let (status, portable_preview) =
+        request(app.clone(), "POST", &preview_path, portable.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{portable_preview}");
+    assert!(
+        portable_preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["relativePath"] == "no-audio.mp4" && row["omission"].is_null()),
+        "{portable_preview}"
+    );
+
+    let (_, project) = create_project_with_request(app.clone(), &"Video workspace", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let build_path = format!("{prefix}/video-dataset/build");
+    let mut body = json!({"projectId": project_id, "name":"Verified clips", "profile":profile,
+        "fingerprint":preview["fingerprint"], "acknowledgeOmissions":true, "acknowledgeUncaptioned":false,
+        "idempotencyKey":"verified-video-retry"});
+    let (status, refused) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    body["acknowledgeUncaptioned"] = json!(true);
+    let changed = source.join("silent.mp4");
+    let moved = source.join("silent.offline");
+    std::fs::rename(&changed, &moved).unwrap();
+    let (status, unavailable) = request(app.clone(), "POST", &preview_path, profile.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{unavailable}");
+    assert!(
+        unavailable["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["relativePath"] == "silent.mp4" && row["omission"] == "unavailable"),
+        "{unavailable}"
+    );
+    let (status, refusal) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+    std::fs::rename(&moved, &changed).unwrap();
+    let (status, built) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{built}");
+    assert_eq!(built["materializedCount"], 2);
+    let dataset = &built["dataset"];
+    assert_eq!(dataset["modality"], "video");
+    let first = &dataset["items"][0];
+    assert_eq!(first["id"], captioned_record);
+    assert_eq!(first["videoSource"]["selectedRange"]["endUs"], 375_000);
+    assert_eq!(first["videoSource"]["profile"]["geometry"]["frames"], 9);
+    assert_eq!(first["videoSource"]["contentHash"], chosen["sourceHash"]);
+    let item_path = first["path"].as_str().unwrap();
+    assert!(item_path.starts_with("videos/") && item_path.ends_with(".mp4"));
+
+    let (status, exported_profile) = request(
+        app.clone(),
+        "POST",
+        &build_path,
+        json!({
+            "projectId": project_id, "name": "Portable clips", "profile": portable,
+            "fingerprint": portable_preview["fingerprint"], "acknowledgeOmissions": true,
+            "acknowledgeUncaptioned": true, "idempotencyKey": "portable-video-retry",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{exported_profile}");
+    assert!(exported_profile["dataset"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["videoSource"]["relativePath"] == "no-audio.mp4"
+            && item["videoSource"]["hasAudio"] == false));
+    std::fs::rename(&source, temporary.path().join("source-offline")).unwrap();
+    let (status, replay) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["dataset"]["id"], dataset["id"]);
+    body["name"] = json!("Different request");
+    let (status, refused) = request(app.clone(), "POST", &build_path, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    let dataset_id = dataset["id"].as_str().unwrap();
+    let dataset_path = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+    let (_, reopened) = request(app.clone(), "GET", &dataset_path, Value::Null).await;
+    assert_eq!(reopened["items"], dataset["items"]);
+    let edited = json!({"name":"Edited video", "modality":"video",
+        "items": dataset["items"].as_array().unwrap().iter().enumerate().map(|(index, item)| json!({
+            "id": item["id"], "path": format!("training/datasets/{dataset_id}/{}", item["path"].as_str().unwrap()),
+            "caption": {"text": if index == 0 {"Edited black shot"} else {""}, "source":"manual"},
+        })).collect::<Vec<_>>()
+    });
+    let (status, updated) = request(app.clone(), "PATCH", &dataset_path, edited).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["modality"], "video");
+    assert_eq!(updated["items"][0]["videoSource"], first["videoSource"]);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{dataset_path}/video-export"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), 4);
+    {
+        let mut clip = archive.by_name(&format!("{captioned_record}.mp4")).unwrap();
+        let export = temporary.path().join("black-from-archive.mp4");
+        std::io::copy(&mut clip, &mut std::fs::File::create(&export).unwrap()).unwrap();
+        let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+        let decode = |arguments: &[&str]| {
+            let output = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+                .arg(&export)
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        let rgb = decode(&[
+            "-an",
+            "-vf",
+            "scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]);
+        assert_eq!(
+            rgb,
+            vec![0; 9 * 3],
+            "A neighboring white shot must not enter the clip."
+        );
+        let pcm = decode(&["-vn", "-f", "s16le", "pipe:1"]);
+        assert!(
+            pcm.iter().any(|&byte| byte != 0),
+            "The source tone must survive export."
+        );
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name(&format!("{captioned_record}.txt")).unwrap(),
+        &mut text,
+    )
+    .unwrap();
+    assert_eq!(text, "Edited black shot\n");
+    assert_eq!(archive.by_index(3).unwrap().size(), 0);
+}
+
+#[tokio::test]
+async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_ranges() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_REPO;
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+    let (_hub_guard, hub) = super::load_progress_acceptance::fresh_qwen4_hub(&settings);
+    super::load_progress_acceptance::seed_q4_describer_without_weights(&settings, &hub);
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (prefix, _, records) = create_video_catalog_fixture(&app, &state, &temporary, false).await;
+    let record = &records[0];
+    let record_id = record["id"].as_str().unwrap();
+    let hash = &record["metadata"]["acquisition"]["contentHash"];
+    let caption_path = format!("{prefix}/records/{record_id}/video-caption");
+    let queue =
+        json!({"expectedContentHash":hash, "model":QWEN4_35B_A3B_DESCRIBER_REPO, "variant":"q4"});
+    for (index, generated) in [
+        "The subject moves right.",
+        "The camera pans left.",
+        "This is a stale result.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{queued}");
+        let job_id = queued["id"].as_str().unwrap();
+        let job = state.jobs_store.get_job(job_id).unwrap();
+        let samples = job.payload["imagePaths"].as_array().unwrap();
+        assert_eq!(samples.len(), 6);
+        assert_eq!(
+            job.payload["sampleFrameIndices"],
+            json!([0, 4, 9, 13, 18, 23])
+        );
+        assert!(job.payload["sampleTimestampsUs"]
+            .as_array()
+            .unwrap()
+            .windows(2)
+            .all(|times| times[0].as_u64().unwrap() < times[1].as_u64().unwrap()));
+        assert!(samples
+            .windows(2)
+            .all(|pair| pair[0].as_str().unwrap() < pair[1].as_str().unwrap()));
+        assert!(samples
+            .iter()
+            .all(|sample| std::path::Path::new(sample.as_str().unwrap()).is_file()));
+        if index == 1 {
+            let (status, saved) = request(
+                app.clone(),
+                "PUT",
+                &caption_path,
+                json!({"expectedContentHash":hash,"text":"Manual description"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(saved["jobId"], job_id);
+        }
+        if index == 2 {
+            let (status, updated) = request(
+                app.clone(),
+                "POST",
+                &format!("{prefix}/video-shots"),
+                json!({"operation":"trim","recordId":record_id,"expectedContentHash":hash,
+                    "start":{"frame":0}, "end":{"frame":12}}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{updated}");
+        }
+        let route = if cfg!(target_os = "macos") {
+            TestPortableRoute::MlxMacos
+        } else if cfg!(windows) {
+            TestPortableRoute::CandleWindows
+        } else {
+            TestPortableRoute::CandleLinux
+        };
+        let worker = format!("motion-worker-{index}");
+        let claim =
+            claim_job_as_worker_on_route(&app, job_id, &worker, &["gpu", "prompt_refine"], route)
+                .await;
+        let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{job_id}/progress"),
+            with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Caption ready.",
+                "workerId":worker,"result":{"refinedPrompt":generated}}), &claim)).await;
+        assert_eq!(status, StatusCode::OK, "{completed}");
+        let (status, view) = request(app.clone(), "GET", &caption_path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        if index < 2 {
+            assert_eq!(view["generated"], generated);
+            assert!(view["jobId"].is_null());
+        } else {
+            assert!(view["generated"].is_null(), "{view}");
+            assert_ne!(view["contentHash"], *hash);
+        }
+        if index == 1 {
+            assert_eq!(view["manual"], "Manual description");
+        }
+    }
+}

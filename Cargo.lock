@@ -7927,6 +7927,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "uuid",
+ "zip",
 ]
 
 [[package]]

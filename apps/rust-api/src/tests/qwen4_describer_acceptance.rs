@@ -94,7 +94,7 @@ pub(super) fn setup_only() -> bool {
 }
 
 /// The run-owned empty hub the install writes into. Hold the guard for the whole run.
-pub(super) fn fresh_hub(
+pub(in crate::tests) fn fresh_hub(
     settings: &Settings,
 ) -> (
     sceneworks_core::hf_home::test_support::CacheRootGuard,
@@ -1165,20 +1165,15 @@ fn the_hub_inventory_reads_snapshot_files_of_each_repository() {
     );
 }
 
-/// The enqueue-time checks of (c) and (d) against the real routes on an empty hub with one staged
-/// tier. No worker, no model and no network: admission reads the offline test ledger.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn refusals_and_the_default_describer_without_a_model() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut settings = test_settings(&temp);
-    settings.host_os = os().into();
-    super::super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    let (_guard, hub) = fresh_hub(&settings);
+pub(in crate::tests) fn seed_q4_describer_without_weights(
+    settings: &Settings,
+    hub: &std::path::Path,
+) {
     // Stage q4 exactly where its download leaves it: one file per selector.
     let row = tier_row(&model_entry(MODEL_ID).unwrap(), "q4").unwrap();
     let cache =
         huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
-    assert!(cache.starts_with(&hub));
+    assert!(cache.starts_with(hub));
     let revision = row["revision"].as_str().unwrap();
     std::fs::create_dir_all(cache.join("refs")).unwrap();
     std::fs::write(cache.join("refs/main"), revision).unwrap();
@@ -1193,6 +1188,18 @@ async fn refusals_and_the_default_describer_without_a_model() {
         };
         std::fs::write(path, body).unwrap();
     }
+}
+
+/// The enqueue-time checks of (c) and (d) against the real routes on an empty hub with one staged
+/// tier. No worker, no model and no network: admission reads the offline test ledger.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refusals_and_the_default_describer_without_a_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut settings = test_settings(&temp);
+    settings.host_os = os().into();
+    super::super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+    let (_guard, hub) = fresh_hub(&settings);
+    seed_q4_describer_without_weights(&settings, &hub);
     let app = create_app(settings).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

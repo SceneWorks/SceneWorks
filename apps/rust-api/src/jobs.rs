@@ -217,6 +217,21 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    if payload.job_type == JobType::PromptRefine
+        && payload
+            .payload
+            .get("task")
+            .and_then(Value::as_str)
+            .is_some_and(|task| {
+                task.trim().eq_ignore_ascii_case(
+                sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_DESCRIBE_TASK,
+            )
+            })
+    {
+        return Err(ApiError::bad_request(
+            "Submit a catalog shot through its video caption route.",
+        ));
+    }
     if payload.job_type == JobType::ImageAiAnalysis {
         return Err(ApiError::bad_request(
             "Submit an original through the project's image analysis route",
@@ -3759,6 +3774,7 @@ async fn apply_progress_side_effects(
             .and_then(Value::as_bool)
             == Some(true);
     if matches!(job.status, JobStatus::Completed) || canceled_with_export {
+        crate::catalogs::local_videos::persist_completed_motion_caption(state, &job).await?;
         if let Some(status) = register_completed_training_lora(state, &job_id).await {
             result.extend(status);
         }
