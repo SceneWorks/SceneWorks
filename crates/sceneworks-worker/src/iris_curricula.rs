@@ -307,6 +307,10 @@ mod tests {
             verify_repa_teacher_file(&store, &file),
             Ok(SourceVerification::Reused)
         );
+        // Windows can give two rapid writes the same change-time tick. This
+        // fixture tests a changed ctime with a restored mtime, beyond that tick.
+        #[cfg(windows)]
+        std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&file, b"TEACHER WEIGHTS").unwrap();
         settle();
         let error = verify_repa_teacher_file(&store, &file).expect_err("rewritten teacher");

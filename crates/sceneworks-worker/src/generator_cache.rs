@@ -115,8 +115,8 @@ static GENERATOR_WORKER: OnceLock<mpsc::Sender<GeneratorJob>> = OnceLock::new();
 /// refcounted, and dropping the last reference destroys it out from under the thread that still has
 /// it current (a later `mem_get_info` then fails with `CUDA_ERROR_CONTEXT_IS_DESTROYED`).
 ///
-/// Holding it only for the load keeps eviction reclaim intact — the generator's own reference is the
-/// last one, so dropping the cached generator still tears the context down.
+/// Holding it only for the load keeps eviction reclaim intact. If graph caches retain other context
+/// references, the shared post-eviction cleanup synchronizes frees and trims unused pool pages.
 ///
 /// Device 0 is this worker's GPU: the `auto` supervisor spawns each per-GPU child with
 /// `CUDA_VISIBLE_DEVICES=<its gpu id>`, which is the same assumption
@@ -1974,9 +1974,8 @@ where
         let _progress = progress_context.install();
         let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // Free the resident cached generator (if any) before loading the fresh one, so the process
-            // has room for the large in-place weights. On CUDA `release_backend_cache_after_evict` is a
-            // no-op (cudarc has no empty_cache); the drop itself frees the VRAM (GPU-measured sc-13960:
-            // a full generator drop returns most of it to the driver — `nvidia-smi` free rises).
+            // has room for the large in-place weights. CUDA cleanup completes asynchronous frees
+            // and returns unused pool pages even when graph caches keep the context alive.
             if cache.evict().is_some() {
                 cache_thread::release_backend_cache_after_evict();
             }
@@ -2146,8 +2145,7 @@ async fn evict_cached_generator_on(worker: &mpsc::Sender<GeneratorJob>) -> Worke
         let _progress = progress_context.install();
         let evicted = cache.evict().is_some();
         if evicted {
-            // On CUDA a no-op (cudarc has no empty_cache); the evicted generator's drop already
-            // returned its allocation to the process pool for the incoming bespoke load to reuse.
+            // Complete CUDA frees and trim unused pool pages before acknowledging the eviction.
             cache_thread::release_backend_cache_after_evict();
         }
         let _ = reply_tx.send(evicted);

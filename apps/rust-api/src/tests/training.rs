@@ -4410,7 +4410,7 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
     assert_eq!(completed["result"]["loraRegistered"], true);
 
     let (_, loras) = request(
-        app,
+        app.clone(),
         "GET",
         &format!("/api/v1/loras?projectId={project_id}"),
         Value::Null,
@@ -4429,6 +4429,40 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
             "wan_pair.low_noise.safetensors"
         ])
     );
+    // A completed Wan job retains its output ID when duplicated. Once promoted,
+    // that historical job must not recreate project ownership on another completion.
+    let lora_id = registered["id"].as_str().unwrap();
+    let (status, promoted) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/loras/{lora_id}/promote?projectId={project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{promoted}");
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges":{}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (_, catalog) = request(
+        app,
+        "GET",
+        &format!("/api/v1/loras?projectId={project_id}"),
+        Value::Null,
+    )
+    .await;
+    let entries = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["id"] == lora_id)
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["scope"], "global");
 }
 
 #[test]

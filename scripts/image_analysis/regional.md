@@ -69,7 +69,7 @@ Acquisition downloads six individually verified test shards and removes each
 shard after reading it. Acquisition records the eligible and selected pair
 counts per split and mask-size stratum after alpha decoding. Pin Python 3.12 on the hosted job with CPU torch 2.11.0,
 torchvision 0.26.0, segmentation-models-pytorch 0.5.0, timm 1.0.26,
-Pillow 12.2.0, NumPy 2.4.3 and PyArrow 23.0.1. The scorer uses the prepared
+Pillow 13.0.0, NumPy 2.4.3 and PyArrow 23.0.1. The scorer uses the prepared
 rasters, pinned weights and optional global score evidence from the work
 directory. Join global scores to the exact input SHA-256 and measure localizer
 outputs regardless of the global score. Scores and the global threshold use

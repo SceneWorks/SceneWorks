@@ -189,6 +189,7 @@ pub(crate) struct CacheThread<K, M> {
     fatal_panics: bool,
     poisoned: bool,
     residency_observer: Option<ResidencyObserver<M>>,
+    key_observer: Option<KeyObserver<K>>,
 }
 
 struct Entry<K, M> {
@@ -196,14 +197,20 @@ struct Entry<K, M> {
     model: M,
 }
 
+type KeyObserver<K> = Box<dyn Fn(Option<&K>) + Send>;
+
 impl<K, M> CacheThread<K, M> {
-    fn report_residency(&self, bytes: u64) {
+    fn clear_residency(&self) {
+        if let Some(observer) = &self.key_observer {
+            observer(None);
+        }
         if let Some(observer) = self.residency_observer.as_ref() {
-            (observer.report)(bytes);
+            (observer.report)(0);
         }
     }
 
     fn sync_residency(&self) {
+        self.sync_key();
         if let Some(observer) = self.residency_observer.as_ref() {
             let bytes = self
                 .entry
@@ -212,12 +219,18 @@ impl<K, M> CacheThread<K, M> {
             (observer.report)(bytes);
         }
     }
+
+    fn sync_key(&self) {
+        if let Some(observer) = &self.key_observer {
+            observer(self.entry.as_ref().map(|entry| &entry.key));
+        }
+    }
 }
 
 impl<K, M> Drop for CacheThread<K, M> {
     fn drop(&mut self) {
         if self.entry.is_some() {
-            self.report_residency(0);
+            self.clear_residency();
         }
     }
 }
@@ -244,7 +257,18 @@ where
             fatal_panics: false,
             poisoned: false,
             residency_observer: None,
+            key_observer: None,
         }
+    }
+
+    /// Publish metadata from the cache owner at the same boundaries as physical residency.
+    /// Readers never have to queue behind a running model or retain the model itself.
+    pub(crate) fn with_key_observer(
+        mut self,
+        observer: impl Fn(Option<&K>) + Send + 'static,
+    ) -> Self {
+        self.key_observer = Some(Box::new(observer));
+        self
     }
 
     pub(crate) fn with_residency_observer(
@@ -258,7 +282,7 @@ where
 
     fn mark_poisoned(&mut self) {
         self.poisoned = true;
-        self.report_residency(0);
+        self.clear_residency();
     }
 
     fn mark_poisoned_with_error(&mut self, _error: &WorkerError) {
@@ -276,7 +300,7 @@ where
             crate::release_or_forget(model);
             key
         });
-        self.report_residency(0);
+        self.clear_residency();
         evicted
     }
 
@@ -287,7 +311,7 @@ where
         if let Some(entry) = self.entry.take() {
             crate::release_or_forget(entry);
         }
-        self.report_residency(0);
+        self.clear_residency();
     }
 
     /// The resident model, if any (read-only; the YuE2 admission reads what it would free).
@@ -382,6 +406,8 @@ where
         };
         if reconfigured {
             self.sync_residency();
+        } else if reused {
+            self.sync_key();
         }
         let access = if reused {
             CacheAccess::Warm
@@ -580,6 +606,17 @@ pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
     let mut cache =
         CacheThread::<K, M>::with_residency_observer(evict_before_load, residency_observer);
     cache.fatal_panics = fatal_panics;
+    run_cache_worker_with_cache(rx, idle_timeout, cache, log_idle_evict);
+}
+
+pub(crate) fn run_cache_worker_with_cache<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    mut cache: CacheThread<K, M>,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
     loop {
         let job = match recv_job(&rx, idle_timeout) {
             WorkerEvent::Job(job) => job,
@@ -597,7 +634,7 @@ pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
         if let Err(_panic) =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut cache)))
         {
-            if fatal_panics {
+            if cache.fatal_panics {
                 cache.mark_poisoned();
                 #[cfg(not(test))]
                 crate::mlx_worker_recovery::global().observe_process_fault(&format!(
@@ -609,7 +646,7 @@ pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
             }
         }
         if cache.poisoned || !crate::owner_device_cleanup_allowed() {
-            cache.report_residency(0);
+            cache.clear_residency();
             // A backend destructor may itself submit to the poisoned device — this owner's, or one
             // another thread already quarantined the process for. Abandon this process's resident
             // object; OS process retirement releases it without another GPU operation.
@@ -1008,6 +1045,81 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
+    #[test]
+    fn key_observer_tracks_load_warm_reuse_failed_replacement_and_drop() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let observed = seen.clone();
+        let mut cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            observed.lock().unwrap().push(key.copied());
+        });
+        cache
+            .with_model(1, || Ok(()), |_| Ok(()), "missing")
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().last(), Some(&Some(1)));
+        cache
+            .with_model(1, || panic!("warm hit must reuse"), |_| Ok(()), "missing")
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().last(), Some(&Some(1)));
+        assert!(cache
+            .with_model(
+                2,
+                || Err(WorkerError::Engine("failed load".into())),
+                |_| Ok(()),
+                "missing"
+            )
+            .is_err());
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+        cache
+            .with_model(3, || Ok(()), |_| Ok(()), "missing")
+            .unwrap();
+        drop(cache);
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+    }
+
+    #[test]
+    fn key_observer_clears_on_idle_eviction_without_reader_polling() {
+        let (observed_tx, observed_rx) = mpsc::channel();
+        let cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            observed_tx.send(key.copied()).unwrap();
+        });
+        let (tx, rx) = mpsc::channel::<CacheJob<u32, ()>>();
+        let worker = thread::spawn(move || {
+            run_cache_worker_with_cache(rx, Some(Duration::from_millis(20)), cache, |_, _| {});
+        });
+        tx.send(Box::new(|cache| cache.install(1, ()))).unwrap();
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            None
+        );
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn poisoned_owner_stops_advertising_its_resident_key() {
+        let seen = Arc::new(Mutex::new(None));
+        let observed = seen.clone();
+        let mut cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            *observed.lock().unwrap() = key.copied();
+        });
+        cache.install(1, ());
+        assert_eq!(*seen.lock().unwrap(), Some(1));
+        cache.mark_poisoned();
+        assert_eq!(*seen.lock().unwrap(), None);
+    }
+
+    /// A live context (as retained by graph parameter caches) must not pin a dropped model's
+    /// freed pool pages. Keep a second allocation live to prove cleanup releases only free pages.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[test]
+    #[ignore = "requires an isolated CUDA device"]
+    fn cuda_eviction_returns_freed_pages_with_a_retained_context() {
+        crate::inference_runtime::cuda::verify_cuda_eviction_returns_freed_pages_with_a_retained_context();
+    }
     struct DropProbe(Arc<AtomicUsize>);
 
     impl Drop for DropProbe {

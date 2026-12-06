@@ -174,10 +174,29 @@ pub(crate) fn lock_project_files(project_path: &Path) -> ReentrantMutexGuard<'st
 /// read -> mutate -> write. Same scope caveat as [`lock_project_files`]: it
 /// serializes threads within one process, not separate OS processes.
 pub(crate) fn lock_store_path(path: &Path) -> ReentrantMutexGuard<'static, ()> {
+    project_locks()[store_lock_index(path)].lock()
+}
+
+fn store_lock_index(path: &Path) -> usize {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
-    let index = (hasher.finish() as usize) % PROJECT_LOCK_STRIPES;
-    project_locks()[index].lock()
+    (hasher.finish() as usize) % PROJECT_LOCK_STRIPES
+}
+
+/// Order by lock stripe rather than path: unrelated paths can share a stripe.
+pub(crate) fn lock_two_project_files(
+    a: &Path,
+    b: &Path,
+) -> (
+    ReentrantMutexGuard<'static, ()>,
+    ReentrantMutexGuard<'static, ()>,
+) {
+    let a = store_lock_index(a);
+    let b = store_lock_index(b);
+    (
+        project_locks()[a.min(b)].lock(),
+        project_locks()[a.max(b)].lock(),
+    )
 }
 
 pub(crate) fn relative_string(root: &Path, path: &Path) -> ProjectStoreResult<String> {
@@ -295,6 +314,52 @@ pub(crate) fn ensure_column(
             &format!("alter table {table} add column {column} {definition}"),
             [],
         )?;
+    }
+    Ok(())
+}
+
+/// Copy a regular directory tree, refusing symlinks and Windows reparse points.
+pub fn copy_dir_recursive(source: &Path, destination: &Path) -> ProjectStoreResult<()> {
+    let source_metadata = fs::symlink_metadata(source)?;
+    if crate::safe_path::is_link_or_reparse_point(&source_metadata) || !source_metadata.is_dir() {
+        return Err(ProjectStoreError::BadRequest(
+            "Transfer source must be a regular directory".to_owned(),
+        ));
+    }
+    if fs::symlink_metadata(destination)
+        .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
+    {
+        return Err(ProjectStoreError::BadRequest(
+            "Transfer destination must not be a symlink".to_owned(),
+        ));
+    }
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        if fs::symlink_metadata(&destination_path)
+            .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
+        {
+            return Err(ProjectStoreError::BadRequest(
+                "Transfer destination contains a symlink".to_owned(),
+            ));
+        }
+        let metadata = fs::symlink_metadata(&source_path)?;
+        if crate::safe_path::is_link_or_reparse_point(&metadata) {
+            return Err(ProjectStoreError::BadRequest(
+                "Transfer source contains a symlink".to_owned(),
+            ));
+        }
+        if metadata.is_dir() {
+            copy_dir_recursive(&source_path, &destination_path)?;
+        } else if metadata.is_file() {
+            fs::copy(&source_path, &destination_path)?;
+        } else {
+            return Err(ProjectStoreError::BadRequest(
+                "Transfer source must contain regular files".to_owned(),
+            ));
+        }
     }
     Ok(())
 }

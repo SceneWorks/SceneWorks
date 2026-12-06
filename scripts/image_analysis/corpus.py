@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.9"
-# dependencies = ["Pillow==11.3.0"]
+# requires-python = ">=3.11"
+# dependencies = ["Pillow==13.0.0"]
 # ///
 """Materialize the pinned image detector corpus, or an independently acquired qualification manifest."""
 
@@ -235,8 +235,8 @@ def checked_path(root, location):
 def conventional_edit(data, edit):
     from PIL import Image, ImageEnhance, __version__ as pillow_version
 
-    if pillow_version != "11.3.0":
-        raise ValueError("conventional edits require Pillow 11.3.0")
+    if pillow_version != "13.0.0":
+        raise ValueError("conventional edits require Pillow 13.0.0")
     with Image.open(BytesIO(data)) as image:
         image = ImageEnhance.Contrast(image.convert("RGB")).enhance(edit["contrast"])
         image = ImageEnhance.Color(image).enhance(edit["saturation"])

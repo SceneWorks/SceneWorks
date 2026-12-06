@@ -411,7 +411,7 @@ jobs:
         with:
           node-version: 22
       - name: Install static schema validator (no native model execution)
-        run: python3 -m pip install 'jsonschema==4.26.0' 'Pillow>=11,<13'
+        run: python3 -m pip install 'jsonschema==4.26.0' 'Pillow==13.0.0'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}

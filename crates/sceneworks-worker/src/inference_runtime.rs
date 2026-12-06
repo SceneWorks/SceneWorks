@@ -646,11 +646,15 @@ pub(crate) fn load_for_model_with(
 // ---------------------------------------------------------------------------
 
 /// Release the active backend's freed-buffer cache in production builds when device cleanup is
-/// permitted. No-op under `cfg(test)` and on backends without a process-global allocator cache.
+/// permitted. No-op under `cfg(test)` and on builds without a native tensor backend.
 pub(crate) fn clear_backend_cache_for_production() {
     #[cfg(all(target_os = "macos", not(test)))]
     if crate::owner_device_cleanup_allowed() {
         mlx::clear_cache();
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+    {
+        cuda::release_cuda_backend_cache_after_evict();
     }
 }
 

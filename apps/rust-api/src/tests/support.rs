@@ -933,7 +933,7 @@ pub(crate) async fn submit_real_training_job(
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(status, StatusCode::CREATED, "{job}");
     let job_id = job["id"].as_str().expect("job id").to_owned();
     let payload = private_training_payload(data_dir, &job_id);
     let output_dir =

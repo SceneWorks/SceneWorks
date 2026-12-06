@@ -32,12 +32,18 @@
   patterns; repair demonstrably wrong patterns and affected contracts. Escalate
   only an actual system wall such as missing access, credentials, required external
   resources or an enforced tool permission. Keep independent work moving.
-- For a new model's inference memory-fit matrix, measure the lowest-memory and
-  highest-memory supported fits and estimate intermediate entries using the
-  established estimator. Record exact settings/device and measured provenance;
-  label estimates and uncertainty explicitly. Do not execute the Cartesian grid.
-  This sampling exception does not reduce implementation scope, meaningful
-  correctness tests, or required CI.
+- **Two-anchor memory rule.** Memory evidence is two measured anchors per model
+  quant (model, quant tier, backend; a variant or decoder that loads different
+  weights is its own model quant): the **fully resident** fit (no memory
+  optimization engaged; for an engine that stages every request, its staged
+  fit) and the **fully optimized** fit (every equivalent optimization the
+  engine implements, engaged at once). Derive every composition between them,
+  every request geometry and every job mode from those two anchors with the
+  established estimator. Never derive from one anchor alone and never execute
+  the Cartesian grid. Where an engine implements no optimization, one capture
+  is both anchors. Record exact settings/device and measured provenance; label
+  estimates and uncertainty explicitly. This sampling exception does not reduce
+  implementation scope, meaningful correctness tests, or required CI.
 - Follow [FEATURE_DEVELOPMENT.md](FEATURE_DEVELOPMENT.md) for epic integration
   branches, story PR targets, mirrored inference work, final merge ordering, and
   the CI protections required before using this workflow.

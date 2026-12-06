@@ -261,6 +261,87 @@ pub struct TrainingDatasetStore {
 }
 
 impl TrainingDatasetStore {
+    pub(crate) fn move_dataset(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        destination_project: &Path,
+        destination_project_id: &str,
+        expected_version: u32,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        use crate::safe_path::{confine_under, Confinement};
+        let original = self.get_dataset(project_id, dataset_id)?;
+        if original.version != expected_version {
+            return Err(ProjectStoreError::Conflict(
+                "Dataset changed; refresh before moving it".to_owned(),
+            ));
+        }
+        let relative = format!("training/datasets/{dataset_id}");
+        let source = confine_under(&self.project_path, &relative, Confinement::SymlinkSafe)?;
+        let destination = confine_under(destination_project, &relative, Confinement::SymlinkSafe)?;
+        if destination.try_exists()? {
+            return Err(ProjectStoreError::Conflict(
+                "This dataset already exists in the destination workspace".to_owned(),
+            ));
+        }
+        let parent = destination.parent().expect("dataset has a parent");
+        fs::create_dir_all(parent)?;
+        // Stage on the destination volume, preserving all dataset-owned sidecars. Never
+        // change the source bytes until the complete destination has been persisted.
+        let staging = tempfile::Builder::new()
+            .prefix(".dataset-move-")
+            .tempdir_in(parent)?;
+        let staged = staging.path().join(dataset_id);
+        crate::store_util::copy_dir_recursive(&source, &staged)?;
+        let mut moved = original.clone();
+        moved.project_id = Some(destination_project_id.to_owned());
+        moved.character_id = None;
+        moved.version = moved.version.checked_add(1).ok_or_else(|| {
+            ProjectStoreError::Conflict("Dataset version limit reached".to_owned())
+        })?;
+        moved.updated_at = utc_now();
+        for item in &mut moved.items {
+            item.asset_id = None;
+            for reference in &mut item.references {
+                reference.asset_id = None;
+            }
+        }
+        write_json(&staged.join(DATASET_MANIFEST_NAME), &moved)?;
+        let destination_store = Self::new(destination_project);
+        // Retire the source as a whole before removing it: a failed recursive cleanup
+        // must never leave a partially deleted dataset at its public path.
+        let retired = tempfile::Builder::new()
+            .prefix(".dataset-moved-")
+            .tempdir_in(source.parent().unwrap())?;
+        let retired_source = retired.path().join(dataset_id);
+        fs::rename(&staged, &destination)?;
+        let commit = (|| {
+            index_dataset(
+                destination_project,
+                &moved,
+                &dataset_manifest_path(destination_project, dataset_id),
+            )?;
+            fs::rename(&source, &retired_source)?;
+            remove_dataset_index(&self.project_path, dataset_id)
+        })();
+        if let Err(error) = commit {
+            if retired_source.exists() {
+                // Keep the recoverable copy if rollback itself is prevented by the filesystem.
+                if let Err(rollback) = fs::rename(&retired_source, &source) {
+                    let recovery = retired.keep();
+                    return Err(ProjectStoreError::Conflict(format!(
+                        "Move failed: {error}; source recovery is at {}: {rollback}",
+                        recovery.display()
+                    )));
+                }
+            }
+            self.save_dataset(&original)?;
+            destination_store.delete_dataset(destination_project_id, dataset_id)?;
+            return Err(error);
+        }
+        Ok(moved)
+    }
+
     pub fn new(project_path: impl Into<PathBuf>) -> Self {
         Self {
             project_path: project_path.into(),
@@ -2812,6 +2893,96 @@ mod tests {
         let store = TrainingDatasetStore::new(project_path.to_path_buf());
         store.save_dataset(&dataset).expect("save dataset");
         store
+    }
+
+    #[test]
+    fn dataset_move_carries_captions_references_and_sidecars_without_source_asset_links() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let store = saved_dataset(source.path());
+        let mut original = store.get_dataset("proj", "ds_test").unwrap();
+        original.character_id = Some("source-character".to_owned());
+        original.items[0].asset_id = Some("source-asset".to_owned());
+        original.items[0].caption.text = "My caption".to_owned();
+        original.items[0].references.push(TrainingDatasetReference {
+            asset_id: Some("reference-asset".to_owned()),
+            path: "images/reference.png".to_owned(),
+            display_name: Some("Reference".to_owned()),
+            width: Some(512),
+            height: Some(512),
+        });
+        store.save_dataset(&original).unwrap();
+        let root = dataset_root(source.path(), "ds_test");
+        fs::create_dir_all(root.join("images")).unwrap();
+        for file in ["item_1.png", "item_2.png", "reference.png", "item_1.txt"] {
+            fs::write(root.join("images").join(file), file.as_bytes()).unwrap();
+        }
+        fs::write(root.join(DATASET_EMBEDDINGS_NAME), b"embedding data").unwrap();
+        let moved = store
+            .move_dataset("proj", "ds_test", destination.path(), "other", 1)
+            .unwrap();
+        let destination_store = TrainingDatasetStore::new(destination.path());
+        assert_eq!(
+            destination_store.get_dataset("other", "ds_test").unwrap(),
+            moved
+        );
+        assert!(store.list_datasets("proj").unwrap().is_empty());
+        assert_eq!(
+            destination_store.list_datasets("other").unwrap()[0].item_count,
+            2
+        );
+        assert!(moved.character_id.is_none());
+        assert!(moved.items[0].asset_id.is_none());
+        assert!(moved.items[0].references[0].asset_id.is_none());
+        assert_eq!(moved.items[0].caption, original.items[0].caption);
+        assert_eq!(moved.items[0].references[0].path, "images/reference.png");
+        assert!(!root.exists());
+        let root = dataset_root(destination.path(), "ds_test");
+        assert_eq!(
+            fs::read(root.join(DATASET_EMBEDDINGS_NAME)).unwrap(),
+            b"embedding data"
+        );
+        assert_eq!(
+            fs::read(root.join("images/item_1.txt")).unwrap(),
+            b"item_1.txt"
+        );
+    }
+
+    #[test]
+    fn dataset_move_refuses_collision_without_changing_either_copy() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let store = saved_dataset(source.path());
+        let original = store.get_dataset("proj", "ds_test").unwrap();
+        let root = dataset_root(destination.path(), "ds_test");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("keep.txt"), b"existing data").unwrap();
+        assert!(matches!(
+            store.move_dataset("proj", "ds_test", destination.path(), "other", 1),
+            Err(ProjectStoreError::Conflict(_))
+        ));
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), original);
+        assert_eq!(fs::read(root.join("keep.txt")).unwrap(), b"existing data");
+    }
+
+    #[test]
+    fn dataset_move_restores_the_source_when_its_index_update_fails() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let store = saved_dataset(source.path());
+        let original = store.get_dataset("proj", "ds_test").unwrap();
+        let db = connect_project_db_migrated(source.path()).unwrap();
+        db.execute_batch("create trigger refuse_dataset_delete before delete on training_datasets begin select raise(FAIL, 'forced index failure'); end;").unwrap();
+        assert!(store
+            .move_dataset("proj", "ds_test", destination.path(), "other", 1)
+            .is_err());
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), original);
+        assert_eq!(store.list_datasets("proj").unwrap().len(), 1);
+        assert!(!dataset_root(destination.path(), "ds_test").exists());
+        assert!(TrainingDatasetStore::new(destination.path())
+            .list_datasets("other")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

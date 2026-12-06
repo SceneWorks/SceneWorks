@@ -51,6 +51,15 @@ describe("useTraining deleteTrainingDataset", () => {
     container.remove();
   });
 
+  it("moves a dataset with its observed revision and refreshes the source workspace", async () => {
+    apiFetchMock.mockResolvedValueOnce({ id: "a/b", projectId: "project_b" }).mockResolvedValueOnce([]);
+    await act(async () => latest.moveTrainingDataset("a/b", "project_b", 7));
+    expect(apiFetchMock).toHaveBeenNthCalledWith(1, "/api/v1/projects/project_a/training/datasets/a%2Fb/move", "token", {
+      method: "POST", body: JSON.stringify({ destinationProjectId: "project_b", expectedVersion: 7 }),
+    });
+    expect(apiFetchMock).toHaveBeenNthCalledWith(2, "/api/v1/projects/project_a/training/datasets", "token", expect.any(Object));
+  });
+
   it("issues a DELETE for the dataset, then refreshes the list", async () => {
     // Seed a two-dataset list so a successful refresh visibly replaces state.
     await act(async () => {

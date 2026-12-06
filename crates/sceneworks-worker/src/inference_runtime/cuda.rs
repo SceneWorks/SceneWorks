@@ -232,3 +232,87 @@ pub(crate) fn load_iris_depth_estimator(
 ) -> gen_core::Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>> {
     runtime_cuda::utilities::iris_depth::load(spec)
 }
+
+/// A CUDA graph's parameter/upload caches can keep the context alive after the model is dropped.
+/// Finish its queued asynchronous frees and return cached-free pool pages before acknowledging
+/// eviction. Dropping the model alone does not guarantee driver-visible free VRAM in that case.
+pub(crate) fn release_cuda_backend_cache_after_evict() {
+    use runtime_cuda::media::candle_core::cuda::cudarc::driver::result;
+
+    if !crate::owner_device_cleanup_allowed() {
+        return;
+    }
+    // Stay on the cache owner's existing context. With no current context, its last reference
+    // already went away (or this was a CPU model); creating a new device here would be unnecessary.
+    match result::ctx::get_current() {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "Could not inspect CUDA context after cache eviction");
+            return;
+        }
+    }
+    if let Err(error) = result::ctx::synchronize() {
+        tracing::warn!(%error, "Could not synchronize CUDA cache eviction");
+        return;
+    }
+    // The per-GPU worker's CUDA_VISIBLE_DEVICES maps its physical card to logical device 0,
+    // just as runtime_cuda::media::default_device does. Use the current pool, including a custom
+    // pool, and trim only unused pages; other resident models' live allocations remain valid.
+    if let Some(pool) = runtime_cuda::media::cuda_mempool::MemPool::device_current(0) {
+        if !pool.trim() {
+            tracing::warn!("Could not trim CUDA memory pool after cache eviction");
+        }
+    }
+}
+
+/// Isolated CUDA device probe exercised by
+/// `cache_thread::tests::cuda_eviction_returns_freed_pages_with_a_retained_context`.
+#[cfg(test)]
+pub(crate) fn verify_cuda_eviction_returns_freed_pages_with_a_retained_context() {
+    use runtime_cuda::media::candle_core::cuda::cudarc::driver::{result, CudaContext};
+    use runtime_cuda::media::cuda_mempool::MemPool;
+
+    struct RestoreThreshold(MemPool, u64);
+    impl Drop for RestoreThreshold {
+        fn drop(&mut self) {
+            assert!(self.0.set_release_threshold(self.1));
+            result::ctx::synchronize().expect("restore pool synchronization");
+            assert!(self.0.trim());
+        }
+    }
+
+    let context = CudaContext::new(0).expect("CUDA context");
+    let stream = context.default_stream();
+    let pool = MemPool::device_current(0).expect("current CUDA pool");
+    let _restore = RestoreThreshold(pool, pool.release_threshold().expect("release threshold"));
+    let live = stream.alloc_zeros::<u8>(4096).expect("live allocation");
+    const BYTES: usize = 256 * 1024 * 1024;
+    // Exercise both queued frees under the default policy and a pool retaining free pages.
+    for threshold in [0, u64::MAX] {
+        assert!(pool.set_release_threshold(threshold));
+        let model = stream.alloc_zeros::<u8>(BYTES).expect("model allocation");
+        stream.synchronize().expect("allocation completion");
+        drop(model);
+        // No synchronization here: admission must see completed frees after cleanup itself.
+        let reserved = pool.reserved().expect("reserved before cleanup");
+        let (free_before, _) = result::mem_get_info().expect("free before cleanup");
+
+        release_cuda_backend_cache_after_evict();
+
+        let after = pool.reserved().expect("reserved after cleanup");
+        assert!(reserved.saturating_sub(after) >= BYTES as u64);
+        let (free_after, _) = result::mem_get_info().expect("free after cleanup");
+        assert!(free_after.saturating_sub(free_before) >= BYTES);
+        println!(
+            "threshold={threshold} released_pool_bytes={} driver_free_increase={}",
+            reserved - after,
+            free_after - free_before,
+        );
+    }
+    assert!(stream
+        .clone_dtoh(&live)
+        .expect("live allocation survives")
+        .iter()
+        .all(|b| *b == 0));
+}

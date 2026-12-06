@@ -341,7 +341,12 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
         },
     },
     ModelConsumerInventoryEntry {
-        source_files: &["apps/rust-api/src/loras.rs"],
+        source_files: &[
+            "apps/rust-api/src/loras.rs",
+            // Ownership transfer uses the catalog's source selection and the
+            // typed closure's canonical source-file validation before copying.
+            "apps/rust-api/src/scope_transfers.rs",
+        ],
         categories: &[Category::LoraControl],
         resolution: Resolution::SharedContract {
             entrypoint: TypedResolverEntrypoint::SourceLibrary,

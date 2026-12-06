@@ -2042,7 +2042,7 @@ async fn register_worker(
             portable_source_claims: Some(Vec::new()),
             gpu_name: Some(gpu.name.clone()),
             capabilities,
-            loaded_models: Vec::new(),
+            loaded_models: crate::refine_model_cache::loaded_models(),
             utilization: gpu.utilization.clone(),
             extra: portable_worker_proof_extra(settings),
         },
@@ -2120,7 +2120,7 @@ pub(crate) async fn heartbeat_with_reason(
     let mut request = WorkerHeartbeatRequest {
         status,
         current_job_id: current_job_id.map(str::to_owned),
-        loaded_models: Vec::new(),
+        loaded_models: crate::refine_model_cache::loaded_models(),
         utilization: gpu_utilization(&settings.gpu_id).await,
         status_reason,
         portable_source_claims: portable_claims.as_ref().map(|(_, claims)| claims.clone()),

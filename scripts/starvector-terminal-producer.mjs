@@ -140,7 +140,7 @@ export async function validateMetricsEnvironment(metricsRoot, metricsLockSha) {
   if (!environmentInfo.isFile() || environmentInfo.isSymbolicLink()) die("metric environment must be a regular non-symlink file");
   const environment = await json(environmentPath);
   if (environment.metrics_lock_sha256 !== metricsLockSha || !Array.isArray(environment.packages)) die("metric environment lock identity missing");
-  const required = new Map([["numpy", "2.2.6"], ["scikit-image", "0.25.2"], ["lpips", "0.1.4"], ["torch", "2.7.0"], ["torchvision", "0.22.0"], ["Pillow", "11.3.0"], ["open-clip-torch", "3.1.0"]]);
+  const required = new Map([["numpy", "2.2.6"], ["scikit-image", "0.25.2"], ["lpips", "0.1.4"], ["torch", "2.7.0"], ["torchvision", "0.22.0"], ["Pillow", "13.0.0"], ["open-clip-torch", "3.1.0"]]);
   if (environment.packages.length !== required.size || new Set(environment.packages.map((entry) => entry?.name)).size !== required.size) die("metric package inventory is not exact");
   for (const [name, version] of required) if (!environment.packages.some((entry) => entry?.name === name && entry.version === version)) die(`metric package ${name} is not exactly pinned`);
   const sources = {};

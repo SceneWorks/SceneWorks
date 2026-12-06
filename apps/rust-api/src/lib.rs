@@ -297,6 +297,7 @@ mod external_base_models;
 mod external_loras;
 use control_overlays::list_control_overlays;
 mod loras;
+mod scope_transfers;
 use loras::{
     create_lora_download_job, create_lora_import_job, delete_lora, list_loras, lora_catalog,
     lora_embedded_tags, lora_url_error_message, sweep_stale_lora_uploads, update_lora,
