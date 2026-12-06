@@ -105,6 +105,10 @@ export function useAssetActions({
             item.id === asset.id ? { ...item, status: { ...item.status, trashed: true } } : item,
           ),
         );
+        // Discard moves the media into trash/<id> on disk. Read the normalized
+        // record so Trashcan thumbnails and previews use its new file URL.
+        const updated = await assetsApi.item(asset.projectId, asset.id, token);
+        setAssets((items) => items.map((item) => (item.id === updated.id ? updated : item)));
         setError("");
       } catch (err) {
         setError(err.message);

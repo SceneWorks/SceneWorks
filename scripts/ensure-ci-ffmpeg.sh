@@ -42,9 +42,10 @@ fi
 
 chmod 755 "$scratch"
 mkdir -p "$scratch/lists/partial"
-cat > "$scratch/ubuntu.sources" <<EOF
+write_sources() {
+  cat > "$scratch/ubuntu.sources" <<EOF
 Types: deb
-URIs: https://archive.ubuntu.com/ubuntu
+URIs: $1
 Suites: $VERSION_CODENAME $VERSION_CODENAME-updates
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -55,6 +56,8 @@ Suites: $VERSION_CODENAME-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
+}
+write_sources https://archive.ubuntu.com/ubuntu
 apt_options=(
   -o "Dir::Etc::sourcelist=$scratch/ubuntu.sources"
   -o 'Dir::Etc::sourceparts=-'
@@ -74,9 +77,19 @@ apt_options=(
 # Transport inactivity timeouts do not bound a continuously slow download. Hard-bound
 # metadata/download phases separately, before dpkg runs, so expiry cannot interrupt unpacking.
 apt_used=1
-sudo timeout --signal=TERM --kill-after=10s 180s apt-get "${apt_options[@]}" update
-sudo timeout --signal=TERM --kill-after=10s 180s apt-get "${apt_options[@]}" \
-  install -y --no-install-recommends --download-only ffmpeg
+prepare_packages() {
+  sudo timeout --signal=TERM --kill-after=10s 180s apt-get "${apt_options[@]}" update &&
+    sudo timeout --signal=TERM --kill-after=10s 180s apt-get "${apt_options[@]}" \
+      install -y --no-install-recommends --download-only ffmpeg
+}
+if ! prepare_packages; then
+  # The primary archive can refuse connections while Ubuntu's Azure mirror is
+  # reachable. Retry once, with the same signatures and phase deadlines. Finish
+  # both phases on the fallback before allowing the single dpkg installation.
+  echo 'Primary Ubuntu archive preparation failed; retrying through the official Azure mirror.' >&2
+  write_sources https://azure.archive.ubuntu.com/ubuntu
+  prepare_packages
+fi
 sudo apt-get "${apt_options[@]}" install -y --no-install-recommends --no-download ffmpeg
 hash -r
 probe
