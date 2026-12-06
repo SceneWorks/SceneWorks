@@ -1,201 +1,216 @@
 # Minimum-memory admission: implementation plan
 
-**Status:** draft 0.1, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
+**Status:** draft 0.2, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
 Michael approves a reviewed draft, this plan becomes one SW feature written with a single `create_work`
 call, every item `ready`, with the `blocked_by` edges below.
 
-The plan follows the requirements' recommended decisions (D1–D9). A different answer to a decision changes
-the items named in §4.
+The plan follows the requirements' recommended decisions (D1–D11). A different answer changes the items
+named in §4.
 
 ## 1. Shape
 
-- **Repository:** `SceneWorks/SceneWorks`. MMA-5 and MMA-6 each start with a bounded inspection of whether
-  the engine (`SceneWorks/inference`) already exposes the optimized composition for every LLM and training
-  lane (E6). If a lane needs engine work, that item gains a mirrored inference branch and the feature
-  gains one inference pin bump in the terminal item.
-- **Delivery:** one pushed feature branch per affected repository. Each item gets its own local branch and
-  worktree, one independent local review, a local merge into the feature branch and a push, with no task
-  PR and no CI wait. One final PR per repository after feature acceptance.
-- **Walking skeleton first:** MMA-1 delivers the whole path (catalog → minimum → refusal before the source
-  guard → stamp → API submit refusal) for the cells that already have an optimized row.
+- **Repository:** `SceneWorks/SceneWorks` only. Under D11 (a) no engine optimization is added, so no
+  inference branch or pin bump is planned. If an item finds the engine already implements a measure but does
+  not expose it to SceneWorks, that item surfaces it to Michael before widening.
+- **Delivery:** one pushed feature branch. Each item gets its own local branch and worktree, one independent
+  local review, a local merge into the feature branch and a push, with no task PR and no CI wait. One final
+  PR to `main` after feature acceptance.
+- **Walking skeleton first:** MMA-1 delivers the whole path (packaged store → minimum → worker refusal
+  before the source guard → API refusal before binding capture → stamp) for the image cells that already
+  have a measured optimized anchor (the six `minimax_h3_image` rows).
+- **Shared seam:** MMA-1 adds one minimum provider per job kind behind a single call in
+  `utility_dispatch.rs` and in the API submit path. Lane items add their provider in their own module and
+  touch the shared files only to register it.
 - **One terminal item:** MMA-9 owns the measurement campaign, store and matrix regeneration, the
-  decision-diff, the feature-end review and the final PRs.
+  decision-diff, the feature-end review and the final PR.
 
 ## 2. Items
 
 Sizes are hand-written changed lines, excluding generated files and recorded fixtures. Confidence in each
-size is low to medium; the inspections inside MMA-5 and MMA-6 can move them.
+size: low to medium.
 
-### MMA-1 · story · Refuse below the minimum before touching files (walking skeleton)
+### MMA-1 · story · Refuse below the minimum before any file is touched (walking skeleton)
 
-- **Goal:** for every routed job, compute the minimum from the payload, catalog and anchor store and refuse
-  before the source guard when the budget is below it; the API does the same at submit on a co-located
-  host. Closes gaps §3.1 (threshold) and §3.2 (timing) for the cells that already have optimized rows.
+- **Goal:** for image jobs on cells with a measured optimized anchor, compute the minimum at request geometry
+  from the packaged store alone; refuse in the worker before the source guard against the live budget, and
+  in the API before binding capture against capacity. Closes REQUIREMENTS §3.1 and §3.2 for those cells and
+  builds the seam every lane plugs into.
 - **Acceptance:**
-  - A `minimax_h3_image` job capped below its optimized minimum is refused with a typed refusal naming
-    model, tier, backend, minimum, budget and basis, and the source guard and downloader are never called.
-  - The same job capped at or above the minimum proceeds; its `advanced.memoryStrategy` stamp records the
-    minimum and its basis.
-  - On a co-located host, the API refuses that submit and creates no job.
-- **Inherits:** E1, E3, E4, E7, E10.
-- **Touches:** new `crates/sceneworks-core/src/admission/minimum.rs`; `memory_anchor.rs` (a minimum lookup
-  that reads `regime_anchors` optimized rows; derivation lookups stay on `anchors`);
+  - A `minimax_h3_image` job with a live budget below its minimum is refused with a typed refusal naming
+    model, tier, backend, minimum, budget and basis; the source guard, downloader and evictor are never
+    called.
+  - The same job with the budget at its minimum proceeds, and its `advanced.memoryStrategy` stamp records
+    the minimum and basis.
+  - On a co-located host the API refuses a submit whose minimum exceeds capacity without calling binding
+    capture, and accepts one that fits capacity but not the live budget.
+- **Inherits:** E1, E2, E3, E4, E7, E10.
+- **Touches:** new `crates/sceneworks-core/src/admission/minimum.rs` (provider trait, image provider, image
+  optimized-anchor scaling rule); `memory_anchor.rs` (optimized-row lookup over `regime_anchors` and
+  fully-optimized `anchors`; component bytes and architecture facts on the six H3 rows);
   `crates/sceneworks-worker/src/utility_dispatch.rs` (call before `begin_source_guard_before_fetch_cancelable`,
-  `:348`); `admission/decision.rs` stamp; `apps/rust-api` job submit.
+  `:348`); `admission/decision.rs` (stamp fields); `apps/rust-api/src/{jobs,generation}.rs` (call before
+  `capture_portable_model_binding`).
 - **Blocked by:** none.
-- **Size:** ~900 lines.
-- **Validation:** cfg-free unit tests in `sceneworks-core`; a worker test with stubbed source guard and
-  downloader that fail when called; an API test on the co-located path.
+- **Size:** ~1,400 lines.
+- **Validation:** cfg-free unit tests in `sceneworks-core`; worker and API tests with stubs that fail when
+  the guard, downloader, evictor or binding capture is called.
 
-### MMA-2 · task · Anchor rows that derive a minimum for every job kind, and the matrix shows it
+### MMA-2 · task · Every image and video anchor usable without files, and the matrix shows the minimum
 
-- **Goal:** extend the anchor schema and extractor so every job kind (image, video, LLM/VLM, training,
-  audio) can hold resident and optimized rows that carry component bytes, architecture facts and geometry,
-  and derive the minimum at request geometry with no files. Add the D5 derived minimum for image and video
-  cells that have a resident or staged anchor. The memory matrix publishes minimum, basis and source per
-  cell.
+- **Goal:** the extractor writes component bytes, architecture facts and full cell identity (mode, variant,
+  decoder) into every image and video anchor row, reading the pinned artifacts' file sizes and configs at
+  extraction time. With those, the existing law derives the optimized composition from resident and staged
+  anchors (D5) with no files at runtime. LoRA and import records gain a recorded size. The matrix publishes
+  minimum, basis and source per cell, plus the resident-versus-optimized difference where both exist.
 - **Acceptance:**
-  - A fixture anchor of each job kind derives a minimum at two geometries, larger geometry larger minimum,
-    with no model directory present.
-  - Every image and video cell with a derivable anchor reports a minimum with basis `anchor_derived`; a
-    cell outside the derivable domain reports `none`.
-  - The regenerated `memory-matrix.md` shows the minimum column with the same bytes the runtime computes.
+  - Every image and video cell with a derivable anchor reports a minimum with basis `anchor_derived` in a
+    test with no model directory present; a cell outside the derivable domain reports `none`.
+  - A request with a LoRA adds the LoRA record's recorded size to the minimum.
+  - The regenerated `memory-matrix.md` shows the minimum column with the bytes the runtime computes.
 - **Inherits:** E1, E2, E7.
-- **Touches:** `memory_anchor.rs`, `memory_calibration.rs` (`AnchorRegime`, plan rows),
-  `scripts/extract-memory-anchors.mjs`, `scripts/generate-memory-matrix.mjs`,
-  `config/memory-calibration-plan.json` (planned optimized captures for every shipped cell).
+- **Touches:** `scripts/extract-memory-anchors.mjs`, `scripts/generate-memory-matrix.mjs`,
+  `memory_anchor.rs` (row fields), `config/memory-calibration-plan.json` (planned optimized captures per
+  shipped cell), LoRA manifest and import record schemas.
 - **Blocked by:** MMA-1.
-- **Size:** ~1,600 lines.
-- **Validation:** extractor and generator tests assert shape, not pinned counts; Rust derivation tests per
-  job kind.
+- **Size:** ~1,500 lines.
+- **Validation:** extractor and generator tests assert shape, not pinned counts; Rust derivation tests over
+  the packaged store.
 
 ### MMA-3 · story · Image lanes: the minimum is the only memory refusal
 
-- **Goal:** every image route family (MLX request and residency policy, bespoke edit/control, Candle main,
-  bespoke ladder and floor, conditioning, Krea control, imported checkpoints, MOSS, InstantID, SenseNova,
-  Iris restoration and depth, DLSS 5, StarVector) refuses only below the minimum and runs the optimized
-  composition when its own candidates do not fit. Imported checkpoints use their family cell (E2).
+- **Goal:** every image route family (MLX request and residency policy, bespoke edit and control, Candle
+  main, image detail, bespoke ladder and floor, conditioning, Krea control, imported checkpoints, MOSS,
+  InstantID, SenseNova, Iris restoration and depth, DLSS 5, StarVector) refuses only below the minimum and
+  runs the optimized composition when its own candidates do not fit. Imported checkpoints use their family
+  cell (E2). The Candle down-tier follows D10.
 - **Acceptance:**
-  - With the budget one byte above a cell's minimum, a job on each of MLX and Candle that today is refused
-    by the lane estimate (for example the MLX residency weights floor) is admitted with the optimized
-    composition.
+  - With the live budget one byte above a cell's minimum, a job on MLX and one on Candle that today is
+    refused by the lane estimate (for example the MLX residency weights floor) is admitted with the
+    optimized composition.
   - An imported SDXL checkpoint is refused below, and admitted above, the `sdxl` cell's minimum adjusted
     for its import-record bytes, with no file read before the refusal.
+  - A request without an exact tier keeps its requested tier while that tier's minimum fits.
 - **Inherits:** E3, E5, E6, E10.
 - **Touches:** `admission/image.rs`, `image_jobs/{mlx,candle,base_admission}.rs`,
   `mlx_fit_gate/{residency,request}.rs`, `candle_memory_strategy/`.
 - **Blocked by:** MMA-2.
-- **Size:** ~1,500 lines.
-- **Validation:** weights-free tests per route family at one byte above and below; existing SW-F352
+- **Size:** ~1,600 lines.
+- **Validation:** weights-free tests per route family at one byte above and below; the SW-F352
   decision-diff suite.
 
 ### MMA-4 · story · Video lanes: minimum before the snapshot, optimized composition after
 
-- **Goal:** every video route (Wan, LTX, H3, SCAIL-2, VACE-Fun, Mochi, SVD, ComfyUI Wan, video upscale)
-  gets the pre-guard minimum check; the post-load admission no longer admits without memory context and
-  selects the optimized composition when the budget covers only the minimum. The SVD constant and Mochi
-  disk reads are replaced by the minimum.
+- **Goal:** add the video scaling rule for optimized anchors and a video minimum provider; every video route
+  (Wan, LTX, H3, SCAIL-2, VACE-Fun, Mochi, SVD, ComfyUI Wan, video upscale) gets the pre-guard check. The
+  post-load admission no longer admits without memory context when a minimum exists, and selects the
+  optimized composition when the live budget covers only the minimum. The SVD constant and the Mochi disk
+  reads are replaced by the minimum.
 - **Acceptance:**
   - A Wan and an LTX job below their minimum are refused before the snapshot is resolved.
-  - A video job whose request lies outside packaged curves but has a minimum runs with a stamped memory
-    context instead of the fail-open path (`video_admission.rs:2382-2423`).
-- **Inherits:** E3, E5, E6, E10.
-- **Touches:** `admission/video.rs`, `video_admission.rs`, `vram_gate/video.rs`,
-  `video_jobs/{candle,wan,mochi}.rs`, `fit_gate.rs` (SVD constant).
+  - A video job outside the packaged curves but with a minimum runs with a stamped memory context instead
+    of the fail-open path (`video_admission.rs:2382-2423`).
+- **Inherits:** E2, E3, E5, E6, E10.
+- **Touches:** `admission/minimum.rs` (video provider), `admission/video.rs`, `video_admission.rs`,
+  `vram_gate/video.rs`, `video_jobs/{candle,wan,mochi}.rs`, `fit_gate.rs`.
 - **Blocked by:** MMA-2.
-- **Size:** ~1,300 lines.
+- **Size:** ~1,500 lines.
 - **Validation:** weights-free tests at one byte above and below; existing video admission tests.
 
 ### MMA-5 · story · Language and vision-language lanes gated on the minimum
 
-- **Goal:** tiered describers (Qwen3.8-27B, Qwen4-35B-A3B), Loop, Rewrite, FilmPlan, the H3 prompt expander,
-  VisionCaptioner, JoyCaption, training caption, prompt refine (Anubis) and SenseNova VQA/interleave get the
-  minimum check and run their optimized composition at the minimum. Loop moves inside `AdmissionPipeline`.
-  The item starts by confirming which memory savings each engine implements; any lane without one gains
-  it (inference work if needed). SW-F394's pre-unload refusal is kept as the Run-phase step.
+- **Goal:** add the LLM/VLM anchor kind and scaling rule (tokens, image tokens, batch) and a provider; tiered
+  describers (Qwen3.8-27B, Qwen4-35B-A3B), Loop, Rewrite, FilmPlan, the H3 prompt expander,
+  VisionCaptioner, JoyCaption, training caption, prompt refine (Anubis) and SenseNova VQA and interleave get
+  the pre-guard check and select the optimized composition their engine already implements. Loop moves
+  inside `AdmissionPipeline`. SW-F394's pre-unload refusal stays as the Run-phase step. Qwen3.8's `floor`
+  basis stays until measured (E10).
 - **Acceptance:**
   - A Rewrite job and a JoyCaption job below their minimum are refused before the source guard.
-  - A Qwen3.8-27B describe job capped just above its minimum completes with the optimized composition
-    stamped (tiny-fixture or weights-free test here; real weights in MMA-9).
+  - A Qwen3.8-27B describe job with the budget at its minimum is admitted with the optimized composition
+    stamped (weights-free test here; real weights in MMA-9).
 - **Inherits:** E2, E3, E5, E6.
-- **Touches:** `batch_describe_jobs.rs`, `prompt_refine_{jobs,parse}.rs`, `loop_utility.rs`,
-  `refine_model_cache.rs`, `caption_jobs.rs`, `sensenova_jobs.rs`, `admission/utility.rs`; inference
-  `mlx-llm` / candle LLM crates only if the inspection finds a missing saving.
+- **Touches:** `admission/minimum.rs` (LLM provider), `batch_describe_jobs.rs`,
+  `prompt_refine_{jobs,parse}.rs`, `loop_utility.rs`, `refine_model_cache.rs`, `caption_jobs.rs`,
+  `sensenova_jobs.rs`, `admission/utility.rs` (describer functions only).
 - **Blocked by:** MMA-2; SW-F394 merged to `main` (external).
-- **Size:** ~1,400 lines in SceneWorks; inference size unknown until the inspection.
-- **Validation:** weights-free tests per lane; one tiny-fixture LLM load per backend where CI already has
-  one.
+- **Size:** ~1,600 lines.
+- **Validation:** weights-free tests per lane.
 
 ### MMA-6 · story · Training lanes gated on the minimum
 
-- **Goal:** LoRA training for every trainable family, full fine-tune, Iris-3B and ControlNet training get
-  the minimum check at the worker and at API submit; the hard-coded `IRIS_MEMORY_FLOORS_GIB` table is
-  replaced by anchor rows. The item starts by confirming the memory savings each trainer implements
-  (gradient checkpointing, optimizer-state precision, block swap) and adds any that a lane lacks.
+- **Goal:** add the training anchor kind and scaling rule (resolution, batch, rank or full, ranks per busiest
+  device, teacher) and a provider; LoRA training for every trainable family, full fine-tune, Iris-3B and
+  ControlNet training get the pre-guard check at the worker and the capacity check at API submit.
+  `IRIS_MEMORY_FLOORS_GIB` is replaced by anchor rows; its 6 declared adapter rows stay as basis `floor`
+  until measured.
 - **Acceptance:**
-  - A non-Iris LoRA training job and a full fine-tune job below their minimum are refused before the
-    source guard and, on a co-located host, at submit.
-  - Iris training refuses and admits from anchor rows at the same boundaries the old table produced for
-    its measured rows.
-- **Inherits:** E2, E3, E4, E5, E6.
-- **Touches:** `admission/training.rs`, `training_jobs.rs`, `iris_training.rs`,
-  `sceneworks-options/src/training_validation/iris.rs`, `apps/rust-api/src/{training,iris_curricula}.rs`.
+  - A non-Iris LoRA training job and a full fine-tune job below their minimum are refused before the source
+    guard and, on a co-located host, at submit.
+  - Iris training refuses and admits at the same boundaries the old table produced, including the
+    ranks-per-device and teacher terms.
+- **Inherits:** E2, E3, E4, E5, E6, E10.
+- **Touches:** `admission/minimum.rs` (training provider), `admission/training.rs`, `training_jobs.rs`,
+  `iris_training.rs`, `sceneworks-options/src/training_validation/iris.rs`,
+  `apps/rust-api/src/{training,iris_curricula}.rs` (and the stale comment at `training.rs:3019-3025`).
 - **Blocked by:** MMA-2.
-- **Size:** ~1,300 lines; inference size unknown until the inspection.
+- **Size:** ~1,500 lines.
 - **Validation:** weights-free tests per training kind; API tests for submit refusal.
 
 ### MMA-7 · story · Audio and remaining model jobs gated on the minimum
 
-- **Goal:** YuE, YuE2 and its transcription, RefMod extraction, SAM3 segmentation and dataset upscale get
-  the minimum check and the optimized composition at the minimum. One mechanism, applied per lane:
+- **Goal:** one mechanism applied per lane:
 
   | Lane | Today | Change |
   |---|---|---|
-  | YuE / YuE2 | Lane-local numbers in `admission/audio.rs` | Minimum check before guard; audio anchor rows |
-  | RefMod | `admit_refmod_*` | Minimum check before guard |
+  | YuE, YuE2, transcription | Lane-local numbers in `admission/audio.rs` | Audio anchor kind and provider; pre-guard check |
+  | RefMod | `admit_refmod_*` | Pre-guard check |
   | SAM3, dataset upscale | Not routed | Routed with a minimum |
+  | Model convert (D9 a) | Not routed | Routed on host memory |
 - **Acceptance:**
   - Each lane in the table refuses below its minimum before the source guard and admits above it.
 - **Inherits:** E2, E3, E5, E6.
-- **Touches:** `admission/{audio,utility,mod}.rs`, `audio` job handlers, `refmod_jobs.rs`, segmentation and
-  dataset upscale handlers.
+- **Touches:** `admission/minimum.rs` (audio provider), `admission/{audio,mod}.rs`,
+  `admission/utility.rs` (RefMod functions only), audio, RefMod, segmentation, dataset upscale and model
+  convert handlers.
 - **Blocked by:** MMA-2.
-- **Size:** ~800 lines.
+- **Size:** ~900 lines.
 - **Validation:** weights-free tests per lane.
 
 ### MMA-8 · story · Verify each model once until it changes
 
-- **Goal:** close the re-hash cases in REQUIREMENTS §3.5: identity-keyed records, records written by
-  downloads and imports, Windows FAT/exFAT/SMB recorded (D6), ctime dropped (D7), future-dated files
-  recorded, fallback store when the main store is unwritable.
+- **Goal:** close the re-hash cases in REQUIREMENTS §3.5 inside `VerifiedSourceCache`: identity-keyed records,
+  records written by downloads and imports, Windows FAT/exFAT/SMB recorded (D6), ctime per D7,
+  future-dated files recorded, a fallback store when the main store is unwritable.
 - **Acceptance:**
-  - After one verification, a second job performs no hash after a folder move within the volume, a chmod,
-    a completed `.partial` download, an import, and on a Windows FAT/exFAT fixture.
+  - After one verification, a second job performs no hash after a folder move within the volume, a
+    completed `.partial` download, an import, and on a Windows FAT/exFAT fixture.
   - Changing one byte of a file with a new modification time causes exactly one re-hash.
 - **Inherits:** E8.
-- **Touches:** `crates/sceneworks-core/src/{verified_source_cache,checkpoint_plan_store}.rs`,
+- **Touches:** `crates/sceneworks-core/src/verified_source_cache.rs`, `checkpoint_plan_store.rs` (stamp
+  helpers only; `resolved_cache/produced.rs` and `model_artifacts/provenance.rs` keep today's match),
   `crates/sceneworks-worker/src/downloads.rs`, `model_jobs/import.rs`.
 - **Blocked by:** none.
 - **Size:** ~700 lines.
-- **Validation:** unit tests with temporary directories on each OS lane; Windows FAT behaviour by a
+- **Validation:** unit tests with temporary directories on each OS lane; Windows FAT behaviour through a
   stamp fixture with a zero change time.
 
 ### MMA-9 · task · Measure every shipped cell's minimum and integrate
 
-- **Goal:** terminal item. Capture the optimized anchor for every shipped cell in REQUIREMENTS §4 that
-  lacks one, and the resident anchor in the same run where a cell has no anchor at all; regenerate the
-  store and matrix; run the decision-diff; bump the inference pin if MMA-5 or MMA-6 changed the engine;
-  feature-end review; final PR per repository.
+- **Goal:** terminal item. Capture the optimized anchor for every shipped cell in REQUIREMENTS §4, and the
+  resident anchor in the same run where a cell has no anchor at all, with component bytes and architecture
+  facts recorded; raise any cell the runners cannot capture to Michael; regenerate the store and matrix; run
+  the decision-diff; feature-end review; final PR.
 - **Acceptance:**
-  - The final matrix shows a measured minimum for every shipped cell in §4, or an approved reason (AT4).
+  - The final matrix shows a measured minimum for every shipped cell in §4, or Michael's recorded decision
+    for a cell that could not be captured (AT4).
   - AT1–AT3 pass on a CUDA runner and a Mac runner.
   - The decision-diff shows new refusals only in the D8 class (AT5).
 - **Inherits:** E9, E10.
-- **Touches:** `config/memory-anchors.json`, `config/memory-calibration-plan.json`, `docs/generated/*`,
-  `.github/workflows/memory-catalog-campaign.yml` (dispatch only, no new gate).
+- **Touches:** `config/memory-anchors.json`, `config/memory-calibration-plan.json`, `docs/generated/*`; the
+  existing `.github/workflows/memory-catalog-campaign.yml` is dispatched, not changed.
 - **Blocked by:** MMA-3, MMA-4, MMA-5, MMA-6, MMA-7, MMA-8.
-- **Validation:** the campaign itself is the evidence, dispatched once through the existing workflow on
-  the CUDA and Mac runners after the runner inventory check; not on Michael's dev Mac.
+- **Validation:** the campaign is the evidence, dispatched once through the existing workflow on the CUDA
+  and Mac runners after the live runner inventory check; not on Michael's dev Mac.
 
 ## 3. Dependencies
 
@@ -208,42 +223,48 @@ MMA-1 ──► MMA-2 ──┬──► MMA-3 ──┐
 MMA-8 ─────────────────────────┘
 ```
 
-MMA-3 to MMA-7 touch disjoint handler files and can run in parallel once MMA-2 lands. MMA-8 can start at
-once.
+MMA-3 to MMA-7 can run in parallel once MMA-2 lands. They share three files, each in a separate part:
+`admission/minimum.rs` (one provider each), the registration call in `utility_dispatch.rs`, and
+`admission/utility.rs` (MMA-5 the describer functions, MMA-7 the RefMod functions). Merge them into the
+feature branch one at a time. MMA-8 can start at once.
 
 ## 4. Where a decision changes the plan
 
 | Decision | If answered differently |
 |---|---|
-| D1 (b) or (c) | MMA-1 and MMA-2 read and write the registry evidence or the matrix instead of the anchor store; MMA-2 gains a sync step. |
-| D2 (b) | MMA-2 drops request-geometry derivation for the minimum; smaller, but the check admits large requests that cannot fit. |
+| D1 (b) or (c) | MMA-1 and MMA-2 read and write registry evidence or the matrix instead of the store; MMA-2 gains a sync step. |
+| D2 (b) | The scaling rules in MMA-1 and MMA-4 to MMA-7 drop out; each provider returns the anchor value. |
 | D3 (b) | Every unmeasured cell refuses from MMA-1 onward; MMA-9's campaign must run before the feature branch is usable. |
-| D4 (b) | MMA-3 to MMA-7 lose their "optimized composition when own candidates do not fit" criterion; E6 shrinks. |
+| D4 (b) | MMA-3 to MMA-7 lose "optimized composition when own candidates do not fit"; E6 shrinks. |
 | D5 (b) | MMA-2 drops the derived minimum; image and video cells abstain until MMA-9. |
-| D6, D7 (b) | MMA-8 keeps today's behaviour on those cases. |
-| D9 | MMA-7 gains the named utilities. |
+| D6, D7 | MMA-8 changes only its stamp-match rule. |
+| D8 (b) | MMA-3 to MMA-7 never refuse on an `anchor_derived` minimum. |
+| D9 | MMA-7 gains or loses the named utilities. |
+| D10 (b) | MMA-3 drops its third criterion. |
+| D11 (b) | MMA-5 and MMA-6 gain engine work in `SceneWorks/inference` (mirrored branch, pin bump in MMA-9); sizes unknown until inspected, likely more than one item each. |
 
 ## 5. Campaign size (MMA-9)
 
-These are my estimates, not measurements. Confidence: low.
+These are my estimates, not measurements. Confidence: low. Cells now include job mode, which the first draft
+left out, so the image and video count is a range.
 
-| Job kind | Cells needing an optimized capture | Of which also need a resident capture | Minutes per capture (load + a few steps) |
+| Job kind | Optimized captures | Resident captures (cells with no anchor) | Minutes per capture (load + a few steps) |
 |---|---|---|---|
-| Image and video | ~324 of 331 (7 have one) | 113 (`analyticOnly`) | 3–10 |
-| LLM / VLM | ~40 (about 7 models × 3 tiers × 2 backends) | all | 2–5 |
-| Training | ~50 (trainable families × backends × LoRA/full) | all | 5–15 |
-| Audio and other | ~20 | all | 3–10 |
+| Image and video | ~400–450 (331 tier/backend combinations × modes, less the 7 measured) | ~150–200 | 3–10 |
+| LLM / VLM | ~40 (about 7 models × 3 tiers × 2 backends) | ~40 | 2–5 |
+| Training | ~50 (trainable families × backends × adapter or full) | ~50 | 5–15 |
+| Audio and other | ~20 | ~20 | 3–10 |
 
-That is roughly 550–600 captures and 40–80 runner-hours, split across the CUDA runners and the two Mac
-runners, so about 2–4 days of wall time. Weight downloads for the 93 cells with no retained evidence are
-extra. The runner count comes from the live inventory at dispatch, not from this table.
+Total: about 770–870 captures. At the per-capture minutes above that is roughly 40–150 runner-hours. Spread
+over the CUDA runners and the two Mac runners, that is about 2–6 days of wall time, plus weight downloads for
+the 93 combinations with no retained evidence. The runner count comes from the live inventory at dispatch,
+not from this table.
 
 ## 6. Out of plan, recorded so it is not lost
 
 - **SW-F352 posture mismatch.** The main MLX and Candle image bridges hard-code
-  `RouteFailurePolicy::legacy_ordinary()` (`admission/image.rs:406`, `:817`) instead of the declared
-  route profile, so `MlxImageRequest`'s declared fail-closed posture is not applied. MMA-3 touches these
-  lines; whether to apply the declared posture there is a question for Michael, because it changes
-  behaviour outside this design.
-- **Stale comment.** `apps/rust-api/src/training.rs:3019-3025` still describes a full fine-tune refusal that
-  no longer exists. MMA-6 rewrites that block.
+  `RouteFailurePolicy::legacy_ordinary()` (`admission/image.rs:406`, `:817`) instead of the declared route
+  profile, so `MlxImageRequest`'s declared fail-closed posture is not applied. MMA-3 edits these lines;
+  applying the declared posture changes behaviour outside this design, so it is a question for Michael.
+- **Stale doc comment.** `candle_memory_strategy/estimates.rs:647` still describes a loader-closure currency
+  check that no longer exists. MMA-3 corrects the comment while it edits that file.

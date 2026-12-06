@@ -1,123 +1,146 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.1, for review. Nothing here is tracked in CodeGraph yet; items are created only after
-Michael approves a reviewed draft. Review dispositions go in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
+**Status:** draft 0.2, for review. Nothing here is tracked in CodeGraph yet; items are created only after
+Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
-**Code baseline:** SceneWorks `main` at `f9dd64cb4f` (2026-12-05). This baseline already contains the
-SW-F352 admission pipeline (PR #3608, merged as `1bb520942c`). The first trace of this problem was taken on
-`feature/sw-f394-qwen4-image-describer`, which predates that merge; every current-state claim below was
+**Code baseline:** SceneWorks `main` at `f9dd64cb4f` (2026-12-05). This baseline already contains SW-F352,
+the shared admission pipeline (PR #3608, merged as `1bb520942c`). The first trace of this problem was taken
+on `feature/sw-f394-qwen4-image-describer`, which predates that merge; every current-state claim below was
 re-checked on `main`.
 
 ## 1. What Michael asked for
 
-Michael stated the intended design on 2026-12-06 while reviewing SW-F394 (Qwen4 image describer):
+Michael stated the intended design while reviewing SW-F394 (the Qwen4 image describer):
 
 1. The memory-ladder measurements record each model's **absolute minimum memory**, and that number
    **gates admission**.
-2. Admission on that number runs **from catalog data alone**, before the worker checks or fetches any
-   model file.
+2. Admission on that number runs **from catalog data alone**, before anything checks or fetches a model
+   file.
 3. **File checks run once per model** and stay valid until the model changes.
 
-This applies to every job lane that loads a model: image (Candle and MLX), video, LoRA and full
-fine-tune training, every describer (including Rewrite and FilmPlan on Qwen3.8-27B), the MiniMax-H3 prompt
-expander, VisionCaptioner, JoyCaption, and the other model-loading lanes listed in §4.
+This applies to every job lane that loads a model: image (Candle and MLX), video, LoRA and full fine-tune
+training, every describer (including Rewrite and FilmPlan on Qwen3.8-27B), the MiniMax-H3 prompt expander,
+VisionCaptioner, JoyCaption, and the other model-loading lanes in §4.
 
-Standing rules this design must keep:
+Standing rules this design keeps:
 
-- Memory evidence is **two measured anchors per cell** (fully resident and fully optimized), and every
-  other rung and geometry is **derived**, never measured on a grid.
-- **No new memory gates** beyond this admission rule: no CI check, lint, coverage assertion or
-  invariant that requires an anchor to exist.
-- **The runtime never demotes a stale measurement.** A pin bump or a changed loader closure changes
-  nothing at runtime; staleness only tells the capture tooling what to re-measure.
-- Measurement campaigns run **once, at the end** of the feature, on the runners, never on Michael's
-  dev Mac without a loan.
-- Quantization tier is a creative choice. This design never changes a tier the user picked. The existing
-  Candle down-tier of a request that did not pick an exact tier (`image_jobs/candle.rs:1140-1150`) stays as
-  it is.
+- Memory evidence is **two measured anchors per cell** (fully resident and fully optimized). Every other
+  composition and geometry is **derived**, never measured on a grid.
+- **No new memory gates** beyond this admission rule: no CI check, lint, coverage assertion or invariant
+  that requires an anchor to exist.
+- **The runtime never demotes a stale measurement.** A pin bump or a changed loader closure changes nothing
+  at runtime; staleness only tells the capture tooling what to re-measure.
+- Measurement campaigns run **once, at the end** of the feature, on the CI runners, never on Michael's dev
+  Mac without a loan.
+- Quantization tier is a creative choice. This design never changes a tier the user picked (see D10 for a
+  request that did not pick an exact tier).
 
 ## 2. Terms
 
 | Term | Meaning in this document |
 |---|---|
-| **Cell** | One (catalog model, quant tier, backend) combination, where backend is Candle/CUDA or MLX/Metal. A video or LLM cell is the same triple; job mode and overlays are axes inside it. |
-| **Resident anchor** | A measured peak with no memory optimization engaged. |
-| **Optimized anchor** | A measured peak with every memory optimization the provider implements engaged at once. Today this is the `optimized` value of `AnchorRegime` (`crates/sceneworks-core/src/memory_calibration.rs:574-581`). |
-| **Minimum** | The optimized anchor's peak, derived to the request's geometry (image size, frames, context tokens, training resolution and batch). It is the least memory the job can run in. |
-| **Budget** | What the existing `BackendBudget` probe reports for the job: free device memory (Candle) or total unified memory less the OS reserve (MLX), plus memory the worker can reclaim by evicting its own cached models. |
-| **Minimum check** | The comparison of minimum against budget that this design adds in front of the existing admission. |
-| **Source guard** | The pre-handler model-source step in `run_utility_job_inner` (`crates/sceneworks-worker/src/utility_dispatch.rs:348-425`): it resolves model files, re-verifies resolved bundles, and downloads missing files. |
+| **SW-F352** | The completed CodeGraph feature (part "APP-4" of the Shared Generation Architecture, "SGA", in `docs/architecture/shared-generation-architecture/`) that routed every lane's memory decision through one `AdmissionPipeline`. Its requirements are numbered ADM-1…ADM-8; ADM-7 forbids newly refusing a request that is admitted today unless Michael approves the exception. |
+| **Cell** | One (catalog model, quant tier, backend, job mode, transformer variant, decoder) combination. Backend is Candle/CUDA or MLX/Metal. Job mode is text-to-image, edit, image-to-video and so on. This matches the identity the anchor lookups already refuse to cross (`candle_memory_strategy/estimates.rs:663-665,695-703`, `memory_anchor.rs:41-44`). |
+| **Request geometry** | The size of the work inside a cell: image width, height and batch; video frames; reference count and size; LLM prompt, output and image tokens; training resolution, batch and adapter rank. |
+| **Anchor geometry** | The request geometry at which an anchor was captured. |
+| **Equivalent measure** | A memory optimization that SW-F352 lets admission choose on its own because it keeps the requested output within a recorded quality bound (`FeatureClass::Equivalent`; `crates/sceneworks-core/src/admission/features.rs:155-173`). Tiled decode, chunked attention, staged residency and windowed transformer residency are examples. Recipe and diagnostic features are not. |
+| **Optimized composition** | Every equivalent measure the engine implements for the cell **today**, engaged at once. |
+| **Resident anchor** | A measured peak of the cell with no memory optimization engaged. |
+| **Optimized anchor** | A measured peak of the cell in its optimized composition. The store's `optimized` regime (`memory_calibration.rs:574-581`) is the slot for it. |
+| **Minimum** | The memory the request needs in the cell's optimized composition at the request geometry. It is the least memory the job can run in. |
+| **Basis** | Where a minimum came from: `measured` (the optimized anchor at its own geometry), `anchor_derived` (scaled from an anchor), `floor` (a declared value kept from today's tables) or `none` (no minimum). These are `EvidenceBasis` values from SW-F352 (`admission/posture.rs:29-43`). |
+| **Capacity** | The most memory the machine could ever give a job: device VRAM total (Candle) or unified memory total (MLX), less the reserve SW-F352 already applies. |
+| **Live budget** | What SW-F352's `BackendBudget` probe reports now: free VRAM or unified memory, plus memory the worker can reclaim by evicting its own idle cached models. |
+| **Source guard** | The worker's pre-handler model-source step in `run_utility_job_inner` (`crates/sceneworks-worker/src/utility_dispatch.rs:348-425`): it resolves model files, re-verifies resolved bundles, and downloads missing files. |
+| **Binding capture** | The API's submit-time step `capture_portable_model_binding` (`apps/rust-api/src/jobs.rs:316`; also `generation.rs:94`, `training.rs:14`), which hashes installed files (`portable_admission.rs:663-680`). |
+| **Decision-diff** | SW-F352's test suite that compares admission decisions before and after a change over the public cells (`crates/sceneworks-core/src/admission/decision_diff_tests.rs`). |
+| **Route family** | SW-F352's `AdmissionRouteFamily`: a group of routes sharing one declared posture for missing evidence and an unavailable probe (`admission/posture.rs:419-470`). A fail-closed family refuses when evidence is missing. |
 
 ## 3. Why the current system does not do this
 
 SW-F352 put every lane's *decision* behind one `AdmissionPipeline`, but each lane still computes its *own
 number*, from its own source, at its own time. The pipeline converts the legacy `(needed_gb,
 available_gb)` pair to bytes and preserves the legacy boundary exactly
-(`crates/sceneworks-worker/src/admission/mod.rs:36-48`). Three gaps follow.
+(`crates/sceneworks-worker/src/admission/mod.rs:36-48`).
 
 ### 3.1 No lane uses the minimum as its threshold
 
 - The pipeline admits the first candidate that fits and refuses only when every candidate the lane
   supplied is over budget (`crates/sceneworks-core/src/admission/pipeline.rs:770-780`). Whether the
-  least-memory composition is among those candidates is up to each lane.
-- No field states "the least memory this cell runs in". The manifest schema
-  (`packages/schemas/model-manifest.schema.json`) defines `candle.minMemoryGb` as the measured overall
-  peak of the default (lightest) hosted tier plus headroom, `minMemoryGbByTier` as an already-padded
-  per-tier floor, and `vramGbByTier` as a raw resident peak. These are hand-curated in
+  optimized composition is among those candidates is up to each lane.
+- No field states the least memory a cell runs in. The manifest schema
+  (`packages/schemas/model-manifest.schema.json`) defines `candle.minMemoryGb` as the measured overall peak
+  of the default (lightest) hosted tier plus headroom, `minMemoryGbByTier` as an already-padded per-tier
+  floor, and `vramGbByTier` as a raw resident peak. These are hand-curated in
   `config/manifests/registry/evidence.json`; no generator writes them.
 - The anchor store has a slot for the optimized anchor (`regime_anchors`), but the code never reads it:
   "never consulted by a lookup" (`crates/sceneworks-core/src/memory_anchor.rs:1960-1968`).
 
-### 3.2 Admission runs after the source guard, and often after the files
+### 3.2 Admission runs after file checks, and often after downloads
 
-The source guard runs for every job type before any handler starts. When files are missing it downloads
-them (`ensure_hf_files_cached`, `utility_dispatch.rs:393-425`). Every memory check lives inside a handler.
-So a machine that can never run a model can download it in full and only then be refused.
+- **Worker.** The source guard runs for every job type before any handler starts. When files are missing
+  it downloads them (`ensure_hf_files_cached`, `utility_dispatch.rs:393-425`). Every memory check lives
+  inside a handler, after the guard.
+- **API.** Binding capture hashes installed files at submit, before any memory check.
 
-### 3.3 Coverage of recorded numbers is thin
+So a machine that can never run a model can download it in full, verify it, and only then be refused.
 
-Counted in `config/memory-anchors.json` on the baseline:
+### 3.3 The recorded numbers cannot be used without files today
 
-- 331 image and video cells: 157 Candle, 174 MLX.
-- 218 cells have a derivation anchor; 113 are `analyticOnly` (93 with no retained evidence).
-- **7 cells have a fully optimized measurement**: six `minimax_h3_image` regime rows and one
-  `ltx_2_5` MLX bf16 anchor.
-- The store has **no rows at all** for LLM and vision-language models, training, or audio; its schema
+- **Coverage.** In `config/memory-anchors.json`: 331 image and video (model, tier, backend) combinations,
+  157 Candle and 174 MLX. 218 have a derivation anchor (37 of those carry an `underivedReason`); 113 are
+  `analyticOnly` (93 with no retained evidence). **7 have a fully optimized measurement:** six
+  `minimax_h3_image` regime rows and one `ltx_2_5` MLX bf16 row stored among the ordinary anchors. All are
+  text-to-image or text-to-video.
+- **Job kinds.** The store has no rows for LLM and vision-language models, training or audio; its schema
   covers the image and video routing catalog only (`memory_anchor.rs:24-33`).
+- **The law cannot scale an optimized anchor.** The image law returns nothing for an anchor measured with
+  tiled decode, chunked attention or a windowed transformer (`memory_anchor.rs:4556-4561`, MLX
+  `:4680-4686`); this is deliberate, and the video law has the same guard (`:46-52`). It derives an
+  optimized *request* from a resident or staged anchor, pricing the bounded phases from architecture
+  bounds.
+- **The law's inputs come from files.** It takes component bytes and architecture facts as arguments. No
+  packaged row carries component bytes ("every packaged row is `None`", `memory_anchor.rs:2650-2656`); the
+  worker supplies them from the provider contract, which is built from a `LoadSpec` over a weights
+  directory (`memory_route_registry.rs:1405-1410`) or, for video, from the loaded generator
+  (`video_admission.rs:2381`). The catalog has no file sizes either: the schema's `sizeBytes`
+  (`model-manifest.schema.json:36-40`) is unused in `builtin.models.jsonc`.
+- **Overlays.** The LoRA record has no size field. Adapter bytes come from prepared file pins
+  (`image_jobs/base_admission.rs:511-524`) and depend on engine and tier (`adapters.rs:154-173`).
 
 ### 3.4 Lane by lane
 
 | Lane | Number compared today | When it runs | Without evidence |
 |---|---|---|---|
-| Image, Candle | `predicted_peak_gb` (`vram_gate/budget.rs:142-161`): `vramGbByTier` + headroom, else `minMemoryGbByTier`, else `minMemoryGb`; the shared selector also derives from anchors (`candle_memory_strategy/estimates.rs:513,678`) | Plan phase after `resolve_weights_dir` and `LoadSpec` (`image_jobs/candle.rs:638-2520`); Run recheck in the cache closure (`:3066`) | Unmeasured tier is `Unknown`, which fits (`image_jobs/memory.rs:383`) |
+| Image, Candle (incl. `ImageDetail`) | `predicted_peak_gb` (`vram_gate/budget.rs:142-161`): `vramGbByTier` + headroom, else `minMemoryGbByTier`, else `minMemoryGb`; the shared selector also derives from anchors (`candle_memory_strategy/estimates.rs:513,678`) | After `resolve_weights_dir` and `LoadSpec` (`image_jobs/candle.rs:638-2520`); Run recheck in the cache closure (`:3066`) | Unmeasured tier is `Unknown`, which counts as fitting (`image_jobs/memory.rs:383-384`) |
 | Image, MLX | Asset bytes (provider footprint, else `sum_safetensors_bytes`) + area-scaled activation headroom (`mlx_fit_gate/calibration.rs:559`, `residency.rs:995`), plus anchor-derived and calibration candidates (`mlx_fit_gate/evidence.rs:551-629`). `mlx.minMemoryGb` is never read for images. | After `resolve_weights_dir` and per-tier `prepare` (`image_jobs/mlx.rs:368-993`); Run recheck after load (`:1358`, `:1500`) | Anchor guards fail open to the weights floor (`evidence.rs:563-571`) |
-| Image, imported checkpoints | On-disk weight bytes + overlays + headroom (`image_jobs/base_admission.rs:277-345`, `:582-603`) | After the prepared `LoadSpec` | Floor only |
-| Video, Candle Wan | `predicted_peak_gb` + adapter bytes (`vram_gate/video.rs:450-479`), else an on-disk weights floor (`:366`) | Pre-load, but after the snapshot is resolved; `wan_weight_bytes` reads disk eagerly (`video_jobs/candle.rs:844-848`) | Weights floor |
-| Video, MLX and native | Ladder over the loaded provider contract (`video_admission.rs:1655-1656`), fitted curve (1 curve in `video-memory-curves.json`: `ltx_2_3` MLX q8 t2v) or anchors | **After model load** (`video_admission.rs:2024-2052`, `:3194`; caller `video_jobs/wan.rs:3747`) | **Admits** with no memory context (`video_admission.rs:22-27`, `:2382-2423`), except H3 CUDA and `VideoFailClosed` families |
-| Video, SVD / Mochi | Hard-coded constant (`fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB`) / on-disk bytes of present co-requisites (`video_jobs/mochi.rs:284-292`) | Before snapshot (SVD); before tier download (Mochi) | Mochi admits with no directory |
-| Training, Iris-3B | Hard-coded `IRIS_MEMORY_FLOORS_GIB`, 18 rows; adapter rows are declared, not measured (`sceneworks-options/src/training_validation/iris.rs:431-461`) | Worker: before install check and load (`training_jobs.rs:3735`); API: at submit (`apps/rust-api/src/training.rs:3030`, `iris_curricula.rs:212`) | Refuses (fail-closed family) |
-| Training, every other LoRA family and full fine-tune | **None.** The worker only evicts resident engines (`training_jobs.rs:3559-3565`). The full fine-tune gate file was deleted (commit `9b15f59f46`). | — | Admits |
-| Describer, Qwen3.8-27B batch describe | `minMemoryGbByTier` (MLX) / `predicted_peak_gb` (Candle) via `admit_batch_describe_qwen38` (`admission/utility.rs:317-381`), basis `Floor` | After source guard and file-presence check (`batch_describe_jobs.rs:2537-2545`) | Admits |
+| Image, imported checkpoints | On-disk weight bytes + overlays + headroom (`image_jobs/base_admission.rs:277-345`, `:559-581`) | After the prepared `LoadSpec` | Floor only |
+| Video, Candle Wan | `predicted_peak_gb` + adapter bytes (`vram_gate/video.rs:450-479`), else an on-disk weights floor (`:366`) | Pre-load, after the snapshot is resolved; `wan_weight_bytes` reads disk eagerly (`video_jobs/candle.rs:844-848`) | Weights floor |
+| Video, MLX and native | Ladder over the loaded provider contract (`video_admission.rs:1655-1656`), the one fitted curve in `video-memory-curves.json` (`ltx_2_3` MLX q8 text-to-video) or anchors | **After model load** (`video_admission.rs:2024-2052`, `:3194`; caller `video_jobs/wan.rs:3747`) | **Admits** with no memory context (`video_admission.rs:22-27`, `:2382-2423`), except H3 on CUDA and the fail-closed families (H3, SCAIL-2, VACE-Fun) |
+| Video, SVD / Mochi | Hard-coded constant (`fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB`, `fit_gate.rs:258`) / on-disk bytes of present co-requisites (`video_jobs/mochi.rs:284-292`) | Before snapshot (SVD); before tier download (Mochi) | Mochi admits with no directory |
+| Training, Iris-3B | Hard-coded `IRIS_MEMORY_FLOORS_GIB`, 18 rows keyed by backend, artifact (adapter, full, full with activation checkpointing) and resolution; the 6 adapter rows are declared, not measured; the floor is one rank's floor plus the REPA teacher, times the ranks sharing the busiest device (`sceneworks-options/src/training_validation/iris.rs:431-461`; `training_jobs.rs:3723-3732`) | Worker: before install check and load (`training_jobs.rs:3735`); API: at submit (`apps/rust-api/src/training.rs:3030`, `iris_curricula.rs:212`) | Refuses (fail-closed family) |
+| Training, every other LoRA family, full fine-tune, ControlNet | **None.** The worker only evicts resident engines (`training_jobs.rs:3559-3565`). The dead full fine-tune gate was deleted (commit `9b15f59f46`). | — | Admits |
+| Describer, Qwen3.8-27B batch describe | `minMemoryGbByTier` (MLX) / `predicted_peak_gb` (Candle) via `admit_batch_describe_qwen38` (`admission/utility.rs:317-381`), basis `floor` | After source guard and file-presence check (`batch_describe_jobs.rs:2537-2545`) | Admits |
 | Describer, Loop | `minMemoryGbByTier` via `fit_gate::fit_decision`, outside the pipeline (`loop_utility.rs:75-115`) | After snapshot file check (`:68`) | — |
 | Rewrite, FilmPlan (Qwen3.8-27B), H3 expander, VisionCaptioner, JoyCaption | **None** (`prompt_refine_parse.rs:286-320`; `prompt_refine_jobs.rs:1084-1095` only evicts; `batch_describe_jobs.rs:2523-2531`, `:2569-2574`). JoyCaption has no evidence entry. | — | Admits |
-| SenseNova VQA/interleave | `mlx.minMemoryGb` / declarations (`sensenova_jobs.rs:193-258`) | After source guard | MLX admits unpriced |
+| SenseNova VQA and interleave | `mlx.minMemoryGb` and declarations (`sensenova_jobs.rs:193-258`) | After source guard | MLX admits unpriced |
 | Audio (YuE, YuE2) | Lane-local host and device numbers (`admission/audio.rs`) | After source guard | Per family |
-| Not routed at all | Segmentation (SAM3), video and dataset upscale (SeedVR2, Real-ESRGAN), ControlNet training, training caption outside Loop, CLIP analysis, prompt refine (`admission/mod.rs:302-390`) | — | Admits |
+| Not routed | SAM3 segmentation, video and dataset upscale (SeedVR2, Real-ESRGAN), ControlNet training, training caption outside Loop, CLIP analysis, prompt refine, model convert (`admission/mod.rs:302-390`) | — | Admits |
 
 SW-F394 (unmerged) adds a refusal **before unloading** cached engines for Qwen4 (`refiner_cold_load_free_gb`
-with `needed_gb`), still after the source guard. It does not refuse before verification. Merging `main`
-into SW-F394 conflicts in `batch_describe_jobs.rs` (`qwen38_fit_refusal` vs `describer_fit_refusal`) and
-`refine_model_cache.rs` (`candle_refiner_budget`); taking SW-F394's side as-is would move the describer
-back outside `AdmissionPipeline`.
+with `needed_gb`), still after the source guard. Merging `main` into SW-F394 conflicts in
+`batch_describe_jobs.rs` (`qwen38_fit_refusal` vs `describer_fit_refusal`) and `refine_model_cache.rs`
+(`candle_refiner_budget`); taking SW-F394's side as-is would move the describer back outside
+`AdmissionPipeline`.
 
 ### 3.5 File verification
 
 `VerifiedSourceCache` (`crates/sceneworks-core/src/verified_source_cache.rs`) already hashes a file once and
 reuses the verdict while the file's stamp is unchanged. API admission and the worker share its store
 (`<data_dir>/models/portable-attempts/.verified-sources`, `:61`). It covers files read in place: portable
-bindings, the resolved-cache bundles the source guard re-verifies, Hugging Face snapshot entries, training
-and Iris curricula sources. The cache keys each record on `sha256(realpath)` (`:173-175`); the stamp is size,
+bindings, the resolved-cache bundles the source guard re-verifies, Hugging Face snapshot entries, and training
+and Iris curricula sources. The cache keys each record on `sha256(realpath)` (`:173-175`). The stamp is size,
 modification time and, on Unix, device, inode and ctime; on Windows, creation and last-write time, volume
 serial, file index and NTFS change time (`checkpoint_plan_store.rs:272-304`).
 
@@ -135,267 +158,309 @@ A model is hashed again, beyond its first verification, in these cases:
 | Model import | Hash written only to the install marker, not the cache: one re-hash on first use | `model_jobs/import.rs:647-673`, `:2118-2136` |
 
 So "once per model" already holds on APFS, ext4 and NTFS for a model that stays where it is. The gaps are
-Windows FAT/exFAT/SMB volumes (every job), future-dated files, an unwritable store, and one avoidable
-re-hash after a move, a metadata change, a partial download or an import.
+Windows FAT/exFAT/SMB volumes and future-dated files (every job), an unwritable store (every job), and one
+avoidable re-hash after a move, a metadata change, a partial download or an import.
+
+`SourceStampV1` is also used by `resolved_cache/produced.rs` and `model_artifacts/provenance.rs`. Changes in
+this design apply to `VerifiedSourceCache` only.
 
 ## 4. Scope: which lanes
 
-Every job type that loads a model with a meaningful memory footprint gets a minimum and the minimum check:
+Every job type that loads a model with a meaningful memory footprint gets a minimum and both checks (§6):
 
-- **Image:** every `ImageRoute` (MLX) and `CandleImageRoute` (Candle), including bespoke edit/control,
-  imported checkpoints, MOSS, InstantID, SenseNova, Iris restoration and depth, DLSS 5, StarVector.
-- **Video:** every `VideoRoute` and `CandleVideoRoute`, including SVD, Mochi, H3, SCAIL-2, VACE-Fun and
-  video upscale (SeedVR2).
-- **Training:** LoRA training for every trainable family on both backends, full fine-tune, Iris-3B
-  training, ControlNet training.
-- **Language and vision-language:** tiered describers (Qwen3.8-27B, Qwen4-35B-A3B after SW-F394 merges),
+- **Image:** every `ImageRoute` (MLX) and `CandleImageRoute` (Candle), including image detail, bespoke
+  edit and control, imported checkpoints, MOSS, InstantID, SenseNova, Iris restoration and depth, DLSS 5 and
+  StarVector.
+- **Video:** every `VideoRoute` and `CandleVideoRoute`, including SVD, Mochi, H3, SCAIL-2, VACE-Fun and video
+  upscale (SeedVR2).
+- **Training:** LoRA training for every trainable family on both backends, full fine-tune, Iris-3B training
+  and ControlNet training.
+- **Language and vision-language:** tiered describers (Qwen3.8-27B; Qwen4-35B-A3B once SW-F394 merges),
   Loop, Rewrite, FilmPlan, the MiniMax-H3 prompt expander, VisionCaptioner, JoyCaption, training caption,
   prompt refine (Anubis), SenseNova VQA and interleave.
 - **Audio:** YuE, YuE2 and its transcription.
 - **Other model jobs:** RefMod extraction, SAM3 segmentation, dataset upscale.
 
-Small ONNX utilities (person/pose detection, SCRFD/ArcFace face utilities) and CPU/I/O jobs stay
-unrouted, as SW-F352 classified them. Their footprint is far below any supported machine. Decision **D9**
-asks Michael to confirm that boundary.
+D9 settles the rest: small ONNX utilities (person and pose detection, SCRFD and ArcFace), CLIP analysis
+(`ImageAiAnalysis`, `DatasetAnalysis`, `CatalogAnalysis`) and model convert (`ModelConvert`, which converts
+LTX weights).
 
 ## 5. Decisions for Michael
 
-Each decision lists the options and a recommendation. The requirements in §6 are written to the
-recommendation; a different answer changes the named requirement.
+Each decision lists the options and a recommendation. The requirements in §6 follow the recommendation; a
+different answer changes the named requirement and the plan items listed in IMPLEMENTATION_PLAN §4.
 
 **D1 — Where the minimum lives.**
-- (a) *Recommended.* The checked-in anchor store `config/memory-anchors.json`, as optimized-regime rows.
-  The store is already packaged into the binary (`PACKAGED_MEMORY_ANCHORS`, `include_str!`), already
-  validated byte-for-byte against the retained capture it came from, and already has the regime axis.
-  The generated memory matrix (`docs/generated/memory-matrix.{json,md}`) publishes the same number per
-  cell for people to read. The runtime never reads the matrix.
-- (b) A new field in `config/manifests/registry/evidence.json`. This restates a measured number in a
-  second hand-maintained table, the drift pattern SGA is removing.
-- (c) The runtime reads `memory-matrix.json`. That generated file is about 236k lines, partly built by
-  parsing Rust sources, and today holds no byte minimum.
-- Michael's words were "in the memory matrix". Under (a) the matrix shows the minimum; the anchor store
-  is where the matrix generator and the runtime both read it.
+- (a) *Recommended.* The checked-in anchor store `config/memory-anchors.json`. The store is packaged into the
+  binary (`PACKAGED_MEMORY_ANCHORS`, `include_str!`), validated byte-for-byte against the retained capture it
+  came from, and already has the regime axis. The generated memory matrix (`docs/generated/memory-matrix.md`
+  and `.json`) publishes the same number per cell for people to read. The runtime never reads the matrix.
+- (b) A new field in `config/manifests/registry/evidence.json`: a second hand-maintained copy of a measured
+  number, the drift pattern SGA is removing.
+- (c) The runtime reads `memory-matrix.json`, a generated file of about 236k lines that holds no byte
+  minimum today.
+- Michael said "in the memory matrix". Under (a) the matrix shows the minimum; the store is where both the
+  matrix generator and the runtime read it.
 
 **D2 — Which geometry the minimum is taken at.**
-- (a) *Recommended.* Derive the optimized anchor to the **request's** geometry with the existing
-  derivation law. A 2048² image or a 10-second video needs more than the anchor's 1024² or 5-second
-  geometry, even fully optimized.
-- (b) One number per cell, at the anchor geometry. Simpler, but it admits large requests that cannot
-  fit and refuses small requests that could.
+- (a) *Recommended.* Scale to the **request** geometry. A 2048² image or a 10-second video needs more than
+  the anchor's 1024² or 5-second geometry, even fully optimized.
+- (b) One number per cell at the anchor geometry. It admits large requests that cannot fit and refuses small
+  requests that could.
 
-**D3 — A cell with no minimum.**
-- (a) *Recommended.* The minimum check abstains for that cell, records `minimum: none` in the job's
-  memory stamp, and the lane's current admission runs unchanged. No job that runs today is refused
-  for lack of a measurement. The feature is not complete until every shipped cell has a minimum (E9),
-  so this is the state during delivery and for models added later, not a permanent exemption.
-- (b) Refuse until measured. Every unmeasured cell becomes unusable at once: 113 analytic-only image
-  and video cells, every LLM cell and every training cell.
-- (c) Use the catalog's total weight bytes as a stand-in. Wrong for optimized regimes that stream
-  transformer blocks: their true minimum is **below** total weight bytes, so this refuses jobs that fit.
+**D3 — A cell or request with no minimum.**
+- (a) *Recommended.* Both checks abstain, the job's memory stamp records basis `none`, and the lane's
+  current admission runs unchanged. No job that runs today is refused for lack of a measurement. This is the
+  state while the feature is delivered and for models added later; E9 requires every shipped cell to have a
+  minimum before the feature completes.
+- (b) Refuse until measured. Every unmeasured cell becomes unusable at once.
+- (c) Use total weight bytes as a stand-in. Wrong for compositions that stream transformer blocks: their
+  true minimum is **below** total weight bytes, so this refuses jobs that fit.
 
-**D4 — What happens above the minimum.**
-- (a) *Recommended.* A job whose budget covers its minimum is **not refused for memory**. The lane's
-  existing ladder still picks the cheapest-cost composition that fits; when the lane's own estimate
-  refuses every composition it supplied, admission selects the optimized composition instead of
-  refusing. This is what "the minimum gates admission" means operationally.
-- (b) The minimum check is an additional early refusal only; the lane's estimator can still refuse
-  above the minimum. This keeps today's refusals in lanes whose ladder never reaches the optimized
-  composition (for example the MLX residency weights floor), which is the behaviour Michael said is
-  wrong.
-- Risk of (a): a derived minimum that is too low lets a job start and fail with out-of-memory at run
-  time. That is the accepted runtime-catching trade-off; the fix is a better anchor, not a gate.
+**D4 — What happens when the live budget covers the minimum.**
+- (a) *Recommended.* The job is **not refused for memory** at any phase. The lane's existing ladder still
+  picks the cheapest-cost composition that fits; when none of the lane's own candidates fits, admission
+  selects the optimized composition instead of refusing.
+- (b) The minimum check is only an additional early refusal; the lane's estimate can still refuse above the
+  minimum. This keeps today's refusals in lanes whose ladder never reaches the optimized composition, for
+  example the MLX residency weights floor.
+- Risk of (a): a minimum that is too low lets a job start and run out of memory. On CUDA that is a
+  catchable allocation failure. **On a Mac it is not clean:** unified-memory overcommit shows up as swap,
+  a GPU watchdog kill, or a kernel panic of the whole machine. Approving (a) accepts that risk for a
+  minimum with basis `anchor_derived`; a `measured` minimum carries it only for geometry scaling.
 
 **D5 — Derived minimums before the campaign.**
-- (a) *Recommended.* Where a cell has a resident or staged anchor and the law can derive the optimized
-  regime from it (image law: architecture bounds replace the bounded phases), the derived value serves as
-  the minimum with basis `anchor_derived` until the campaign measures it. This covers up to 218 image and
-  video cells without new measurement.
+- (a) *Recommended.* Where a cell has a resident or staged anchor, the existing law derives the optimized
+  composition from it once the anchor row carries its component bytes and architecture facts (E1). That
+  value serves as the minimum with basis `anchor_derived` until the campaign measures the optimized
+  anchor. It can cover the 181 image and video combinations whose anchor is derivable, without new
+  measurement.
 - (b) Only measured optimized anchors count; all other cells abstain (D3) until the campaign.
 
-**D6 — Windows volumes with no change time** (FAT, exFAT, some SMB). See §3.5: today their files are
-hashed on every job.
-- (a) *Recommended.* Record them and trust a record whose size, last-write time, volume serial and file
-  index match, the same guarantee Unix FAT/exFAT already gets. Re-hash only when one of those changes.
+**D6 — Windows volumes with no change time** (FAT, exFAT, some SMB). Today their files are hashed on every
+job.
+- (a) *Recommended.* Record them and trust a record whose size, last-write time, volume serial and file index
+  match, the same guarantee Unix FAT/exFAT already gets.
 - (b) Keep hashing on every job there.
-- Risk of (a): a file rewritten with the same size and a restored last-write time is not caught. That
-  needs deliberate effort; the load fails or produces wrong output, which the runtime catches.
+- Risk of (a): a same-size rewrite that restores the last-write time is not caught there.
 
-**D7 — Metadata-only changes.** Today a chmod or a new hard link changes ctime and forces a re-hash.
-- (a) *Recommended.* Use size, modification time and file identity (inode and device) as the change
-  signal; ignore ctime.
-- (b) Keep ctime.
+**D7 — Metadata-only changes.** Today a chmod or a new hard link changes ctime and forces a re-hash. The code
+treats ctime as the signal that catches a same-size rewrite that restores the modification time
+(`checkpoint_plan_store.rs:419-422`).
+- (a) Keep ctime. *Recommended.* The cost is one re-hash after a chmod or a new hard link, which is rare.
+- (b) Drop ctime from the `VerifiedSourceCache` match. Risk: a same-size in-place rewrite that restores the
+  modification time (`cp -p`, `rsync -t`, re-extracting an archive) is no longer detected on APFS, ext4 and
+  NTFS. The load then fails or produces wrong output.
 
-**D8 — New refusals (SGA ADM-7).** ADM-7 forbids newly refusing a cell admitted today unless approved.
-This design newly refuses exactly one class: **jobs whose budget is below their minimum**, on lanes that
-admit them today (fail-open video, ungated training, ungated describers). Those jobs cannot complete; today
-they fail later with out-of-memory or a swapped-out machine.
-- (a) *Recommended.* Approve that class as one ADM-7 exception. The decision-diff lists every newly
-  refused cell with its minimum and budget.
-- (b) Approve per lane.
+**D8 — New refusals under SW-F352's ADM-7.** This design newly refuses requests whose budget is below their
+minimum. Two kinds:
+- On lanes that admit today without a number (fail-open video, ungated training, ungated describers): these
+  jobs would run out of memory or swap.
+- Where an `anchor_derived` minimum, widened by `ANCHOR_ALLOCATOR_ENVELOPE_MARGIN`, exceeds the lane's
+  current estimate (for example Candle, where an unmeasured tier counts as fitting today): some of these
+  jobs would have completed.
+- (a) *Recommended.* Approve both as one ADM-7 exception class. The decision-diff lists each newly refused
+  cell with its minimum, budget and basis, the measured and derived kinds separately, and the refusal latency
+  ADM-7 asks for.
+- (b) Approve only the measured kind; derived minimums never refuse, they only select compositions.
 
-**D9 — Unrouted small utilities** stay without a minimum (§4). Confirm or name the ones to include.
+**D9 — Lanes outside §4.** Small ONNX utilities, CLIP analysis and model convert.
+- (a) *Recommended.* Add model convert (it holds large LTX weights in host memory); leave the ONNX and CLIP
+  utilities unrouted, as SW-F352 classified them.
+- (b) Add all of them. (c) Add none.
+
+**D10 — A request that did not pick an exact tier.** The Candle down-tier (`image_jobs/candle.rs:1140-1150`)
+today moves such a request to a lighter tier when the requested tier's estimate does not fit.
+- (a) *Recommended.* Keep the requested tier and run it in a cheaper composition while its minimum fits;
+  down-tier only when the requested tier's minimum does not fit, as far as the request's quality floor.
+  Tier stays the creative choice; memory is solved by compositions first.
+- (b) Keep today's down-tier order: lighter tier first, then compositions.
+
+**D11 — Optimizations the engine does not implement yet.** For some lanes (for example LLM layer streaming,
+trainer block swap) the engine may lack an equivalent measure that would lower the minimum.
+- (a) *Recommended.* The minimum is defined by what the engine implements today. A new engine optimization
+  is a separate feature Michael decides on; it is not part of this one.
+- (b) Add the missing optimizations inside this feature.
 
 ## 6. Requirements
 
-### E1 — One minimum per cell, recorded with the measurements
+### E1 — One minimum per cell, recorded with the measurements, usable without files
 
-Every shipped cell has at most one minimum, held in the anchor store as an optimized-regime row (D1).
-The row carries everything the derivation needs (component bytes, architecture facts, the measured
-regime, the anchor geometry), so deriving the minimum reads no model file and needs no loaded model.
+Every shipped cell has one minimum source in the anchor store (D1): its optimized anchor when measured;
+otherwise its resident or staged anchor derived into the optimized composition (D5). Every anchor row the
+minimum uses carries the facts the law needs: component bytes at the row's tier, architecture facts, the
+measured composition, the anchor geometry and the cell identity. The capture and extraction tooling writes
+them; it may read model files and configs while doing so. The runtime reads none.
 
-The memory matrix publishes, for each cell, the minimum at the anchor geometry, its basis (`measured`,
-`anchor_derived` or `none`) and the source capture.
+The lookup reads optimized rows wherever the store keeps them (`regime_anchors`, and ordinary anchors
+measured with all four bounded measures engaged, like `ltx_2_5` MLX bf16). The derivation lookups for the
+ladder stay on `anchors`, so a regime row still cannot shadow a derivation anchor.
 
-**Accept:** for a cell with an optimized row, the minimum for a request is computed from the packaged store
-and the request alone, in a test with no model directory present; the matrix row for that cell shows the
-same bytes.
+The memory matrix publishes, for each cell, the minimum at the anchor geometry, its basis and its source
+capture. Where a cell has both anchors, the matrix also reports how far the resident-derived minimum is from
+the measured one. That figure is a report, never a check.
 
-### E2 — Anchors cover every job kind
+**Accept:** for a cell with each basis, a test computes the minimum from the packaged store and a request
+payload with no model directory present; the matrix row shows the same bytes.
 
-The anchor schema gains the geometry axes each job kind needs, keeping two anchors per cell and deriving
-everything else:
+### E2 — The minimum scales to the request geometry for every job kind
 
-| Job kind | Geometry axes | Derivation |
+The law gains a scaling rule for a measured optimized anchor: per phase, the bounded terms (the transformer
+window, the decode tile, the attention chunk) do not depend on geometry and are kept from the anchor; the
+terms that do (latents, conditioning tokens, retained state, KV cache, activations) are scaled from the
+anchor geometry to the request geometry. Each job kind states its geometry axes:
+
+| Job kind | Geometry axes | Scaled terms |
 |---|---|---|
-| Image | width, height, batch, references | Existing image law (`MemoryAnchor::derive_image_phase_peaks`) |
-| Video | width, height, frames | Existing video law (`derive_video_phase_peaks`) |
-| LLM / VLM | prompt + output tokens, image tokens, batch | Weights + KV cache bytes per token × tokens (from layer count, KV heads, head width, KV dtype) + vision encoder activation; residue from the anchor |
-| Training | resolution, batch, adapter rank or full | Weights + trainable-parameter optimizer state + activation scaled in pixels × batch; residue from the anchor |
-| Audio | duration or tokens | Linear in tokens; residue from the anchor |
+| Image | width, height, batch, reference count and size | Latents and conditioning by area × batch; references by their own size |
+| Video | width, height, frames | Latents by area × latent frames |
+| LLM / VLM | prompt + output tokens, image tokens, batch | KV cache bytes per token × tokens (from layer count, KV heads, head width, KV dtype); vision encoder activation by image tokens |
+| Training | resolution, batch, adapter rank or full or full with activation checkpointing, ranks per busiest device, teacher model (REPA) | Activations by pixels × batch; trainable parameters' optimizer state by rank; per-rank floor × ranks sharing the device; teacher added once |
+| Audio | duration or tokens | Linear in tokens |
 
-A request outside what the law can derive (different transformer variant or decoder, the cases
-`memory_anchor.rs` already refuses to derive) has no minimum and falls under D3.
+Request features that are not geometry:
 
-Two request features add to the cell's minimum rather than needing cells of their own:
-
-- **Overlays** (LoRAs, IP-Adapter, control weights) add their recorded byte size, taken from the LoRA or
-  import record, never from a file read. The H3 `lora` regime rows check that this addition holds.
+- **Overlays** (LoRAs, IP-Adapter, control weights) add their recorded byte size for the engine and tier.
+  LoRA and import records gain a recorded size; a LoRA not yet downloaded uses the size from its download
+  metadata. With no size, the overlay part is unpriced and stamped so.
 - **Imported checkpoints** of a known family use that family's cell at the same tier, adjusted by the
   difference between the import record's weight bytes and the family's component bytes.
 
-**Accept:** a fixture anchor of each job kind derives a minimum at two request geometries, and the larger
-geometry yields the larger minimum.
+A request the law cannot scale (a different variant or decoder, the cases `memory_anchor.rs` already
+refuses) has no minimum and falls under D3.
 
-### E3 — The minimum check runs before the source guard
+**Accept:** a fixture optimized anchor of each job kind scales to two request geometries, the larger one
+yielding the larger minimum, and scaling a request back to the anchor geometry returns the anchor's peak.
 
-For every routed job, the worker computes the minimum and probes the budget **before** the source guard
-runs, using only the job payload, the packaged catalog and the anchor store. If the budget is below the
-minimum, the job is refused there: nothing is resolved, verified, downloaded, evicted or loaded.
+### E3 — The worker checks the minimum before the source guard
 
-This builds on SW-F352's Plan phase: the minimum check is an `AdmissionPhase::Plan` evaluation through
-`AdmissionPipeline` with a single candidate, so its refusal is the existing typed `AdmissionRefusal`.
+At claim, before the source guard runs, the worker computes the minimum from the payload, the packaged
+catalog and the anchor store, probes the live budget, and refuses when the live budget is below the
+minimum. Nothing is resolved, verified, downloaded, evicted or loaded first. The check is an
+`AdmissionPhase::Plan` evaluation through `AdmissionPipeline` with one candidate, so its refusal is SW-F352's
+typed `AdmissionRefusal`. Reading a user's input image size for the request geometry is allowed; reading a
+model file is not.
 
-When the request did not pick an exact tier, the existing Candle down-tier may still choose a lighter one
-down to the request's quality floor. The check then uses the smallest minimum among those tiers; the tier
-itself is still chosen later, as today.
+For a request that did not pick an exact tier, the check uses the smallest minimum among the tiers D10
+allows.
 
-**Accept:** a job whose minimum exceeds the budget is refused with no file read and no download attempt
-(asserted by a source guard and download stub that fail the test if called); the refusal names the
-model, tier, backend, minimum bytes, budget bytes and basis.
+**Accept:** a job whose minimum exceeds the live budget is refused with no source guard, download or
+eviction call (stubs fail the test if called); the refusal names model, tier, backend, minimum, budget and
+basis.
 
-### E4 — The API refuses at submit when it can know
+### E4 — The API checks the minimum against capacity before binding capture
 
-Where the API and the worker share the machine (desktop, co-located MLX), the API runs the same minimum
-check at submit and refuses before queueing. Where the worker is remote, the API defers to the worker, as
-Iris training does today (`admit_iris_training_api`).
+At submit, before binding capture, the API computes the same minimum and compares it with the **capacity**
+of the machine that will run the job, not with its live budget: a queued job must not be refused because
+another job is running now. On a co-located host the API reads capacity itself. For a remote worker it uses
+the capacity the worker last reported, or defers to the worker when none is known, as Iris training does
+today (`admit_iris_training_api`).
 
-**Accept:** on a co-located host, a submit whose minimum exceeds the budget returns the typed admission
-refusal and creates no job.
+**Accept:** on a co-located host, a submit whose minimum exceeds capacity returns the typed refusal, creates
+no job and makes no binding-capture call (stubbed to fail the test); a submit whose minimum fits capacity
+but not the current live budget is accepted.
 
-### E5 — Above the minimum, no memory refusal
+### E5 — At or above the minimum, no memory refusal
 
-When the budget covers the minimum, admission does not refuse for memory (D4). The lane's ladder chooses
-the cheapest-cost composition that fits; if none of the lane's own candidates fits, admission selects the
-optimized composition. Tier is never changed. The job's memory stamp (`advanced.memoryStrategy`, one
-writer per SGA ADM-5) records the minimum, its basis and the selected composition.
+When the live budget covers the minimum, admission does not refuse for memory at any phase (D4). The lane's
+ladder chooses the cheapest-cost composition that fits; if none of the lane's own candidates fits,
+admission selects the optimized composition. The Run-phase recheck after loading stays and refuses only when
+the live budget at that time is below the minimum. The job's memory stamp (`advanced.memoryStrategy`, one
+writer per SW-F352 ADM-5) records the minimum, its basis and the selected composition.
 
-**Accept:** for one cell per job kind, a budget one byte above the minimum is admitted with the optimized
-composition, and one byte below is refused (E3).
+**Accept:** for one cell per job kind, a live budget one byte above the minimum is admitted with the
+optimized composition, and one byte below is refused.
 
-### E6 — Every lane runs the optimized composition it is admitted to
+### E6 — Every lane can run the optimized composition
 
-A lane that can be admitted at its minimum must be able to execute the optimized composition: every
-memory optimization its provider implements, engaged at once. Where a lane today cannot select that
-composition (for example the MLX residency weights floor, or LLM lanes without a residency ladder), the
-lane gains it.
+A lane admitted at its minimum must be able to build and run the cell's optimized composition. Where a lane
+today cannot select a composition the engine already implements (for example the MLX residency weights
+floor, or LLM lanes that never ask the engine for its memory savings), the lane gains that selection. New
+engine optimizations are outside this feature (D11).
 
 **Accept:** for each lane in §4, a weights-free or tiny-fixture test shows the lane builds the optimized
 composition when admission selects it. Real-weight confirmation is the campaign's (E9).
 
 ### E7 — Measurements are trusted as recorded
 
-The minimum check never reads loader-closure digests, currency, `is_current` or a stale reason. A pin
-bump changes no minimum.
+The checks never read loader-closure digests, currency, `is_current` or a stale reason. A pin bump changes
+no minimum.
 
 **Accept:** a test with a deliberately stale anchor admits and refuses exactly as with a current one.
 
 ### E8 — Verification runs once per model and stays valid until the model changes
 
-A model's files are verified at most once and the record stays valid until the model changes. "Changes"
-means: the catalog revision changes, the file set changes, or a file's content changes as detected by its
-size, modification time and file identity (D6, D7).
+A model's files are verified at most once, and the record stays valid until the model changes: its catalog
+revision changes, its file set changes, or a file's content changes as detected by the stamp.
 
-- The cache keys a record on the file's identity (device and inode on Unix; volume serial and file
-  index on Windows), not its absolute path, so moving or renaming a model folder within a volume keeps
-  its records valid and a hard link shares its target's record. Where the file system reports no stable
-  identity, the realpath key stays.
+- `VerifiedSourceCache` keys a record on the file's identity (device and inode on Unix; volume serial and
+  file index on Windows), not its absolute path. Moving or renaming a model folder within a volume keeps its
+  records, and a hard link shares its target's record. Where the file system reports no stable identity, the
+  realpath key stays.
 - Download completion writes the record for the files it verified, after the rename into place.
 - Model import writes the record for the hashes it computed.
-- Windows volumes with no change time are recorded under D6; ctime is dropped from the match under D7.
-- A file with a future modification time is recorded. Any later write sets its modification time to the
-  current time, which differs from the recorded future time, so the change is still detected.
-- When the record store cannot be written, the worker writes records to a fallback location under its
-  own data directory and logs that once, instead of hashing on every job.
+- Windows volumes with no change time are recorded under D6. ctime handling follows D7.
+- A file with a future modification time is recorded. A later write sets the modification time to the
+  current time, which differs from the recorded future time, so an ordinary change is still detected. A
+  rewrite that restores the same future time is the D7 risk.
+- When the record store cannot be written, records go to a fallback location under the worker's data
+  directory, logged once, instead of hashing on every job.
+- Other `SourceStampV1` users (`resolved_cache/produced.rs`, `model_artifacts/provenance.rs`) keep today's
+  match.
 
-**Accept:** after one verification, a second job on the same model performs no hash, including after a
-folder move within the volume, a chmod, a completed `.partial` download, an import, and on a Windows
-FAT/exFAT fixture; changing one byte of a file (with a new modification time) causes exactly one re-hash.
+**Accept:** after one verification, a second job on the same model performs no hash after a folder move
+within the volume, a completed `.partial` download, an import, and on a Windows FAT/exFAT fixture; changing
+one byte of a file with a new modification time causes exactly one re-hash.
 
-### E9 — Every shipped cell has a minimum at feature end
+### E9 — Every shipped cell has a measured minimum at feature end
 
-At feature completion, every cell of every lane in §4 has a measured optimized anchor, or an approved
-reason it cannot have one. Where a cell has no anchor at all, the same capture run also records its
-resident anchor, so the cell has both anchors the evidence rule calls for. Captures run once, at the end,
-on the CUDA and Mac runners through the existing campaign workflow.
+At feature completion every shipped cell of every lane in §4 has a measured optimized anchor. Where a cell
+has no anchor at all, the same capture run also records its resident anchor, so the cell has both anchors
+the evidence rule calls for. Captures run once, at the end, through the existing campaign workflow on the
+CUDA and Mac runners. A cell the runners cannot capture (for example gated weights the runners cannot
+download) is raised to Michael during the campaign with its reason, for his decision; there is no
+pre-approved exception list.
 
-This is a completion criterion of the feature, not a CI check: nothing fails a build when a new model
-lands without an anchor (D3 covers it at runtime).
+This is a completion criterion of the feature, not a CI check: nothing fails a build when a later model lands
+without an anchor (D3 covers it at runtime).
 
 **Accept:** the regenerated matrix lists a minimum with basis `measured` for every shipped cell in §4, or
-the approved reason.
+Michael's recorded decision for a cell that could not be captured.
 
-### E10 — Existing behaviour is kept wherever this design does not change it
+### E10 — Existing behaviour is kept where this design does not change it
 
 - Budget probes, eviction credit, OS reserve and probe-unavailable postures stay as SW-F352 declared them
-  (SGA ADM-2, ADM-8).
+  (ADM-2, ADM-8).
 - New refusals are exactly the D8 class, listed by the decision-diff.
-- The Run-phase recheck after load stays.
+- A cell with basis `floor` (the Iris declared adapter rows, the Qwen3.8 batch describe floor) keeps that
+  value as its minimum until the campaign measures it.
 
-**Accept:** the SW-F352 decision-diff suite shows no new refusal outside the D8 class.
+**Accept:** the decision-diff shows no new refusal outside the D8 class.
 
 ## 7. Feature acceptance tests
 
-1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, a job for a cell whose minimum
-   exceeds the budget is refused within one second of claim, with no download, no file verification
-   and no eviction in the job log. The existing small-machine emulation caps
-   (`SCENEWORKS_CUDA_VRAM_CAP_GB`, `SCENEWORKS_MLX_MEMORY_CAP_GB`, `admission/budget.rs:126-144`) set the
-   budget.
+1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, a job for a cell whose minimum exceeds
+   the budget is refused within one second of claim, with no download, no file verification and no eviction
+   in the job log; the same submit on the co-located desktop API is refused with no binding capture. The
+   small-machine emulation caps (`SCENEWORKS_CUDA_VRAM_CAP_GB`, `SCENEWORKS_MLX_MEMORY_CAP_GB`,
+   `admission/budget.rs:126-144`) set the budget.
 2. **AT2, admit at the minimum.** For one image, one video, one LLM and one training cell, with the budget
    capped just above the measured minimum, the job completes with the optimized composition stamped.
-3. **AT3, verify once.** Two consecutive jobs on the same freshly downloaded model: the second job's log
-   shows no hashing. Repeated after moving the model folder.
+3. **AT3, verify once.** Two consecutive jobs on the same freshly downloaded model: the second job's log shows
+   no hashing. Repeated after moving the model folder.
 4. **AT4, coverage.** The final matrix shows a measured minimum for every shipped cell in §4 (E9).
-5. **AT5, no unapproved refusals.** The decision-diff over the public cells shows new refusals only in the
-   D8 class.
+5. **AT5, no unapproved refusals.** The decision-diff over the public cells shows new refusals only in the D8
+   class.
 
 ## 8. Relationship to other work
 
-- **SW-F352 (SGA APP-4), complete.** Provides `AdmissionPipeline`, `BackendBudget`, postures, typed
-  refusals, the single stamp writer and the route inventory. This design changes the *input number* and
-  the *timing*; it reuses all of that. SW-7402 (validate evidence before `AdmitOnProbeUnavailable`) stays
-  its own bug.
-- **SW-F394 (Qwen4 describer), in flight.** Its pre-unload refusal and `TieredDescriber` table are kept;
-  the minimum check moves the refusal earlier, in front of the source guard. SW-F394 should merge `main`
-  first and keep the describer inside `AdmissionPipeline`.
-- **Shared Generation Architecture.** ENG-13 later migrates memory-contract data into the engine; the
-  anchor rows defined here are what it migrates for these cells.
+- **SW-F352, complete.** Provides `AdmissionPipeline`, `BackendBudget`, postures, typed refusals, the single
+  stamp writer and the route inventory. This design changes the *number* each lane compares and *when* it
+  compares it, and reuses all of that. SW-7402 (validate evidence before `AdmitOnProbeUnavailable`) stays its
+  own bug.
+- **SW-F394, in flight.** Its pre-unload refusal and `TieredDescriber` table (the per-describer settings
+  table in `sceneworks-core/src/dataset_batch_describe.rs:71-147` on that branch) are kept; the minimum check
+  moves the refusal in front of the source guard. SW-F394 should merge `main` first and keep the describer
+  inside `AdmissionPipeline`.
+- **Shared Generation Architecture.** Its ENG-13 later moves memory-contract data into the engine; the
+  anchor rows defined here are what it moves for these cells.
