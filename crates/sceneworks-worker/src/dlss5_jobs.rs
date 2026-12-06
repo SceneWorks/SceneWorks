@@ -201,6 +201,7 @@ async fn run_image_dlss5_job_using(
             // An editor layer with no generation recipe to replay. The edit and its settings are
             // recorded on the image the editor saves.
             workflow: None,
+            stager: None,
         },
         |write| {
             json!({

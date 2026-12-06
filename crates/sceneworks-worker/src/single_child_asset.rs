@@ -20,14 +20,12 @@ pub(crate) struct SingleChildAssetSpec<'a> {
     pub model: &'a str,
     pub adapter: &'a str,
     pub encode_label: &'a str,
-    /// The sanitized workflow to embed in the written PNG, or `None` to write the file exactly as
-    /// this seam always has (epic 15945, sc-15948).
-    ///
-    /// Not defaulted, and deliberately not `Default`-derived: this is the FOURTH place the worker
-    /// writes a generated PNG, and the reason the standalone upscale shipped with no chunk is that
-    /// nobody had to decide. A new caller of this seam now has to say which it is, and to say why in
-    /// the `None` case.
+    /// Optional workflow envelope to embed in the written PNG (`None` writes the file bare).
     pub workflow: Option<WorkflowShare>,
+    /// Optional attempt-owned stager (`SW-7062` / `LANE-4`). When `Some`, writes the PNG privately
+    /// under `.staging/attempts/<job_id>/<attempt_id>/<media_path>` and attaches
+    /// `STAGED_MEDIA_PATH_KEY` onto the built fact instead of writing to public `assets/images/`.
+    pub stager: Option<&'a crate::generation_lane::staging::SharedAttemptStager>,
 }
 
 /// Persist one PNG child and build the common one-asset generation result. Upscale and smart-select
@@ -49,10 +47,19 @@ where
     let suffix: String = asset_id.chars().skip(6).take(8).collect();
     let filename = format!("{date}_{}_{suffix}.png", spec.filename_stem);
     let media_path = format!("assets/images/{generation_set_id}/{filename}");
-    let absolute_path = project_path.join(&media_path);
-    if let Some(parent) = absolute_path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
+    let (staged_rel, absolute_path) = if let Some(stager) = spec.stager {
+        let (staged_rel, staged_abs) = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&media_path)?;
+        (Some(staged_rel), staged_abs)
+    } else {
+        let absolute_path = project_path.join(&media_path);
+        if let Some(parent) = absolute_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        (None, absolute_path)
+    };
     let tmp_path = absolute_path.with_extension("tmp.png");
     let encode_tmp = tmp_path.clone();
     let workflow = spec.workflow.take();
@@ -92,6 +99,15 @@ where
         created_at: created_at.clone(),
         media_path,
     };
+    let mut fact = build_fact(&write);
+    if let Some(staged_rel) = staged_rel {
+        if let Some(object) = fact.as_object_mut() {
+            object.insert(
+                sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+                Value::String(staged_rel),
+            );
+        }
+    }
     let generation_set = json!({
         "id": generation_set_id,
         "mode": spec.mode,
@@ -110,10 +126,7 @@ where
     result.insert("adapter".to_owned(), Value::String(spec.adapter.to_owned()));
     result.insert("model".to_owned(), Value::String(spec.model.to_owned()));
     result.insert("generationSet".to_owned(), generation_set);
-    result.insert(
-        "assetWrites".to_owned(),
-        Value::Array(vec![build_fact(&write)]),
-    );
+    result.insert("assetWrites".to_owned(), Value::Array(vec![fact]));
     Ok(result)
 }
 
@@ -136,6 +149,7 @@ mod tests {
                 adapter: "sam3",
                 encode_label: "test encode",
                 workflow: None,
+                stager: None,
             },
             |write| {
                 json!({
@@ -218,6 +232,7 @@ mod tests {
                 adapter: "seedvr2",
                 encode_label: "test encode",
                 workflow: Some(share),
+                stager: None,
             },
             |write| json!({ "mediaPath": write.media_path }),
         )
@@ -344,6 +359,7 @@ mod tests {
                     adapter: "real-esrgan",
                     encode_label: "test encode",
                     workflow,
+                    stager: None,
                 },
                 |write| json!({ "mediaPath": write.media_path }),
             )
@@ -411,6 +427,7 @@ mod tests {
                 adapter: "real-esrgan",
                 encode_label: "test encode",
                 workflow: Some(share),
+                stager: None,
             },
             |write| json!({ "mediaPath": write.media_path }),
         )

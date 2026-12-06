@@ -96,7 +96,7 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
         }
     }
 
-    #[cfg(test)]
+    #[allow(dead_code)] // Used by consume_stream_events stall-grace policy and tests.
     pub(crate) fn with_error_join_deadlines(mut self, grace: Duration, abandon: Duration) -> Self {
         self.error_join_grace = grace;
         self.error_join_abandon = abandon;

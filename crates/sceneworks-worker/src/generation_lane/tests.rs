@@ -275,6 +275,8 @@ fn fast_watchdog() -> WatchdogPolicy {
         progress_tick_interval: None,
         cancel_poll_min_interval: Duration::from_millis(10),
         stall_timeout: None,
+        load_stall_timeout: None,
+        stall_grace: None,
     }
 }
 
@@ -1447,4 +1449,1333 @@ async fn run_pipeline_supports_borrowed_acquire_cache_and_invokes_on_abort_on_ca
             AttemptAbortReason::Failed { error } if error.contains("synthetic commit failure")
         ));
     }
+}
+
+// ===========================================================================
+// SW-7062 (APP-6): LANE-2 data-driven resolvers, B2 conditional stages,
+// PIPE-16 chunked output, and M11 / LANE-4 multi-artifact & video fault injection
+// ===========================================================================
+
+#[test]
+fn sw7062_lane2_video_route_resolver_resolves_new_registered_provider_without_switch_edits() {
+    use super::modality_resolvers::{
+        DataDrivenVideoRouteResolver, VideoRouteClass, VideoRouteResolutionInput,
+    };
+    use gen_core::{
+        Capabilities, Generator, LoadSpec, Modality, ModelDescriptor, ModelRegistration,
+        ProviderRegistryBuilder,
+    };
+
+    fn dummy_load(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+        Err(gen_core::Error::Unsupported("tier 0 mock".into()))
+    }
+    fn synthetic_video_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "synthetic_future_video_v2",
+            family: "future-video",
+            backend: "mlx",
+            modality: Modality::Video,
+            capabilities: Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+    fn synthetic_image_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "synthetic_image_only",
+            family: "image-only",
+            backend: "mlx",
+            modality: Modality::Image,
+            capabilities: Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+
+    let registry = ProviderRegistryBuilder::new()
+        .register_generator(ModelRegistration {
+            descriptor: synthetic_video_descriptor,
+            load: dummy_load,
+            footprint: None,
+        })
+        .register_generator(ModelRegistration {
+            descriptor: synthetic_image_descriptor,
+            load: dummy_load,
+            footprint: None,
+        })
+        .build()
+        .expect("build synthetic registry");
+
+    let resolver = DataDrivenVideoRouteResolver::with_registry(&registry);
+
+    // 1. A newly registered video provider resolves purely from ProviderRegistry data with zero
+    //    worker switch-case additions.
+    let input = VideoRouteResolutionInput::for_class(
+        "synthetic_future_video_v2",
+        "mlx",
+        "text_to_video",
+        VideoRouteClass::Standard,
+    );
+    let plan = GenerationLane::plan(
+        "job-sw7062-vid-new",
+        JobType::VideoGenerate,
+        "synthetic_future_video_v2",
+        &input,
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect("new registered video provider resolves data-driven");
+    assert_eq!(plan.route.engine_id, "synthetic_future_video_v2");
+    assert_eq!(plan.route.adapter_label, "mlx_future_video");
+    assert_eq!(
+        plan.route.route_name,
+        "RegistryVideo(synthetic_future_video_v2)"
+    );
+    assert!(plan.route.uses_shared_generator_cache);
+    assert_eq!(
+        plan.classification.execution_class,
+        JobExecutionClass::GenerationLane
+    );
+
+    // 2. Modality guard refuses non-video provider registered under a video request.
+    let wrong_modality = VideoRouteResolutionInput::for_class(
+        "synthetic_image_only",
+        "mlx",
+        "text_to_video",
+        VideoRouteClass::Standard,
+    );
+    let err = GenerationLane::plan(
+        "job-sw7062-vid-wrong-modality",
+        JobType::VideoGenerate,
+        "synthetic_image_only",
+        &wrong_modality,
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect_err("non-video provider must be refused by video resolver");
+    assert!(
+        err.to_string().contains("expected Video"),
+        "unexpected error: {err}"
+    );
+
+    // 3. VideoUpscale, ExtendOrBridge, ReplacePerson, and Refusal resolve cleanly.
+    let upscale_input = VideoRouteResolutionInput::for_class(
+        "seedvr2_3b",
+        "mlx",
+        "video_upscale",
+        VideoRouteClass::VideoUpscale,
+    );
+    let upscale_plan = GenerationLane::plan(
+        "job-sw7062-vid-upscale",
+        JobType::VideoUpscale,
+        "seedvr2_3b",
+        &upscale_input,
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect("video upscale resolves");
+    assert_eq!(upscale_plan.route.engine_id, "seedvr2_3b");
+    assert_eq!(upscale_plan.route.route_name, "VideoUpscale(seedvr2_3b)");
+
+    let mut refused = VideoRouteResolutionInput::for_class(
+        "krea_realtime_14b",
+        "candle",
+        "text_to_video",
+        VideoRouteClass::Refusal,
+    );
+    refused.refusal_reason = Some("macOS-only model".into());
+    let refusal_err = GenerationLane::plan(
+        "job-sw7062-vid-refused",
+        JobType::VideoGenerate,
+        "krea_realtime_14b",
+        &refused,
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect_err("explicit refusal must error");
+    assert!(refusal_err.to_string().contains("macOS-only model"));
+}
+
+#[test]
+fn sw7062_lane2_sensenova_and_upscale_resolvers_plan_through_generation_lane() {
+    use super::modality_resolvers::{
+        DataDrivenSenseNovaRouteResolver, DataDrivenUpscaleRouteResolver, SenseNovaRouteKind,
+        SenseNovaRouteResolutionInput, UpscaleEngineClass, UpscaleRouteResolutionInput,
+    };
+    use gen_core::ProviderRegistryBuilder;
+
+    let registry = ProviderRegistryBuilder::new().build().unwrap();
+    let sn_resolver = DataDrivenSenseNovaRouteResolver::with_registry(&registry);
+
+    let vqa_plan = GenerationLane::plan(
+        "job-sw7062-vqa",
+        JobType::ImageVqa,
+        "sensenova_u1_8b",
+        &SenseNovaRouteResolutionInput {
+            model_id: "sensenova_u1_8b".into(),
+            backend: "mlx".into(),
+            kind: SenseNovaRouteKind::Vqa,
+            max_images: 0,
+            adapter_label: "mlx_sensenova_vqa".into(),
+        },
+        &sn_resolver,
+        fast_watchdog(),
+    )
+    .expect("VQA plans through GenerationLane");
+    assert_eq!(vqa_plan.route.expected_outputs, 1);
+    assert!(!vqa_plan.route.uses_shared_generator_cache);
+    assert_eq!(vqa_plan.classification.cache_owner, CacheOwner::LaneManaged);
+
+    let interleave_plan = GenerationLane::plan(
+        "job-sw7062-interleave",
+        JobType::ImageInterleave,
+        "sensenova_u1_8b",
+        &SenseNovaRouteResolutionInput {
+            model_id: "sensenova_u1_8b".into(),
+            backend: "mlx".into(),
+            kind: SenseNovaRouteKind::Interleave,
+            max_images: 4,
+            adapter_label: "mlx_sensenova_interleave".into(),
+        },
+        &sn_resolver,
+        fast_watchdog(),
+    )
+    .expect("Interleave plans through GenerationLane");
+    assert_eq!(interleave_plan.route.expected_outputs, 5);
+    assert!(!interleave_plan.route.uses_shared_generator_cache);
+    assert_eq!(
+        interleave_plan.classification.cache_owner,
+        CacheOwner::LaneManaged
+    );
+
+    let up_resolver = DataDrivenUpscaleRouteResolver::with_registry(&registry);
+    for (engine_class, expected_engine) in [
+        (UpscaleEngineClass::RealEsrgan, "real-esrgan"),
+        (UpscaleEngineClass::SeedVr2Image, "seedvr2"),
+        (UpscaleEngineClass::IrisRestore, "iris_face_restore"),
+    ] {
+        let up_plan = GenerationLane::plan(
+            "job-sw7062-upscale",
+            JobType::ImageUpscale,
+            expected_engine,
+            &UpscaleRouteResolutionInput {
+                model_id: expected_engine.into(),
+                backend: "mlx".into(),
+                engine_class,
+            },
+            &up_resolver,
+            fast_watchdog(),
+        )
+        .expect("upscale/restore plans through GenerationLane");
+        assert_eq!(
+            up_plan.classification.execution_class,
+            JobExecutionClass::GenerationLane
+        );
+        assert_eq!(up_plan.route.expected_outputs, 1);
+    }
+}
+
+/// Tier-0 weights-free mock [`gen_core::render::conditional::ConditionalExecutor`] exercising the
+/// real `gen_core::render::conditional::run_conditional` state machine for B2 (`PLAN §6.10`).
+struct MockConditionalInterleaveExecutor {
+    shape: gen_core::render::conditional::PrefillModelShape,
+    prefill_tokens: [u32; 3],
+    rollouts: std::collections::VecDeque<gen_core::render::conditional::TextRollout>,
+    feedback_log: Arc<std::sync::Mutex<Vec<u32>>>,
+    cancel_on_image_step: Option<(u32, u32, CancelFlag)>,
+    caches_dropped: Arc<AtomicUsize>,
+}
+
+struct TrackedCache(Arc<AtomicUsize>);
+impl Drop for TrackedCache {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl gen_core::render::conditional::ConditionalExecutor for MockConditionalInterleaveExecutor {
+    type Cache = TrackedCache;
+    type Context = ();
+    type Image = u32;
+
+    fn source_images(
+        &self,
+    ) -> gen_core::Result<Vec<gen_core::render::conditional::SourceImageGeometry>> {
+        Ok(Vec::new())
+    }
+
+    fn prefill_model_shape(
+        &self,
+    ) -> gen_core::Result<gen_core::render::conditional::PrefillModelShape> {
+        Ok(self.shape)
+    }
+
+    fn prefill_token_counts(&self) -> gen_core::Result<[u32; 3]> {
+        Ok(self.prefill_tokens)
+    }
+
+    fn prefill(
+        &mut self,
+        _plan: &gen_core::render::conditional::ConditionalPlan,
+    ) -> gen_core::Result<(Self::Context, [Self::Cache; 3])> {
+        Ok((
+            (),
+            [
+                TrackedCache(self.caches_dropped.clone()),
+                TrackedCache(self.caches_dropped.clone()),
+                TrackedCache(self.caches_dropped.clone()),
+            ],
+        ))
+    }
+
+    fn rollout(
+        &mut self,
+        _context: &mut Self::Context,
+        _caches: &mut [Self::Cache; 3],
+        _granted_draws: u32,
+    ) -> gen_core::Result<gen_core::render::conditional::TextRollout> {
+        Ok(self
+            .rollouts
+            .pop_front()
+            .unwrap_or(gen_core::render::conditional::TextRollout {
+                text: String::new(),
+                emitted: 0,
+                stop: gen_core::render::conditional::RolloutStop::End,
+            }))
+    }
+
+    fn denoise_step(
+        &mut self,
+        _context: &mut Self::Context,
+        _caches: &mut [Self::Cache; 3],
+        image: u32,
+        step: u32,
+    ) -> gen_core::Result<()> {
+        if let Some((target_img, target_step, ref flag)) = self.cancel_on_image_step {
+            if image == target_img && step == target_step {
+                flag.cancel();
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_image(&mut self, _context: &mut Self::Context, image: u32) -> gen_core::Result<u32> {
+        Ok(image)
+    }
+
+    fn feedback(
+        &mut self,
+        _context: &mut Self::Context,
+        _caches: &mut [Self::Cache; 3],
+        image: u32,
+        output: &Self::Image,
+    ) -> gen_core::Result<()> {
+        assert_eq!(image, *output);
+        self.feedback_log.lock().unwrap().push(image);
+        Ok(())
+    }
+
+    fn image_placeholder(&self) -> &'static str {
+        "<image>"
+    }
+}
+
+fn compile_b2_test_plan(
+    max_images: usize,
+    steps_per_image: usize,
+) -> (
+    gen_core::render::conditional::PrefillModelShape,
+    [u32; 3],
+    gen_core::render::conditional::ConditionalInput,
+    gen_core::render::conditional::ConditionalPlan,
+) {
+    let shape = gen_core::render::conditional::PrefillModelShape {
+        hidden_width: 64,
+        intermediate_width: 128,
+        vision_hidden_width: 64,
+        source_patch_size: 16,
+        source_merge_size: 2,
+        attention_heads: 4,
+        kv_heads: 2,
+        head_dim: 16,
+        layers: 2,
+        vocab_size: 1024,
+    };
+    let prefill_tokens = [16, 8, 8];
+    let (input, plan) =
+        gen_core::render::conditional::ConditionalPlan::compile_sensenova_interleave(
+            "sensenova_u1_8b",
+            "Tier 0 conditional test prompt",
+            42,
+            64,
+            64,
+            Vec::new(),
+            prefill_tokens,
+            shape,
+            64,
+            max_images,
+            steps_per_image,
+            1024,
+            shape.cache_token_bytes_bound(),
+            None,
+        )
+        .expect("compile conditional plan");
+    (shape, prefill_tokens, input, plan)
+}
+
+#[tokio::test]
+async fn sw7062_b2_conditional_zero_image_text_completion_preserves_zero_diffusion_and_staging() {
+    use gen_core::render::conditional::{
+        run_conditional, RealizedStage, RolloutStop, TerminalReason, TextRollout,
+    };
+
+    let (shape, prefill_tokens, input, plan) = compile_b2_test_plan(3, 4);
+    let feedback_log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let caches_dropped = Arc::new(AtomicUsize::new(0));
+    let mut executor = MockConditionalInterleaveExecutor {
+        shape,
+        prefill_tokens,
+        rollouts: std::collections::VecDeque::from([TextRollout {
+            text: "Pure text document with no illustrations.".into(),
+            emitted: 6,
+            stop: RolloutStop::End,
+        }]),
+        feedback_log: feedback_log.clone(),
+        cancel_on_image_step: None,
+        caches_dropped: caches_dropped.clone(),
+    };
+
+    let cancel = CancelFlag::new();
+    let cancel_task = cancel.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel(32);
+    let output_slot = Arc::new(std::sync::Mutex::new(None));
+    let slot_task = output_slot.clone();
+
+    let producer = tokio::spawn(async move {
+        let out = run_conditional(
+            &plan,
+            &input,
+            &cancel_task,
+            &mut executor,
+            &mut |progress| match progress {
+                gen_core::Progress::Step { current, total } => {
+                    let _ = tx.try_send(StreamEvent::Step {
+                        index: 0,
+                        current,
+                        total,
+                    });
+                }
+                gen_core::Progress::Decoding => {
+                    let _ = tx.try_send(StreamEvent::Decoding { index: 0 });
+                }
+                _ => {}
+            },
+        )
+        .map_err(|e| WorkerError::Engine(e.to_string()))?;
+        *slot_task.lock().unwrap() = Some(out);
+        Ok(())
+    });
+
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_interleave(fast_watchdog(), "Interleaved canceled."),
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("zero-image interleave succeeds");
+
+    let StreamConsumeOutcome::Completed(report) = outcome else {
+        panic!("expected Completed outcome");
+    };
+    let cond = output_slot
+        .lock()
+        .unwrap()
+        .take()
+        .expect("conditional output");
+    assert_eq!(cond.images.len(), 0);
+    assert_eq!(cond.receipt.images, 0);
+    assert_eq!(cond.receipt.actual_outer_steps, 0);
+    assert_eq!(cond.receipt.reported_final_steps, None);
+    assert_eq!(cond.receipt.terminal, TerminalReason::EndToken);
+    assert!(feedback_log.lock().unwrap().is_empty());
+    assert_eq!(
+        caches_dropped.load(Ordering::SeqCst),
+        3,
+        "all 3 caches drop at terminal"
+    );
+    assert!(
+        !cond.receipt.stages.iter().any(|s| matches!(
+            s,
+            RealizedStage::ImageDenoise { .. } | RealizedStage::GeneratedImageFeedback { .. }
+        )),
+        "zero-image path must realize zero diffusion/feedback stages"
+    );
+    assert_eq!(report.actual_outer_steps, 0);
+    assert_eq!(report.reported_final_steps, None);
+    assert!(
+        sink.progress_updates.is_empty(),
+        "zero-image text completion emits zero step/decode progress events"
+    );
+
+    // Stage the resulting text-only document through AttemptOutputStager and verify manifest.
+    let temp = tempfile::tempdir().unwrap();
+    let mut stager = super::staging::AttemptOutputStager::new(
+        temp.path().to_path_buf(),
+        "job-b2-zero",
+        "attempt-b2-zero",
+        "worker-b2",
+        "fin-b2-zero",
+    );
+    let doc_bytes = serde_json::to_vec(&json!({
+        "segments": [{ "type": "text", "text": cond.text }],
+        "receipt": cond.receipt,
+    }))
+    .unwrap();
+    let staged = stager
+        .stage_bytes(0, "doc-zero", "assets/documents/gs1/doc.json", &doc_bytes)
+        .expect("stage text-only doc");
+    let manifest_writes = vec![json!({
+        "assetId": "doc-zero",
+        "mediaPath": "assets/documents/gs1/doc.json",
+        sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY: staged.staged_rel,
+    })];
+    let verified = stager
+        .verify_and_hash_manifest(&manifest_writes)
+        .expect("manifest verifies");
+    assert_eq!(verified.len(), 1);
+    assert_eq!(verified[0].0, "doc-zero");
+}
+
+#[tokio::test]
+async fn sw7062_b2_conditional_bounded_feedback_early_stop_outer_bar_fill_and_realized_receipt() {
+    use gen_core::render::conditional::{
+        run_conditional, RealizedStage, RolloutStop, TerminalReason, TextRollout,
+    };
+
+    // max_images = 3, steps_per_image = 4 -> max_outer_steps = 12.
+    // Model emits 2 images then stops early -> actual_outer_steps = 8, terminal fill = 12/12!
+    let (shape, prefill_tokens, input, plan) = compile_b2_test_plan(3, 4);
+    assert_eq!(plan.budget().max_outer_steps, 12);
+
+    let feedback_log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let caches_dropped = Arc::new(AtomicUsize::new(0));
+    let mut executor = MockConditionalInterleaveExecutor {
+        shape,
+        prefill_tokens,
+        rollouts: std::collections::VecDeque::from([
+            TextRollout {
+                text: "Section 1: ".into(),
+                emitted: 3,
+                stop: RolloutStop::Image,
+            },
+            TextRollout {
+                text: "\nSection 2: ".into(),
+                emitted: 3,
+                stop: RolloutStop::Image,
+            },
+            TextRollout {
+                text: "\nConclusion.".into(),
+                emitted: 2,
+                stop: RolloutStop::End,
+            },
+        ]),
+        feedback_log: feedback_log.clone(),
+        cancel_on_image_step: None,
+        caches_dropped: caches_dropped.clone(),
+    };
+
+    let cancel = CancelFlag::new();
+    let cancel_task = cancel.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    let output_slot = Arc::new(std::sync::Mutex::new(None));
+    let slot_task = output_slot.clone();
+
+    let producer = tokio::spawn(async move {
+        let out = run_conditional(
+            &plan,
+            &input,
+            &cancel_task,
+            &mut executor,
+            &mut |progress| match progress {
+                gen_core::Progress::Step { current, total } => {
+                    let _ = tx.try_send(StreamEvent::Step {
+                        index: 0,
+                        current,
+                        total,
+                    });
+                }
+                gen_core::Progress::Decoding => {
+                    let _ = tx.try_send(StreamEvent::Decoding { index: 0 });
+                }
+                _ => {}
+            },
+        )
+        .map_err(|e| WorkerError::Engine(e.to_string()))?;
+        *slot_task.lock().unwrap() = Some(out);
+        Ok(())
+    });
+
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_interleave(fast_watchdog(), "Interleaved canceled."),
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("early-stop multi-image interleave succeeds");
+
+    let StreamConsumeOutcome::Completed(report) = outcome else {
+        panic!("expected Completed outcome");
+    };
+    let cond = output_slot
+        .lock()
+        .unwrap()
+        .take()
+        .expect("conditional output");
+
+    // 1. Bounded feedback cache received both images in exact order.
+    assert_eq!(*feedback_log.lock().unwrap(), vec![0, 1]);
+    assert_eq!(cond.images, vec![0, 1]);
+    assert_eq!(
+        cond.text,
+        "Section 1: <image>\nSection 2: <image>\nConclusion."
+    );
+
+    // 2. Realized-stage receipt records exact outer steps (8) vs terminal bar fill (12).
+    assert_eq!(cond.receipt.images, 2);
+    assert_eq!(cond.receipt.feedback_calls, 2);
+    assert_eq!(cond.receipt.actual_outer_steps, 8);
+    assert_eq!(cond.receipt.reported_final_steps, Some(12));
+    assert_eq!(cond.receipt.terminal, TerminalReason::EndToken);
+    assert_eq!(
+        cond.receipt
+            .stages
+            .iter()
+            .filter(|s| matches!(s, RealizedStage::ImageDenoise { .. }))
+            .count(),
+        8
+    );
+    assert_eq!(
+        cond.receipt
+            .stages
+            .iter()
+            .filter(|s| matches!(s, RealizedStage::GeneratedImageFeedback { .. }))
+            .count(),
+        2
+    );
+
+    // 3. Shared StreamConsumer tracked actual_outer_steps=8 and terminal fill=Some(12), emitting
+    //    steps 1..=8 of 12, then terminal fill 12/12, then Decoding.
+    assert_eq!(report.actual_outer_steps, 8);
+    assert_eq!(report.reported_final_steps, Some(12));
+    let step_messages: Vec<&str> = sink
+        .progress_updates
+        .iter()
+        .map(|u| u.message.as_str())
+        .collect();
+    assert_eq!(
+        step_messages,
+        vec![
+            "Composing interleaved document — step 1/12.",
+            "Composing interleaved document — step 2/12.",
+            "Composing interleaved document — step 3/12.",
+            "Composing interleaved document — step 4/12.",
+            "Composing interleaved document — step 5/12.",
+            "Composing interleaved document — step 6/12.",
+            "Composing interleaved document — step 7/12.",
+            "Composing interleaved document — step 8/12.",
+            "Composing interleaved document — step 12/12.",
+            "Decoding interleaved images.",
+        ]
+    );
+    assert_eq!(caches_dropped.load(Ordering::SeqCst), 3);
+
+    // 4. Multi-artifact document staging preserves ordered references [img_0, img_1, doc.json].
+    let temp = tempfile::tempdir().unwrap();
+    let mut stager = super::staging::AttemptOutputStager::new(
+        temp.path().to_path_buf(),
+        "job-b2-multi",
+        "attempt-b2-multi",
+        "worker-b2",
+        "fin-b2-multi",
+    );
+    let img0 = stager
+        .stage_bytes(0, "img-0", "assets/images/gs1/img_0.png", b"png-0")
+        .unwrap();
+    let img1 = stager
+        .stage_bytes(1, "img-1", "assets/images/gs1/img_1.png", b"png-1")
+        .unwrap();
+    let doc_json = serde_json::to_vec(&json!({
+        "segments": [
+            { "type": "text", "text": "Section 1: " },
+            { "type": "image", "assetId": "img-0" },
+            { "type": "text", "text": "\nSection 2: " },
+            { "type": "image", "assetId": "img-1" },
+            { "type": "text", "text": "\nConclusion." }
+        ]
+    }))
+    .unwrap();
+    let doc = stager
+        .stage_bytes(2, "doc-0", "assets/documents/gs1/doc.json", &doc_json)
+        .unwrap();
+    let writes = vec![
+        json!({ "assetId": "img-0", "mediaPath": img0.target_rel, sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY: img0.staged_rel }),
+        json!({ "assetId": "img-1", "mediaPath": img1.target_rel, sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY: img1.staged_rel }),
+        json!({ "assetId": "doc-0", "mediaPath": doc.target_rel, sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY: doc.staged_rel }),
+    ];
+    let verified = stager.verify_and_hash_manifest(&writes).unwrap();
+    let ordered_ids: Vec<&str> = verified.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ordered_ids, vec!["img-0", "img-1", "doc-0"]);
+}
+
+#[tokio::test]
+async fn sw7062_b2_conditional_cancel_second_image_suppresses_subsequent_feedback_and_cleans_staging(
+) {
+    use gen_core::render::conditional::{run_conditional, RolloutStop, TextRollout};
+
+    let (shape, prefill_tokens, input, plan) = compile_b2_test_plan(3, 4);
+    let cancel = CancelFlag::new();
+    let feedback_log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let caches_dropped = Arc::new(AtomicUsize::new(0));
+    let mut executor = MockConditionalInterleaveExecutor {
+        shape,
+        prefill_tokens,
+        rollouts: std::collections::VecDeque::from([
+            TextRollout {
+                text: "First: ".into(),
+                emitted: 2,
+                stop: RolloutStop::Image,
+            },
+            TextRollout {
+                text: "Second: ".into(),
+                emitted: 2,
+                stop: RolloutStop::Image,
+            },
+            TextRollout {
+                text: "Third (must never run): ".into(),
+                emitted: 2,
+                stop: RolloutStop::Image,
+            },
+        ]),
+        feedback_log: feedback_log.clone(),
+        // Trip cancel midway through the 2nd image's denoise pass (image=1, step=1).
+        cancel_on_image_step: Some((1, 1, cancel.clone())),
+        caches_dropped: caches_dropped.clone(),
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let stager = super::staging::shared_stager(super::staging::AttemptOutputStager::new(
+        temp.path().to_path_buf(),
+        "job-b2-cancel",
+        "attempt-b2-cancel",
+        "worker-b2",
+        "fin-b2-cancel",
+    ));
+    // Simulate a pre-staged image 0 artifact before image 1 cancels.
+    stager
+        .lock()
+        .unwrap()
+        .stage_bytes(0, "img-0", "assets/images/gs1/img_0.png", b"png-0")
+        .unwrap();
+
+    let cancel_task = cancel.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    let producer = tokio::spawn(async move {
+        let res = run_conditional(
+            &plan,
+            &input,
+            &cancel_task,
+            &mut executor,
+            &mut |progress| {
+                if let gen_core::Progress::Step { current, total } = progress {
+                    let _ = tx.try_send(StreamEvent::Step {
+                        index: 0,
+                        current,
+                        total,
+                    });
+                }
+            },
+        );
+        match res {
+            Err(gen_core::Error::Canceled) => {
+                Err(WorkerError::Canceled("Interleaved canceled.".into()))
+            }
+            Err(other) => Err(WorkerError::Engine(other.to_string())),
+            Ok(_) => Ok(()),
+        }
+    });
+
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_interleave(fast_watchdog(), "Interleaved canceled."),
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("canceled interleave maps cleanly");
+
+    assert!(matches!(outcome, StreamConsumeOutcome::Canceled { .. }));
+    // Image 0 completed feedback, but canceling during image 1 suppressed image 1's feedback
+    // and prevented image 2 from ever running.
+    assert_eq!(*feedback_log.lock().unwrap(), vec![0]);
+    assert_eq!(
+        caches_dropped.load(Ordering::SeqCst),
+        3,
+        "all 3 KV caches must drop on cancel"
+    );
+    // Cleanup staging on cancel -> zero public files, zero leftover staged files.
+    stager.lock().unwrap().cleanup().unwrap();
+    assert!(!temp.path().join("assets").exists());
+    let cancel_dir = temp.path().join(
+        sceneworks_core::attempt_staging::attempt_staging_dir_rel(
+            "job-b2-cancel",
+            "attempt-b2-cancel",
+        )
+        .unwrap(),
+    );
+    assert!(!cancel_dir.exists());
+}
+
+#[tokio::test]
+async fn sw7062_pipe16_whole_clip_terminal_chunk_handoff_and_krea_policy() {
+    use super::video_adapter::deliver_terminal_chunk;
+
+    // 1. Standard batch video -> single terminal chunk (sequence=0, is_final=true, Stateless).
+    let fact = json!({ "assetId": "vid-1", "mediaPath": "assets/videos/gs1/clip.mp4" });
+    let chunk = deliver_terminal_chunk(
+        fact.clone(),
+        &CancelFlag::new(),
+        Some(gen_core::CausalCodecStatePolicy::Stateless),
+    )
+    .expect("whole-clip terminal chunk succeeds");
+    assert_eq!(chunk.sequence, 0);
+    assert!(chunk.is_final);
+    assert_eq!(
+        chunk.residency_policy,
+        Some(gen_core::ChunkResidencyPolicy::TerminalWholeClip)
+    );
+    assert_eq!(
+        chunk.causal_codec_policy,
+        Some(gen_core::CausalCodecStatePolicy::Stateless)
+    );
+    assert_eq!(chunk.payload, fact);
+
+    // 2. Krea Realtime 14B -> single terminal chunk declaring FullSequenceKv residency.
+    let krea_chunk = deliver_terminal_chunk(
+        "krea-clip",
+        &CancelFlag::new(),
+        Some(gen_core::CausalCodecStatePolicy::FullSequenceKv),
+    )
+    .expect("krea whole-clip terminal chunk succeeds");
+    assert_eq!(krea_chunk.sequence, 0);
+    assert!(krea_chunk.is_final);
+    assert_eq!(
+        krea_chunk.causal_codec_policy,
+        Some(gen_core::CausalCodecStatePolicy::FullSequenceKv)
+    );
+
+    // 3. Emit single terminal OutputChunk through consume_stream_events -> unchanged public output.
+    let cancel = CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let producer = tokio::spawn(async move {
+        let mut fact_obj = JsonObject::new();
+        fact_obj.insert("assetId".into(), json!("vid-batch-0"));
+        fact_obj.insert("mediaPath".into(), json!("assets/videos/gs1/batch.mp4"));
+        let staged_chunk = gen_core::OutputChunk::terminal(StagedOutputInput::PrewrittenAsset {
+            index: 0,
+            fact: fact_obj,
+            output: TypedGenerationOutput::Video {
+                frames: 49,
+                fps: 16.0,
+                has_audio: false,
+            },
+        })
+        .with_causal_codec_policy(gen_core::CausalCodecStatePolicy::FullSequenceKv);
+        tx.send(StreamEvent::OutputChunk {
+            index: 0,
+            chunk: staged_chunk,
+        })
+        .await
+        .unwrap();
+        Ok(())
+    });
+
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let StreamConsumeOutcome::Completed(report) = consume_stream_events(
+        StreamConsumerConfig::for_video(fast_watchdog(), "Video canceled.", None),
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("single terminal OutputChunk completes") else {
+        panic!("expected Completed");
+    };
+    assert_eq!(report.chunks_delivered, 1);
+    assert!(report.terminal_chunk_delivered);
+    assert_eq!(sink.asset_writes.len(), 1);
+    assert_eq!(sink.asset_writes[0]["assetId"], "vid-batch-0");
+}
+
+#[tokio::test]
+async fn sw7062_pipe16_mocked_multi_chunk_producer_ordering_backpressure_and_cancellation() {
+    use gen_core::{
+        BackpressureError, BoundedChunkSink, CausalCodecStatePolicy, ChunkResidencyPolicy,
+        ChunkSink, OutputChunk,
+    };
+
+    // 1. Bounded retention & explicit BackpressureError when consumer lags behind capacity=2.
+    let cancel = CancelFlag::new();
+    let mut bounded = BoundedChunkSink::<u32>::new(2, cancel.clone()).expect("create bounded sink");
+    let residency = ChunkResidencyPolicy::BoundedStream {
+        max_buffered_chunks: 2,
+    };
+    bounded
+        .emit(
+            OutputChunk::new(0, false, 100)
+                .with_residency_policy(residency)
+                .with_causal_codec_policy(CausalCodecStatePolicy::RollingKvWindow {
+                    max_attention_tokens: 4096,
+                    sink_tokens: 128,
+                }),
+        )
+        .expect("chunk 0 fits");
+    bounded
+        .emit(OutputChunk::new(1, false, 200).with_residency_policy(residency))
+        .expect("chunk 1 fills capacity");
+    let bp_err = bounded
+        .emit(OutputChunk::new(2, true, 300).with_residency_policy(residency))
+        .expect_err("chunk 2 must hit backpressure while 2 chunks are buffered");
+    let bp = BackpressureError::from_error(&bp_err).expect("typed BackpressureError");
+    assert_eq!(bp.sequence, 2);
+    assert_eq!(bp.buffered, 2);
+    assert_eq!(bp.max_buffered_chunks, 2);
+    assert_eq!(
+        bounded.next_sequence(),
+        2,
+        "rejected emit keeps sequence unchanged"
+    );
+
+    // Drain 1 chunk -> retry chunk 2 succeeds and seals the stream.
+    let first = bounded.pop().expect("drain chunk 0");
+    assert_eq!(
+        (first.sequence, first.is_final, first.payload),
+        (0, false, 100)
+    );
+    bounded
+        .emit(OutputChunk::new(2, true, 300).with_residency_policy(residency))
+        .expect("chunk 2 succeeds after consumer drains capacity");
+    // Post-final emit is rejected.
+    assert!(
+        bounded
+            .emit(OutputChunk::new(3, false, 400).with_residency_policy(residency))
+            .is_err(),
+        "no chunk may follow a terminal chunk"
+    );
+
+    // 2. Ordered multi-chunk delivery (0, 1, 2 final) through consume_stream_events.
+    let make_chunk_event = move |seq: u64, is_final: bool| {
+        let mut fact = JsonObject::new();
+        fact.insert("assetId".into(), json!(format!("chunk-{seq}")));
+        StreamEvent::OutputChunk {
+            index: seq as usize,
+            chunk: OutputChunk::new(
+                seq,
+                is_final,
+                StagedOutputInput::PrewrittenAsset {
+                    index: seq as usize,
+                    fact,
+                    output: TypedGenerationOutput::Video {
+                        frames: 16,
+                        fps: 24.0,
+                        has_audio: false,
+                    },
+                },
+            )
+            .with_residency_policy(residency),
+        }
+    };
+    {
+        let cancel = CancelFlag::new();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let producer = tokio::spawn(async move {
+            tx.send(make_chunk_event(0, false)).await.unwrap();
+            tx.send(make_chunk_event(1, false)).await.unwrap();
+            tx.send(make_chunk_event(2, true)).await.unwrap();
+            Ok(())
+        });
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let recovery = MlxWorkerRecovery::new();
+        let StreamConsumeOutcome::Completed(report) = consume_stream_events(
+            StreamConsumerConfig::for_video(fast_watchdog(), "Video canceled.", None),
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            &recovery,
+        )
+        .await
+        .expect("ordered multi-chunk completes") else {
+            panic!("expected Completed");
+        };
+        assert_eq!(report.chunks_delivered, 3);
+        assert!(report.terminal_chunk_delivered);
+        let ids: Vec<&str> = sink
+            .asset_writes
+            .iter()
+            .map(|v| v["assetId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["chunk-0", "chunk-1", "chunk-2"]);
+    }
+
+    // 3. Out-of-order chunk sequence fails closed.
+    {
+        let cancel = CancelFlag::new();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let producer = tokio::spawn(async move {
+            tx.send(make_chunk_event(0, false)).await.unwrap();
+            tx.send(make_chunk_event(2, true)).await.unwrap();
+            Ok(())
+        });
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let recovery = MlxWorkerRecovery::new();
+        let err = consume_stream_events(
+            StreamConsumerConfig::for_video(fast_watchdog(), "Video canceled.", None),
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            &recovery,
+        )
+        .await
+        .expect_err("out-of-order chunk must fail closed");
+        assert!(
+            err.to_string().contains("chunk stream sequence mismatch"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // 4. Cooperative cancellation mid-stream suppresses subsequent chunks.
+    {
+        let cancel = CancelFlag::new();
+        let cancel_prod = cancel.clone();
+        let mut control = FakeStreamControl::new();
+        let cancel_req = control.cancel_requested.clone();
+        let staged_notify = Arc::new(tokio::sync::Notify::new());
+        let notify_prod = staged_notify.clone();
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let producer = tokio::spawn(async move {
+            tx.send(make_chunk_event(0, false)).await.unwrap();
+            // Wait until consumer staged chunk 0, then trigger cancel before chunk 1.
+            notify_prod.notified().await;
+            cancel_req.store(true, Ordering::SeqCst);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while !cancel_prod.is_cancelled() && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if cancel_prod.is_cancelled() {
+                return Err(WorkerError::Canceled("Video canceled.".into()));
+            }
+            tx.send(make_chunk_event(1, true)).await.unwrap();
+            Ok(())
+        });
+        let mut sink = FakeOutputSink {
+            on_stage_notify: Some(staged_notify),
+            ..Default::default()
+        };
+        let recovery = MlxWorkerRecovery::new();
+        let outcome = consume_stream_events(
+            StreamConsumerConfig::for_video(fast_watchdog(), "Video canceled.", None),
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            &recovery,
+        )
+        .await
+        .expect("mid-stream cancellation resolves cleanly");
+        assert!(matches!(outcome, StreamConsumeOutcome::Canceled { .. }));
+        assert_eq!(
+            sink.asset_writes.len(),
+            1,
+            "chunk 1 must be suppressed after cancel"
+        );
+    }
+
+    // 5. Truncated chunk stream (non-terminal chunks only, exiting Ok(())) fails closed.
+    {
+        let cancel = CancelFlag::new();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let producer = tokio::spawn(async move {
+            tx.send(make_chunk_event(0, false)).await.unwrap();
+            tx.send(make_chunk_event(1, false)).await.unwrap();
+            Ok(())
+        });
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let recovery = MlxWorkerRecovery::new();
+        let err = consume_stream_events(
+            StreamConsumerConfig::for_video(fast_watchdog(), "Video canceled.", None),
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            &recovery,
+        )
+        .await
+        .expect_err("truncated chunk stream without terminal chunk must fail closed");
+        assert!(
+            err.to_string()
+                .contains("chunk stream ended without a terminal chunk (is_final = true)"),
+            "unexpected error: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sw7062_m11_worker_staged_video_companion_and_interleaved_fault_injection() {
+    use super::modality_resolvers::{
+        DataDrivenVideoRouteResolver, VideoRouteClass, VideoRouteResolutionInput,
+    };
+    use super::staging::{handle_terminal_commit_error, shared_stager, AttemptOutputStager};
+    use super::video_adapter::{attach_staged_video_paths, commit_staged_generation_outcome};
+    use sceneworks_core::attempt_staging::{
+        attempt_staging_dir_rel, reclaim_orphaned_attempt_staging_in_project,
+        STAGED_COMPANIONS_KEY, STAGED_MEDIA_PATH_KEY,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let project_path = temp.path().to_path_buf();
+
+    // 1. Video clip + sibling `.poster.jpg` companion staging & manifest verification.
+    let video_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-m11-vid",
+        "attempt-1",
+        "worker-a",
+        "fin-m11-vid",
+    ));
+    let (staged_rel, staged_abs) = video_stager
+        .lock()
+        .unwrap()
+        .prepare_staged_target("assets/videos/gs1/clip.mp4")
+        .unwrap();
+    std::fs::write(&staged_abs, b"fake-mp4-bytes").unwrap();
+    let staged_poster_abs = staged_abs.with_extension("poster.jpg");
+    std::fs::write(&staged_poster_abs, b"fake-jpeg-poster").unwrap();
+
+    let mut video_fact = json!({
+        "assetId": "vid-asset-1",
+        "mediaPath": "assets/videos/gs1/clip.mp4",
+    });
+    attach_staged_video_paths(
+        &mut video_fact,
+        "assets/videos/gs1/clip.mp4",
+        staged_rel,
+        &staged_abs,
+    )
+    .expect("attach staged video + poster companion");
+    assert!(video_fact.get(STAGED_MEDIA_PATH_KEY).is_some());
+    let companions = video_fact[STAGED_COMPANIONS_KEY]
+        .as_array()
+        .expect("poster companion attached");
+    assert_eq!(companions.len(), 1);
+    assert_eq!(
+        companions[0]["targetPath"],
+        "assets/videos/gs1/clip.poster.jpg"
+    );
+
+    // Manifest verifies cleanly when both `.mp4` and `.poster.jpg` exist.
+    let verified = video_stager
+        .lock()
+        .unwrap()
+        .verify_and_hash_manifest(std::slice::from_ref(&video_fact))
+        .expect("video + poster manifest verifies");
+    assert_eq!(verified.len(), 1);
+
+    // 2. Pre-commit failure when companion `.poster.jpg` is missing -> fails closed, 0 commits,
+    //    and commit_staged_generation_outcome triggers abort cleanup.
+    std::fs::remove_file(&staged_poster_abs).unwrap();
+    let err = video_stager
+        .lock()
+        .unwrap()
+        .verify_and_hash_manifest(std::slice::from_ref(&video_fact))
+        .expect_err("missing staged poster companion must fail manifest verification");
+    assert!(err.to_string().contains("staged companion missing"));
+
+    let empty_registry = gen_core::ProviderRegistryBuilder::new().build().unwrap();
+    let resolver = DataDrivenVideoRouteResolver::with_registry(&empty_registry);
+    let mut route_in = VideoRouteResolutionInput::for_class(
+        "wan_2_2_ti2v_5b",
+        "mlx",
+        "text_to_video",
+        VideoRouteClass::Standard,
+    );
+    route_in.route_name_override = Some("Stub".into());
+    route_in.uses_shared_generator_cache_override = Some(false);
+    let lane_plan = GenerationLane::plan(
+        "job-m11-vid",
+        JobType::VideoGenerate,
+        "wan_2_2_ti2v_5b",
+        &route_in,
+        &resolver,
+        fast_watchdog(),
+    )
+    .unwrap();
+
+    let mut failing_publisher = FakeAttemptPublisher {
+        attempt_id: Some("attempt-1".into()),
+        fail_build_receipt: true,
+        ..Default::default()
+    };
+    let commit_err = commit_staged_generation_outcome(
+        lane_plan,
+        "Generated video.".into(),
+        vec![video_fact],
+        vec![TypedGenerationOutput::Video {
+            frames: 24,
+            fps: 24.0,
+            has_audio: false,
+        }],
+        &mut failing_publisher,
+    )
+    .await
+    .expect_err("pre-commit error aborts publication");
+    assert!(commit_err
+        .to_string()
+        .contains("synthetic receipt build failure"));
+    assert_eq!(failing_publisher.aborted.len(), 1);
+    drop(video_stager);
+    assert!(
+        !project_path
+            .join(attempt_staging_dir_rel("job-m11-vid", "attempt-1").unwrap())
+            .exists(),
+        "uncommitted video staging dir must be removed on Drop"
+    );
+    assert!(!project_path.join("assets").exists());
+
+    // 3. Ambiguous 5xx preserves staging for server recovery; 409 superseded cleans losing attempt.
+    let ambiguous_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-m11-ambig",
+        "attempt-ambig",
+        "worker-a",
+        "fin-m11-ambig",
+    ));
+    ambiguous_stager
+        .lock()
+        .unwrap()
+        .stage_bytes(0, "doc-1", "assets/documents/gs1/doc.json", b"{}")
+        .unwrap();
+    handle_terminal_commit_error(
+        &ambiguous_stager,
+        &WorkerError::Api {
+            status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            detail: "service unavailable".into(),
+            code: None,
+        },
+    );
+    drop(ambiguous_stager);
+    assert!(
+        project_path
+            .join(attempt_staging_dir_rel("job-m11-ambig", "attempt-ambig").unwrap())
+            .exists(),
+        "ambiguous 5xx must preserve staging for server recovery"
+    );
+
+    let superseded_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-m11-sup",
+        "attempt-loser",
+        "worker-a",
+        "fin-m11-sup",
+    ));
+    superseded_stager
+        .lock()
+        .unwrap()
+        .stage_bytes(0, "img-0", "assets/images/gs1/img_0.png", b"png")
+        .unwrap();
+    handle_terminal_commit_error(
+        &superseded_stager,
+        &WorkerError::Api {
+            status: reqwest::StatusCode::CONFLICT,
+            detail: "attempt superseded".into(),
+            code: Some("attempt_superseded".into()),
+        },
+    );
+    assert!(
+        !project_path
+            .join(attempt_staging_dir_rel("job-m11-sup", "attempt-loser").unwrap())
+            .exists(),
+        "409 attempt_superseded must clean losing attempt staging"
+    );
+
+    // 4. Orphan staging reclamation cleans orphaned dirs owned by this worker while preserving
+    //    other workers' active staging dirs.
+    let mut foreign = AttemptOutputStager::new(
+        project_path.clone(),
+        "job-m11-other",
+        "attempt-other",
+        "worker-b",
+        "fin-m11-other",
+    );
+    foreign
+        .stage_bytes(0, "vid-other", "assets/videos/gs1/other.mp4", b"mp4")
+        .unwrap();
+    foreign.preserve_for_recovery();
+    drop(foreign);
+
+    let reclaimed = reclaim_orphaned_attempt_staging_in_project(
+        &project_path,
+        |job_id, _attempt_id, marker| {
+            // Preserve foreign worker's active staging dir; reclaim terminal orphan for worker-a.
+            let owned_by_other = marker.is_some_and(|m| m.worker_id != "worker-a");
+            owned_by_other || job_id != "job-m11-ambig"
+        },
+    )
+    .expect("orphan staging reclamation succeeds");
+    assert_eq!(reclaimed, 1, "owned terminal orphan must be reclaimed");
+    assert!(!project_path
+        .join(attempt_staging_dir_rel("job-m11-ambig", "attempt-ambig").unwrap())
+        .exists());
+    assert!(
+        project_path
+            .join(attempt_staging_dir_rel("job-m11-other", "attempt-other").unwrap())
+            .exists(),
+        "another worker's staging dir must be untouched"
+    );
 }

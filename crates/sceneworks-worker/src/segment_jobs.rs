@@ -361,6 +361,7 @@ pub(crate) async fn run_image_segment_job(
             // writer encodes RGB8, so embedding would triple a mask's size and change its colour
             // type, which `writes_one_png_and_builds_the_shared_result_envelope` pins.
             workflow: None,
+            stager: None,
         },
         |write| {
             json!({

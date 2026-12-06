@@ -3944,3 +3944,159 @@ fn sw7060_lane4_migrated_writers_use_attempt_owned_staging() {
         }
     }
 }
+
+#[test]
+fn sw7062_lane1_zero_bespoke_select_or_cancel_join_guard_in_video_sensenova_upscale() {
+    let repo_root = root();
+    for (rel, required_supervision_sym) in [
+        (
+            "crates/sceneworks-worker/src/video_jobs/wan.rs",
+            "consume_stream_events",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/minimax_h3.rs",
+            "StreamSupervisor",
+        ),
+        (
+            "crates/sceneworks-worker/src/sensenova_jobs.rs",
+            "consume_stream_events",
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            "consume_stream_events",
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        assert!(
+            !ast_has_select_macro(&src),
+            "SW-7062 / LANE-1 violation: {rel} must not carry a bespoke tokio::select! loop"
+        );
+        assert!(
+            !ast_mentions_ident(&src, "CancelJoinGuard"),
+            "SW-7062 / LANE-1 violation: {rel} must delegate teardown to StreamSupervisor, not CancelJoinGuard"
+        );
+        assert!(
+            ast_mentions_ident(&src, required_supervision_sym),
+            "SW-7062 / LANE-1 violation: {rel} must route supervision through {required_supervision_sym}"
+        );
+    }
+}
+
+#[test]
+fn sw7062_lane2_data_driven_modality_route_resolvers_wired() {
+    let repo_root = root();
+    let resolver_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/generation_lane/modality_resolvers.rs"),
+    )
+    .unwrap();
+    let resolver_file = parse(&resolver_src);
+    for resolver_ty in [
+        "DataDrivenVideoRouteResolver",
+        "DataDrivenSenseNovaRouteResolver",
+        "DataDrivenUpscaleRouteResolver",
+    ] {
+        let has_trait_impl = resolver_file.items.iter().any(|item| match item {
+            Item::Impl(imp) => {
+                let trait_matches = imp.trait_.as_ref().is_some_and(|(_, path, _)| {
+                    path.segments
+                        .last()
+                        .is_some_and(|seg| seg.ident == "RouteResolver")
+                });
+                let self_ty_matches = imp
+                    .self_ty
+                    .to_token_stream()
+                    .to_string()
+                    .contains(resolver_ty);
+                trait_matches && self_ty_matches
+            }
+            _ => false,
+        });
+        assert!(
+            has_trait_impl,
+            "SW-7062 / LANE-2 violation: {resolver_ty} must implement RouteResolver"
+        );
+    }
+
+    for (rel, resolver_ty) in [
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "DataDrivenVideoRouteResolver",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/seedvr2.rs",
+            "DataDrivenVideoRouteResolver",
+        ),
+        (
+            "crates/sceneworks-worker/src/sensenova_jobs.rs",
+            "DataDrivenSenseNovaRouteResolver",
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            "DataDrivenUpscaleRouteResolver",
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        assert!(
+            ast_mentions_ident(&src, resolver_ty) && ast_mentions_ident(&src, "GenerationLane"),
+            "SW-7062 / LANE-2 violation: {rel} must plan through GenerationLane + {resolver_ty}"
+        );
+    }
+}
+
+#[test]
+fn sw7062_lane4_and_pipe16_video_sensenova_upscale_staging_and_terminal_chunk() {
+    let repo_root = root();
+    for (rel, required_symbols) in [
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            &[
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+                "attach_staged_video_paths",
+                "deliver_terminal_chunk",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/seedvr2.rs",
+            &[
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+                "attach_staged_video_paths",
+                "deliver_terminal_chunk",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/wan.rs",
+            &["TerminalChunkCollector", "emit_terminal_chunk"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/sensenova_jobs.rs",
+            &["AttemptOutputStager", "StagedAssetAttemptPublisher"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            &["AttemptOutputStager", "StagedAssetAttemptPublisher"][..],
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        for &sym in required_symbols {
+            assert!(
+                ast_mentions_ident(&src, sym),
+                "SW-7062 / LANE-4 / PIPE-16 violation: {rel} must wire {sym}"
+            );
+        }
+    }
+
+    // Legacy bespoke Seedvr2OutputGuard is deleted in favor of AttemptOutputStager.
+    let seedvr2_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/video_jobs/seedvr2.rs"),
+    )
+    .unwrap();
+    assert!(
+        !ast_mentions_ident(&seedvr2_src, "Seedvr2OutputGuard"),
+        "SW-7062 / LANE-4 violation: Seedvr2OutputGuard must remain deleted from video_jobs/seedvr2.rs"
+    );
+}

@@ -44,45 +44,14 @@ const SEEDVR2_ADAPTER: &str = "mlx_seedvr2";
 const SEEDVR2_CANCEL_MESSAGE: &str = "Video upscale canceled by user.";
 
 /// A failed post-encode step must not leave the intermediate, silent output, or derived poster
-/// behind. The API publishes the asset only after the final completion update succeeds.
+/// behind. Attempt-owned [`crate::generation_lane::staging::AttemptOutputStager`] supersedes the
+/// legacy `Seedvr2OutputGuard` (`SW-7062` / `LANE-4` / `M11`), scoping all encoded/muxed outputs
+/// inside `.staging/attempts/<job_id>/<attempt_id>/` until terminal commit.
 #[cfg(any(test, native_lane))]
 pub(super) async fn cleanup_failed_seedvr2_mux(media_path: &Path, mux_tmp: &Path) {
     let _ = tokio::fs::remove_file(mux_tmp).await;
     let _ = tokio::fs::remove_file(media_path).await;
     let _ = tokio::fs::remove_file(media_path.with_extension("poster.jpg")).await;
-}
-
-#[cfg(any(test, native_lane))]
-pub(super) struct Seedvr2OutputGuard {
-    media_path: PathBuf,
-    mux_tmp: PathBuf,
-    armed: bool,
-}
-
-#[cfg(any(test, native_lane))]
-impl Seedvr2OutputGuard {
-    pub(super) fn new(media_path: &Path, mux_tmp: &Path) -> Self {
-        Self {
-            media_path: media_path.to_path_buf(),
-            mux_tmp: mux_tmp.to_path_buf(),
-            armed: true,
-        }
-    }
-
-    pub(super) fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-#[cfg(any(test, native_lane))]
-impl Drop for Seedvr2OutputGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = std::fs::remove_file(&self.mux_tmp);
-            let _ = std::fs::remove_file(&self.media_path);
-            let _ = std::fs::remove_file(self.media_path.with_extension("poster.jpg"));
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1598,6 +1567,26 @@ pub(crate) async fn run_video_upscale_job(
     // Reject an unsupported factor early rather than silently coercing it to 2 (F-118).
     let factor = resolve_video_upscale_factor(req.factor)?;
     let backend = backend_label(&settings.gpu_id);
+    // Plan this video upscale through the shared GenerationLane + DataDrivenVideoRouteResolver
+    // (`SW-7062` / `LANE-1`, `LANE-2`).
+    let mut route_input =
+        crate::generation_lane::modality_resolvers::VideoRouteResolutionInput::for_class(
+            req.model.clone(),
+            backend,
+            "video_upscale",
+            crate::generation_lane::modality_resolvers::VideoRouteClass::VideoUpscale,
+        );
+    route_input.engine_id_override = Some(SEEDVR2_ENGINE_ID.to_owned());
+    route_input.adapter_label_override = Some(SEEDVR2_ADAPTER.to_owned());
+    route_input.uses_shared_generator_cache_override = Some(true);
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &req.model,
+        &route_input,
+        &crate::generation_lane::modality_resolvers::DataDrivenVideoRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -1718,6 +1707,10 @@ pub(crate) async fn run_video_upscale_job(
     let duration = timing.frames.picture_seconds(out_count);
 
     // Plan the output asset path (nested under the per-generation id, like VideoPlan).
+    // SW-7062 (LANE-4 / M11): stage the encoded clip, audio mux intermediate, and poster inside
+    // this attempt's private `.staging/attempts/<job_id>/<attempt_id>/` directory rather than
+    // public `assets/videos/`. Dropping `attempt_stager` on any error/cancel automatically cleans
+    // ONLY this attempt's private staging tree (superseding `Seedvr2OutputGuard`).
     let genset_id = format!("genset_{}", Uuid::new_v4().simple());
     let asset_id = fresh_asset_id();
     let created_at = now_rfc3339();
@@ -1725,10 +1718,17 @@ pub(crate) async fn run_video_upscale_job(
         "assets/videos/{genset_id}/{}_seedvr2_upscale.mp4",
         &created_at[..10]
     );
-    let media_path = project_path.join(&media_rel);
-    if let Some(parent) = media_path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let (staged_media_rel, staged_media_abs) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&media_rel)?;
 
     update_job(
         api,
@@ -1743,13 +1743,9 @@ pub(crate) async fn run_video_upscale_job(
         ),
     )
     .await?;
-    // Encode the streamed PNG sequence to a (silent) mp4 + poster + faststart (byte-identical ffmpeg
-    // args to the old whole-clip `encode_media` path), then drop the output scratch dir.
-    //
-    // sc-15956 review: the sanitized workflow for THIS pass, written beside the clip for the
-    // encoder to read. Written here rather than earlier so the only thing between the document
-    // appearing and being removed is the encode itself.
-    let workflow_metadata = media_path.with_extension("workflow.ffmeta");
+    // Encode the streamed PNG sequence to a (silent) mp4 + poster + faststart inside attempt
+    // staging, then drop the output scratch dir.
+    let workflow_metadata = staged_media_abs.with_extension("workflow.ffmeta");
     let embedded = seedvr2_workflow_metadata(
         settings,
         job,
@@ -1763,7 +1759,7 @@ pub(crate) async fn run_video_upscale_job(
     );
     let ctx = FfmpegContext::new(api, settings, &job.id, SEEDVR2_CANCEL_MESSAGE);
     let encode_result = encode_seedvr2_stream(
-        &media_path,
+        &staged_media_abs,
         &out_frames_dir,
         out_count,
         &timing.frames,
@@ -1771,19 +1767,17 @@ pub(crate) async fn run_video_upscale_job(
         Some(ctx),
     )
     .await;
-    // Free the multi-GB PNG scratch as soon as the encode returns (before the mux step), on BOTH the
-    // ok and err arms; then disarm the guard so its Drop doesn't redundantly re-remove. `encode_result`
-    // is propagated AFTER cleanup — an encode error still leaves no scratch behind (and if this early
-    // removal is itself skipped by an unwind, the still-armed guard's Drop is the backstop).
     let _ = tokio::fs::remove_dir_all(&out_frames_dir).await;
     out_scratch.disarm();
-    // The metadata document goes on every path too, and before the `?`. It holds the whole envelope
-    // with the prompt in plaintext, and a failed or cancelled encode must not leave one sitting in
-    // the user's project beside no video.
     let _ = tokio::fs::remove_file(&workflow_metadata).await;
+    if encode_result.is_err() {
+        let _ = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
+    }
     encode_result?;
-    let mux_tmp = media_path.with_extension("audiomux.mp4");
-    let mut output_guard = Seedvr2OutputGuard::new(&media_path, &mux_tmp);
+    let mux_tmp = staged_media_abs.with_extension("audiomux.mp4");
 
     // Source-audio passthrough: remux the source's audio onto the upscaled video, bounded at the
     // UPSCALED PICTURE's own length — see `seedvr2_audio_mux_args`.
@@ -1803,16 +1797,26 @@ pub(crate) async fn run_video_upscale_job(
     let ctx = FfmpegContext::new(api, settings, &job.id, SEEDVR2_CANCEL_MESSAGE);
     let mux_result: WorkerResult<()> = async {
         run_ffmpeg(
-            seedvr2_audio_mux_args(&media_path, &source_path, &mux_tmp, out_count, &timing),
+            seedvr2_audio_mux_args(
+                &staged_media_abs,
+                &source_path,
+                &mux_tmp,
+                out_count,
+                &timing,
+            ),
             Some(ctx),
         )
         .await?;
-        tokio::fs::rename(&mux_tmp, &media_path).await?;
+        tokio::fs::rename(&mux_tmp, &staged_media_abs).await?;
         Ok(())
     }
     .await;
     if let Err(error) = mux_result {
-        cleanup_failed_seedvr2_mux(&media_path, &mux_tmp).await;
+        cleanup_failed_seedvr2_mux(&staged_media_abs, &mux_tmp).await;
+        let _ = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
         return Err(error);
     }
 
@@ -1835,7 +1839,7 @@ pub(crate) async fn run_video_upscale_job(
         "targetHeight": out_h,
         "frameCount": out_count,
     });
-    let fact = json!({
+    let mut fact = json!({
         "type": "video",
         "assetId": asset_id,
         "mediaPath": media_rel,
@@ -1866,6 +1870,19 @@ pub(crate) async fn run_video_upscale_job(
         },
         "timelineContext": json!({}),
     });
+    crate::generation_lane::video_adapter::attach_staged_video_paths(
+        &mut fact,
+        &media_rel,
+        staged_media_rel,
+        &staged_media_abs,
+    )?;
+    // PIPE-16: emit the single terminal upscaled clip chunk (`sequence = 0, is_final = true`).
+    let fact = crate::generation_lane::video_adapter::deliver_terminal_chunk(
+        fact,
+        &gen_core::CancelFlag::new(),
+        Some(gen_core::CausalCodecStatePolicy::Stateless),
+    )?
+    .payload;
     let result = json!({
         "generationSetId": genset_id,
         "expectedCount": 1,
@@ -1880,27 +1897,33 @@ pub(crate) async fn run_video_upscale_job(
             "count": 1,
             "createdAt": created_at,
         },
-        "assetWrites": [fact],
+        "assetWrites": [fact.clone()],
         "workerExecutionStages": execution_stages,
     })
     .as_object()
     .cloned()
     .expect("json! object literal");
 
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        video_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Video upscale complete.",
-            Some(result),
-            backend,
-        ),
+        Some(backend),
+        SEEDVR2_CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Video upscale complete.".to_owned(),
+        vec![fact],
+        vec![crate::generation_lane::TypedGenerationOutput::Video {
+            frames: out_count as u32,
+            fps: timing.frames.nominal_fps(out_count) as f32,
+            has_audio: true,
+        }],
+        &mut publisher,
     )
     .await?;
-    output_guard.disarm();
     Ok(())
 }
 

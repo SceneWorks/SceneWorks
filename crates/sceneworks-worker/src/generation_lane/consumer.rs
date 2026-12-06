@@ -50,6 +50,9 @@ pub(crate) enum StreamEvent {
     Decoding {
         index: usize,
     },
+    PostProcessing {
+        index: usize,
+    },
     Upsampling {
         index: usize,
         tokens: u32,
@@ -98,6 +101,36 @@ pub(crate) enum StreamEvent {
         fact: JsonObject,
         output: TypedGenerationOutput,
     },
+    /// Chunked/incremental or single-terminal batch output delivered through the shared `PIPE-16`
+    /// [`gen_core::OutputChunk`] contract. Enforces strict monotone `sequence` from `0`, terminal
+    /// `is_final = true` sealing, residency policy validation, and zero-copy handoff into
+    /// [`OutputSink::stage_output`].
+    OutputChunk {
+        index: usize,
+        chunk: gen_core::OutputChunk<StagedOutputInput>,
+    },
+}
+
+/// Lane-specific progress formatting applied by [`consume_stream_events`] so image, video, and
+/// interleaved document lanes share one `StreamSupervisor` loop while preserving exact legacy
+/// progress percentages, stage labels, and messages (`LANE-4`, `B2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum ProgressStyle {
+    #[default]
+    Image,
+    Video,
+    Interleave,
+}
+
+/// Optional stall watchdog telemetry & abandon policy attached to a video/native stream.
+#[derive(Clone, Debug)]
+pub(crate) struct StallWatchdogMeta {
+    pub(crate) job_id: String,
+    pub(crate) engine_id: String,
+    /// When `Some(code)`, an abandoned producer that ignores cancel past `stall_grace` exits the
+    /// worker process with `code` so the supervisor can reclaim the wedged GPU device (matches
+    /// legacy `video_jobs/wan.rs` exit code 70). Leave `None` in tests.
+    pub(crate) exit_on_abandon: Option<i32>,
 }
 
 /// Configuration for one [`consume_stream_events`] invocation.
@@ -110,6 +143,8 @@ pub(crate) struct StreamConsumerConfig {
     pub(crate) auto_tier_streaming_disclosure: Option<String>,
     pub(crate) watchdog: WatchdogPolicy,
     pub(crate) cancel_message: String,
+    pub(crate) progress_style: ProgressStyle,
+    pub(crate) stall_meta: Option<StallWatchdogMeta>,
 }
 
 impl StreamConsumerConfig {
@@ -126,6 +161,43 @@ impl StreamConsumerConfig {
             auto_tier_streaming_disclosure: None,
             watchdog,
             cancel_message: cancel_message.into(),
+            progress_style: ProgressStyle::Image,
+            stall_meta: None,
+        }
+    }
+
+    pub(crate) fn for_video(
+        watchdog: WatchdogPolicy,
+        cancel_message: impl Into<String>,
+        stall_meta: Option<StallWatchdogMeta>,
+    ) -> Self {
+        Self {
+            total: 1,
+            one_pass: false,
+            prompt_enhancement_expected: false,
+            raw_settings: JsonObject::new(),
+            auto_tier_streaming_disclosure: None,
+            watchdog,
+            cancel_message: cancel_message.into(),
+            progress_style: ProgressStyle::Video,
+            stall_meta,
+        }
+    }
+
+    pub(crate) fn for_interleave(
+        watchdog: WatchdogPolicy,
+        cancel_message: impl Into<String>,
+    ) -> Self {
+        Self {
+            total: 1,
+            one_pass: false,
+            prompt_enhancement_expected: false,
+            raw_settings: JsonObject::new(),
+            auto_tier_streaming_disclosure: None,
+            watchdog,
+            cancel_message: cancel_message.into(),
+            progress_style: ProgressStyle::Interleave,
+            stall_meta: None,
         }
     }
 
@@ -149,6 +221,8 @@ impl StreamConsumerConfig {
             auto_tier_streaming_disclosure,
             watchdog,
             cancel_message: "Image generation canceled by user.".to_owned(),
+            progress_style: ProgressStyle::Image,
+            stall_meta: None,
         }
     }
 }
@@ -336,13 +410,24 @@ where
         config.watchdog.heartbeat_interval,
         config.watchdog.progress_tick_interval,
     );
+    if let Some(stall_grace) = config.watchdog.stall_grace {
+        supervisor =
+            supervisor.with_error_join_deadlines(stall_grace, crate::progress::CANCEL_JOIN_ABANDON);
+    }
     let mut throttled_control =
         ThrottledCancelControl::new(control, config.watchdog.cancel_poll_min_interval);
     let mut canceled = false;
+    let mut stalled = false;
+    let mut first_step_seen = false;
     let mut last_activity = tokio::time::Instant::now();
     let mut started: HashSet<usize> = HashSet::new();
     let mut phase_timer = crate::job_metrics::PhaseTimer::new(Instant::now());
     let mut effective_steps: Option<u32> = None;
+    let mut actual_outer_steps: u32 = 0;
+    let mut reported_final_steps: Option<u32> = None;
+    let mut expected_chunk_sequence: u64 = 0;
+    let mut chunks_delivered: u64 = 0;
+    let mut terminal_chunk_delivered = false;
     let mut latest_preview: Option<LivePreviewFrame> = None;
     let mut prompt_enhancement_reports = PromptEnhancementReports::new();
     let mut measured_checkpoint_facts: Option<CheckpointWeightFactsV1> = None;
@@ -357,7 +442,15 @@ where
 
     let loop_result: WorkerResult<()> = async {
         loop {
-            let signal = if let (Some(limit), false) = (config.watchdog.stall_timeout, canceled) {
+            let active_stall_limit = if !first_step_seen {
+                config
+                    .watchdog
+                    .load_stall_timeout
+                    .or(config.watchdog.stall_timeout)
+            } else {
+                config.watchdog.stall_timeout
+            };
+            let signal = if let (Some(limit), false) = (active_stall_limit, canceled) {
                 let deadline = last_activity + limit;
                 match tokio::time::timeout_at(
                     deadline,
@@ -367,11 +460,30 @@ where
                 {
                     Ok(result) => result?,
                     Err(_elapsed) => {
+                        stalled = true;
                         supervisor.request_cancel();
-                        return Err(WorkerError::Engine(format!(
-                            "generation stream stalled after {}ms with no progress events",
-                            limit.as_millis()
-                        )));
+                        if let Some(meta) = &config.stall_meta {
+                            tracing::warn!(
+                                event = "rust_worker_video_stalled",
+                                jobId = %meta.job_id,
+                                engine = %meta.engine_id,
+                                stallSeconds = limit.as_secs(),
+                                firstStepSeen = first_step_seen,
+                                "no progress within the stall window — requesting engine cancel"
+                            );
+                        }
+                        let message = if config.progress_style == ProgressStyle::Video {
+                            format!(
+                                "Video generation stalled: no progress for {}s. The job was canceled.",
+                                limit.as_secs()
+                            )
+                        } else {
+                            format!(
+                                "generation stream stalled after {}ms with no progress events",
+                                limit.as_millis()
+                            )
+                        };
+                        return Err(WorkerError::Engine(message));
                     }
                 }
             } else {
@@ -415,9 +527,21 @@ where
                     if started.insert(index) {
                         sink.on_item_started(index);
                     }
+                    first_step_seen = true;
                     phase_timer.mark_sample_step(Instant::now());
                     if effective_steps.is_none() {
                         effective_steps = Some(step_total);
+                    }
+                    if config.progress_style == ProgressStyle::Interleave
+                        && step_total > 0
+                        && current == step_total
+                        && actual_outer_steps.saturating_add(1) < step_total
+                    {
+                        // B2 / PLAN §6.10: early-finish terminal bar fill (e.g. 12/12 after 8 actual
+                        // outer steps). Record the terminal fill separately from actual_outer_steps.
+                        reported_final_steps = Some(step_total);
+                    } else {
+                        actual_outer_steps = actual_outer_steps.saturating_add(1);
                     }
                     if throttled_control.cancel_requested().await {
                         supervisor.request_cancel();
@@ -425,15 +549,32 @@ where
                         canceled = true;
                         continue;
                     }
+                    let (progress, message, slim_step) = match config.progress_style {
+                        ProgressStyle::Image => (
+                            step_fraction(index, current, step_total, step_slices),
+                            format_with_auto_tier_disclosure(
+                                &step_text(index, format!("step {current}/{step_total}")),
+                                config.auto_tier_streaming_disclosure.as_deref(),
+                            ),
+                            true,
+                        ),
+                        ProgressStyle::Video => (
+                            0.25 + 0.30 * (current as f64 / step_total.max(1) as f64),
+                            format!("Generating frames — step {current}/{step_total}."),
+                            false,
+                        ),
+                        ProgressStyle::Interleave => (
+                            0.45 + 0.43 * (current as f64 / step_total.max(1) as f64).clamp(0.0, 1.0),
+                            format!("Composing interleaved document — step {current}/{step_total}."),
+                            false,
+                        ),
+                    };
                     sink.on_progress(ProgressUpdate {
                         status: JobStatus::Running,
                         stage: ProgressStage::Generating,
-                        progress: step_fraction(index, current, step_total, step_slices),
-                        message: format_with_auto_tier_disclosure(
-                            &step_text(index, format!("step {current}/{step_total}")),
-                            config.auto_tier_streaming_disclosure.as_deref(),
-                        ),
-                        slim_step: true,
+                        progress,
+                        message,
+                        slim_step,
                         preview: latest_preview.clone(),
                     })
                     .await?;
@@ -466,11 +607,42 @@ where
                         sink.on_item_started(index);
                     }
                     phase_timer.mark_decoding(Instant::now());
+                    let (progress, message) = match config.progress_style {
+                        ProgressStyle::Image => (
+                            step_fraction(index, 1, 1, step_slices),
+                            step_text(index, "decoding".to_owned()),
+                        ),
+                        ProgressStyle::Video => (0.58, "Decoding frames.".to_owned()),
+                        ProgressStyle::Interleave => {
+                            (0.88, "Decoding interleaved images.".to_owned())
+                        }
+                    };
                     sink.on_progress(ProgressUpdate {
                         status: JobStatus::Running,
                         stage: ProgressStage::Generating,
-                        progress: step_fraction(index, 1, 1, step_slices),
-                        message: step_text(index, "decoding".to_owned()),
+                        progress,
+                        message,
+                        slim_step: false,
+                        preview: None,
+                    })
+                    .await?;
+                }
+                StreamEvent::PostProcessing { index } => {
+                    if started.insert(index) {
+                        sink.on_item_started(index);
+                    }
+                    let (progress, message) = match config.progress_style {
+                        ProgressStyle::Video => (0.58, "Finishing output.".to_owned()),
+                        _ => (
+                            step_fraction(index, 1, 1, step_slices),
+                            "Finishing output.".to_owned(),
+                        ),
+                    };
+                    sink.on_progress(ProgressUpdate {
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress,
+                        message,
                         slim_step: false,
                         preview: None,
                     })
@@ -481,18 +653,32 @@ where
                         sink.on_item_started(index);
                     }
                     let (status, stage) = crate::load_progress::generator_phase_stage(phase);
+                    let (progress, message) = match config.progress_style {
+                        ProgressStyle::Image => (
+                            step_fraction(index, 0, 1, total_u32),
+                            format_with_auto_tier_disclosure(
+                                &format!(
+                                    "Image {}/{total} — {}",
+                                    index + 1,
+                                    crate::load_progress::generator_phase(phase)
+                                ),
+                                config.auto_tier_streaming_disclosure.as_deref(),
+                            ),
+                        ),
+                        ProgressStyle::Video => (
+                            0.24,
+                            crate::load_progress::generator_phase(phase).to_owned(),
+                        ),
+                        ProgressStyle::Interleave => (
+                            0.35,
+                            crate::load_progress::generator_phase(phase).to_owned(),
+                        ),
+                    };
                     sink.on_progress(ProgressUpdate {
                         status,
                         stage,
-                        progress: step_fraction(index, 0, 1, total_u32),
-                        message: format_with_auto_tier_disclosure(
-                            &format!(
-                                "Image {}/{total} — {}",
-                                index + 1,
-                                crate::load_progress::generator_phase(phase)
-                            ),
-                            config.auto_tier_streaming_disclosure.as_deref(),
-                        ),
+                        progress,
+                        message,
                         slim_step: false,
                         preview: None,
                     })
@@ -699,6 +885,52 @@ where
                     .await?;
                     throttled_control.heartbeat().await?;
                 }
+                StreamEvent::OutputChunk { index, chunk } => {
+                    if let Some(policy) = chunk.residency_policy {
+                        policy
+                            .validate()
+                            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+                    }
+                    if terminal_chunk_delivered {
+                        return Err(WorkerError::Engine(
+                            "chunk stream cannot accept chunks after a terminal chunk (is_final = true)"
+                                .to_owned(),
+                        ));
+                    }
+                    if chunk.sequence != expected_chunk_sequence {
+                        return Err(WorkerError::Engine(format!(
+                            "chunk stream sequence mismatch: expected {}, got {}",
+                            expected_chunk_sequence, chunk.sequence
+                        )));
+                    }
+                    expected_chunk_sequence =
+                        expected_chunk_sequence.checked_add(1).ok_or_else(|| {
+                            WorkerError::Engine("chunk stream sequence counter overflow".to_owned())
+                        })?;
+                    chunks_delivered = chunks_delivered.saturating_add(1);
+                    if chunk.is_final {
+                        terminal_chunk_delivered = true;
+                        phase_timer.mark_item_done(Instant::now());
+                    }
+                    let staged = sink.stage_output(chunk.payload).await?;
+                    outputs.push(staged.output);
+                    if config.progress_style != ProgressStyle::Video {
+                        sink.on_progress(ProgressUpdate {
+                            status: JobStatus::Running,
+                            stage: ProgressStage::Generating,
+                            progress: 0.1 + 0.85 * ((index + 1) as f64 / total.max(1) as f64),
+                            message: if chunk.is_final {
+                                format!("Generated output {}/{total}.", index + 1)
+                            } else {
+                                format!("Generated output chunk {}.", chunk.sequence + 1)
+                            },
+                            slim_step: false,
+                            preview: None,
+                        })
+                        .await?;
+                    }
+                    throttled_control.heartbeat().await?;
+                }
             }
         }
         Ok(())
@@ -708,6 +940,27 @@ where
     let (_supervisor_canceled, joined, handling) = supervisor
         .finish_stream_with_output(loop_result, &mut rx)
         .await;
+
+    if stalled && joined.is_none() {
+        if let Some(meta) = &config.stall_meta {
+            if let Some(exit_code) = meta.exit_on_abandon {
+                let grace_secs = config
+                    .watchdog
+                    .stall_grace
+                    .unwrap_or(crate::progress::CANCEL_JOIN_GRACE)
+                    .as_secs();
+                tracing::error!(
+                    event = "rust_worker_video_abandoned",
+                    jobId = %meta.job_id,
+                    engine = %meta.engine_id,
+                    graceSeconds = grace_secs,
+                    "engine did not respond to cancellation within the grace window — exiting the worker \
+                     so the supervisor can recover the wedged GPU task"
+                );
+                std::process::exit(exit_code);
+            }
+        }
+    }
 
     if let Err(error) = handling {
         return Err(consumer_failure_after_join(
@@ -766,8 +1019,18 @@ where
 
     task_result?;
 
+    if chunks_delivered > 0 && !terminal_chunk_delivered {
+        return Err(WorkerError::Engine(
+            "chunk stream ended without a terminal chunk (is_final = true)".to_owned(),
+        ));
+    }
+
     Ok(StreamConsumeOutcome::Completed(GenerationExecutionReport {
         effective_steps,
+        actual_outer_steps,
+        reported_final_steps,
+        chunks_delivered,
+        terminal_chunk_delivered,
         outputs,
         asset_writes: sink.asset_writes().to_vec(),
         warnings,
