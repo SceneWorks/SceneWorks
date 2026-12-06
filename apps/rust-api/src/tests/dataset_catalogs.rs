@@ -4218,24 +4218,38 @@ async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
         let workspace = state.project_store.get_project(alternate_id).unwrap();
         let training = std::path::Path::new(&workspace.path).join("training");
         std::fs::create_dir_all(&training).unwrap();
-        std::os::unix::fs::symlink(&source, training.join("datasets")).unwrap();
-        let before = std::fs::read_dir(&source)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect::<std::collections::BTreeSet<_>>();
-        let original = std::fs::read(source.join("a/same.png")).unwrap();
+        let datasets = training.join("datasets");
+        // The project initializer creates this empty directory. The fixture
+        // deliberately redirects only that nested destination.
+        std::fs::remove_dir(&datasets).unwrap();
+        std::os::unix::fs::symlink(&source, &datasets).unwrap();
+        let snapshot = || {
+            let mut entries = BTreeMap::new();
+            let mut pending = vec![source.clone()];
+            while let Some(directory) = pending.pop() {
+                for entry in std::fs::read_dir(directory).unwrap() {
+                    let entry = entry.unwrap();
+                    let path = entry.path();
+                    let bytes = if entry.file_type().unwrap().is_dir() {
+                        pending.push(path.clone());
+                        None
+                    } else {
+                        Some(std::fs::read(&path).unwrap())
+                    };
+                    entries.insert(path.strip_prefix(&source).unwrap().to_owned(), bytes);
+                }
+            }
+            entries
+        };
+        let before = snapshot();
         let mut overlap_body = body.clone();
         overlap_body["projectId"] = json!(alternate_id);
         let (status, refused) = request(app.clone(), "POST", &materialize_path, overlap_body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
-        assert_eq!(std::fs::read(source.join("a/same.png")).unwrap(), original);
-        let after = std::fs::read_dir(&source)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
-            after, before,
-            "the source must not receive a new dataset directory"
+            snapshot(),
+            before,
+            "the complete source tree must remain unchanged"
         );
         let (status, alternate_datasets) = request(
             app.clone(),
@@ -4317,6 +4331,8 @@ async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["itemCount"], 3);
+    assert_eq!(readiness["items"].as_array().unwrap().len(), 3);
     let (status, retried) = request(app.clone(), "POST", &materialize_path, body).await;
     assert_eq!(status, StatusCode::OK, "{retried}");
     assert_eq!(retried["reusedExisting"], true);

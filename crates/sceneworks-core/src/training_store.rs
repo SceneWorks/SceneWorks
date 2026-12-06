@@ -421,6 +421,9 @@ impl TrainingDatasetStore {
         idempotency_key: &str,
         protected_source: Option<&Path>,
     ) -> ProjectStoreResult<(TrainingDataset, bool)> {
+        if let Some(source) = protected_source {
+            validate_protected_dataset_destination(&self.project_path, source)?;
+        }
         if let Some(existing) = self.get_catalog_materialization(project_id, idempotency_key)? {
             return Ok((existing, true));
         }
