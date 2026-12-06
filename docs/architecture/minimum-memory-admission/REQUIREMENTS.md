@@ -1,7 +1,7 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.4, for review. Nothing here is tracked in CodeGraph yet; items are created only after
-Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
+**Status:** draft 0.5, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
+CodeGraph yet; items are created only after Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 **Code baseline:** SceneWorks `main` at `f9dd64cb4f` (2026-12-05). This baseline already contains SW-F352,
@@ -32,6 +32,9 @@ Standing rules this design keeps:
   measure the lowest- and highest-memory fits, estimate between) and in the SW-F363 regime rows, but the
   runtime store and derivation code still follow the one-anchor design (§3.3). `AGENTS.md` states it only for a new model's
   fit matrix; PR #3618 rewrites that bullet as the general rule.
+- **No new refusals** (D8). The minimum never refuses a job that today's admission runs; such a job runs
+  and the user is warned it may run out of memory. The minimum only moves today's refusals earlier, before
+  any model file is touched.
 - **No new memory gates** beyond this admission rule: no CI check, lint, coverage assertion or invariant
   that requires an anchor to exist.
 - **The runtime never demotes a stale measurement.** A pin bump or a changed loader closure changes nothing
@@ -218,8 +221,9 @@ LTX weights).
 
 ## 5. Decisions for Michael
 
-Each decision lists the options and a recommendation. The requirements in §6 follow the recommendation; a
-different answer changes the named requirement and the plan items listed in IMPLEMENTATION_PLAN §4.
+Each decision lists the options and the recommendation the drafts carried. **Michael decided all eleven on
+2026-12-06:** the recommendation for D1–D6, D9 and D10; option (b) for D7; for D8 and D11 an answer outside
+the listed options, recorded under each. The requirements in §6 follow these decisions.
 
 **D1 — Where the minimum lives.**
 - (a) *Recommended.* The checked-in anchor store `config/memory-anchors.json`. The store is packaged into the
@@ -284,6 +288,8 @@ treats ctime as the signal that catches a same-size rewrite that restores the mo
 - (b) Drop ctime from the `VerifiedSourceCache` match. Risk: a same-size in-place rewrite that restores the
   modification time (`cp -p`, `rsync -t`, re-extracting an archive) is no longer detected on APFS, ext4 and
   NTFS. The load then fails or produces wrong output.
+- **Decided: (b).** Michael: "Drop ctime, the risk is low, these are the users files and the user's
+  machine." 
 
 **D8 — New refusals under SW-F352's ADM-7.** This design newly refuses requests whose budget is below their
 minimum. Two kinds:
@@ -296,6 +302,12 @@ minimum. Two kinds:
   cell with its minimum, budget and basis, the measured and derived kinds separately, and the refusal latency
   ADM-7 asks for.
 - (b) Approve only the measured kind; derived minimums never refuse, they only select compositions.
+- **Decided: neither. No new refusals.** Michael: "No new refusals. Let it run out of memory. I'm not going
+  to refuse on a guess. We should however warn the user that running out of memory is a possibility." A
+  request below its minimum is refused only where today's admission refuses it too; every other such
+  request runs with an out-of-memory warning (E5). ADM-7 holds with no exception class. This also settles
+  D4's risk: on a Mac an out-of-memory run can mean swap, a GPU watchdog kill or a kernel panic, and the job
+  runs anyway, with the warning.
 
 **D9 — Lanes outside §4.** Small ONNX utilities, CLIP analysis and model convert.
 - (a) *Recommended.* Add model convert (it holds large LTX weights in host memory); leave the ONNX and CLIP
@@ -314,6 +326,11 @@ trainer block swap) the engine may lack an equivalent measure that would lower t
 - (a) *Recommended.* The minimum is defined by what the engine implements today. A new engine optimization
   is a separate feature Michael decides on; it is not part of this one.
 - (b) Add the missing optimizations inside this feature.
+- **Decided: (b), widened to speed.** Michael: "If we can identify new optimizations, that includes speed
+  optimization as well as memory, we create a new task and implement. If I'm going to go through this pain
+  of remeasuring a whole bunch of models, I want these running as fast and efficient as possible." E11 adds
+  a survey of memory and speed optimizations; each one found becomes its own task in this feature, and the
+  campaign measures after they land.
 
 ## 6. Requirements
 
@@ -389,48 +406,76 @@ yielding the larger minimum, and scaling a request back to the anchor geometry r
 ### E3 — The worker checks the minimum before the source guard
 
 At claim, before the source guard runs, the worker computes the minimum from the payload, the packaged
-catalog and the anchor store, probes the live budget, and refuses when the live budget is below the
-minimum. Nothing is resolved, verified, downloaded, evicted or loaded first. The check is an
-`AdmissionPhase::Plan` evaluation through `AdmissionPipeline` with one candidate, so its refusal is SW-F352's
-typed `AdmissionRefusal`. Reading a user's input image size for the request geometry is allowed; reading a
+catalog and the anchor store, and probes the live budget. Nothing is resolved, verified, downloaded,
+evicted or loaded first. Reading a user's input image size for the request geometry is allowed; reading a
 model file is not.
+
+When the live budget is below the minimum, the worker also evaluates the lane's current memory decision for
+the request from the same data (anchor rows carry component bytes, so a lane whose estimate reads file sizes
+today can read them from the row):
+
+- If the current decision refuses, the worker refuses there. This is today's refusal moved in front of the
+  source guard, not a new one. The check is an `AdmissionPhase::Plan` evaluation through
+  `AdmissionPipeline`, so the refusal is SW-F352's typed `AdmissionRefusal`.
+- If the current decision admits, the job continues and carries the out-of-memory warning (E5).
+- If the current decision cannot be evaluated without a model file, the job continues with the warning and
+  the lane's existing admission refuses later where it refuses today. Each lane item states which of its
+  requests take this path.
 
 For a request that did not pick an exact tier, the check uses the smallest minimum among the tiers D10
 allows.
 
-**Accept:** a job whose minimum exceeds the live budget is refused with no source guard, download or
-eviction call (stubs fail the test if called); the refusal names model, tier, backend, minimum, budget and
-basis.
+**Accept:**
+- A job below its minimum that today's admission refuses is refused with no source guard, download or
+  eviction call (stubs fail the test if called); the refusal names model, tier, backend, minimum, budget and
+  basis.
+- A job below its minimum that today's admission runs (for example on a fail-open video lane) runs and
+  carries the warning.
 
-### E4 — The API checks the minimum against capacity before binding capture
+### E4 — The API warns at submit, before binding capture
 
 At submit, before binding capture, the API computes the same minimum and compares it with the **capacity**
-of the machine that will run the job, not with its live budget: a queued job must not be refused because
-another job is running now. On a co-located host the API reads capacity itself. For a remote worker it uses
-the capacity the worker last reported, or defers to the worker when none is known, as Iris training does
-today (`admit_iris_training_api`).
+of the machine that will run the job, not with its live budget: a job queued behind another must not be
+flagged because another job is running now. On a co-located host the API reads capacity itself. For a
+remote worker it uses the capacity the worker last reported, and skips the comparison when none is known.
 
-**Accept:** on a co-located host, a submit whose minimum exceeds capacity returns the typed refusal, creates
-no job and makes no binding-capture call (stubbed to fail the test); a submit whose minimum fits capacity
-but not the current live budget is accepted.
+The API adds no memory refusal (D8). Today's submit-time refusals stay as they are: the geometry envelope
+(`apps/rust-api/src/generation.rs:617-632`) and Iris training admission (`admit_iris_training_api`). When the
+minimum exceeds capacity, the job is created and the submit response and the job record carry the warning
+(E5), so the app can show it before the job runs.
 
-### E5 — At or above the minimum, no memory refusal
+**Accept:** on a co-located host, a submit whose minimum exceeds capacity creates the job and returns the
+warning, and the minimum is computed before binding capture with no model file read; a submit whose minimum
+fits capacity carries no warning.
 
-When the live budget covers the minimum, admission does not refuse for memory at any phase (D4). The lane's
-ladder chooses the cheapest-cost composition that fits; if none of the lane's own candidates fits,
-admission selects the optimized composition. The Run-phase recheck after loading stays and refuses only when
-the live budget at that time is below the minimum. The job's memory stamp (`advanced.memoryStrategy`, one
-writer per SW-F352 ADM-5) records the minimum, its basis and the selected composition.
+### E5 — No new refusals; a warning below the minimum
 
-**Accept:** for one cell per job kind, a live budget one byte above the minimum is admitted with the
-optimized composition, and one byte below is refused.
+**At or above the minimum**, admission does not refuse for memory at any phase (D4). The lane's ladder
+chooses the cheapest-cost composition that fits; if none of the lane's own candidates fits, admission
+selects the optimized composition.
+
+**Below the minimum**, admission refuses only where today's admission refuses the same request at the same
+budget (D8); otherwise the job runs in the optimized composition with an out-of-memory warning. The
+Run-phase recheck after loading follows the same rule.
+
+**The warning.** The job's memory stamp (`advanced.memoryStrategy`, one writer per SW-F352 ADM-5) records
+the minimum, its basis, the selected composition and, when it applies, the warning: the minimum, the
+capacity or live budget it was compared with, and the phase (submit, claim or Run). The app shows the
+warning on the submit response and on the job in the queue and in the job detail. It says the job may run
+out of memory and, on a Mac, may slow or freeze the machine. A request with no minimum (D3) carries no
+warning.
+
+**Accept:** for one cell per job kind:
+- a live budget one byte above the minimum is admitted with the optimized composition and no warning;
+- one byte below, on a request today's admission runs, the job runs and the app shows the warning;
+- one byte below, on a request today's admission refuses, the job is refused.
 
 ### E6 — Every lane can run the optimized composition
 
 A lane admitted at its minimum must be able to build and run the cell's optimized composition. Where a lane
 today cannot select a composition the engine already implements (for example the MLX residency weights
-floor, or LLM lanes that never ask the engine for its memory savings), the lane gains that selection. New
-engine optimizations are outside this feature (D11).
+floor, or LLM lanes that never ask the engine for its memory savings), the lane gains that selection. So do
+the equivalent memory optimizations E11 adds.
 
 **Accept:** for each lane in §4, a weights-free or tiny-fixture test shows the lane builds the optimized
 composition when admission selects it. Real-weight confirmation is the campaign's (E9).
@@ -453,24 +498,28 @@ revision changes, its file set changes, or a file's content changes as detected 
   realpath key stays.
 - Download completion writes the record for the files it verified, after the rename into place.
 - Model import writes the record for the hashes it computed.
-- Windows volumes with no change time are recorded under D6. ctime handling follows D7.
+- Windows volumes with no change time are recorded under D6.
+- The `VerifiedSourceCache` match drops ctime (D7): a chmod or a new hard link no longer forces a re-hash.
+  The stamp still records ctime, so the other users below are unaffected.
 - A file with a future modification time is recorded. A later write sets the modification time to the
   current time, which differs from the recorded future time, so an ordinary change is still detected. A
-  rewrite that restores the same future time is the D7 risk.
+  rewrite that restores the same future time is not detected, the risk D7 accepts.
 - When the record store cannot be written, records go to a fallback location under the worker's data
   directory, logged once, instead of hashing on every job.
 - Other `SourceStampV1` users (`resolved_cache/produced.rs`, `model_artifacts/provenance.rs`) keep today's
   match.
 
 **Accept:** after one verification, a second job on the same model performs no hash after a folder move
-within the volume, a completed `.partial` download, an import, and on a Windows FAT/exFAT fixture; changing
+within the volume, a chmod, a completed `.partial` download, an import, and on a Windows FAT/exFAT fixture; changing
 one byte of a file with a new modification time causes exactly one re-hash.
 
 ### E9 — Every shipped model quant has both anchors at feature end
 
 At feature completion every shipped model quant of every lane in §4 has a measured resident anchor and a
 measured optimized anchor (one capture where the engine implements no measure). Captures already in the
-corpus count; the campaign measures only the anchors still missing. Captures run once, at the end, through the existing campaign workflow on the
+corpus count, except for a model quant whose optimized composition or speed an E11 task changed: its
+anchors are captured again. The campaign runs after every E11 task is complete, and measures only the
+anchors still missing. Captures run once, at the end, through the existing campaign workflow on the
 CUDA and Mac runners. A cell the runners cannot capture (for example gated weights the runners cannot
 download) is raised to Michael during the campaign with its reason, for his decision; there is no
 pre-approved exception list.
@@ -487,17 +536,38 @@ captured.
 
 - Budget probes, eviction credit, OS reserve and probe-unavailable postures stay as SW-F352 declared them
   (ADM-2, ADM-8).
-- New refusals are exactly the D8 class, listed by the decision-diff.
+- No request admitted today is refused (D8): ADM-7 holds with no exception class.
 - A cell with basis `floor` (the Iris declared adapter rows, the Qwen3.8 batch describe floor) keeps that
   value as its minimum until the campaign measures it.
 
-**Accept:** the decision-diff shows no new refusal outside the D8 class.
+**Accept:** the decision-diff shows no new refusal.
+
+### E11 — Missing memory and speed optimizations are found and implemented before the campaign
+
+Before the campaign, every engine lane in §4 is surveyed for memory and speed optimizations its engine
+lacks (D11). The survey compares each lane with what other lanes and backends in SceneWorks and inference
+already implement, and with established techniques for its job kind (for example layer streaming and
+speculative decoding for LLMs, block swap and activation checkpointing for trainers, fused or chunked
+attention kernels, tiled decode). Each optimization found becomes its own task in this feature, in the
+repository it changes (inference work on a mirrored feature branch, with the pin bump in the terminal item),
+and is implemented in this feature.
+
+- A memory optimization that keeps the output within SW-F352's recorded quality bound is an equivalent
+  measure: it joins the optimized composition, so the campaign measures it.
+- An optimization that changes the output beyond that bound is not chosen by admission. Its task lists the
+  effect, and Michael decides whether it ships as a user option, because tier and quality are creative
+  choices.
+- A speed optimization that keeps output equivalent is on by default.
+
+**Accept:** the survey's findings table lists, per lane, what was checked and what was found, and links each
+finding to its task; every such task is complete before the campaign starts.
 
 ## 7. Feature acceptance tests
 
-1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, a job for a cell whose minimum exceeds
-   the budget is refused within one second of claim, with no download, no file verification and no eviction
-   in the job log; the same submit on the co-located desktop API is refused with no binding capture. The
+1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, a job below its minimum that today's
+   admission refuses is refused within one second of claim, with no download, no file verification and no
+   eviction in the job log; the same submit on the co-located desktop API is accepted with the warning,
+   computed before binding capture. The
    small-machine emulation caps (`SCENEWORKS_CUDA_VRAM_CAP_GB`, `SCENEWORKS_MLX_MEMORY_CAP_GB`,
    `admission/budget.rs:126-144`) set the budget.
 2. **AT2, admit at the minimum.** For one image, one video, one LLM and one training cell, with the budget
@@ -505,8 +575,11 @@ captured.
 3. **AT3, verify once.** Two consecutive jobs on the same freshly downloaded model: the second job's log shows
    no hashing. Repeated after moving the model folder.
 4. **AT4, coverage.** The final matrix shows both measured anchors for every shipped model quant in §4 (E9).
-5. **AT5, no unapproved refusals.** The decision-diff over the public cells shows new refusals only in the D8
-   class.
+5. **AT5, no new refusals.** The decision-diff over the public cells shows no request newly refused.
+6. **AT6, warn below the minimum.** A job below its minimum on a lane that admits it today runs, and the app
+   shows the out-of-memory warning on submit, in the queue and in the job detail.
+7. **AT7, optimizations landed.** Every task the E11 survey created is complete, and the campaign's captures
+   were taken at the pin that contains them.
 
 ## 8. Relationship to other work
 
