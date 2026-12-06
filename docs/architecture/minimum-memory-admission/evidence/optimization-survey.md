@@ -464,3 +464,32 @@ Each entry provides all task-creation fields required for `sync_plan` (coordinat
 | **Total** | **24** | **OPT-1 … OPT-24** |
 
 **Re-capture note for `MMA-9`:** Because `OPT-1`, `OPT-2`, `OPT-6`, `OPT-8`, `OPT-10`–`OPT-14`, `OPT-20`, `OPT-23`, and `OPT-24` add equivalent memory measures across LLM/VLM, training, image, video, audio, and utilities (and `OPT-3`, `OPT-5`, `OPT-15`, `OPT-19`, `OPT-21` add droppable speed rungs captured in resident anchors), **all affected model quants should be captured once AFTER these tasks land** (as `IMPLEMENTATION_PLAN.md` §1 & §3 specify: every `OPT-N` blocks `MMA-9`). Models whose optimized composition already includes all structurally applicable rungs on both backends (`flux_dev`, `flux_schnell`, `flux2_klein_9b`, `qwen_image`, `z_image`, `krea_2_turbo`, `minimax_h3_image`, `sensenova_u1_8b*`, `ltx_2_5` MLX) only need re-capture if `OPT-15` (Candle 2-block prefetch rung) changes their resident/prefetched behavior or if they still lack one of the two anchors in `executed-captures.md`.
+
+## CodeGraph Task Mapping (created via `sync_plan` on SW-F398)
+
+| Survey ID | CodeGraph Key |
+|---|---|
+| OPT-1 | SW-7428 |
+| OPT-2 | SW-7429 |
+| OPT-3 | SW-7430 |
+| OPT-4 | SW-7431 |
+| OPT-5 | SW-7432 |
+| OPT-6 | SW-7433 |
+| OPT-7 | SW-7434 |
+| OPT-8 | SW-7435 |
+| OPT-9 | SW-7436 |
+| OPT-10 | SW-7437 |
+| OPT-11 | SW-7438 |
+| OPT-12 | SW-7439 |
+| OPT-13 | SW-7440 |
+| OPT-14 | SW-7441 |
+| OPT-15 | SW-7442 |
+| OPT-16 | SW-7443 |
+| OPT-17 | SW-7444 |
+| OPT-18 | SW-7445 |
+| OPT-19 | SW-7446 |
+| OPT-20 | SW-7447 |
+| OPT-21 | SW-7448 |
+| OPT-22 | SW-7449 |
+| OPT-23 | SW-7450 |
+| OPT-24 | SW-7451 |
