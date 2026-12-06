@@ -313,6 +313,11 @@ pub(crate) async fn create_job(
     });
     let model_provenance =
         canonical_model_provenance(&state, selected_entry, &payload.payload).await?;
+    // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
+    // `capture_portable_model_binding` touches any installed model file. Never refuses; emits a
+    // warning on the created job when the minimum exceeds capacity.
+    let memory_warning =
+        evaluate_submit_memory_warning(&state, &payload.job_type, &payload.payload).await?;
     let portable_binding = crate::portable_admission::capture_portable_model_binding(
         &state,
         &payload.job_type,
@@ -338,6 +343,7 @@ pub(crate) async fn create_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             model_provenance.as_ref(),
             None,
@@ -3569,13 +3575,14 @@ pub(crate) async fn update_job_progress(
         let attempt_id = submitted_attempt_id.clone();
         let attempt_token = submitted_attempt_token.clone();
         let finalization_key = submitted_finalization_key.clone();
+        let memory_warning = payload.memory_warning.clone();
         move |store, _timeout| {
             let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
                 attempt_id: attempt_id.as_deref(),
                 attempt_token: attempt_token.as_deref(),
                 finalization_key: finalization_key.as_deref(),
             };
-            store.update_job_progress_with_attempt(
+            store.update_job_progress_for_attempt_with_memory_warning(
                 &job_id,
                 ProgressUpdate {
                     status,
@@ -3593,6 +3600,7 @@ pub(crate) async fn update_job_progress(
                 Some(&attempt),
                 receipt.as_ref(),
                 capability.as_deref(),
+                memory_warning.as_ref(),
             )
         }
     })
@@ -4910,6 +4918,603 @@ mod image_manifest_projection_tests {
                 "ui": { "description": "preserved metadata" }
             }),
             "projection must remove only required:soft/controlnet_openpose and preserve every other Value exactly"
+        );
+    }
+}
+
+/// Compute the catalog-only submit-time minimum memory warning against the target host's
+/// capacity (`SW-7417` / `MMA-1` / `E4`, `D8`).
+///
+/// Called strictly BEFORE `capture_portable_model_binding` with zero model-file reads. Never
+/// refuses a submission: returns `Some(MemoryWarning)` when the computed minimum exceeds the
+/// host's usable capacity (total minus reserve), or `None` when it fits, when no minimum is
+/// available, or when no compatible worker capacity is known.
+pub(crate) async fn evaluate_submit_memory_warning(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &JsonObject,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, ApiError> {
+    let backend = crate::generation::enqueue_backend(state);
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+    let ctx =
+        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+    let sceneworks_core::admission::MinimumResolution::Resolved(minimum) = registry.compute(&ctx)
+    else {
+        return Ok(None);
+    };
+    let capacity = resolve_submit_host_capacity(state, backend).await?;
+    Ok(
+        sceneworks_core::admission::evaluate_submit_capacity_with_minimum(minimum, capacity)
+            .into_warning(),
+    )
+}
+
+/// Pure submit-time minimum-vs-capacity check shared by production API endpoints and tests.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn evaluate_submit_memory_warning_with_capacity(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    capacity: Option<sceneworks_core::admission::HostCapacity>,
+) -> Option<sceneworks_core::admission::MemoryWarning> {
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+    let ctx =
+        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+    sceneworks_core::admission::evaluate_submit_capacity_minimum(&ctx, &registry, capacity)
+        .into_warning()
+}
+
+/// Build a Candle [`HostCapacity`] with SW-F352's dedicated-VRAM allocator slack
+/// (`DEDICATED_VRAM_ALLOCATOR_SLACK_GB`, 2.0 GiB). Lanes whose minimums already include reserve
+/// (such as Iris Candle floors) override this via [`MinimumReserveRule::IncludedInMinimum`].
+fn candle_submit_host_capacity(total_bytes: u64) -> sceneworks_core::admission::HostCapacity {
+    sceneworks_core::admission::HostCapacity::new(
+        sceneworks_core::admission::BudgetDomain::DeviceVram,
+        total_bytes,
+        sceneworks_worker::admission::budget::candle_vram_reserve_bytes(),
+    )
+}
+
+/// Resolve the target machine's usable memory capacity for submit-time admission (`E4`).
+///
+/// - On a co-located MLX host (macOS): reads local unified memory (honouring
+///   `SCENEWORKS_MLX_MEMORY_CAP_GB`) less the SW-F352 unified reserve.
+/// - Otherwise (remote worker or Candle host): uses `SCENEWORKS_CUDA_VRAM_CAP_GB` when set, else
+///   the largest `utilization.memory_total_mb` reported by compatible registered workers (mirroring
+///   `workers::host_capabilities`), with SW-F352's 2.0 GiB dedicated-VRAM allocator slack, or
+///   `None` when none is known.
+async fn resolve_submit_host_capacity(
+    state: &AppState,
+    backend: &str,
+) -> Result<Option<sceneworks_core::admission::HostCapacity>, ApiError> {
+    use sceneworks_core::admission::{BudgetDomain, HostCapacity};
+
+    const BYTES_PER_MIB: u64 = 1024 * 1024;
+    if backend == "mlx" {
+        if let Ok(capacity) =
+            sceneworks_worker::admission::budget::probe_mlx_total_unified_capacity()
+        {
+            return Ok(Some(capacity));
+        }
+        let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
+        let max_mb = workers
+            .iter()
+            .filter(|worker| worker.gpu_id == "mlx")
+            .filter_map(|worker| worker.utilization.as_ref()?.memory_total_mb)
+            .max();
+        return Ok(max_mb.map(|mb| {
+            let total_bytes = mb.saturating_mul(BYTES_PER_MIB);
+            let total_gib = (mb as f64) / 1024.0;
+            let reserve_bytes =
+                sceneworks_worker::admission::budget::mlx_unified_reserve_bytes(total_gib);
+            HostCapacity::new(BudgetDomain::UnifiedMemory, total_bytes, reserve_bytes)
+        }));
+    }
+
+    if let Some(cap_gb) = sceneworks_worker::admission::budget::cuda_vram_cap_gb() {
+        let total_bytes = sceneworks_worker::admission::budget::gib_to_bytes_rounded(cap_gb);
+        return Ok(Some(candle_submit_host_capacity(total_bytes)));
+    }
+    let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
+    let max_mb = workers
+        .iter()
+        .filter(|worker| worker.gpu_id != "mlx" && worker.gpu_id != "cpu")
+        .filter_map(|worker| worker.utilization.as_ref()?.memory_total_mb)
+        .max();
+    Ok(max_mb.map(|mb| candle_submit_host_capacity(mb.saturating_mul(BYTES_PER_MIB))))
+}
+
+#[cfg(test)]
+mod submit_minimum_warning_tests {
+    use super::*;
+    use sceneworks_core::admission::{
+        BudgetDomain, EvidenceBasis, HostCapacity, MemoryWarningPhase,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    /// Drive the exact API submit order: minimum capacity check -> binding capture -> atomic job
+    /// store insert, with an injected binding-capture hook so tests prove the warning is computed
+    /// strictly before `capture_portable_model_binding` and persisted atomically with zero model
+    /// files on disk.
+    fn submit_with_order_hooks<FBinding>(
+        store: &JobsStore,
+        job_type: JobType,
+        payload: JsonObject,
+        backend: &str,
+        capacity: Option<HostCapacity>,
+        mut capture_binding: FBinding,
+    ) -> Result<(JobSnapshot, Vec<&'static str>), String>
+    where
+        FBinding: FnMut(Option<&sceneworks_core::admission::MemoryWarning>) -> Result<(), String>,
+    {
+        let mut order = Vec::new();
+        let warning =
+            evaluate_submit_memory_warning_with_capacity(&job_type, &payload, backend, capacity);
+        order.push("minimum_check");
+        capture_binding(warning.as_ref())?;
+        order.push("binding_capture");
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                project_id: Some("proj-1".to_owned()),
+                project_name: Some("Project".to_owned()),
+                payload,
+                requested_gpu: "auto".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: warning,
+            })
+            .map_err(|e| e.to_string())?;
+        order.push("job_created");
+        Ok((job, order))
+    }
+
+    #[test]
+    fn ac3_colocated_submit_exceeding_capacity_is_accepted_with_warning_before_binding_capture() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "count": 1,
+            "variant": "q4"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        // Co-located host with 1 GiB usable capacity (below minimax_h3_image MLX q4 minimum ~2.02 GB).
+        let small_capacity = Some(HostCapacity::new(BudgetDomain::UnifiedMemory, GIB, 0));
+        let mut binding_saw_warning = false;
+        let (job, order) = submit_with_order_hooks(
+            &store,
+            JobType::ImageGenerate,
+            payload.clone(),
+            "mlx",
+            small_capacity,
+            |computed_warning| {
+                // Binding capture runs ONLY AFTER the minimum check already produced the warning.
+                binding_saw_warning = computed_warning.is_some();
+                Ok(())
+            },
+        )
+        .expect("below-capacity submit must be accepted (D8)");
+
+        assert_eq!(
+            order,
+            vec!["minimum_check", "binding_capture", "job_created"]
+        );
+        assert!(
+            binding_saw_warning,
+            "minimum warning must be computed before capture_portable_model_binding runs"
+        );
+        let warning = job
+            .memory_warning
+            .as_ref()
+            .expect("submit result job must carry memoryWarning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warning.basis, EvidenceBasis::Measured);
+        assert_eq!(warning.budget_bytes, GIB);
+        assert!(warning.minimum_bytes > GIB);
+        assert!(warning.message.contains("run out of memory"));
+        // Verify persisted outside `payload` in SQLite.
+        let reloaded = store.get_job(&job.id).expect("reload job");
+        assert_eq!(reloaded.memory_warning, job.memory_warning);
+        assert!(!reloaded.payload.contains_key("memoryWarning"));
+
+        // Negative control: when capacity covers the minimum, no warning is attached.
+        let large_capacity = Some(HostCapacity::new(
+            BudgetDomain::UnifiedMemory,
+            64 * GIB,
+            8 * GIB,
+        ));
+        let (fitting_job, _) = submit_with_order_hooks(
+            &store,
+            JobType::ImageGenerate,
+            payload.clone(),
+            "mlx",
+            large_capacity,
+            |computed_warning| {
+                assert!(computed_warning.is_none());
+                Ok(())
+            },
+        )
+        .expect("fitting submit succeeds");
+        assert!(fitting_job.memory_warning.is_none());
+
+        // Proves binding capture is never required for the minimum check itself: even if binding
+        // capture fails (e.g., stub fails when called), the minimum warning is already computed.
+        let mut computed_before_stub_failed = None;
+        let err = submit_with_order_hooks(
+            &store,
+            JobType::ImageGenerate,
+            payload,
+            "mlx",
+            small_capacity,
+            |computed_warning| {
+                computed_before_stub_failed = computed_warning.cloned();
+                Err("binding capture stub failed".to_owned())
+            },
+        )
+        .expect_err("binding stub error propagates");
+        assert_eq!(err, "binding capture stub failed");
+        assert!(
+            computed_before_stub_failed.is_some(),
+            "minimum warning must already be computed before binding capture is entered"
+        );
+    }
+
+    #[test]
+    fn e5_worker_progress_update_replaces_submit_warning_with_claim_warning_outside_payload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let submit_warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "mlx",
+            Some(HostCapacity::new(BudgetDomain::UnifiedMemory, GIB, 0)),
+        )
+        .expect("submit warning");
+        let job = store
+            .create_job(CreateJob {
+                job_type: JobType::Placeholder,
+                project_id: Some("proj-1".to_owned()),
+                project_name: Some("Project".to_owned()),
+                payload: payload.clone(),
+                requested_gpu: "auto".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: Some(submit_warning.clone()),
+            })
+            .expect("create job atomically with submit warning");
+        assert_eq!(
+            job.memory_warning.as_ref().map(|w| w.phase),
+            Some(MemoryWarningPhase::Submit)
+        );
+        store
+            .register_worker(sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: "worker-1".to_owned(),
+                gpu_id: "mlx".to_owned(),
+                gpu_name: Some("Apple Silicon".to_owned()),
+                capabilities: vec![sceneworks_core::contracts::WorkerCapability::Placeholder],
+                loaded_models: Vec::new(),
+                utilization: None,
+            })
+            .expect("register worker");
+        let claimed = store
+            .claim_next_job("worker-1")
+            .expect("claim job")
+            .expect("claimed job");
+        assert_eq!(claimed.id, job.id);
+        assert_eq!(
+            claimed.memory_warning.as_ref().map(|w| w.phase),
+            Some(MemoryWarningPhase::Submit)
+        );
+
+        let active_attempt = store
+            .active_attempt_claim(&job.id, "worker-1")
+            .expect("load active attempt")
+            .expect("active attempt");
+        let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
+            attempt_id: Some(&active_attempt.attempt_id),
+            attempt_token: Some(&active_attempt.attempt_token),
+            finalization_key: None,
+        };
+        let claim_warning = sceneworks_core::admission::MemoryWarning::below_minimum(
+            Some("minimax_h3_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            BudgetDomain::UnifiedMemory,
+            submit_warning.minimum_bytes,
+            EvidenceBasis::Measured,
+            512 * 1024 * 1024,
+            MemoryWarningPhase::Claim,
+        );
+        let outcome = store
+            .update_job_progress_for_attempt_with_memory_warning(
+                &job.id,
+                ProgressUpdate {
+                    status: JobStatus::Running,
+                    stage: sceneworks_core::contracts::ProgressStage::Preparing,
+                    progress: 0.05,
+                    message: "Checking memory requirements".to_owned(),
+                    error: None,
+                    result: None,
+                    eta_seconds: None,
+                    peak_gpu_memory_pct: None,
+                    peak_gpu_load_pct: None,
+                    backend: Some("mlx".to_owned()),
+                    worker_id: Some("worker-1".to_owned()),
+                },
+                Some(&attempt),
+                None,
+                None,
+                Some(&claim_warning),
+            )
+            .expect("update progress with claim warning");
+        assert!(outcome.applied);
+        let reloaded = store.get_job(&job.id).expect("reload job");
+        assert_eq!(reloaded.memory_warning.as_ref(), Some(&claim_warning));
+        assert!(!reloaded.payload.contains_key("memoryWarning"));
+
+        // Subsequent progress reports without a new warning must preserve the recorded claim warning.
+        let followup = store
+            .update_job_progress_for_attempt_with_memory_warning(
+                &job.id,
+                ProgressUpdate {
+                    status: JobStatus::Running,
+                    stage: sceneworks_core::contracts::ProgressStage::Generating,
+                    progress: 0.5,
+                    message: "Denoising".to_owned(),
+                    error: None,
+                    result: None,
+                    eta_seconds: None,
+                    peak_gpu_memory_pct: None,
+                    peak_gpu_load_pct: None,
+                    backend: Some("mlx".to_owned()),
+                    worker_id: Some("worker-1".to_owned()),
+                },
+                Some(&attempt),
+                None,
+                None,
+                None,
+            )
+            .expect("followup progress");
+        assert!(followup.applied);
+        let after_followup = store.get_job(&job.id).expect("reload job after followup");
+        assert_eq!(after_followup.memory_warning.as_ref(), Some(&claim_warning));
+        assert!(!after_followup.payload.contains_key("memoryWarning"));
+    }
+
+    #[test]
+    fn candle_4gib_card_minimax_h3_bf16_emits_submit_warning_with_2gib_reserve() {
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "count": 1,
+            "variant": "bf16"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let capacity = candle_submit_host_capacity(4 * GIB);
+        assert_eq!(capacity.reserve_bytes, 2 * GIB);
+        let warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "candle",
+            Some(capacity),
+        )
+        .expect("4 GiB Candle card with 2 GiB reserve must emit submit warning for minimax_h3_image bf16");
+        assert_eq!(warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warning.backend.as_deref(), Some("candle"));
+        assert_eq!(warning.budget_bytes, 2 * GIB);
+        assert!(warning.minimum_bytes > 2 * GIB && warning.minimum_bytes < 4 * GIB);
+
+        // Iris Candle adapter@256px (floor 24 GiB, reserve already folded into floor) on a 24 GiB
+        // card with the same 2 GiB default Candle capacity reserve must NOT falsely warn.
+        let iris_payload = json!({
+            "dryRun": false,
+            "plan": {
+                "target": {
+                    "kernel": sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+                    "baseModel": "iris_3b"
+                },
+                "config": {
+                    "rank": 16,
+                    "alpha": 16,
+                    "learningRate": 0.0001,
+                    "steps": 100,
+                    "batchSize": 1,
+                    "gradientAccumulation": 1,
+                    "resolution": 256,
+                    "saveEvery": 50,
+                    "seed": 42,
+                    "optimizer": "adamw",
+                    "advanced": { "networkType": "lora" }
+                }
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::LoraTrain,
+                &iris_payload,
+                "candle",
+                Some(candle_submit_host_capacity(24 * GIB)),
+            )
+            .is_none(),
+            "Iris Candle floor already includes 2 GiB slack and must not double-subtract"
+        );
+    }
+
+    #[test]
+    fn atomic_insert_visible_on_immediate_claim_and_idempotent_retry_preserves_worker_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let submit_warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "mlx",
+            Some(HostCapacity::new(BudgetDomain::UnifiedMemory, GIB, 0)),
+        )
+        .expect("submit warning");
+
+        // 1. Atomic insert via `create_job_with_portable_binding_once`: immediately visible on
+        //    claim with ZERO follow-up `set_job_memory_warning` call.
+        let job_id = "job_idempotent_memory_warning_test";
+        let created = store
+            .create_job_with_portable_binding_once(
+                CreateJob {
+                    job_type: JobType::Placeholder,
+                    project_id: Some("proj-1".to_owned()),
+                    project_name: Some("Project".to_owned()),
+                    payload: payload.clone(),
+                    requested_gpu: "auto".to_owned(),
+                    source_job_id: None,
+                    duplicate_of_job_id: None,
+                    attempts: 1,
+                    initial_status: None,
+                    memory_warning: Some(submit_warning.clone()),
+                },
+                None,
+                None,
+                None,
+                Some(job_id),
+                false,
+            )
+            .expect("atomic create with submit warning");
+        assert_eq!(created.memory_warning.as_ref(), Some(&submit_warning));
+
+        store
+            .register_worker(sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: "worker-atomic".to_owned(),
+                gpu_id: "mlx".to_owned(),
+                gpu_name: Some("Apple Silicon".to_owned()),
+                capabilities: vec![sceneworks_core::contracts::WorkerCapability::Placeholder],
+                loaded_models: Vec::new(),
+                utilization: None,
+            })
+            .expect("register worker");
+        let claimed = store
+            .claim_next_job("worker-atomic")
+            .expect("claim job")
+            .expect("claimed job");
+        assert_eq!(claimed.id, job_id);
+        assert_eq!(
+            claimed.memory_warning.as_ref(),
+            Some(&submit_warning),
+            "submit warning must be visible immediately on claim in the same transaction"
+        );
+
+        // 2. Worker upgrades warning to Claim (or Run) phase.
+        let active_attempt = store
+            .active_attempt_claim(job_id, "worker-atomic")
+            .expect("load active attempt")
+            .expect("active attempt");
+        let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
+            attempt_id: Some(&active_attempt.attempt_id),
+            attempt_token: Some(&active_attempt.attempt_token),
+            finalization_key: None,
+        };
+        let worker_claim_warning = sceneworks_core::admission::MemoryWarning::below_minimum(
+            Some("minimax_h3_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            BudgetDomain::UnifiedMemory,
+            submit_warning.minimum_bytes,
+            EvidenceBasis::Measured,
+            512 * 1024 * 1024,
+            MemoryWarningPhase::Claim,
+        );
+        let outcome = store
+            .update_job_progress_for_attempt_with_memory_warning(
+                job_id,
+                ProgressUpdate {
+                    status: JobStatus::Running,
+                    stage: sceneworks_core::contracts::ProgressStage::Preparing,
+                    progress: 0.05,
+                    message: "Worker pre-guard warning".to_owned(),
+                    error: None,
+                    result: None,
+                    eta_seconds: None,
+                    peak_gpu_memory_pct: None,
+                    peak_gpu_load_pct: None,
+                    backend: Some("mlx".to_owned()),
+                    worker_id: Some("worker-atomic".to_owned()),
+                },
+                Some(&attempt),
+                None,
+                None,
+                Some(&worker_claim_warning),
+            )
+            .expect("worker updates warning to Claim phase");
+        assert!(outcome.applied);
+
+        // 3. Idempotent retry with the same deterministic `job_id` carrying the original Submit
+        //    warning MUST return the existing row WITHOUT clobbering the worker's Claim warning!
+        let retried = store
+            .create_job_with_portable_binding_once(
+                CreateJob {
+                    job_type: JobType::Placeholder,
+                    project_id: Some("proj-1".to_owned()),
+                    project_name: Some("Project".to_owned()),
+                    payload,
+                    requested_gpu: "auto".to_owned(),
+                    source_job_id: None,
+                    duplicate_of_job_id: None,
+                    attempts: 1,
+                    initial_status: None,
+                    memory_warning: Some(submit_warning),
+                },
+                None,
+                None,
+                None,
+                Some(job_id),
+                false,
+            )
+            .expect("idempotent retry succeeds");
+        assert_eq!(
+            retried.memory_warning.as_ref(),
+            Some(&worker_claim_warning),
+            "idempotent retry must NOT clobber worker's Claim warning"
+        );
+        let persisted = store.get_job(job_id).expect("reload job");
+        assert_eq!(
+            persisted.memory_warning.as_ref(),
+            Some(&worker_claim_warning)
         );
     }
 }

@@ -1655,6 +1655,7 @@ pub(crate) async fn run_catalog_analysis(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,

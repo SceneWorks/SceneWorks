@@ -1880,6 +1880,14 @@
   overflow-wrap: anywhere;
 }
 
+.su-job-warning {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: color-mix(in oklch, var(--warn) 80%, var(--text));
+  overflow-wrap: anywhere;
+}
+
 .su-bar {
   height: 6px;
   border-radius: var(--r-pill);

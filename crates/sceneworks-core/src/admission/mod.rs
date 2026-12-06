@@ -17,6 +17,7 @@
 mod budget;
 mod decision;
 mod features;
+mod minimum;
 mod pipeline;
 mod posture;
 mod pricing;
@@ -27,11 +28,19 @@ pub use budget::{
 };
 pub use decision::{
     memory_decision_rung, stamp_memory_decision, stamp_memory_strategy_rung, AdmissionDecision,
-    AdmissionRefusal, AdmissionRequest, AdmittedPlan, MEMORY_STRATEGY_KEY,
+    AdmissionRefusal, AdmissionRequest, AdmittedPlan, MemoryWarning, MemoryWarningPhase,
+    MEMORY_STRATEGY_KEY,
 };
 pub use features::{
     discover_equivalent_candidates, parse_strategy_rung_key, strategy_rung_key, CandidateFeature,
     DiscoveredEquivalentCandidates, ExactReplayPin,
+};
+pub use minimum::{
+    evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
+    evaluate_submit_capacity_with_minimum, ComputedMinimum, HostCapacity, ImageMinimumProvider,
+    IrisTrainingMinimumProvider, LegacyRefusalVerdict, MinimumJobKind, MinimumLookupContext,
+    MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
+    PreGuardRefusalEligibility, RefusalRuleContext, RefusalRuleProvider, SubmitCapacityDecision,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{

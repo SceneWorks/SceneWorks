@@ -13,15 +13,32 @@ pub mod utility;
 pub mod video;
 
 pub use sceneworks_core::admission::{
-    discover_equivalent_candidates, memory_decision_rung, parse_strategy_rung_key,
-    route_admission_profile, stamp_memory_decision, stamp_memory_strategy_rung, strategy_rung_key,
-    AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
-    AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
-    CandidateFeature, DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder,
-    EvictionCredit, EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, MarginPolicy,
-    MemoryBudgetSnapshot, PricedPlan, PricingError, PricingOutcome, PricingPlan,
-    RouteAdmissionProfile, RouteFailurePolicy, MEMORY_STRATEGY_KEY,
+    discover_equivalent_candidates, evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum,
+    evaluate_submit_capacity_minimum, evaluate_submit_capacity_with_minimum, memory_decision_rung,
+    parse_strategy_rung_key, route_admission_profile, stamp_memory_decision,
+    stamp_memory_strategy_rung, strategy_rung_key, AdmissionDecision, AdmissionPhase,
+    AdmissionPipeline, AdmissionRefusal, AdmissionRequest, AdmissionRouteFamily, AdmittedPlan,
+    BackendBudget, BudgetDomain, BudgetUnavailable, CandidateFeature, ComputedMinimum,
+    DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit, EvidenceBasis,
+    EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity, ImageMinimumProvider,
+    IrisTrainingMinimumProvider, LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot,
+    MemoryWarning, MemoryWarningPhase, MinimumJobKind, MinimumLookupContext, MinimumProvider,
+    MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
+    PreGuardRefusalEligibility, PricedPlan, PricingError, PricingOutcome, PricingPlan,
+    RefusalRuleContext, RefusalRuleProvider, RouteAdmissionProfile, RouteFailurePolicy,
+    SubmitCapacityDecision, MEMORY_STRATEGY_KEY,
 };
+
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `E3`, `D8`, `D12`).
+///
+/// MMA-1 registers Iris training (`CatalogOnly`) and image jobs (`DeferredToLane`). Subsequent
+/// lane items (`MMA-3`..`MMA-7`) register their refusal-rule providers here.
+pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
+    vec![
+        Box::new(training::IrisTrainingRefusalRuleProvider),
+        Box::new(training::ImageDeferredRefusalRuleProvider),
+    ]
+}
 
 use gen_core::{
     MemoryPhase, MemoryStrategy, MemoryStrategyParameters, PhaseOperationLiveSet, PricedAllocation,

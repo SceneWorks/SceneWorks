@@ -287,6 +287,7 @@ fn image_job(mut payload: Map<String, Value>) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -2001,6 +2002,7 @@ fn magic_prompt_job(prompt: &str, aspect_ratio: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -2369,6 +2371,7 @@ fn job_snapshot_title_is_derived_from_payload() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("job creates")
             .id
@@ -2478,6 +2481,7 @@ fn job_snapshot_title_truncates_long_prompts() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates")
         .id;
@@ -2522,6 +2526,7 @@ fn non_gpu_jobs_can_claim_while_gpu_is_busy() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("download job creates");
 
@@ -2577,6 +2582,7 @@ fn model_convert_can_claim_while_gpu_is_busy() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("convert job creates");
 
@@ -2626,6 +2632,7 @@ fn claim_skips_jobs_not_supported_by_worker_capabilities() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("download job creates");
 
@@ -2676,6 +2683,7 @@ fn claim_finds_compatible_job_behind_large_incompatible_prefix() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("download job creates");
 
@@ -4568,6 +4576,7 @@ fn lora_train_job(requested_gpu: &str, dry_run: bool) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -4736,6 +4745,7 @@ fn image_job_with(payload: Value, requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -4763,6 +4773,7 @@ fn image_edit_job_with(payload: Value, requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -4885,6 +4896,7 @@ fn sensenova_understanding_jobs_defer_to_mlx_worker() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("job creates");
 
@@ -5931,6 +5943,7 @@ fn job_of(store: &JobsStore, job_type: JobType, payload: Value) -> JobSnapshot {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates")
 }
@@ -7422,6 +7435,7 @@ fn mlx_training_job(
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -7452,6 +7466,7 @@ fn joy_caption_job(requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -8006,6 +8021,7 @@ fn control_training_job(requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -8128,6 +8144,7 @@ fn video_job_typed(job_type: JobType, payload: Value, requested_gpu: &str) -> Cr
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -8961,6 +8978,7 @@ fn image_detail_routes_to_mlx_worker() {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
 
     for model in [
@@ -9050,6 +9068,7 @@ fn only_a_worker_set_up_for_dlss5_claims_the_job() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("DLSS 5 job creates");
     assert!(store
@@ -9098,6 +9117,7 @@ fn native_candle_utility_capabilities_dispatch_supported_shapes_only() {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
 
     for (label, job_type, payload) in [

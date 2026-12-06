@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { subscribeJobSubmitWarnings } from "../api/jobs.js";
 import { Icon } from "../components/Icons.jsx";
 import { Logo } from "../components/Logo.jsx";
 import { ConfirmHost } from "../appConfirm.jsx";
@@ -259,6 +260,11 @@ export function SimpleShell({
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToastText(null), TOAST_MS);
   }, []);
+
+  useEffect(
+    () => subscribeJobSubmitWarnings((_warning, _job, text) => toast(text)),
+    [toast],
+  );
 
   // Navigating closes the drawer and every open overlay (design: "Screen switch clears
   // any open sheet/preview").

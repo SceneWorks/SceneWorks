@@ -32,6 +32,7 @@ fn fixture() -> (tempfile::TempDir, JobsStore, JobSnapshot) {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     (temp, store, job)
@@ -282,6 +283,7 @@ fn deterministic_image_receipt_creates_separate_pinned_replay_job() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -700,6 +702,7 @@ fn image_detector_claim_requires_live_api_local_authority_and_exact_sources() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,

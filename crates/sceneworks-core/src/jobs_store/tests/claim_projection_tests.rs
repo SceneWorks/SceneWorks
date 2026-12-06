@@ -30,6 +30,7 @@ fn create_job(store: &JobsStore, job_type: JobType, payload: Value) -> JobSnapsh
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("routing corpus job creates")
 }

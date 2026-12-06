@@ -2654,6 +2654,10 @@ pub struct MemoryAnchor {
     /// packaged row is `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_bytes: Option<ComponentBytes>,
+    /// Architecture facts of the model quant (`SW-7417`, `E1`), carried on the anchor row so the
+    /// minimum-memory admission seam can scale the anchor without reading model files on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_facts: Option<ArchitectureFacts>,
     /// The provider contract classifies `staged_residency` STRUCTURALLY NOT APPLICABLE on this
     /// anchor's lane (sc-22734), so the cell has no staged composition to be measured in.
     ///
@@ -3610,6 +3614,22 @@ fn validate_anchor_with_sources(
             anchor.id
         ));
     }
+    if let Some(facts) = anchor.architecture_facts {
+        let zero_axis = facts.attention_heads == Some(0)
+            || facts.head_dim == Some(0)
+            || facts.transformer_blocks == Some(0)
+            || facts.patch_size == Some(0)
+            || facts.latent_channels == Some(0)
+            || facts.vae_spatial_scale == Some(0)
+            || facts.vae_temporal_scale == Some(0)
+            || facts.activation_dtype_width == Some(0);
+        if zero_axis {
+            return Err(format!(
+                "memory anchor {} states a zero architecture fact axis",
+                anchor.id
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -3946,6 +3966,119 @@ impl MemoryAnchorStore {
                 && anchor.decoder.is_none()
         })
     }
+
+    /// Two-anchor lookup for one model quant (`SW-7417`, `E1`, `D5`, `E7`).
+    ///
+    /// Reads both `regime_anchors` and `anchors`, never crosses transformer-variant / decoder
+    /// axes, skips overlay/reference rows, and NEVER consults loader-closure digests or currency
+    /// (`E7`).
+    pub fn anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
+        let matches_quant = |anchor: &MemoryAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+                && anchor.transformer_variant == key.transformer_variant
+                && anchor.decoder == key.decoder
+                && anchor.overlay.is_none()
+                && anchor.reference_count == 0
+        };
+
+        let is_fully_optimized = |anchor: &MemoryAnchor| {
+            anchor.regime == Some(AnchorRegime::Optimized)
+                || (anchor.measured_regime.decode_tiled
+                    && anchor.measured_regime.transformer_windowed
+                    && anchor.measured_regime.attention_chunked
+                    && anchor.measured_regime.staged)
+        };
+
+        let is_true_resident = |anchor: &MemoryAnchor| {
+            anchor.regime == Some(AnchorRegime::Resident)
+                || (!anchor.measured_regime.decode_tiled
+                    && !anchor.measured_regime.transformer_windowed
+                    && !anchor.measured_regime.attention_chunked
+                    && (!anchor.measured_regime.staged
+                        || anchor.staged_residency_unconditional
+                        || anchor.staged_residency_structurally_not_applicable))
+        };
+
+        let optimized = self
+            .regime_anchors
+            .iter()
+            .find(|anchor| matches_quant(anchor) && anchor.regime == Some(AnchorRegime::Optimized))
+            .or_else(|| {
+                self.anchors
+                    .iter()
+                    .find(|anchor| matches_quant(anchor) && is_fully_optimized(anchor))
+            });
+
+        let resident = self
+            .regime_anchors
+            .iter()
+            .find(|anchor| matches_quant(anchor) && anchor.regime == Some(AnchorRegime::Resident))
+            .or_else(|| {
+                self.anchors
+                    .iter()
+                    .find(|anchor| matches_quant(anchor) && is_true_resident(anchor))
+            });
+
+        // Base derivation row (e.g. Candle staged lane-default row) usable as a D5 interim
+        // derivation source before the campaign captures the optimized anchor.
+        let interim_source = self
+            .anchors
+            .iter()
+            .find(|anchor| matches_quant(anchor) && !is_fully_optimized(anchor));
+
+        ModelQuantAnchors {
+            resident,
+            optimized,
+            interim_source,
+        }
+    }
+
+    /// The measured optimized anchor for `key`, if retained in `regime_anchors` or `anchors`.
+    pub fn optimized_anchor_for(&self, key: &ModelQuantKey<'_>) -> Option<&MemoryAnchor> {
+        self.anchors_for_model_quant(key).optimized
+    }
+
+    /// The measured resident anchor for `key`, if retained in `regime_anchors` or `anchors`.
+    pub fn resident_anchor_for(&self, key: &ModelQuantKey<'_>) -> Option<&MemoryAnchor> {
+        self.anchors_for_model_quant(key).resident
+    }
+}
+
+/// Model-quant identity for two-anchor lookups (`SW-7417`, `E1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelQuantKey<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub tier: &'a str,
+    pub transformer_variant: Option<Ltx25TransformerVariant>,
+    pub decoder: Option<Ltx25Decoder>,
+}
+
+impl<'a> ModelQuantKey<'a> {
+    pub const fn image(model_id: &'a str, backend: AnchorBackend, tier: &'a str) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            transformer_variant: None,
+            decoder: None,
+        }
+    }
+}
+
+/// Resident, optimized, and optional D5 interim anchors for one model quant (`E1`, `D5`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelQuantAnchors<'a> {
+    /// Measured peak with no memory optimization engaged (or the staged capture for an
+    /// always-staging engine such as MLX `minimax_h3_image`).
+    pub resident: Option<&'a MemoryAnchor>,
+    /// Measured peak with every equivalent measure engaged (`regime: optimized`).
+    pub optimized: Option<&'a MemoryAnchor>,
+    /// Lane-default derivation row (e.g. Candle staged row) usable for D5 interim derivation when
+    /// `optimized` is not yet captured.
+    pub interim_source: Option<&'a MemoryAnchor>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4722,6 +4855,275 @@ impl MemoryAnchor {
             ArchitectureFacts::default(),
         )
     }
+
+    /// Component bytes for this anchor row (`SW-7417`, `E1`).
+    ///
+    /// Prefers the row's serialized [`Self::component_bytes`] when present; for the six
+    /// `minimax_h3_image` rows (`candle`/`mlx` × `bf16`/`q8`/`q4`) supplies the verified catalog
+    /// component byte totals from `config/manifests/builtin.models.jsonc` until MMA-2 writes
+    /// `componentBytes` across the full anchor store.
+    pub fn resolved_component_bytes(&self) -> Option<ComponentBytes> {
+        if let Some(components) = self.component_bytes {
+            return Some(components);
+        }
+        minimax_h3_image_catalog_component_bytes(&self.model_id, self.backend, &self.tier)
+    }
+
+    /// Architecture facts for this anchor row (`SW-7417`, `E1`).
+    ///
+    /// Prefers the row's serialized [`Self::architecture_facts`] when present; for the six
+    /// `minimax_h3_image` rows supplies the verified `MiniMaxH3DitConfig::image()` /
+    /// `MiniMaxH3VaeConfig::image()` facts until MMA-2 populates the full anchor store.
+    pub fn resolved_architecture_facts(&self) -> Option<ArchitectureFacts> {
+        if let Some(facts) = self.architecture_facts {
+            return Some(facts);
+        }
+        minimax_h3_image_architecture_facts(&self.model_id)
+    }
+
+    /// Scale a measured optimized image anchor to the request geometry (`SW-7417`, `E2`).
+    ///
+    /// Per phase, the bounded terms (transformer residency window, decode tile, attention score
+    /// chunk) do not depend on request geometry and stay fixed at the anchor's measured level.
+    /// Geometry-dependent terms (latents, token hidden states, output decode buffer, conditioning
+    /// embeddings, reference image latents/tokens) are scaled from the anchor canvas to the
+    /// request canvas × batch, plus any recorded overlay bytes on the denoise phase.
+    ///
+    /// Exact anchor geometry (`canvas == anchor_canvas`, `batch == 1`, matching reference count,
+    /// zero overlay bytes) yields zero delta and returns the anchor's exact measured peak.
+    pub fn scale_optimized_image_peak(
+        &self,
+        request: &OptimizedImageScaleRequest,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.geometry.frames != 1
+            || self.geometry.width == 0
+            || self.geometry.height == 0
+            || request.width == 0
+            || request.height == 0
+        {
+            return None;
+        }
+        let batch = u128::from(request.batch.max(1));
+        let (req_w, req_h) = inference_canvas(&self.provider, request.width, request.height);
+        let (anc_w, anc_h) =
+            inference_canvas(&self.provider, self.geometry.width, self.geometry.height);
+        let req_pixels = u128::from(req_w) * u128::from(req_h);
+        let anc_pixels = u128::from(anc_w) * u128::from(anc_h);
+
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let latent_channels = u128::from(facts.latent_channels.unwrap_or(16).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+
+        let vae_area = vae_scale * vae_scale;
+        let token_area = vae_area * patch * patch;
+        let latent_bytes =
+            |pixels: u128| -> u128 { pixels.div_ceil(vae_area) * latent_channels * dtype_bytes };
+        let token_state_bytes =
+            |pixels: u128| -> u128 { pixels.div_ceil(token_area) * hidden_dim * dtype_bytes };
+        let ref_vision_bytes = |pixels: u128| -> u128 {
+            // Vision-language patch tokens (14x14 ViT patch stride) projected to hidden_dim.
+            pixels.div_ceil(14 * 14) * hidden_dim * dtype_bytes
+        };
+
+        let ref_pixels_iter = |count: u32, explicit: &[(u32, u32)]| -> Vec<u128> {
+            if !explicit.is_empty() {
+                explicit
+                    .iter()
+                    .map(|&(w, h)| {
+                        let (cw, ch) = inference_canvas(&self.provider, w.max(1), h.max(1));
+                        u128::from(cw) * u128::from(ch)
+                    })
+                    .collect()
+            } else {
+                vec![req_pixels; count as usize]
+            }
+        };
+        let req_refs = ref_pixels_iter(request.reference_count, &request.reference_sizes);
+        let anc_refs = vec![anc_pixels; self.reference_count as usize];
+
+        let prompt_tokens = u128::from(
+            request
+                .conditioning_tokens
+                .unwrap_or(DEFAULT_CONDITIONING_TOKENS)
+                .max(1),
+        );
+        let anc_prompt_tokens = u128::from(DEFAULT_CONDITIONING_TOKENS);
+
+        // Conditioning phase: prompt embeddings + vision-encoded reference tokens.
+        let req_cond_geo = batch * prompt_tokens * hidden_dim * dtype_bytes
+            + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+        let anc_cond_geo = anc_prompt_tokens * hidden_dim * dtype_bytes
+            + anc_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+
+        // Denoise phase: latent trajectory copies (noisy, velocity, residual) + packed hidden
+        // state stream across the windowed transformer block, plus reference latents/tokens.
+        let req_denoise_geo = batch
+            * (3 * latent_bytes(req_pixels) + 2 * token_state_bytes(req_pixels))
+            + req_refs
+                .iter()
+                .copied()
+                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .sum::<u128>();
+        let anc_denoise_geo = (3 * latent_bytes(anc_pixels) + 2 * token_state_bytes(anc_pixels))
+            + anc_refs
+                .iter()
+                .copied()
+                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .sum::<u128>();
+
+        // Decode phase: decode tile activations are bounded (constant), while full latent tensor
+        // and assembled output RGBA buffer scale linearly with output area x batch.
+        let req_decode_geo = batch * (latent_bytes(req_pixels) + req_pixels * 4 * dtype_bytes);
+        let anc_decode_geo = latent_bytes(anc_pixels) + anc_pixels * 4 * dtype_bytes;
+
+        let apply_delta = |anchor_peak: u64, req_geo: u128, anc_geo: u128| -> u64 {
+            let fixed_floor = u128::from(anchor_peak).saturating_sub(anc_geo);
+            let adjusted = if req_geo >= anc_geo {
+                u128::from(anchor_peak).saturating_add(req_geo - anc_geo)
+            } else {
+                u128::from(anchor_peak)
+                    .saturating_sub(anc_geo - req_geo)
+                    .max(fixed_floor)
+            };
+            u64::try_from(adjusted).unwrap_or(u64::MAX)
+        };
+
+        let conditioning = apply_delta(
+            self.phase_active_peak_bytes.conditioning,
+            req_cond_geo,
+            anc_cond_geo,
+        );
+        let denoise = apply_delta(
+            self.phase_active_peak_bytes.denoise,
+            req_denoise_geo,
+            anc_denoise_geo,
+        )
+        .saturating_add(request.overlay_bytes);
+        let decode = apply_delta(
+            self.phase_active_peak_bytes.decode,
+            req_decode_geo,
+            anc_decode_geo,
+        );
+
+        Some(AnchorDerivedPhases {
+            conditioning,
+            denoise,
+            decode,
+        })
+    }
+}
+
+/// Request geometry for scaling a measured optimized image anchor (`SW-7417`, `E2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptimizedImageScaleRequest {
+    pub width: u32,
+    pub height: u32,
+    pub batch: u32,
+    pub reference_count: u32,
+    /// Optional explicit `(width, height)` per reference image when known.
+    pub reference_sizes: Vec<(u32, u32)>,
+    /// Optional explicit conditioning token count (defaults to [`DEFAULT_CONDITIONING_TOKENS`]).
+    pub conditioning_tokens: Option<u32>,
+    /// Recorded byte size of requested overlays (LoRAs, control weights, IP-Adapter).
+    pub overlay_bytes: u64,
+}
+
+impl OptimizedImageScaleRequest {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            batch: 1,
+            reference_count: 0,
+            reference_sizes: Vec::new(),
+            conditioning_tokens: None,
+            overlay_bytes: 0,
+        }
+    }
+}
+
+/// Verified catalog component byte totals for the six `minimax_h3_image` rows
+/// (`config/manifests/builtin.models.jsonc`).
+pub const fn minimax_h3_image_catalog_component_bytes(
+    model_id: &str,
+    backend: AnchorBackend,
+    tier: &str,
+) -> Option<ComponentBytes> {
+    if !const_str_eq(model_id, "minimax_h3_image") {
+        return None;
+    }
+    const DECODER: u64 = 2_336_975_375;
+    match (backend, tier.as_bytes()) {
+        (AnchorBackend::Mlx, b"bf16") => Some(ComponentBytes {
+            conditioning: 61_850_519_945,
+            transformer: 66_301_884_924,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Mlx, b"q8") => Some(ComponentBytes {
+            conditioning: 33_723_765_614,
+            transformer: 35_310_991_850,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Mlx, b"q4") => Some(ComponentBytes {
+            conditioning: 18_722_713_964,
+            transformer: 18_789_037_468,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Candle, b"bf16") => Some(ComponentBytes {
+            conditioning: 66_726_510_529,
+            transformer: 66_301_884_924,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Candle, b"q8") => Some(ComponentBytes {
+            conditioning: 33_723_542_738,
+            transformer: 35_310_991_850,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Candle, b"q4") => Some(ComponentBytes {
+            conditioning: 20_597_623_690,
+            transformer: 18_789_037_468,
+            decoder: DECODER,
+        }),
+        _ => None,
+    }
+}
+
+/// Verified architecture facts for `minimax_h3_image` (`MiniMaxH3DitConfig::image()` +
+/// `MiniMaxH3VaeConfig::image()` at pinned inference).
+pub const fn minimax_h3_image_architecture_facts(model_id: &str) -> Option<ArchitectureFacts> {
+    if !const_str_eq(model_id, "minimax_h3_image") {
+        return None;
+    }
+    Some(ArchitectureFacts {
+        attention_heads: Some(56),
+        head_dim: Some(128),
+        transformer_blocks: Some(50),
+        patch_size: Some(2),
+        latent_channels: Some(24),
+        vae_spatial_scale: Some(16),
+        vae_temporal_scale: Some(1),
+        activation_dtype_width: Some(2),
+    })
+}
+
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The canvas `provider` renders a `width x height` still on — what its activations are sized
@@ -4807,6 +5209,12 @@ pub const BYTES_PER_GIB: f64 = 1_073_741_824.0;
 /// MLX/wired limits); it is Decision 2's promise that no-record/out-of-envelope/stale requests
 /// take the legacy reserve rather than silently adopting a new policy.
 pub const LEGACY_UNIFIED_FALLBACK_RESERVE_GB: f64 = 2.0;
+
+/// The macOS OS/app reserve held out of unified memory for MLX residency policy and Iris MLX
+/// training admission (`mlx_fit_gate::OS_APP_RESERVE_GB`, `iris_training::under_floor`). Declared
+/// here so core minimum-memory admission (`MinimumReserveRule`) and worker admission share one
+/// constant rather than two copies.
+pub const MLX_OS_APP_RESERVE_GB: f64 = 4.0;
 
 /// Dedicated-VRAM allocator/context slack the Candle lane charges once on top of a per-tier
 /// measured peak (`fit_gate::dedicated_vram_reserve`, `vram_gate::HEADROOM_GB`). Declared here so

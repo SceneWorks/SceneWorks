@@ -1263,6 +1263,7 @@ pub(crate) fn progress_payload(
         backend: Some("cpu".to_owned()),
         // Stamped by update_job before posting (sc-4172).
         worker_id: None,
+        memory_warning: None,
         extra: BTreeMap::new(),
     }
 }
@@ -1279,6 +1280,35 @@ pub(crate) fn progress_payload_for_backend(
     let mut payload = progress_payload(status, stage, progress, message, None, result, None);
     payload.backend = Some(backend.to_owned());
     payload
+}
+
+/// Report a below-minimum [`sceneworks_core::admission::MemoryWarning`] to the API so it persists
+/// on the job record outside `payload` and broadcasts to UI job cards (`SW-7417`, `E5`).
+pub(crate) async fn report_memory_warning(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    warning: &sceneworks_core::admission::MemoryWarning,
+) {
+    let backend = crate::portable_runtime_backend(settings);
+    let mut payload = progress_payload_for_backend(
+        JobStatus::Running,
+        ProgressStage::Preparing,
+        0.0,
+        "Checking memory requirements",
+        None,
+        backend,
+    );
+    payload.memory_warning = Some(warning.clone());
+    if let Err(error) = update_job(api, job_id, payload).await {
+        tracing::warn!(
+            event = "memory_warning_report_failed",
+            job_id,
+            phase = warning.phase.as_key(),
+            error = %error,
+            "failed to report below-minimum memory warning to API"
+        );
+    }
 }
 
 pub(crate) fn number_from_f64(value: f64) -> ContractNumber {

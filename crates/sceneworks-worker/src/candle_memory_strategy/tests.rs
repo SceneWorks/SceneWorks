@@ -3673,6 +3673,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         overall_allocator_envelope_bytes: Z_IMAGE_Q4_STAGED_PEAKS.decode,
         underived_reason: None,
         component_bytes: None,
+        architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
         staged_residency_structurally_not_applicable: false,
@@ -5235,6 +5236,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         overall_allocator_envelope_bytes: 4_000_000_000,
         underived_reason: None,
         component_bytes: None,
+        architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
         staged_residency_structurally_not_applicable: false,

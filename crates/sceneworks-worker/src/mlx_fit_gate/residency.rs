@@ -157,7 +157,7 @@ pub(super) const HEADROOM_GB: f64 = sceneworks_core::memory_anchor::MLX_GENERIC_
 ///
 /// It applies to [`HEADROOM_GB`] ONLY. See [`HeadroomAllowance`] for why that distinction is load
 /// bearing rather than pedantic.
-pub(crate) const OS_APP_RESERVE_GB: f64 = 4.0;
+pub(crate) const OS_APP_RESERVE_GB: f64 = sceneworks_core::memory_anchor::MLX_OS_APP_RESERVE_GB;
 
 impl HeadroomAllowance {
     /// The sc-10863 calibration: a 1024² transient plus a macOS/app reserve.

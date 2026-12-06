@@ -433,6 +433,7 @@ async fn old_durable_model_uploads_survive_both_restart_sweeps_until_ownership_i
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 })
                 .unwrap()
         };

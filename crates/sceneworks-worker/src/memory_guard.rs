@@ -595,16 +595,22 @@ pub(crate) fn intercept_oom_cancel_for_job(job_id: &str) -> Option<OutOfMemoryFa
 }
 
 /// Extract any already-known minimum / budget bytes from the job record (e.g. from MMA-1's
-/// `memoryWarning` or `advanced.memoryStrategy`), falling back to `default_budget_bytes`.
+/// `memory_warning`, `result.memoryWarning`, or `advanced.memoryStrategy`), falling back to
+/// `default_budget_bytes`.
 pub(crate) fn extract_initial_memory_context(
     job: &JobSnapshot,
     default_budget_bytes: Option<u64>,
 ) -> JobMemoryContext {
     let minimum_bytes = job
-        .result
-        .get("memoryWarning")
-        .and_then(|warning| warning.get("minimumBytes"))
-        .and_then(Value::as_u64)
+        .memory_warning
+        .as_ref()
+        .map(|warning| warning.minimum_bytes)
+        .or_else(|| {
+            job.result
+                .get("memoryWarning")
+                .and_then(|warning| warning.get("minimumBytes"))
+                .and_then(Value::as_u64)
+        })
         .or_else(|| {
             job.payload
                 .get("advanced")
@@ -613,10 +619,15 @@ pub(crate) fn extract_initial_memory_context(
                 .and_then(Value::as_u64)
         });
     let budget_bytes = job
-        .result
-        .get("memoryWarning")
-        .and_then(|warning| warning.get("budgetBytes"))
-        .and_then(Value::as_u64)
+        .memory_warning
+        .as_ref()
+        .map(|warning| warning.budget_bytes)
+        .or_else(|| {
+            job.result
+                .get("memoryWarning")
+                .and_then(|warning| warning.get("budgetBytes"))
+                .and_then(Value::as_u64)
+        })
         .or(default_budget_bytes);
     JobMemoryContext {
         minimum_bytes,
@@ -1340,5 +1351,25 @@ mod tests {
         let final_oom = final_oom.expect("final oom");
         assert_eq!(final_oom.minimum_bytes, Some(36 * gib));
         assert_eq!(final_oom.budget_bytes, Some(52 * gib));
+    }
+
+    #[test]
+    fn extract_initial_memory_context_reads_typed_job_memory_warning() {
+        let gib = 1_u64 << 30;
+        let mut job = placeholder_job("job-warning-context", serde_json::Map::new());
+        job.memory_warning = Some(crate::admission::MemoryWarning::below_minimum(
+            Some("minimax_h3_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            crate::admission::BudgetDomain::UnifiedMemory,
+            24 * gib,
+            crate::admission::EvidenceBasis::Measured,
+            16 * gib,
+            crate::admission::MemoryWarningPhase::Submit,
+        ));
+
+        let ctx = extract_initial_memory_context(&job, Some(64 * gib));
+        assert_eq!(ctx.minimum_bytes, Some(24 * gib));
+        assert_eq!(ctx.budget_bytes, Some(16 * gib));
     }
 }

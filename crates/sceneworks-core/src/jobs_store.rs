@@ -651,6 +651,10 @@ pub struct CreateJob {
     /// non-claimable pre-dispatch states. Any other value is rejected so a job cannot be born
     /// mid-lifecycle (for example `running`) or terminal.
     pub initial_status: Option<JobStatus>,
+    /// Submit-time below-minimum memory warning (`SW-7417`, `E4`, `E5`), persisted atomically in
+    /// the same SQLite transaction as the job insert (`memory_warning_json`, outside
+    /// `payload_json`). Never overwrites an existing row on idempotent retry hit.
+    pub memory_warning: Option<crate::admission::MemoryWarning>,
 }
 
 impl CreateJob {
@@ -1109,6 +1113,9 @@ impl JobsStore {
         // remains readable for historical rows. First-non-null wins so the WorkerProgressCard's
         // arch pill stays stable across the run.
         ensure_column(&transaction, "jobs", "backend", "text")?;
+        // SW-7417: below-minimum memory warning (submit / claim / run), persisted outside
+        // `payload_json` so it is never a request input and never stripped with payloads.
+        ensure_column(&transaction, "jobs", "memory_warning_json", "text")?;
         // Durable per-row ordering for SSE reconciliation. updated_at is
         // intentionally second-granularity, so it cannot distinguish two
         // commits in the same second. The trigger advances revision for every
@@ -2725,6 +2732,7 @@ impl JobsStore {
                         duplicate_of_job_id: None,
                         attempts: 1,
                         initial_status: None,
+                        memory_warning: None,
                     },
                     Some(id.clone()),
                     None,
@@ -3089,6 +3097,7 @@ impl JobsStore {
                 // ran with (already caption-rewritten if it was an Ideogram auto-caption job),
                 // so it never re-enters `pending_caption` (sc-9120).
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             source_provenance.as_ref(),
@@ -3245,6 +3254,7 @@ impl JobsStore {
                 // A duplicate copies the (already-rewritten) payload and re-enters the queue
                 // claimable — never `pending_caption` (sc-9120).
                 initial_status: None,
+                memory_warning: None,
             },
             id,
             source_provenance.as_ref(),
@@ -5115,6 +5125,7 @@ impl JobsStore {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             provenance,
@@ -5138,7 +5149,7 @@ impl JobsStore {
         job_id: &str,
         update: ProgressUpdate,
     ) -> JobsStoreResult<JobSnapshot> {
-        self.update_job_progress_internal(job_id, update, false, false, None, None, None)
+        self.update_job_progress_internal(job_id, update, false, false, None, None, None, None)
             .map(|outcome| outcome.job)
     }
 
@@ -5151,7 +5162,7 @@ impl JobsStore {
         job_id: &str,
         update: ProgressUpdate,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, false, None, None, None)
+        self.update_job_progress_internal(job_id, update, true, false, None, None, None, None)
     }
 
     /// HTTP terminal acceptance with an optional completed engine report.
@@ -5164,7 +5175,9 @@ impl JobsStore {
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, false, None, receipt, capability)
+        self.update_job_progress_internal(
+            job_id, update, true, false, None, receipt, capability, None,
+        )
     }
 
     /// Authoritative HTTP progress and terminal acceptance bound to a claiming attempt
@@ -5180,7 +5193,55 @@ impl JobsStore {
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, true, attempt, receipt, capability)
+        self.update_job_progress_internal(
+            job_id, update, true, true, attempt, receipt, capability, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_job_progress_for_attempt_with_memory_warning(
+        &self,
+        job_id: &str,
+        update: ProgressUpdate,
+        attempt: Option<&AttemptProgressBinding<'_>>,
+        receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
+        capability: Option<&str>,
+        memory_warning: Option<&crate::admission::MemoryWarning>,
+    ) -> JobsStoreResult<ProgressUpdateOutcome> {
+        self.update_job_progress_internal(
+            job_id,
+            update,
+            true,
+            true,
+            attempt,
+            receipt,
+            capability,
+            memory_warning,
+        )
+    }
+
+    /// Persist or clear a job's below-minimum [`crate::admission::MemoryWarning`] (`SW-7417`,
+    /// `E4`, `E5`). Stored in `memory_warning_json` outside `payload_json`.
+    pub fn set_job_memory_warning(
+        &self,
+        job_id: &str,
+        warning: Option<&crate::admission::MemoryWarning>,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let encoded = warning.map(serde_json::to_string).transpose()?;
+        let now = utc_now();
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = transaction.execute(
+            "update jobs set memory_warning_json = ?1, updated_at = ?2 where id = ?3",
+            params![encoded, now, job_id],
+        )?;
+        if updated == 0 {
+            return Err(JobsStoreError::NotFound(job_id.to_owned()));
+        }
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(job)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5193,6 +5254,7 @@ impl JobsStore {
         attempt: Option<&AttemptProgressBinding<'_>>,
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
+        memory_warning: Option<&crate::admission::MemoryWarning>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
         if !JOB_STATUSES.contains(&update.status.as_str()) {
             return Err(JobsStoreError::InvalidStatus(
@@ -5868,6 +5930,7 @@ impl JobsStore {
         let peak_load = update
             .peak_gpu_load_pct
             .map(|value| value.clamp(0.0, 100.0));
+        let memory_warning_json = memory_warning.map(serde_json::to_string).transpose()?;
         transaction.execute(
             "
             update jobs
@@ -5898,7 +5961,8 @@ impl JobsStore {
                    finalization_key = coalesce(?18, finalization_key),
                    committed_artifact_ids_json = coalesce(?19, committed_artifact_ids_json),
                    completion_event_pending = ?20,
-                   committed_result_sha256 = coalesce(?21, committed_result_sha256)
+                   committed_result_sha256 = coalesce(?21, committed_result_sha256),
+                   memory_warning_json = coalesce(?22, memory_warning_json)
              where id = ?15
             ",
             params![
@@ -5923,6 +5987,7 @@ impl JobsStore {
                 committed_artifact_ids_value,
                 completion_event_pending,
                 committed_result_sha256_value,
+                memory_warning_json,
             ],
         )?;
         let job = self.get_job_on_connection(&transaction, job_id)?;
@@ -6280,6 +6345,11 @@ impl JobsStore {
         };
         let automatically_prioritized = from_image_editor || is_language_model_job(&request);
         let claim_facts = ClaimRoutingFacts::from_parts(&request.job_type, &request.payload);
+        let memory_warning_json = request
+            .memory_warning
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         connection.execute(
             "
             insert into jobs (
@@ -6289,7 +6359,7 @@ impl JobsStore {
               claim_required_capability, claim_real_training, claim_model_key_1,
               claim_model_key_2, claim_model_key_3, claim_model_key_4, claim_requires_nvfp4,
               progress, stage, message, attempts, source_job_id, duplicate_of_job_id,
-              created_at, updated_at, model_provenance_json
+              created_at, updated_at, model_provenance_json, memory_warning_json
             ) values (
               ?1, ?2, ?12,
               case when ?13 != 0
@@ -6297,7 +6367,7 @@ impl JobsStore {
                    else 0 end,
               ?3, ?4, ?5, '{}', ?6,
               ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?27,
-              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26
+              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26, ?28
             )
             ",
             params![
@@ -6328,6 +6398,7 @@ impl JobsStore {
                 claim_facts.model_key(3),
                 optional_dumps(provenance)?,
                 i64::from(claim_facts.requires_nvfp4),
+                memory_warning_json,
             ],
         )?;
         self.get_job_on_connection(connection, &job_id)
@@ -6494,6 +6565,11 @@ fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobSnapshot> {
     let peak_memory: Option<f64> = row.get("peak_gpu_memory_pct").ok().flatten();
     let peak_load: Option<f64> = row.get("peak_gpu_load_pct").ok().flatten();
     let backend: Option<String> = row.get("backend").ok().flatten();
+    let memory_warning: Option<crate::admission::MemoryWarning> = row
+        .get::<_, Option<String>>("memory_warning_json")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
     let created_at: String = row.get("created_at")?;
     let started_at: Option<String> = row.get("started_at")?;
     let completed_at: Option<String> = row.get("completed_at")?;
@@ -6596,6 +6672,7 @@ fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobSnapshot> {
         peak_gpu_load_pct: peak_load.map(number_from_f64),
         backend,
         title,
+        memory_warning,
         extra,
     })
 }
@@ -7975,6 +8052,7 @@ impl ClaimRoutingFacts {
             peak_gpu_load_pct: None,
             backend: None,
             title: None,
+            memory_warning: None,
             extra: Default::default(),
         })
     }

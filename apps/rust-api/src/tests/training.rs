@@ -5025,6 +5025,7 @@ async fn terminal_side_effect_recovery_backoff_prevents_poison_batch_starvation(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("recovery fixture job creates");
         let claimed = state

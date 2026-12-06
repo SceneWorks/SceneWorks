@@ -1461,3 +1461,55 @@ describe("Veda job result observations", () => {
     later.cleanup();
   });
 });
+
+describe("WorkerProgressCard memory warnings (SW-7417 / AC2)", () => {
+  it("renders a below-minimum memory warning on minimax_h3_image job cards and omits when absent", () => {
+    const warning = {
+      minimumBytes: 2_289_879_834,
+      basis: "measured",
+      budgetBytes: 1_073_741_824,
+      domain: "unified_memory",
+      phase: "claim",
+      backend: "mlx",
+      model: "minimax_h3_image",
+      tier: "q4",
+      message: "minimax_h3_image (q4) needs at least 2.1 GiB (measured), above this Mac's available memory of 1.0 GiB. It may run out of memory and slow the machine before the memory guard stops it.",
+    };
+    const warned = render(
+      <WorkerProgressCard
+        job={{
+          id: "h3-warn-1",
+          type: "image_generate",
+          status: "running",
+          stage: "preparing",
+          progress: 0.1,
+          payload: { model: "minimax_h3_image", width: 1024, height: 1024 },
+          memoryWarning: warning,
+        }}
+      />,
+      makeContext([]),
+    );
+    const node = warned.container.querySelector(".worker-progress-card__message.warning");
+    expect(node).not.toBeNull();
+    expect(node.getAttribute("data-memory-warning-phase")).toBe("claim");
+    expect(node.textContent).toContain("run out of memory");
+    expect(node.textContent).toContain("slow the machine");
+    warned.cleanup();
+
+    const clean = render(
+      <WorkerProgressCard
+        job={{
+          id: "h3-clean-1",
+          type: "image_generate",
+          status: "running",
+          stage: "preparing",
+          progress: 0.1,
+          payload: { model: "minimax_h3_image", width: 1024, height: 1024 },
+        }}
+      />,
+      makeContext([]),
+    );
+    expect(clean.container.querySelector(".worker-progress-card__message.warning")).toBeNull();
+    clean.cleanup();
+  });
+});

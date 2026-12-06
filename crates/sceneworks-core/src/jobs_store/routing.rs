@@ -211,6 +211,7 @@ pub fn canonical_video_route_probe(model: &str, mode: &str) -> Result<JobSnapsho
         peak_gpu_load_pct: None,
         backend: None,
         title: None,
+        memory_warning: None,
         extra: BTreeMap::new(),
     })
 }

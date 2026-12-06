@@ -75,6 +75,11 @@ pub(crate) async fn create_generation_job_with_binding(
     if let Some(binding) = download_binding.as_mut().and_then(Value::as_object_mut) {
         binding.insert("payload".to_owned(), json!(payload));
     }
+    // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
+    // `capture_portable_model_binding` touches any installed model file. Never refuses; attaches
+    // any below-capacity warning to the created job record and submit response.
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(&state, &job_type, &payload).await?;
     let portable_binding =
         if let Some((_, parent_binding)) = vector_replay_raster_source(&state, &payload).await? {
             let frozen = serde_json::from_value(parent_binding).map_err(|error| {
@@ -117,6 +122,7 @@ pub(crate) async fn create_generation_job_with_binding(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status,
+                memory_warning,
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
@@ -1272,6 +1278,7 @@ async fn enqueue_replayed_vector_raster_child(
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 },
                 provenance.as_ref(),
                 download_binding.as_ref(),
@@ -1694,6 +1701,7 @@ async fn create_vector_prompt_workflow_internal(
                     duplicate_of_job_id,
                     attempts,
                     initial_status: Some(JobStatus::PendingWorkflow),
+                    memory_warning: None,
                 },
                 portable_binding.as_ref(),
             )
