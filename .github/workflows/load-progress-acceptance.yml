@@ -1,5 +1,11 @@
 name: Model load progress terminal acceptance
 # sc27984: never on push/PR; ordinary CI only compiles the ignored Rust tests.
+# SW-F394 AT5 (qwen4_q4|q8|bf16): installs the Qwen4-35B-A3B tier through the app's own download
+# endpoint into an empty run-owned hub (removed afterwards), then runs Create Prompt Batch from
+# Dataset (Fast and Thorough), Prompt from image and Ideogram's caption, the not-installed and
+# cannot-fit refusals and the default-describer check. MLX runs on the cv-validation Mac, CUDA on
+# physical GPU1. `node scripts/load-progress-acceptance.mjs --plan --case qwen4_q4 --backend mlx
+# --resolve` prints the labels, command and requested files without running anything.
 on:
   workflow_call:
     inputs:
@@ -27,6 +33,10 @@ on:
         required: false
         type: boolean
         default: false
+      mac_runner:
+        required: false
+        type: string
+        default: cv-validation
   workflow_dispatch:
     inputs:
       source_sha:
@@ -38,10 +48,10 @@ on:
         required: true
         type: string
       case:
-        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; cuda_all shares one build
+        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; qwen4_* installs and runs one Qwen4 tier (SW-F394 AT5); cuda_all shares one build
         required: true
         type: choice
-        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product]
+        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, qwen4_q4, qwen4_q8, qwen4_bf16]
       backend:
         description: Legacy MLX requires dev Mac go; SenseNova defaults to secondary, mac_go selects primary; CUDA preserves GPU1; cpu accepts only ort_cpu
         required: true
@@ -61,12 +71,19 @@ on:
         required: true
         type: boolean
         default: false
+      mac_runner:
+        description: qwen4 MLX only - cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. The dev Mac is not selectable
+        required: false
+        type: choice
+        options: [cv-validation, nax-macos-2]
+        default: cv-validation
 permissions:
   contents: read
 jobs:
   accept:
-    runs-on: ${{ inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
-    timeout-minutes: 180
+    runs-on: ${{ inputs.backend == 'mlx' && startsWith(inputs.case, 'qwen4_') && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
+    # qwen4 downloads its tier (up to ~114 GB for bf16) before it builds and runs.
+    timeout-minutes: ${{ startsWith(inputs.case, 'qwen4_') && 420 || 180 }}
     concurrency:
       # Distinct pending requests must remain queued; preserve the existing physical GPU1 binding.
       group: ${{ format('load-progress-{0}-{1}-{2}', inputs.backend, github.run_id, github.run_attempt) }}
@@ -77,6 +94,8 @@ jobs:
       LOAD_PROGRESS_BACKEND: ${{ inputs.backend }}
       LOAD_PROGRESS_CASE: ${{ inputs.case }}
       LOAD_PROGRESS_MAC_GO: ${{ inputs.mac_go }}
+      LOAD_PROGRESS_MAC_RUNNER: ${{ inputs.mac_runner || 'cv-validation' }}
+      LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ startsWith(inputs.case, 'qwen4_') && '400' || '170' }}
       LOAD_PROGRESS_OUTPUT: ${{ github.workspace }}/../load-progress-${{ github.run_id }}-${{ github.run_attempt }}
       LOAD_PROGRESS_TARGET_DIR: ${{ github.workspace }}/../load-progress-target-${{ inputs.source_sha }}-${{ inputs.backend }}
       HF_HUB_CACHE: ${{ inputs.hf_hub_cache }}
@@ -178,7 +197,7 @@ jobs:
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b %errorlevel%
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
-          if "%BUILD_ONLY%"=="true" (node scripts/load-progress-acceptance.mjs --build-only) else (python -I scripts/ci/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes 170 --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts/load-progress-acceptance.mjs)
+          if "%BUILD_ONLY%"=="true" (node scripts/load-progress-acceptance.mjs --build-only) else (python -I scripts/ci/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes %LOAD_PROGRESS_CUDA_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts/load-progress-acceptance.mjs)
       - name: Compile then execute only the explicit CPU ORT fixture
         if: ${{ inputs.backend == 'cpu' }}
         shell: cmd
