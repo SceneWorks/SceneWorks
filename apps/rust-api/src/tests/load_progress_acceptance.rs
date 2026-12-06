@@ -18,6 +18,9 @@ mod sensenova_product;
 
 #[path = "qwen4_describer_acceptance.rs"]
 mod qwen4_describer;
+
+#[path = "ltx_catalog_training_acceptance.rs"]
+mod ltx_catalog_training;
 pub(super) use qwen4_describer::{fresh_hub as fresh_qwen4_hub, seed_q4_describer_without_weights};
 
 type Result<T> = std::result::Result<T, String>;
@@ -806,7 +809,10 @@ async fn output_evidence(
 /// The model whose frozen snapshot a case reads from the runner's hub, if any. SenseNova checks its
 /// own selected tier, and Qwen4 installs its tier into an empty hub after this point.
 fn frozen_weights_model(case: &str) -> Option<&'static str> {
-    if case.starts_with("sensenova_") || case.starts_with("qwen4_") {
+    if case.starts_with("sensenova_")
+        || case.starts_with("qwen4_")
+        || case == ltx_catalog_training::CASE
+    {
         None
     } else if case == "audio" {
         Some("chatterbox_tts")
@@ -841,6 +847,13 @@ async fn run(case: &str) {
             "nax-macos-2"
         };
         assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok(runner));
+    } else if case == ltx_catalog_training::CASE {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("self-hosted")
+        );
+        assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos-2"));
     } else if case.starts_with("qwen4_") {
         // The cv-validation Actions runner; never the dev Mac, whose GPU is not a CI resource.
         // The setup-only stop point executes no model and downloads no weight, so it may run anywhere.
@@ -892,7 +905,16 @@ async fn run(case: &str) {
         .starts_with("qwen4_")
         .then(|| qwen4_describer::fresh_hub(&settings));
     let mut qwen4_app = None;
-    let app = if case.starts_with("sensenova_") {
+    let mut ltx_app = None;
+    let app = if case == ltx_catalog_training::CASE {
+        let ledger = ltx_catalog_training::publisher_metadata(&root)
+            .await
+            .unwrap();
+        let (app, state) = create_app_with_state(settings.clone()).unwrap();
+        let requests = qwen4_describer::configure_metadata(&state, ledger);
+        ltx_app = Some((state, requests));
+        app
+    } else if case.starts_with("sensenova_") {
         let tier = case.split('_').nth(1).unwrap();
         let ledger = sensenova_product::publisher_metadata(tier, &root)
             .await
@@ -967,6 +989,18 @@ async fn run(case: &str) {
             )
             .await?;
         let project = field(&project, "id")?;
+        if let Some((state, _)) = &ltx_app {
+            return ltx_catalog_training::exercise(
+                &api,
+                state,
+                &worker,
+                &ledger,
+                &root,
+                project,
+                &mut receipt,
+            )
+            .await;
+        }
         if let Some(tier) = case.strip_prefix("sensenova_") {
             let tier = tier.strip_suffix("_product").unwrap_or(tier);
             return sensenova_product::exercise(
@@ -1077,6 +1111,9 @@ async fn run(case: &str) {
     if let Some((_, requests)) = &qwen4_app {
         receipt["metadataRequests"] = json!(requests.lock().unwrap().clone());
     }
+    if let Some((_, requests)) = &ltx_app {
+        receipt["metadataRequests"] = json!(requests.lock().unwrap().clone());
+    }
     if let Some((guard, hub)) = qwen4_hub {
         drop(guard);
         receipt["freshHubRemoved"] = json!(std::fs::remove_dir_all(hub).is_ok());
@@ -1138,6 +1175,28 @@ async fn qwen4_video_motion() {
         "physical GPU1 execution supervisor required"
     );
     run("qwen4_video_motion").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-7458 dedicated real-weight catalog preparation and LTX-2.5 training"]
+async fn ltx25_catalog_training() {
+    assert!(matches!(std::env::consts::OS, "macos" | "windows"));
+    #[cfg(target_os = "windows")]
+    {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("self-hosted")
+        );
+        assert!(
+            std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+                .ok()
+                .and_then(|value| value.parse::<u32>().ok())
+                .is_some_and(|pid| pid > 0),
+            "physical GPU1 execution supervisor required"
+        );
+    }
+    run(ltx_catalog_training::CASE).await;
 }
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
