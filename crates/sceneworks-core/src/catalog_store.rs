@@ -152,6 +152,7 @@ const CURATION_INDEX_SPECS: &[CatalogIndexSpec] = &[
 const SOURCE_CONFIG_METADATA_KEY: &str = "source_config";
 const ANALYZER_VERSIONS_METADATA_KEY: &str = "analyzer_versions";
 const CHECKPOINTS_METADATA_KEY: &str = "checkpoints";
+pub const VIDEO_QUALITY_STATUS_METADATA_KEY: &str = "video-quality";
 const PROGRESS_METADATA_KEY: &str = "processing_progress";
 const PROCESSING_CONTROL_METADATA_KEY: &str = "processing_control";
 const ANALYZER_CONFIG_METADATA_KEY: &str = "analyzer_config";
@@ -951,6 +952,59 @@ impl Catalog {
         Ok(records.len())
     }
 
+    /// Persist shot evidence and the quality pass status, preserving other
+    /// metadata and the review table. A changed shot cannot receive stale evidence.
+    pub fn write_video_quality(
+        &mut self,
+        findings: &[(String, Option<String>, Value)],
+        status: &str,
+    ) -> CatalogResult<()> {
+        validate_metadata_entry(VIDEO_QUALITY_STATUS_METADATA_KEY, status)?;
+        let database_path = self.database_path();
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let timestamp = utc_now();
+        let mut changed = false;
+        {
+            let mut statement = transaction
+                .prepare_cached(
+                    "update catalog_records
+                     set metadata_json = json_set(metadata_json, '$.videoQuality', json(?1)),
+                         updated_at = ?2
+                     where id = ?3 and json_extract(metadata_json, '$.acquisition.contentHash') is ?4",
+                )
+                .map_err(|error| map_sqlite_error(&database_path, error))?;
+            for (id, fingerprint, evidence) in findings {
+                let count = statement
+                    .execute(params![
+                        serde_json::to_string(evidence)?,
+                        timestamp,
+                        id,
+                        fingerprint
+                    ])
+                    .map_err(|error| map_sqlite_error(&database_path, error))?;
+                if count != 1 {
+                    return Err(CatalogError::Conflict(
+                        "A shot changed while measuring quality. Run the check again.".to_owned(),
+                    ));
+                }
+                changed = true;
+            }
+        }
+        upsert_catalog_metadata(
+            &transaction,
+            &database_path,
+            &[(VIDEO_QUALITY_STATUS_METADATA_KEY, status)],
+            0,
+            changed,
+        )?;
+        transaction
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))
+    }
+
     /// Classifies and appends a bounded scanner batch under one immediate
     /// SQLite writer transaction.
     ///
@@ -1695,7 +1749,7 @@ impl Catalog {
         let database_path = self.database_path();
         let mut facets = Vec::with_capacity(fields.len());
         for field in fields {
-            let (column, _) = search_column(field, "search", "review")?;
+            let (column, _) = search_column(field, "records", "search", "review")?;
             let mut sql = String::from("select cast(");
             sql.push_str(&column);
             sql.push_str(
@@ -3294,7 +3348,7 @@ fn validate_search_request(request: &CatalogSearchRequest) -> CatalogResult<()> 
         )));
     }
     for filter in &request.filters {
-        search_column(&filter.field, "search", "review")?;
+        search_column(&filter.field, "records", "search", "review")?;
         if filter.values.is_empty() || filter.values.len() > MAX_FILTER_VALUES {
             return Err(CatalogError::InvalidCatalog(format!(
                 "Each catalog filter requires 1 to {MAX_FILTER_VALUES} values"
@@ -3336,6 +3390,7 @@ fn validate_search_request(request: &CatalogSearchRequest) -> CatalogResult<()> 
 
 fn search_column(
     field: &str,
+    records_alias: &str,
     search_alias: &str,
     review_alias: &str,
 ) -> CatalogResult<(String, bool)> {
@@ -3364,14 +3419,52 @@ fn search_column(
         "analyzerConfidence" | "analysis.mediumConfidence" => {
             Ok((format!("{search_alias}.analyzer_confidence"), true))
         }
+        "videoQualityStatus" => Ok((
+            format!("case when {search_alias}.availability != 'available' then 'unavailable'
+                          else coalesce(json_extract({records_alias}.metadata_json, '$.videoQuality.state'), 'unmeasured')
+                     end"),
+            false,
+        )),
+        "videoQualityGroup" => Ok((
+            format!("case when {search_alias}.availability = 'available'
+                         then json_extract({records_alias}.metadata_json, '$.videoQuality.retakeGroup')
+                     end"),
+            false,
+        )),
+        "videoQualityAudioState" => Ok((
+            format!("case when {search_alias}.availability = 'available'
+                          and json_extract({records_alias}.metadata_json, '$.videoQuality.state') != 'unavailable'
+                         then json_extract({records_alias}.metadata_json, '$.videoQuality.audio.state')
+                     end"),
+            false,
+        )),
+        field if field.starts_with("videoQuality.") => {
+            let flag = field.trim_start_matches("videoQuality.");
+            if ![
+                "blur", "still", "black", "frozen", "silence", "lowSound", "letterbox",
+                "overlay", "duplicateFrames", "compression", "transition", "repeatedTake",
+            ].contains(&flag) {
+                return unsupported_search_field(field);
+            }
+            Ok((
+                format!("case when {search_alias}.availability = 'available'
+                             then json_extract({records_alias}.metadata_json, '$.videoQuality.flags.{flag}')
+                         end"),
+                true,
+            ))
+        }
         "reviewDecision" => Ok((
             format!("coalesce({review_alias}.decision, 'default')"),
             false,
         )),
-        _ => Err(CatalogError::InvalidCatalog(format!(
-            "Unsupported indexed catalog filter: {field}"
-        ))),
+        _ => unsupported_search_field(field),
     }
+}
+
+fn unsupported_search_field(field: &str) -> CatalogResult<(String, bool)> {
+    Err(CatalogError::InvalidCatalog(format!(
+        "Unsupported catalog filter: {field}"
+    )))
 }
 
 fn append_search_predicates(
@@ -3415,7 +3508,8 @@ fn append_search_predicates_for(
         bindings.push(SqlValue::Text(search_text.to_owned()));
     }
     for filter in &request.filters {
-        let (column, numeric) = search_column(&filter.field, search_alias, review_alias)?;
+        let (column, numeric) =
+            search_column(&filter.field, records_alias, search_alias, review_alias)?;
         sql.push_str(" and ");
         sql.push_str(&column);
         sql.push_str(" in (");

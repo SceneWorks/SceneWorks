@@ -1031,6 +1031,91 @@ describe("DatasetCatalogsScreen", () => {
     });
   });
 
+  it("checks and filters shot findings without changing review decisions", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    const shot = (id, flagged) => ({
+      id,
+      metadata: {
+        localSource: { relativePath: `${id}.mp4` },
+        acquisition: { availability: "available", contentHash: id },
+        videoShot: { startFrame: 0, endFrame: 12, frameCount: 12, startUs: 0, endUs: 1000000 },
+        videoQuality: {
+          state: flagged ? "partial" : "measured",
+          flags: { blur: flagged, repeatedTake: flagged },
+          unavailable: flagged ? { overlay: "Too few samples." } : {},
+          audio: { state: flagged ? "noTrack" : "silent", silentFraction: flagged ? null : 1 },
+          retakeGroup: flagged ? "similar-group" : null,
+        },
+      },
+    });
+    let started = false;
+    let undoToken = null;
+    let decision = "include";
+    const first = shot("soft", true);
+    const second = shot("clear", false);
+    const originalFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/video-quality")) {
+        requests.push({ path, options });
+        if (options.method === "POST") {
+          started = true;
+          return response({ state: "running", processed: 0, total: 2 }, 202);
+        }
+        return response({ state: started ? "completed" : "idle", processed: started ? 2 : 0, total: 2 });
+      }
+      if (path.endsWith("/curation/query")) {
+        const body = JSON.parse(options.body);
+        requests.push({ path, body });
+        const narrowed = body.filters.some((filter) => ["videoQuality.blur", "videoQualityGroup"].includes(filter.field));
+        const items = narrowed ? [first] : [first, second];
+        return response({ items, reviews: [{ recordId: "soft", decision }], totalCount: items.length, undoReviewToken: undoToken });
+      }
+      if (path.endsWith("/reviews/bulk") || path.endsWith("/reviews/undo")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        const bulk = path.endsWith("/bulk");
+        decision = bulk ? "exclude" : "include";
+        undoToken = bulk ? "quality-undo" : null;
+        return response({ recordIds: ["soft"], reviews: [{ recordId: "soft", decision }], undoToken });
+      }
+      return originalFetch(url, options);
+    });
+    await remountWithFakeTimers();
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    await act(async () => button("Check shot quality").click());
+    expect(button("Cancel check")).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(750));
+    expect(container.textContent).toContain("2 shots checked");
+    expect(container.querySelectorAll(".catalog-thumbnail-card")).toHaveLength(2);
+    const filter = [...container.querySelectorAll("select")].find((control) => control.options[0]?.text === "All findings");
+    await act(async () => {
+      filter.value = "blur";
+      filter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(requests.filter((entry) => entry.path.endsWith("/curation/query")).at(-1).body.filters)
+      .toContainEqual({ field: "videoQuality.blur", values: ["true"] });
+    expect(container.querySelectorAll(".catalog-thumbnail-card")).toHaveLength(1);
+    expect(container.querySelector(".catalog-thumbnail-card").textContent).toContain("Kept");
+    await act(async () => container.querySelector(".catalog-thumbnail-card").click());
+    expect(container.textContent).toContain("No audio track.");
+    expect(container.textContent).toContain("Unavailable measurements (1)");
+    await act(async () => button("Show similar takes").click());
+    expect(requests.filter((entry) => entry.path.endsWith("/curation/query")).at(-1).body.filters)
+      .toContainEqual({ field: "videoQualityGroup", values: ["similar-group"] });
+    await act(async () => container.querySelector("input[aria-label='Select soft.mp4']").click());
+    await act(async () => button("Reject selected").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/bulk")).body).toEqual({
+      decision: "exclude", records: [{ recordId: "soft", expectedContentHash: "soft" }],
+    });
+    await act(async () => button("Undo last bulk decision").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/undo")).body).toEqual({ expectedToken: "quality-undo" });
+    expect(container.querySelector(".catalog-thumbnail-card").textContent).toContain("Kept");
+  });
+
   it("creates and attaches catalogs from typed absolute browser-safe paths", async () => {
     const set = (input, value) => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, value);

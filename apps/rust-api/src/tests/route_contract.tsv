@@ -42,6 +42,10 @@ PUT	/api/v1/catalogs/:catalog_id/records/:record_id/review	token
 POST	/api/v1/catalogs/:catalog_id/reviews/bulk	token
 POST	/api/v1/catalogs/:catalog_id/reviews/undo	token
 POST	/api/v1/catalogs/:catalog_id/video-shots	token
+GET	/api/v1/catalogs/:catalog_id/video-quality	token
+HEAD	/api/v1/catalogs/:catalog_id/video-quality	token
+POST	/api/v1/catalogs/:catalog_id/video-quality	token
+DELETE	/api/v1/catalogs/:catalog_id/video-quality	token
 GET	/api/v1/catalogs/:catalog_id/records/:record_id/thumbnail	token
 HEAD	/api/v1/catalogs/:catalog_id/records/:record_id/thumbnail	token
 GET	/api/v1/catalogs/:catalog_id/records/:record_id/video	token

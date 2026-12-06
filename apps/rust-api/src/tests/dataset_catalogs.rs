@@ -4630,6 +4630,55 @@ async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
     assert_eq!(status, StatusCode::OK, "{kept}");
     assert_eq!(std::fs::read(&cuts).unwrap(), original);
 
+    let quality_uri = format!("{prefix}/video-quality");
+    let (status, started) = request(app.clone(), "POST", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (status, finished) = request(app.clone(), "GET", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(finished["state"], "completed", "{finished}");
+    assert!(finished["unavailable"].as_u64().unwrap() > 0, "{finished}");
+
+    let black_query = json!({
+        "limit":1,"includeTotal":true,
+        "filters":[{"field":"videoQuality.black","values":["true"]}]
+    });
+    let (status, findings) = request(app.clone(), "POST", &query, black_query).await;
+    assert_eq!(status, StatusCode::OK, "{findings}");
+    assert_eq!(findings["totalCount"], 2, "{findings}");
+    let match_record = &findings["items"][0];
+    assert_eq!(
+        match_record["metadata"]["videoQuality"]["audio"]["state"],
+        "noTrack"
+    );
+    let (status, marked) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/bulk"),
+        json!({"decision":"exclude","records":[{"recordId":match_record["id"],"expectedContentHash":hash(match_record)}]}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    let (status, undone) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":marked["undoToken"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{undone}");
+    let (_, kept_after_quality) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({"limit":20,"filters":[{"field":"reviewDecision","values":["include"]}]}),
+    )
+    .await;
+    assert_eq!(
+        kept_after_quality["items"][0]["id"], added_id,
+        "{kept_after_quality}"
+    );
+    assert_eq!(std::fs::read(&cuts).unwrap(), original);
+
     drop(app);
     drop(state);
     let (app, state) = create_app_with_state(settings).unwrap();

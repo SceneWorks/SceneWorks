@@ -8,7 +8,7 @@ export function formatCatalogVideoTime(microseconds) {
   return `${minutes}:${String(seconds).padStart(2, "0")}.${String(milliseconds % 1000).padStart(3, "0")}`;
 }
 
-export function CatalogVideoShotEditor({ catalogId, record, disabled, onEdit }) {
+export function CatalogVideoShotEditor({ catalogId, record, disabled, onEdit, seekRequest }) {
   const videoRef = useRef(null);
   const shot = record.metadata.videoShot;
   const [wholeSource, setWholeSource] = useState(false);
@@ -43,6 +43,14 @@ export function CatalogVideoShotEditor({ catalogId, record, disabled, onEdit }) 
     handle = video.requestVideoFrameCallback(enforcePlaybackEnd);
     return () => video.cancelVideoFrameCallback(handle);
   }, [hasMetadata, playbackEnd, wholeSource]);
+
+  useEffect(() => {
+    if (!hasMetadata || !seekRequest || !videoRef.current) return;
+    const video = videoRef.current;
+    video.pause();
+    video.currentTime = Math.max(playbackStart, Math.min(playbackEnd, seekRequest.microseconds / 1000000));
+    lastPlayhead.current = video.currentTime;
+  }, [hasMetadata, playbackStart, playbackEnd, seekRequest]);
 
   function constrainPlayback(event) {
     if (!hasMetadata) return;

@@ -11,9 +11,9 @@ use sceneworks_core::media_process::{
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{ChildStderr, Command};
 
-const MAX_FRAMES: usize = 350_000;
+pub(super) const MAX_FRAMES: usize = 350_000;
 const MAX_SHOTS: usize = 2_000;
-const MAX_DIAGNOSTIC_LINE: u64 = 32 * 1024;
+pub(super) const MAX_DIAGNOSTIC_LINE: u64 = 32 * 1024;
 const INSPECTION_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(120);
 const JPEG_EDGE: &str = "scale=w='min(iw,256)':h=-2";
@@ -76,19 +76,7 @@ impl TimelineReader {
 
     fn to_micros(&self, ticks: i64) -> io::Result<u64> {
         let (num, den) = self.time_base.ok_or_else(invalid_timestamps)?;
-        if ticks < 0 {
-            return Err(invalid_timestamps());
-        }
-        let scaled = i128::from(ticks)
-            .checked_mul(i128::from(num))
-            .and_then(|product| product.checked_mul(1_000_000))
-            .and_then(|product| product.checked_add(i128::from(den / 2)))
-            .ok_or_else(invalid_timestamps)?;
-        let time = u64::try_from(scaled / i128::from(den)).map_err(|_| invalid_timestamps())?;
-        // Catalog times are also browser-facing JSON integers.
-        (time < (1_u64 << 53))
-            .then_some(time)
-            .ok_or_else(invalid_timestamps)
+        timestamp_us(ticks, num, den)
     }
 
     fn finish(mut self) -> io::Result<Inspection> {
@@ -143,6 +131,22 @@ impl TimelineReader {
     }
 }
 
+pub(super) fn timestamp_us(ticks: i64, num: i64, den: i64) -> io::Result<u64> {
+    if ticks < 0 {
+        return Err(invalid_timestamps());
+    }
+    let scaled = i128::from(ticks)
+        .checked_mul(i128::from(num))
+        .and_then(|product| product.checked_mul(1_000_000))
+        .and_then(|product| product.checked_add(i128::from(den / 2)))
+        .ok_or_else(invalid_timestamps)?;
+    let time = u64::try_from(scaled / i128::from(den)).map_err(|_| invalid_timestamps())?;
+    // Catalog times are also browser-facing JSON integers.
+    (time < (1_u64 << 53))
+        .then_some(time)
+        .ok_or_else(invalid_timestamps)
+}
+
 fn invalid_timestamps() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -150,7 +154,7 @@ fn invalid_timestamps() -> io::Error {
     )
 }
 
-fn number_field<T: std::str::FromStr>(line: &str, key: &str) -> Option<T> {
+pub(super) fn number_field<T: std::str::FromStr>(line: &str, key: &str) -> Option<T> {
     line.split_once(key)?
         .1
         .split_whitespace()
@@ -159,7 +163,7 @@ fn number_field<T: std::str::FromStr>(line: &str, key: &str) -> Option<T> {
         .ok()
 }
 
-fn rational_field(line: &str, key: &str) -> Option<(i64, i64)> {
+pub(super) fn rational_field(line: &str, key: &str) -> Option<(i64, i64)> {
     let pair = line
         .split_once(key)?
         .1
@@ -196,7 +200,7 @@ async fn timeline_from_stderr(pipe: ChildStderr) -> io::Result<Inspection> {
     }
 }
 
-fn video_command(input: &Path, format: &str) -> Command {
+pub(super) fn media_command(input: &Path, format: &str) -> Command {
     let mut command = Command::new(ffmpeg_program("ffmpeg"));
     command.args([
         "-hide_banner",
@@ -219,7 +223,13 @@ fn video_command(input: &Path, format: &str) -> Command {
     if format == "mov" {
         command.args(["-enable_drefs", "0", "-use_absolute_path", "0"]);
     }
-    command.arg("-i").arg(input).args([
+    command.arg("-i").arg(input);
+    command
+}
+
+fn video_command(input: &Path, format: &str) -> Command {
+    let mut command = media_command(input, format);
+    command.args([
         "-map",
         "0:v:0",
         "-an",
@@ -300,7 +310,9 @@ pub(super) async fn thumbnail(
     Ok(())
 }
 
-fn process_error(error: sceneworks_core::media_process::ProcessError<io::Error>) -> io::Error {
+pub(super) fn process_error(
+    error: sceneworks_core::media_process::ProcessError<io::Error>,
+) -> io::Error {
     use sceneworks_core::media_process::ProcessError;
     match error {
         ProcessError::Spawn(error) if error.kind() == io::ErrorKind::NotFound => {

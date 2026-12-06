@@ -1,3 +1,4 @@
+import { CatalogVideoQualityControls, CatalogVideoQualityDetails, CatalogVideoQualityFilter } from "./CatalogVideoQuality.jsx";
 import { CatalogVideoShotEditor, formatCatalogVideoTime } from "./CatalogVideoShotEditor.jsx";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { catalogsApi } from "../api/catalogsResources.js";
@@ -193,6 +194,8 @@ const PRIMARY_CURATION = {
   subjectSize: "",
   availability: "available",
   reviewDecision: "",
+  qualityFinding: "",
+  qualityGroup: "",
   minConfidence: "",
   minWidth: "",
   maxWidth: "",
@@ -232,8 +235,16 @@ function curationBody(query, cursor = null) {
     ["subjectSize", query.subjectSize],
     ["availability", query.availability],
     ["reviewDecision", query.reviewDecision],
+    ["videoQualityGroup", query.qualityGroup],
   ]) {
     if (String(value).trim()) filters.push({ field, values: [String(value).trim()] });
+  }
+  if (query.qualityFinding.startsWith("status:")) {
+    filters.push({ field: "videoQualityStatus", values: [query.qualityFinding.slice(7)] });
+  } else if (query.qualityFinding.startsWith("audio:")) {
+    filters.push({ field: "videoQualityAudioState", values: [query.qualityFinding.slice(6)] });
+  } else if (query.qualityFinding) {
+    filters.push({ field: `videoQuality.${query.qualityFinding}`, values: ["true"] });
   }
   if (query.fullBody) filters.push({ field: "fullBody", values: ["true"] });
   if (query.qualifiedSingleFullBody) {
@@ -273,6 +284,12 @@ function curationFromSaved(saved) {
     subjectSize: filters.subjectSize ?? "",
     availability: filters.availability ?? "",
     reviewDecision: filters.reviewDecision ?? "",
+    qualityFinding: filters.videoQualityStatus
+      ? `status:${filters.videoQualityStatus}`
+      : filters.videoQualityAudioState
+        ? `audio:${filters.videoQualityAudioState}`
+        : Object.keys(filters).find((name) => name.startsWith("videoQuality."))?.slice(13) ?? "",
+    qualityGroup: filters.videoQualityGroup ?? "",
     minConfidence: saved?.minAnalyzerConfidence ?? "",
     minWidth: saved?.minWidth ?? "",
     maxWidth: saved?.maxWidth ?? "",
@@ -302,6 +319,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
   const [cursor, setCursor] = useState(null);
   const [total, setTotal] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [qualitySeek, setQualitySeek] = useState(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [materializing, setMaterializing] = useState(false);
@@ -352,6 +370,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     setOpen(false);
     setItems([]);
     setSelectedRecord(null);
+    setQualitySeek(null);
     setMaterialization(null);
     setMaterializing(false);
     setMaterializeDraft((current) => ({
@@ -691,6 +710,20 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
               <option value="missing">Missing</option><option value="unreadable">Unreadable</option>
             </select>
           </label>
+          {localVideo ? (
+            <CatalogVideoQualityFilter value={query.qualityFinding} onChange={(qualityFinding) => {
+              const next = { ...query, qualityFinding };
+              setQuery(next);
+              run(next);
+            }} />
+          ) : null}
+          {localVideo && query.qualityGroup ? (
+            <button className="secondary-action" onClick={() => {
+              const next = { ...query, qualityGroup: "" };
+              setQuery(next);
+              run(next);
+            }} type="button">Clear similar takes filter</button>
+          ) : null}
         </> : <>
         <label className="settings-field catalog-curation-search">
           <span>Caption or generated tag</span>
@@ -751,6 +784,10 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         </>}
       </form>
       {error ? <p className="notice error" role="alert">{error}</p> : null}
+      {localVideo ? (
+        <CatalogVideoQualityControls key={catalogId} catalogId={catalogId} token={token}
+          onComplete={() => runRef.current?.()} />
+      ) : null}
       <div className="catalog-facets" aria-label="Faceted counts">
         {facets.map((facet) => (
           <span key={facet.field}><strong>{facet.field}</strong>{facet.values?.map((value) => `${value.value} (${count(value.count)})`).join(" · ")}</span>
@@ -895,7 +932,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
           const decisionLabel = review?.decision === "include" ? "Kept" : review?.decision === "exclude" ? "Rejected" : "Undecided";
           const tile = (
             <button className={`catalog-thumbnail-card catalog-thumbnail-card--${review?.decision ?? "default"}`}
-              key={record.id} onClick={() => setSelectedRecord(record)}
+              key={record.id} onClick={() => { setSelectedRecord(record); setQualitySeek(null); }}
               onKeyDown={(event) => handleReviewKey(event, record)} type="button">
               {(!local || record.thumbnailPath) && (
                 <img alt={label} key={local ? record.metadata?.acquisition?.contentHash : record.id}
@@ -937,6 +974,17 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
               key={`${selectedRecord.id}:${selectedRecord.metadata.acquisition.contentHash}`}
               onEdit={(operation) => editVideoShot(selectedRecord, operation)}
               record={selectedRecord}
+              seekRequest={qualitySeek?.recordId === selectedRecord.id ? qualitySeek : null}
+            />
+          ) : null}
+          {localVideo ? (
+            <CatalogVideoQualityDetails record={selectedRecord}
+              onGroup={(qualityGroup) => {
+                const next = { ...query, qualityFinding: "", qualityGroup };
+                setQuery(next);
+                run(next);
+              }}
+              onPreview={(microseconds) => setQualitySeek({ recordId: selectedRecord.id, microseconds })}
             />
           ) : null}
           {(!local || selectedRecord.metadata?.caption) ? <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p> : null}
