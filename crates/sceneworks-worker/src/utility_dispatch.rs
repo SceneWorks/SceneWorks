@@ -179,9 +179,10 @@ pub(super) async fn run_utility_job(
     shutdown: gen_core::CancelFlag,
 ) {
     let job_id = job.id.clone();
-    load_progress::with_job(
+    load_progress::with_job_model_keys(
         api,
         &job_id,
+        sceneworks_core::jobs_store::llm_model_affinity_keys(&job.job_type, &job.payload),
         run_utility_job_inner(
             api,
             settings,

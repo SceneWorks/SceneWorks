@@ -52,6 +52,20 @@ const REFINE_EVICT_BEFORE_LOAD: bool = true;
 
 static REFINE_WORKER: OnceLock<mpsc::Sender<RefineJob>> = OnceLock::new();
 
+fn resident_model_keys() -> &'static std::sync::Arc<std::sync::RwLock<Vec<String>>> {
+    static KEYS: OnceLock<std::sync::Arc<std::sync::RwLock<Vec<String>>>> = OnceLock::new();
+    KEYS.get_or_init(Default::default)
+}
+
+/// Residency metadata published only by the cache owner, readable without waiting for inference.
+/// An idle heartbeat must never queue behind an active LLM generation to discover its residency.
+pub(crate) fn loaded_models() -> Vec<String> {
+    resident_model_keys()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 /// Identity of a loaded refine model. Two loads collide (a cache hit) iff they would produce the
 /// same resident model: the same weights source + quantization, resolved against the same selection
 /// requirements. A fingerprint on the weights dir self-heals a re-converted/re-imported snapshot at
@@ -116,7 +130,7 @@ fn refine_worker() -> &'static mpsc::Sender<RefineJob> {
         thread::Builder::new()
             .name("sceneworks-refine-model-cache".to_owned())
             .spawn(move || {
-                run_refine_cache_worker(rx, idle_timeout);
+                run_refine_cache_worker_on(rx, idle_timeout, resident_model_keys().clone());
             })
             .expect("start refine model cache worker");
         tx
@@ -126,11 +140,30 @@ fn refine_worker() -> &'static mpsc::Sender<RefineJob> {
 /// Thin wrapper over the generic [`cache_thread::run_cache_worker`]: evict-before-load
 /// ([`REFINE_EVICT_BEFORE_LOAD`]) to bound peak memory to one ~16 GB model, plus the refine-specific
 /// idle-eviction log.
+#[cfg(test)]
 fn run_refine_cache_worker(rx: mpsc::Receiver<RefineJob>, idle_timeout: Option<Duration>) {
-    cache_thread::run_cache_worker(
+    run_refine_cache_worker_on(rx, idle_timeout, Default::default());
+}
+
+fn run_refine_cache_worker_on(
+    rx: mpsc::Receiver<RefineJob>,
+    idle_timeout: Option<Duration>,
+    resident_keys: std::sync::Arc<std::sync::RwLock<Vec<String>>>,
+) {
+    let cache = CacheThread::new(REFINE_EVICT_BEFORE_LOAD).with_key_observer(
+        move |key: Option<&RefineModelCacheKey>| {
+            let keys = key.map_or_else(Vec::new, |_| crate::load_progress::model_affinity_keys());
+            if key.is_none() || !keys.is_empty() {
+                *resident_keys
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = keys;
+            }
+        },
+    );
+    cache_thread::run_cache_worker_with_cache(
         rx,
         idle_timeout,
-        REFINE_EVICT_BEFORE_LOAD,
+        cache,
         |key: &RefineModelCacheKey, idle_seconds| {
             tracing::info!(
                 event = "refine_model_cache_idle_evicted",
@@ -346,13 +379,22 @@ pub(crate) async fn refiner_admission_access(
     spec: &LoadSpec,
     reqs: &ModelRequirements,
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<PathBuf>)> {
+    refiner_admission_access_on(refine_worker(), spec, reqs).await
+}
+
+#[cfg(any(native_lane, test))]
+async fn refiner_admission_access_on(
+    worker: &mpsc::Sender<RefineJob>,
+    spec: &LoadSpec,
+    reqs: &ModelRequirements,
+) -> WorkerResult<(cache_thread::CacheAccess, Option<PathBuf>)> {
     let key = RefineModelCacheKey::new(spec, reqs);
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     let job: RefineJob = Box::new(move |cache| {
         let (access, resident) = cache.access_for(&key);
         let _ = reply_tx.send((access, resident.map(|resident| resident.source.clone())));
     });
-    refine_worker()
+    worker
         .send(job)
         .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_stopped.to_owned()))?;
     reply_rx
@@ -682,6 +724,65 @@ pub(crate) mod tests {
             source: source.to_owned(),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn warm_refiner_admission_and_routing_reuse_the_same_loaded_model() {
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let resident = std::sync::Arc::new(std::sync::RwLock::new(Vec::new()));
+        let published = resident.clone();
+        let worker = thread::spawn(move || run_refine_cache_worker_on(rx, None, published));
+        let api = crate::ApiClient::new(&crate::tests::test_settings(
+            crate::test_env::OFFLINE_URL.to_owned(),
+            None,
+        ));
+        let keys = vec!["llm:requested-bf16-model".to_owned()];
+        let loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for (job_id, expected) in [
+            ("first", cache_thread::CacheAccess::Cold),
+            ("second", cache_thread::CacheAccess::Warm),
+            ("third", cache_thread::CacheAccess::Warm),
+        ] {
+            let count = loads.clone();
+            crate::load_progress::with_job_model_keys(&api, job_id, keys.clone(), async {
+                let load = spec("/models/llm");
+                let reqs = ModelRequirements::default();
+                assert_eq!(
+                    refiner_admission_access_on(&tx, &load, &reqs)
+                        .await
+                        .unwrap()
+                        .0,
+                    expected
+                );
+                with_cached_refiner_on(
+                    &tx,
+                    load,
+                    reqs,
+                    "stub load",
+                    move |_, _| {
+                        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Ok(Box::new(StubLlm) as Box<dyn TextLlm>)
+                    },
+                    |_| Ok(()),
+                )
+                .await
+                .unwrap();
+            })
+            .await;
+            assert_eq!(*resident.read().unwrap(), keys);
+        }
+        assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(evict_resident_refiner_on(&tx).await.unwrap());
+        assert!(resident.read().unwrap().is_empty());
+        assert_eq!(
+            refiner_admission_access_on(&tx, &spec("/models/llm"), &ModelRequirements::default())
+                .await
+                .unwrap()
+                .0,
+            cache_thread::CacheAccess::Cold
+        );
+        drop(tx);
+        worker.join().unwrap();
     }
 
     // The idle-timeout parse mirrors the generator cache: default when absent/blank/garbage, `0`
