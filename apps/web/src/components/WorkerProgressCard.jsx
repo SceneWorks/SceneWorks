@@ -216,14 +216,19 @@ function derivePromptJobTitle(job, truncate) {
 // Until then, derive client-side from payload fields per the design spec. The
 // fallbacks here intentionally mirror the table at docs/design/worker-progress-card.md
 // so behavior matches once the server-side enrichment ships.
-export function deriveJobTitle(job) {
-  if (job?.title) return job.title;
+export function deriveJobTitle(job, models = []) {
   const payload = job?.payload ?? {};
+  // Derive training titles even for saved runs whose server title predates the model label.
+  if (job?.type === "lora_train") {
+    const loraName = payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)";
+    const modelId = payload.plan?.target?.baseModel ?? payload.baseModel ?? payload.model;
+    const modelName = models.find((model) => model.id === modelId)?.name ?? payload.modelName ?? modelId ?? "(unknown model)";
+    return `Training Run - ${loraName} - ${modelName}`;
+  }
+  if (job?.title) return job.title;
   const promptTitle = derivePromptJobTitle(job, true);
   if (promptTitle) return promptTitle;
   switch (job?.type) {
-    case "lora_train":
-      return `Training Run — ${payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)"}`;
     case "ref_mod_create":
       return `Create RefMod — ${payload.recipe?.name || "(unnamed RefMod)"}`;
     case "ref_mod_batch_create": {
@@ -259,8 +264,8 @@ export function deriveJobTitle(job) {
 
 // Queue cards can opt into revealing the original prompt even when the server's
 // human-readable title has already been shortened.
-export function deriveFullJobTitle(job) {
-  return derivePromptJobTitle(job, false) ?? deriveJobTitle(job);
+export function deriveFullJobTitle(job, models = []) {
+  return derivePromptJobTitle(job, false) ?? deriveJobTitle(job, models);
 }
 
 function shortJobId(id) {
@@ -827,8 +832,8 @@ export function WorkerProgressCard({
   const showOpenQueue = !!onOpenQueue && !hideOpenQueue;
 
   const chipLabel = getJobTypeChip(job.type);
-  const title = deriveJobTitle(job);
-  const fullTitle = allowTitleExpansion ? deriveFullJobTitle(job) : title;
+  const title = deriveJobTitle(job, models);
+  const fullTitle = allowTitleExpansion ? deriveFullJobTitle(job, models) : title;
   const canExpandTitle = allowTitleExpansion && fullTitle !== title;
   const displayedTitle = titleExpanded && canExpandTitle ? fullTitle : title;
   const idShort = shortJobId(job.id);
