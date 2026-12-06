@@ -1183,6 +1183,12 @@ pub(crate) async fn queue_lora_import_job(
             vec![state.settings.data_dir.join("loras")],
         )
     };
+    let _workspace_guard = match project_id.as_deref() {
+        Some(project_id) => {
+            Some(crate::scope_transfers::lock_training_workspace(&state, project_id).await?)
+        }
+        None => None,
+    };
     // Resolve the family before the id: a local file's architecture is detected from
     // its safetensors header and reconciled against any user-declared family so the id
     // below can carry the canonical family token (sc-10214).

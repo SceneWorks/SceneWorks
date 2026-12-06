@@ -108,6 +108,7 @@ import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
 export { configDraftFromTarget, trainingConfigSnapshot };
+const emptyProjects = Object.freeze([]);
 
 // Lowercased stem used to pair an image upload with its caption sidecar
 // (e.g. `Mira_01.png` and `Mira_01.txt` both resolve to `mira_01`).
@@ -424,7 +425,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const [irisResumeSources, setIrisResumeSources] = useState([]);
   const {
     activeProject,
-    projects = [],
+    projects = emptyProjects,
     token,
     authenticated = true,
     assets = [],

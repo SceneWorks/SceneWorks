@@ -985,9 +985,9 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
     connect_info: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     ApiJson(payload): ApiJson<DatasetParquetImportJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    auth::local_only(connect_info.map(|axum::extract::ConnectInfo(addr)| addr))?;
     let _dataset_guard =
         crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
-    auth::local_only(connect_info.map(|axum::extract::ConnectInfo(addr)| addr))?;
     let (payload, source_path) = tokio::task::spawn_blocking(move || {
         let source_path = validate_parquet_import_request(&payload)?;
         Ok::<_, ApiError>((payload, source_path))

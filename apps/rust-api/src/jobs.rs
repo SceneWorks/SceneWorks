@@ -281,6 +281,12 @@ pub(crate) async fn create_job(
     .await?;
     let canonical_entry =
         canonicalize_image_model_payload(&state, &payload.job_type, &mut payload.payload).await?;
+    let _dataset_guard = crate::scope_transfers::lock_dataset_payload(
+        &state,
+        payload.project_id.as_deref(),
+        &payload.payload,
+    )
+    .await?;
     crate::model_sources::ensure_runtime_model_sources(
         &state,
         &payload.job_type,

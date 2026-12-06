@@ -41,26 +41,58 @@ pub(crate) async fn lock_dataset_replay(
         move |store, _| store.get_job(&job_id)
     })
     .await?;
-    let dataset_id = job
-        .payload
-        .get("datasetId")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            job.payload
-                .get("plan")
-                .and_then(|plan| plan.pointer("/dataset/datasetId"))
-                .and_then(Value::as_str)
-        });
-    let (Some(project_id), Some(dataset_id)) = (job.project_id, dataset_id) else {
+    lock_dataset_payload(state, job.project_id.as_deref(), &job.payload).await
+}
+
+pub(crate) async fn lock_dataset_payload(
+    state: &AppState,
+    project_id: Option<&str>,
+    payload: &JsonObject,
+) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, ApiError> {
+    let dataset_ids = dataset_ids(payload);
+    let Some(project_id) = project_id.filter(|_| !dataset_ids.is_empty()) else {
         return Ok(None);
     };
-    let guard = lock_training_workspace(state, &project_id).await?;
-    let dataset_id = dataset_id.to_owned();
+    let guard = lock_training_workspace(state, project_id).await?;
+    let project_id = project_id.to_owned();
+    let dataset_ids = dataset_ids
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     project_call(state.clone(), move |store| {
-        store.get_training_dataset(&project_id, &dataset_id)
+        for dataset_id in dataset_ids {
+            store.get_training_dataset(&project_id, &dataset_id)?;
+        }
+        Ok(())
     })
     .await?;
     Ok(Some(guard))
+}
+
+fn dataset_ids(payload: &JsonObject) -> Vec<&str> {
+    let mut ids = [
+        payload.get("datasetId"),
+        payload
+            .get("plan")
+            .and_then(|plan| plan.pointer("/dataset/datasetId")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect::<Vec<_>>();
+    for key in ["inputs", "items"] {
+        ids.extend(
+            payload
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("datasetId").and_then(Value::as_str)),
+        );
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 pub(crate) async fn move_dataset(
@@ -81,13 +113,7 @@ pub(crate) async fn move_dataset(
     let jobs = crate::refmods::unfinished_jobs(&state).await?;
     if jobs.iter().any(|job| {
         job.project_id.as_deref() == Some(&project_id)
-            && (job.payload.get("datasetId").and_then(Value::as_str) == Some(&dataset_id)
-                || job
-                    .payload
-                    .get("plan")
-                    .and_then(|plan| plan.pointer("/dataset/datasetId"))
-                    .and_then(Value::as_str)
-                    == Some(&dataset_id))
+            && dataset_ids(&job.payload).contains(&dataset_id.as_str())
     }) {
         return Err(conflict(
             "Wait for this dataset's queued or running jobs to finish before moving it",
@@ -122,10 +148,21 @@ pub(crate) async fn promote_lora(
     let project_id = query
         .project_id
         .ok_or_else(|| ApiError::bad_request("Promoting a LoRA requires projectId"))?;
+    let _workspace_guard = lock_training_workspace(&state, &project_id).await?;
     let project = project_path_for_id(state.clone(), &project_id).await?;
     let source_manifest = project.join("loras/manifest.jsonc");
     let global_manifest = state.settings.config_dir.join("manifests/user.loras.jsonc");
-    let jobs = crate::refmods::unfinished_jobs(&state).await?;
+    // Registration recovery owns the same manifest writes as a live worker. Hold
+    // its serializer until the transfer commits, including handoffs in backoff.
+    let _progress_guard = state.progress_side_effects_lock.lock().await;
+    let jobs = store_call(state.clone(), |store, _| {
+        let mut jobs = store.list_unfinished_jobs()?;
+        for id in store.pending_terminal_progress_side_effect_job_ids_as_of(i64::MAX, usize::MAX)? {
+            jobs.push(store.get_job(&id)?);
+        }
+        Ok(jobs)
+    })
+    .await?;
     if jobs.iter().any(|job| {
         job.project_id.as_deref() == Some(&project_id)
             && [
@@ -142,7 +179,7 @@ pub(crate) async fn promote_lora(
             .any(|value| value.as_str() == Some(&lora_id))
     }) {
         return Err(conflict(
-            "Wait for this LoRA's queued or running jobs to finish before promoting it",
+            "Wait for this LoRA's jobs and pending registration recovery to finish before promoting it",
         ));
     }
     // Match normal manifest mutations' process and file locks, acquired in path order.
@@ -321,6 +358,156 @@ pub(crate) async fn promote_lora(
 mod tests {
     use super::*;
     use crate::tests::support::{create_project, request, test_settings, write_test_safetensors};
+
+    #[tokio::test]
+    async fn lora_promotion_waits_for_pending_terminal_registration_and_allows_recovery() {
+        use crate::tests::support::{
+            claim_training_job, isolate_hf_cache, private_training_payload, stage_trained_adapter,
+            submit_real_training_job, with_attempt_claim, TEST_TRAINING_WORKER_ID,
+        };
+        let _env = isolate_hf_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let settings = test_settings(&temp);
+        let (app, state) =
+            crate::tests::support::create_training_fixture_app_with_state(settings.clone())
+                .unwrap();
+        let (_, project) = create_project(app.clone(), &"Source").await;
+        let project_id = project["id"].as_str().unwrap();
+        let (job_id, directory, adapter) =
+            submit_real_training_job(app.clone(), project_id, &settings.data_dir).await;
+        stage_trained_adapter(&directory, &adapter);
+        let claim = claim_training_job(&app, &job_id).await;
+        *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+        let (status, failed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{job_id}/progress"), with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Training completed","workerId":TEST_TRAINING_WORKER_ID,"result":{"outputPath":adapter}}), &claim)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+        state
+            .jobs_store
+            .defer_pending_terminal_progress_side_effects(&job_id)
+            .unwrap();
+        let payload = private_training_payload(&settings.data_dir, &job_id);
+        let lora_id = payload["manifestEntry"]["id"].as_str().unwrap();
+        let path = format!("/api/v1/loras/{lora_id}/promote?projectId={project_id}");
+        let (status, refused) = request(app.clone(), "POST", &path, Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(
+            crate::jobs::recover_pending_terminal_progress_side_effects_as_of(&state, i64::MAX)
+                .await
+                .unwrap(),
+            1
+        );
+        let (status, promoted) = request(app.clone(), "POST", &path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{promoted}");
+        assert_eq!(
+            crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
+                .await
+                .unwrap(),
+            0
+        );
+        let (_, catalog) = request(
+            app,
+            "GET",
+            &format!("/api/v1/loras?projectId={project_id}"),
+            Value::Null,
+        )
+        .await;
+        let entries = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["id"] == lora_id)
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["scope"], "global");
+    }
+
+    #[tokio::test]
+    async fn lora_promotion_waits_for_inflight_project_reimports() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let (_, project) = create_project(app.clone(), &"Source").await;
+        let project_id = project["id"].as_str().unwrap().to_owned();
+        let root = PathBuf::from(project["path"].as_str().unwrap());
+        let adapter = root.join("loras/existing/adapter.safetensors");
+        std::fs::create_dir_all(adapter.parent().unwrap()).unwrap();
+        write_test_safetensors(&adapter);
+        std::fs::write(root.join("loras/manifest.jsonc"), serde_json::to_vec(&json!({"loras":[{"id":"existing","scope":"project","source":{"provider":"local","path":"loras/existing"},"files":["adapter.safetensors"]}]})).unwrap()).unwrap();
+        let guard = lock_training_workspace(&state, &project_id).await.unwrap();
+        let import_app = app.clone();
+        let import_project_id = project_id.clone();
+        let mut importing = tokio::spawn(async move {
+            request(import_app, "POST", "/api/v1/loras/import", json!({"scope":"project","projectId":import_project_id,"loraId":"existing","name":"Existing","sourcePath":adapter})).await
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut importing)
+                .await
+                .is_err()
+        );
+        let mut promoting = tokio::spawn(async move {
+            request(
+                app,
+                "POST",
+                &format!("/api/v1/loras/existing/promote?projectId={project_id}"),
+                Value::Null,
+            )
+            .await
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut promoting)
+                .await
+                .is_err()
+        );
+        drop(guard);
+        let (status, imported) = importing.await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{imported}");
+        let (status, refused) = promoting.await.unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    }
+
+    #[tokio::test]
+    async fn dataset_payload_guard_refuses_raw_jobs_after_the_dataset_moves() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let (_, source) = create_project(app.clone(), &"Source").await;
+        let (_, destination) = create_project(app.clone(), &"Destination").await;
+        let source_id = source["id"].as_str().unwrap();
+        let (_, dataset) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{source_id}/training/datasets"),
+            json!({"name":"Move me"}),
+        )
+        .await;
+        let dataset_id = dataset["id"].as_str().unwrap();
+        let (_, registry) =
+            request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+        let target = &registry["targets"][0];
+        let raw = json!({"type":"lora_train","projectId":source_id,"requestedGpu":"auto","payload":{"dryRun":true,"baseModel":target["baseModel"],"plan":{"target":{"targetId":target["id"],"kernel":target["kernel"],"baseModel":target["baseModel"]},"config":target["defaults"],"dataset":{"datasetId":dataset_id,"items":[]}}}});
+        let (status, queued) = request(app.clone(), "POST", "/api/v1/jobs", raw.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{queued}");
+        let id = queued["id"].as_str().unwrap();
+        let (status, canceled) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{id}/cancel"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+        let (status, moved) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{source_id}/training/datasets/{dataset_id}/move"),
+            json!({"destinationProjectId":destination["id"],"expectedVersion":1}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{moved}");
+        let (status, refused) = request(app, "POST", "/api/v1/jobs", raw).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+        assert!(crate::refmods::unfinished_jobs(&state)
+            .await
+            .unwrap()
+            .is_empty());
+    }
 
     #[tokio::test]
     async fn dataset_move_checks_jobs_after_an_inflight_submission_finishes() {
