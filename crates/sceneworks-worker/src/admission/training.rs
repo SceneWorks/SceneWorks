@@ -323,6 +323,62 @@ pub enum TrainingCompositionSelection {
     Optimized,
 }
 
+/// Pre-guard training admission outcome threaded from the worker pre-guard check into training
+/// execution (`SW-7422` / `MMA-6`, `D4`, `E5`, `E6`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrainingExecutionAdmission {
+    /// Composition selected from the claiming worker's live budget, `ComputedMinimum`, and scaled
+    /// resident peak when available (`E5`, `E6`).
+    pub composition: TrainingCompositionSelection,
+    /// `true` when the claiming worker's live budget covered a resolved minimum (`Fits`),
+    /// activating `D4` ("at or above the minimum, no memory refusal at any phase").
+    pub admitted_at_minimum: bool,
+}
+
+impl Default for TrainingExecutionAdmission {
+    fn default() -> Self {
+        Self {
+            composition: TrainingCompositionSelection::Resident,
+            admitted_at_minimum: false,
+        }
+    }
+}
+
+/// Derive [`TrainingExecutionAdmission`] from the claiming worker's pre-guard [`PreGuardDecision`]
+/// and optional scaled resident peak (`SW-7422` / `MMA-6`, `D4`, `E5`, `E6`).
+pub fn training_execution_admission_from_pre_guard(
+    decision: &sceneworks_core::admission::PreGuardDecision,
+    resident_peak_bytes: Option<u64>,
+) -> TrainingExecutionAdmission {
+    match decision {
+        sceneworks_core::admission::PreGuardDecision::Fits {
+            minimum,
+            live_budget_bytes,
+        } => TrainingExecutionAdmission {
+            composition: select_training_composition(
+                minimum,
+                resident_peak_bytes,
+                *live_budget_bytes,
+            ),
+            admitted_at_minimum: true,
+        },
+        sceneworks_core::admission::PreGuardDecision::Warn { minimum, warning } => {
+            TrainingExecutionAdmission {
+                composition: select_training_composition(
+                    minimum,
+                    resident_peak_bytes,
+                    warning.budget_bytes,
+                ),
+                admitted_at_minimum: false,
+            }
+        }
+        sceneworks_core::admission::PreGuardDecision::Abstain { .. }
+        | sceneworks_core::admission::PreGuardDecision::Refuse { .. } => {
+            TrainingExecutionAdmission::default()
+        }
+    }
+}
+
 /// Choose between the resident and optimized training compositions for a given live budget (`E5`,
 /// `E6`).
 pub fn select_training_composition(
@@ -333,10 +389,26 @@ pub fn select_training_composition(
     if live_budget_bytes < minimum.minimum_bytes {
         return TrainingCompositionSelection::Optimized;
     }
-    if resident_peak_bytes.is_some_and(|resident| live_budget_bytes < resident) {
-        return TrainingCompositionSelection::Optimized;
+    match resident_peak_bytes {
+        Some(resident) if live_budget_bytes < resident => TrainingCompositionSelection::Optimized,
+        Some(_) => TrainingCompositionSelection::Resident,
+        None => {
+            // When no resident anchor peak is recorded, an anchor-backed minimum (e.g. an
+            // optimized anchor without a paired resident anchor) or a live budget right at the
+            // minimum cannot prove the resident composition fits, so select Optimized (`E5`, `E6`).
+            if minimum.source_anchor_id.is_some()
+                || matches!(
+                    minimum.basis,
+                    EvidenceBasis::Measured | EvidenceBasis::AnchorDerived
+                )
+                || live_budget_bytes <= minimum.minimum_bytes
+            {
+                TrainingCompositionSelection::Optimized
+            } else {
+                TrainingCompositionSelection::Resident
+            }
+        }
     }
-    TrainingCompositionSelection::Resident
 }
 
 /// Engage the engine's equivalent memory optimizations on `config` when training admission
@@ -349,7 +421,8 @@ pub fn select_training_composition(
 ///   `gradient_checkpointing` on lanes that implement it (`iris_gradient_checkpointing_lanes`).
 /// - Iris Generation (`iris_3b`): never sets `gradient_checkpointing` (the trainer refuses the
 ///   shared toggle); for full runs, sets `model_options["iris"]["activation_checkpointing"] =
-///   "full"` when currently unset or `"none"`.
+///   "full"` when currently unset, `"none"`, or `"selective_layer"`, and clears any stale
+///   `ac_selective_every` key.
 pub fn apply_optimized_training_composition(
     config: &mut gen_core::TrainingConfig,
     plan: &sceneworks_core::training::TrainingPlan,
@@ -380,6 +453,7 @@ pub fn apply_optimized_training_composition(
                     .and_then(Value::as_str);
                 if matches!(current, None | Some("none" | "selective_layer")) {
                     iris_obj.insert("activation_checkpointing".to_owned(), Value::from("full"));
+                    iris_obj.remove("ac_selective_every");
                     return true;
                 }
                 false
@@ -802,6 +876,55 @@ mod tests {
             json!("full")
         );
 
+        // 2b. Upgrading Iris Generation `selective_layer` + `ac_selective_every: 2` -> `full`
+        //     must remove stale `ac_selective_every` so trainer/curricula validation never rejects
+        //     the upgraded config.
+        let mut iris_selective_cfg = gen_core::TrainingConfig {
+            full_finetune: true,
+            gradient_checkpointing: false,
+            model_options: json!({
+                "iris": {
+                    "activation_checkpointing": "selective_layer",
+                    "ac_selective_every": 2
+                }
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            ..Default::default()
+        };
+        assert!(apply_optimized_training_composition(
+            &mut iris_selective_cfg,
+            &iris_gen_plan,
+            "candle"
+        ));
+        assert!(!iris_selective_cfg.gradient_checkpointing);
+        let upgraded_iris = iris_selective_cfg.model_options["iris"]
+            .as_object()
+            .expect("iris options object");
+        assert_eq!(
+            upgraded_iris.get("activation_checkpointing"),
+            Some(&json!("full"))
+        );
+        assert!(
+            !upgraded_iris.contains_key("ac_selective_every"),
+            "ac_selective_every must be removed when upgrading activation_checkpointing to full"
+        );
+        let iris_target = sceneworks_core::training::iris::iris_generation_target();
+        let mut validated_cfg = iris_target.defaults.clone();
+        validated_cfg
+            .advanced
+            .insert("networkType".to_owned(), json!("full"));
+        validated_cfg.advanced.insert(
+            "iris".to_owned(),
+            iris_selective_cfg.model_options["iris"].clone(),
+        );
+        sceneworks_core::training::iris::validate_iris_training_config(
+            &iris_target,
+            &validated_cfg,
+        )
+        .expect("upgraded Iris config without ac_selective_every must pass curricula validation");
+
         // 3. Iris Depth and Restoration: enables gradient_checkpointing on supported lanes.
         for target_id in ["iris_3b_depth", "iris_3b_restore"] {
             let plan = make_plan(target_id);
@@ -814,8 +937,10 @@ mod tests {
             assert!(cfg.gradient_checkpointing);
         }
 
-        // Selection boundary check: below minimum or below resident peak -> Optimized; at/above
-        // resident peak -> Resident.
+        // 4. Selection boundary checks:
+        //    (a) minimum <= live_budget < resident_peak -> Optimized (no warning);
+        //    (b) live_budget >= resident_peak -> Resident;
+        //    (c) resident_peak == None with optimized anchor -> Optimized.
         let min = ComputedMinimum {
             job_kind: MinimumJobKind::Training,
             model_id: "sdxl".to_owned(),
@@ -840,6 +965,181 @@ mod tests {
         assert_eq!(
             select_training_composition(&min, Some(24 * GIB), 24 * GIB),
             TrainingCompositionSelection::Resident
+        );
+        assert_eq!(
+            select_training_composition(&min, None, 20 * GIB),
+            TrainingCompositionSelection::Optimized,
+            "unknown resident peak with optimized anchor must select Optimized"
+        );
+        assert_eq!(
+            select_training_composition(&min, None, 64 * GIB),
+            TrainingCompositionSelection::Optimized,
+            "unknown resident peak with optimized anchor must select Optimized even with extra headroom"
+        );
+        let floor_min = ComputedMinimum {
+            basis: EvidenceBasis::Floor,
+            source_anchor_id: None,
+            ..min.clone()
+        };
+        assert_eq!(
+            select_training_composition(&floor_min, None, 24 * GIB),
+            TrainingCompositionSelection::Resident,
+            "floor-only minimum strictly below live budget keeps Resident"
+        );
+        assert_eq!(
+            select_training_composition(&floor_min, None, 16 * GIB),
+            TrainingCompositionSelection::Optimized,
+            "live budget at/below floor selects Optimized"
+        );
+    }
+
+    #[test]
+    fn e5_pre_guard_training_admission_selects_composition_without_relying_on_warning() {
+        let store = load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": "train:sdxl:candle:adapter:opt",
+                        "modelId": "sdxl",
+                        "kernel": "sdxl_lora",
+                        "backend": "candle",
+                        "mode": "adapter",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "anchorRank": 16,
+                        "peakBytes": 16 * GIB,
+                        "activationBytesAtAnchor": 2 * GIB
+                    },
+                    {
+                        "id": "train:sdxl:candle:adapter:res",
+                        "modelId": "sdxl",
+                        "kernel": "sdxl_lora",
+                        "backend": "candle",
+                        "mode": "adapter",
+                        "anchorRole": "resident",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "anchorRank": 16,
+                        "peakBytes": 24 * GIB,
+                        "activationBytesAtAnchor": 6 * GIB
+                    },
+                    {
+                        "id": "train:z_image_turbo:candle:adapter:opt",
+                        "modelId": "z_image_turbo",
+                        "kernel": "z_image_lora",
+                        "backend": "candle",
+                        "mode": "adapter",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "anchorRank": 16,
+                        "peakBytes": 14 * GIB,
+                        "activationBytesAtAnchor": 2 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("store parses");
+
+        let registry = MinimumRegistry::default_providers();
+        let deferred = TrainingDeferredRefusalRuleProvider;
+        let providers: [&dyn RefusalRuleProvider; 1] = [&deferred];
+        let sdxl_payload =
+            training_payload("sdxl_lora", "sdxl", 1024, json!({ "networkType": "lora" }));
+        let sdxl_ctx =
+            MinimumLookupContext::new(&JobType::LoraTrain, &sdxl_payload, "candle", Some(&store));
+        let sdxl_resident = crate::admission::compute_training_resident_peak_bytes(&sdxl_ctx);
+        assert_eq!(sdxl_resident, Some(24 * GIB));
+
+        // (a) minimum (16 GiB) <= live_budget (20 GiB) < resident_peak (24 GiB) => Fits (no warning)
+        //     AND selects Optimized composition.
+        let budget_20 = SnapshotBackendBudget::single(
+            "candle",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::from_total_and_free(
+                    BudgetDomain::DeviceVram,
+                    20 * GIB,
+                    20 * GIB,
+                    0,
+                    0,
+                ),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let decision_20 = evaluate_pre_guard_minimum(&sdxl_ctx, &registry, &providers, &budget_20);
+        assert!(
+            matches!(decision_20, PreGuardDecision::Fits { .. }),
+            "20 GiB >= 16 GiB minimum must Fit with no warning, got {decision_20:?}"
+        );
+        let admission_20 = training_execution_admission_from_pre_guard(&decision_20, sdxl_resident);
+        assert_eq!(
+            admission_20,
+            TrainingExecutionAdmission {
+                composition: TrainingCompositionSelection::Optimized,
+                admitted_at_minimum: true,
+            }
+        );
+
+        // (b) live_budget (28 GiB) >= resident_peak (24 GiB) => Fits AND selects Resident
+        //     (independent of any stale Submit-phase warning on the job record).
+        let budget_28 = SnapshotBackendBudget::single(
+            "candle",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::from_total_and_free(
+                    BudgetDomain::DeviceVram,
+                    28 * GIB,
+                    28 * GIB,
+                    0,
+                    0,
+                ),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let decision_28 = evaluate_pre_guard_minimum(&sdxl_ctx, &registry, &providers, &budget_28);
+        assert!(matches!(decision_28, PreGuardDecision::Fits { .. }));
+        let admission_28 = training_execution_admission_from_pre_guard(&decision_28, sdxl_resident);
+        assert_eq!(
+            admission_28,
+            TrainingExecutionAdmission {
+                composition: TrainingCompositionSelection::Resident,
+                admitted_at_minimum: true,
+            }
+        );
+
+        // (c) resident_peak == None with only an optimized anchor recorded => Optimized.
+        let z_payload = training_payload(
+            "z_image_lora",
+            "z_image_turbo",
+            512,
+            json!({ "networkType": "lora" }),
+        );
+        let z_ctx =
+            MinimumLookupContext::new(&JobType::LoraTrain, &z_payload, "candle", Some(&store));
+        let z_resident = crate::admission::compute_training_resident_peak_bytes(&z_ctx);
+        assert_eq!(z_resident, None);
+        let z_decision = evaluate_pre_guard_minimum(&z_ctx, &registry, &providers, &budget_28);
+        assert!(matches!(z_decision, PreGuardDecision::Fits { .. }));
+        let z_admission = training_execution_admission_from_pre_guard(&z_decision, z_resident);
+        assert_eq!(
+            z_admission,
+            TrainingExecutionAdmission {
+                composition: TrainingCompositionSelection::Optimized,
+                admitted_at_minimum: true,
+            }
         );
     }
 }

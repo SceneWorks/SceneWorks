@@ -6291,6 +6291,7 @@ impl OptimizedTrainingScaleRequest {
         let same_rank = match anchor.mode {
             TrainingAnchorMode::Adapter => match (self.rank, anchor.anchor_rank) {
                 (Some(r), Some(a)) => r.max(1) == a.max(1),
+                (Some(r), None) if anchor.trainable_state_bytes_per_rank > 0 => r.max(1) == 16,
                 (None, _) | (_, None) => true,
             },
             TrainingAnchorMode::Full
@@ -6363,7 +6364,8 @@ impl TrainingMemoryAnchor {
             .checked_mul(u128::from(request.height))?
             .checked_mul(u128::from(request.batch_size))?;
 
-        let anc_act = self.effective_anchor_activation_bytes();
+        let peak = u128::from(self.peak_bytes);
+        let anc_act = self.effective_anchor_activation_bytes().min(peak);
         let req_act = if req_area_batch == anc_area_batch {
             anc_act
         } else {
@@ -6388,7 +6390,6 @@ impl TrainingMemoryAnchor {
 
         let anc_var = anc_act.saturating_add(anc_opt);
         let req_var = req_act.saturating_add(req_opt);
-        let peak = u128::from(self.peak_bytes);
         let fixed_floor = peak.saturating_sub(anc_var);
         let per_rank = if req_var >= anc_var {
             peak.saturating_add(req_var - anc_var)
@@ -6434,6 +6435,12 @@ fn validate_training_anchors(store: &MemoryAnchorStore) -> Result<(), String> {
             return Err(format!(
                 "training memory anchor {} must have positive width, height, batch size, and peakBytes",
                 anchor.id
+            ));
+        }
+        if anchor.activation_bytes_at_anchor > anchor.peak_bytes {
+            return Err(format!(
+                "training memory anchor {} has activationBytesAtAnchor ({}) > peakBytes ({})",
+                anchor.id, anchor.activation_bytes_at_anchor, anchor.peak_bytes
             ));
         }
         let identity = (

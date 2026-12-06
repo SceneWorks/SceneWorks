@@ -372,10 +372,12 @@ async fn run_utility_job_inner(
             // source guard, downloader, or evictor touches any model file. Refuses only where today's
             // catalog-only refusal rule refuses (e.g. Iris training); emits a job memory warning
             // otherwise and continues to today's decision point unchanged.
-            if let Some(warning) = evaluate_worker_pre_guard_minimum(settings, &job).await? {
+            let pre_guard = evaluate_worker_pre_guard_minimum(settings, &job).await?;
+            if let Some(warning) = pre_guard.warning {
                 job.memory_warning = Some(warning.clone());
                 progress::report_memory_warning(api, settings, &job.id, &warning).await;
             }
+            let training_admission = pre_guard.training_admission;
             // sc-19708: the ONE pre-loader guard. Typed model-source admission happens here for every
             // job type, before any handler runs; handlers never carry availability or cache policy.
             //
@@ -474,6 +476,7 @@ async fn run_utility_job_inner(
                     &dispatch_job,
                     &shutdown,
                     source_guard.portable_aux(),
+                    training_admission,
                 ),
             )
             .await;
@@ -556,6 +559,11 @@ fn reconcile_oom_guard_result(
     }
 }
 
+struct PreGuardOutcome {
+    warning: Option<crate::admission::MemoryWarning>,
+    training_admission: crate::admission::training::TrainingExecutionAdmission,
+}
+
 /// Pre-source-guard minimum-memory check (`SW-7417`, `E3`, `E5`).
 ///
 /// Computes the catalog-only minimum FIRST (so unrouted utility/download/CLIP jobs never run a
@@ -564,7 +572,7 @@ fn reconcile_oom_guard_result(
 async fn evaluate_worker_pre_guard_minimum(
     settings: &Settings,
     job: &JobSnapshot,
-) -> Result<Option<crate::admission::MemoryWarning>, (&'static str, WorkerError)> {
+) -> Result<PreGuardOutcome, (&'static str, WorkerError)> {
     let backend = crate::portable_runtime_backend(settings);
     let visible_devices = crate::iris_dist::visible_training_devices(settings);
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
@@ -584,8 +592,29 @@ async fn evaluate_worker_pre_guard_minimum(
         },
     )
     .await;
+    let resident_peak_bytes =
+        if matches!(job.job_type, JobType::LoraTrain | JobType::ControlTraining) {
+            let lookup_ctx = crate::admission::MinimumLookupContext::new(
+                &job.job_type,
+                &job.payload,
+                backend,
+                store,
+            )
+            .with_visible_devices(visible_devices);
+            crate::admission::compute_training_resident_peak_bytes(&lookup_ctx)
+        } else {
+            None
+        };
+    let training_admission =
+        crate::admission::training::training_execution_admission_from_pre_guard(
+            &decision,
+            resident_peak_bytes,
+        );
     match decision {
-        crate::admission::PreGuardDecision::Abstain { .. } => Ok(None),
+        crate::admission::PreGuardDecision::Abstain { .. } => Ok(PreGuardOutcome {
+            warning: None,
+            training_admission,
+        }),
         crate::admission::PreGuardDecision::Fits {
             minimum,
             live_budget_bytes,
@@ -594,14 +623,20 @@ async fn evaluate_worker_pre_guard_minimum(
                 Some(minimum.minimum_bytes),
                 Some(live_budget_bytes),
             );
-            Ok(None)
+            Ok(PreGuardOutcome {
+                warning: None,
+                training_admission,
+            })
         }
         crate::admission::PreGuardDecision::Warn { minimum, warning } => {
             crate::memory_guard::record_active_job_memory_context(
                 Some(minimum.minimum_bytes),
                 Some(warning.budget_bytes),
             );
-            Ok(Some(warning))
+            Ok(PreGuardOutcome {
+                warning: Some(warning),
+                training_admission,
+            })
         }
         crate::admission::PreGuardDecision::Refuse { refusal, .. } => Err((
             pre_guard_failure_label(&job.job_type),
@@ -688,6 +723,7 @@ fn pre_guard_failure_label(job_type: &JobType) -> &'static str {
 }
 
 /// Route the claimed type without changing its handler or lane-specific failure label.
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_utility_job(
     api: &ApiClient,
     settings: &Settings,
@@ -695,6 +731,7 @@ async fn dispatch_utility_job(
     job: &JobSnapshot,
     shutdown: &gen_core::CancelFlag,
     portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
+    training_admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> Result<(), (&'static str, WorkerError)> {
     match job.job_type {
         JobType::Placeholder => run_placeholder_job(api, settings, job, shutdown)
@@ -774,7 +811,7 @@ async fn dispatch_utility_job(
         // routes only MLX-native families here (jobs_store::training_job_is_mlx_eligible);
         // unsupported shapes are refused and remain queued for a compatible native trainer.
         // Off macOS the execute capability is advertised only by a linked native trainer.
-        JobType::LoraTrain => run_lora_train_job(api, settings, job)
+        JobType::LoraTrain => run_lora_train_job(api, settings, job, training_admission)
             .await
             .map_err(|error| ("LoRA training failed.", error)),
         // ControlNet Training Studio (epic 10159, sc-10162): render the per-image control
@@ -783,7 +820,7 @@ async fn dispatch_utility_job(
         // routing gate keeps it on a candle worker (or the linked mlx build), the stub fails loudly
         // elsewhere.
         JobType::ControlTraining => {
-            control_training_jobs::run_control_training_job(api, settings, job)
+            control_training_jobs::run_control_training_job(api, settings, job, training_admission)
                 .await
                 .map_err(|error| ("ControlNet training failed.", error))
         }

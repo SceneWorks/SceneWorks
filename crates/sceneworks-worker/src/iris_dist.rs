@@ -144,6 +144,11 @@ impl RankWorld {
 pub(crate) struct RankSpec {
     pub job_id: String,
     pub plan: TrainingPlan,
+    /// Whether pre-guard training admission selected the optimized composition (`SW-7422` /
+    /// `MMA-6`, `E5`, `E6`). Applied to the rank's runtime `gen_core::TrainingConfig` without
+    /// mutating the persisted plan.
+    #[serde(default)]
+    pub optimized_composition: bool,
 }
 
 /// A typed distributed failure on the wire.
@@ -525,6 +530,22 @@ fn run_rank_process_with(
         drop(request);
         crate::training_jobs::finish_prepared_input_operation(Ok(()), inputs)
     };
+    if spec.optimized_composition
+        && crate::admission::training::apply_optimized_training_composition(
+            &mut request.config,
+            &spec.plan,
+            crate::iris_training::training_lane(),
+        )
+    {
+        tracing::info!(
+            event = "iris_rank_selected_optimized_composition",
+            job_id = %spec.job_id,
+            rank = world.rank,
+            kernel = %spec.plan.target.kernel,
+            base_model = %spec.plan.target.base_model,
+            "Iris rank engaged optimized training memory composition"
+        );
+    }
     if let Err(error) = apply_rank_world(&mut request.config.model_options, world) {
         let _ = finish(request, prepared_inputs);
         return fail(out, format!("iris distributed: split world: {error}"));
@@ -726,10 +747,12 @@ fn free_loopback_port() -> std::io::Result<u16> {
 /// Coordinate `world_size` rank processes of an Iris plan until they finish: rank 0's events go to
 /// `tx`, `cancel` fans out, and the outcome is rank 0's export or a typed failure. Blocking.
 #[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_rank_fleet(
     settings: &crate::settings::Settings,
     job_id: &str,
     plan: &TrainingPlan,
+    optimized_composition: bool,
     launcher: &dyn RankLauncher,
     tx: &tokio::sync::mpsc::Sender<crate::training_jobs::TrainEvent>,
     cancel: &gen_core::CancelFlag,
@@ -738,6 +761,7 @@ pub(crate) fn drive_rank_fleet(
         settings,
         job_id,
         plan,
+        optimized_composition,
         launcher,
         tx,
         cancel,
@@ -746,10 +770,12 @@ pub(crate) fn drive_rank_fleet(
 }
 
 #[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_rank_fleet_with(
     settings: &crate::settings::Settings,
     job_id: &str,
     plan: &TrainingPlan,
+    optimized_composition: bool,
     launcher: &dyn RankLauncher,
     tx: &tokio::sync::mpsc::Sender<crate::training_jobs::TrainEvent>,
     cancel: &gen_core::CancelFlag,
@@ -759,7 +785,8 @@ pub(crate) fn drive_rank_fleet_with(
     use crate::training_jobs::TrainEvent;
 
     let world_size = fleet_world_size(plan);
-    // The spec lives in a private (0700) directory under the data dir; it holds the plan only.
+    // The spec lives in a private (0700) directory under the data dir; it holds the plan and
+    // runtime composition flag only.
     let tmp_root = settings.data_dir.join("tmp");
     std::fs::create_dir_all(&tmp_root)?;
     let spec_dir = tempfile::Builder::new()
@@ -771,6 +798,7 @@ pub(crate) fn drive_rank_fleet_with(
         serde_json::to_vec(&RankSpec {
             job_id: job_id.to_owned(),
             plan: plan.clone(),
+            optimized_composition,
         })
         .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?,
     )?;
@@ -1383,6 +1411,7 @@ mod tests {
                 "dataDir": std::env::var("SCENEWORKS_DATA_DIR").ok(),
                 "specJob": spec.as_ref().ok().map(|spec| spec.job_id.clone()),
                 "specKernel": spec.as_ref().ok().map(|spec| spec.plan.target.kernel.clone()),
+                "specOptimizedComposition": spec.as_ref().ok().map(|spec| spec.optimized_composition),
             }))
             .unwrap(),
         )
@@ -1585,6 +1614,15 @@ mod tests {
     }
 
     fn drive(behavior: &'static str, world: u64, cancel_after: Option<Duration>) -> Drive {
+        drive_with_composition(behavior, world, cancel_after, false)
+    }
+
+    fn drive_with_composition(
+        behavior: &'static str,
+        world: u64,
+        cancel_after: Option<Duration>,
+        optimized_composition: bool,
+    ) -> Drive {
         let data = tempfile::tempdir().unwrap();
         let records = tempfile::tempdir().unwrap();
         let plan = fleet_plan(
@@ -1611,6 +1649,7 @@ mod tests {
             &settings,
             "job-fleet",
             &plan,
+            optimized_composition,
             &launcher,
             &tx,
             &cancel,
@@ -1756,5 +1795,193 @@ mod tests {
         );
         // Bounded: the hanging rank was killed after the 2 s grace, not waited out (300 s).
         assert!(run.elapsed < Duration::from_secs(60), "{:?}", run.elapsed);
+    }
+
+    #[test]
+    fn multi_rank_spec_propagates_optimized_composition_and_applies_full_ac() {
+        use std::sync::{Arc, Mutex};
+
+        // 1. Coordinator propagates `optimizedComposition: true` to every child rank via RankSpec.
+        let run = drive_with_composition("complete", 2, None, true);
+        assert!(run.outcome.is_ok(), "{:?}", run.outcome);
+        assert_eq!(run.records.len(), 2);
+        for record in &run.records {
+            assert_eq!(
+                record["specOptimizedComposition"],
+                json!(true),
+                "every child rank must receive optimizedComposition=true in RankSpec"
+            );
+        }
+
+        // 2. Child rank applies `"full"` activation checkpointing (and removes stale
+        //    `ac_selective_every`) to its runtime `gen_core::TrainingConfig` without mutating
+        //    `spec.plan`.
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", ""),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let data_holder = tempfile::tempdir().unwrap();
+        let data = data_holder.path().canonicalize().unwrap();
+        let stage = |repo: &str, revision: &str, file: &str| -> PathBuf {
+            let snapshot = sceneworks_core::hf_home::huggingface_repo_cache_path(&data, repo)
+                .unwrap()
+                .join("snapshots")
+                .join(revision);
+            let path = snapshot.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            let refs = sceneworks_core::hf_home::huggingface_repo_cache_path(&data, repo)
+                .unwrap()
+                .join("refs");
+            std::fs::create_dir_all(&refs).unwrap();
+            std::fs::write(refs.join("main"), revision).unwrap();
+            snapshot
+        };
+        let mut backbone = PathBuf::new();
+        for file in ["config.yaml", "model.safetensors"] {
+            backbone = stage(
+                "speridlabs/iris-3b",
+                "7445443349bc9abe3c96f01ff793e2098ca012b3",
+                file,
+            );
+        }
+        std::fs::write(
+            backbone.join("config.yaml"),
+            crate::iris_test_weights::RELEASE_CONFIG_YAML,
+        )
+        .unwrap();
+        for file in [
+            "config.json",
+            "generation_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors.index.json",
+            "model-00001-of-00002.safetensors",
+        ] {
+            stage(
+                "Qwen/Qwen3-VL-4B-Instruct",
+                "ebb281ec70b05090aa6165b016eac8ec08e71b17",
+                file,
+            );
+        }
+
+        let mut plan = fleet_plan(
+            &data,
+            json!({
+                "activation_checkpointing": "selective_layer",
+                "ac_selective_every": 2,
+                "dist": {"strategy": "ddp", "world": {"world_size": 2, "share_device": true}}
+            }),
+        );
+        plan.config
+            .advanced
+            .insert("networkType".to_owned(), json!("full"));
+        plan.target.base_model_path = backbone.display().to_string();
+
+        // Verify JSON round-trip preserves `optimizedComposition` and defaults to `false` when
+        // omitted.
+        let spec = RankSpec {
+            job_id: "job-opt-rank".to_owned(),
+            plan: plan.clone(),
+            optimized_composition: true,
+        };
+        let serialized = serde_json::to_vec(&spec).expect("RankSpec serializes");
+        let parsed: RankSpec = serde_json::from_slice(&serialized).expect("RankSpec parses");
+        assert!(parsed.optimized_composition);
+
+        let legacy_json = json!({ "jobId": "job-legacy", "plan": plan });
+        let parsed_legacy: RankSpec =
+            serde_json::from_value(legacy_json).expect("legacy RankSpec defaults flag to false");
+        assert!(!parsed_legacy.optimized_composition);
+
+        struct CapturingTrainer {
+            descriptor: gen_core::TrainerDescriptor,
+            seen_config: Arc<Mutex<Option<gen_core::TrainingConfig>>>,
+        }
+        impl gen_core::Trainer for CapturingTrainer {
+            fn descriptor(&self) -> &gen_core::TrainerDescriptor {
+                &self.descriptor
+            }
+            fn validate(&self, request: &gen_core::TrainingRequest) -> gen_core::Result<()> {
+                *self.seen_config.lock().unwrap() = Some(request.config.clone());
+                Ok(())
+            }
+            fn train(
+                &mut self,
+                request: &gen_core::TrainingRequest,
+                _on_progress: &mut dyn FnMut(gen_core::TrainingProgress),
+            ) -> gen_core::Result<gen_core::TrainingOutput> {
+                Ok(gen_core::TrainingOutput {
+                    adapter_path: request.output_dir.join(&request.file_name),
+                    steps: 1,
+                    final_loss: 0.1,
+                })
+            }
+        }
+
+        let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
+        settings.data_dir = data.clone();
+        let descriptor = crate::inference_runtime::trainer_descriptor("iris_3b")
+            .expect("iris_3b trainer descriptor");
+        let seen_config = Arc::new(Mutex::new(None));
+        let seen_clone = Arc::clone(&seen_config);
+        let world = RankWorld {
+            rank: 1,
+            world_size: 2,
+            master_addr: "127.0.0.1".to_owned(),
+            master_port: 41234,
+        };
+        let mut out = Vec::new();
+        let code = run_rank_process_using(
+            &parsed,
+            &world,
+            &settings,
+            move |_engine, _spec| {
+                Ok(Box::new(CapturingTrainer {
+                    descriptor,
+                    seen_config: seen_clone,
+                }) as Box<dyn gen_core::Trainer>)
+            },
+            std::io::Cursor::new(Vec::<u8>::new()),
+            &mut out,
+        );
+        assert_eq!(
+            code,
+            0,
+            "child rank must succeed, stdout: {}",
+            String::from_utf8_lossy(&out)
+        );
+        let runtime_cfg = seen_config
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("trainer received runtime TrainingConfig");
+        assert!(runtime_cfg.full_finetune);
+        assert!(
+            !runtime_cfg.gradient_checkpointing,
+            "Iris generation must never flip gradient_checkpointing"
+        );
+        let iris_opts = runtime_cfg.model_options["iris"]
+            .as_object()
+            .expect("iris options object");
+        assert_eq!(
+            iris_opts.get("activation_checkpointing"),
+            Some(&json!("full")),
+            "child rank must engage full activation checkpointing"
+        );
+        assert!(
+            !iris_opts.contains_key("ac_selective_every"),
+            "child rank must remove stale ac_selective_every when upgrading to full"
+        );
+        // Persisted plan itself stays untouched.
+        assert_eq!(
+            parsed.plan.config.advanced["iris"]["activation_checkpointing"],
+            json!("selective_layer")
+        );
+        assert_eq!(
+            parsed.plan.config.advanced["iris"]["ac_selective_every"],
+            json!(2)
+        );
     }
 }

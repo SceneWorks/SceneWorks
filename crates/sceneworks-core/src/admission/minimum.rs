@@ -509,12 +509,28 @@ fn training_network_type(config: &TrainingConfig) -> &str {
         .unwrap_or("lora")
 }
 
-fn compute_training_minimum_inner(
-    ctx: &MinimumLookupContext<'_>,
-    iris_only: bool,
-) -> Option<MinimumResolution> {
+struct ResolvedTrainingQuery {
+    plan: TrainingPlanRef,
+    lane: &'static str,
+    anchor_backend: AnchorBackend,
+    domain: BudgetDomain,
+    is_iris: bool,
+    mode: TrainingAnchorMode,
+    scale_req: OptimizedTrainingScaleRequest,
+    tier_label: String,
+    base_tier: Option<String>,
+    iris_objective: Option<IrisObjective>,
+}
+
+enum TrainingQueryParse {
+    NotApplicable,
+    Unresolved(MinimumResolution),
+    Resolved(Box<ResolvedTrainingQuery>),
+}
+
+fn parse_training_query(ctx: &MinimumLookupContext<'_>, iris_only: bool) -> TrainingQueryParse {
     if !matches!(ctx.job_type, JobType::LoraTrain | JobType::ControlTraining) {
-        return None;
+        return TrainingQueryParse::NotApplicable;
     }
     if ctx
         .payload
@@ -522,14 +538,21 @@ fn compute_training_minimum_inner(
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        return None;
+        return TrainingQueryParse::NotApplicable;
     }
-    let plan: TrainingPlanRef = serde_json::from_value(ctx.payload.get("plan")?.clone()).ok()?;
+    let Some(plan_val) = ctx.payload.get("plan") else {
+        return TrainingQueryParse::NotApplicable;
+    };
+    let Ok(plan) = serde_json::from_value::<TrainingPlanRef>(plan_val.clone()) else {
+        return TrainingQueryParse::NotApplicable;
+    };
     let is_iris = is_iris_training_kernel(&plan.target.kernel);
     if iris_only && (!matches!(ctx.job_type, JobType::LoraTrain) || !is_iris) {
-        return None;
+        return TrainingQueryParse::NotApplicable;
     }
-    let lane = normalize_backend(ctx.backend)?;
+    let Some(lane) = normalize_backend(ctx.backend) else {
+        return TrainingQueryParse::NotApplicable;
+    };
     let anchor_backend = if lane == "mlx" {
         AnchorBackend::Mlx
     } else {
@@ -545,7 +568,7 @@ fn compute_training_minimum_inner(
 
     let (mode, scale_req, tier_label, base_tier, iris_objective) = if is_iris {
         let Some(objective) = IrisObjective::from_base_model(&plan.target.base_model) else {
-            return Some(MinimumResolution::None {
+            return TrainingQueryParse::Unresolved(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Training),
                 reason: format!(
                     "unknown Iris training base model {}",
@@ -579,8 +602,8 @@ fn compute_training_minimum_inner(
     } else if is_control {
         let (width, height) = training_max_canvas(&plan.config);
         let req = OptimizedTrainingScaleRequest::new(width, height, plan.config.batch_size.max(1));
-        let base_tier = training_base_tier(&plan.config);
-        let tier_label = match base_tier {
+        let base_tier = training_base_tier(&plan.config).map(str::to_owned);
+        let tier_label = match base_tier.as_deref() {
             Some(bt) => format!("{bt}:control"),
             None => "control".to_owned(),
         };
@@ -614,45 +637,98 @@ fn compute_training_minimum_inner(
         if !is_full {
             req = req.with_rank(plan.config.rank.max(1));
         }
-        let base_tier = training_base_tier(&plan.config);
-        let tier_label = match base_tier {
+        let base_tier = training_base_tier(&plan.config).map(str::to_owned);
+        let tier_label = match base_tier.as_deref() {
             Some(bt) => format!("{bt}:{}", mode.as_key()),
             None => mode.as_key().to_owned(),
         };
         (mode, req, tier_label, base_tier, None)
     };
 
+    TrainingQueryParse::Resolved(Box::new(ResolvedTrainingQuery {
+        plan,
+        lane,
+        anchor_backend,
+        domain,
+        is_iris,
+        mode,
+        scale_req,
+        tier_label,
+        base_tier,
+        iris_objective,
+    }))
+}
+
+/// Compute the scaled resident training anchor peak (bytes) for a training request when the anchor
+/// store carries a resident anchor for that cell (`SW-7422` / `MMA-6`, `E5`, `E6`).
+///
+/// Returns `None` when the job is not a training run, no store is supplied, or the cell has no
+/// resident training anchor recorded (for instance, when only an optimized anchor exists).
+pub fn compute_training_resident_peak_bytes(ctx: &MinimumLookupContext<'_>) -> Option<u64> {
+    let store = ctx.store?;
+    let TrainingQueryParse::Resolved(query) = parse_training_query(ctx, false) else {
+        return None;
+    };
+    let mut key = TrainingAnchorKey::new(
+        &query.plan.target.base_model,
+        query.anchor_backend,
+        query.mode,
+    )
+    .with_kernel(&query.plan.target.kernel);
+    if let Some(bt) = query.base_tier.as_deref() {
+        key = key.with_tier(bt);
+    }
+    let pair = store.training_anchors_for(&key);
+    pair.resident
+        .and_then(|resident| resident.scale_training_peak(&query.scale_req))
+}
+
+fn compute_training_minimum_inner(
+    ctx: &MinimumLookupContext<'_>,
+    iris_only: bool,
+) -> Option<MinimumResolution> {
+    let query = match parse_training_query(ctx, iris_only) {
+        TrainingQueryParse::NotApplicable => return None,
+        TrainingQueryParse::Unresolved(res) => return Some(res),
+        TrainingQueryParse::Resolved(query) => query,
+    };
+
     // 1. Measured/derived training anchor row from the store (preferred for every training kind,
     //    including Iris-3B; E1, E2, E10). Never consults loader-closure currency (E7).
     if let Some(store) = ctx.store {
-        let mut key = TrainingAnchorKey::new(&plan.target.base_model, anchor_backend, mode)
-            .with_kernel(&plan.target.kernel);
-        if let Some(bt) = base_tier {
+        let mut key = TrainingAnchorKey::new(
+            &query.plan.target.base_model,
+            query.anchor_backend,
+            query.mode,
+        )
+        .with_kernel(&query.plan.target.kernel);
+        if let Some(bt) = query.base_tier.as_deref() {
             key = key.with_tier(bt);
         }
         let pair = store.training_anchors_for(&key);
         if let Some(anchor) = pair.optimized.or(pair.resident).or(pair.interim_source) {
-            if let Some(minimum_bytes) = anchor.scale_training_peak(&scale_req) {
-                let basis =
-                    if anchor.anchor_role.is_optimized() && scale_req.is_exact_match_for(anchor) {
-                        EvidenceBasis::Measured
-                    } else {
-                        EvidenceBasis::AnchorDerived
-                    };
+            if let Some(minimum_bytes) = anchor.scale_training_peak(&query.scale_req) {
+                let basis = if anchor.anchor_role.is_optimized()
+                    && query.scale_req.is_exact_match_for(anchor)
+                {
+                    EvidenceBasis::Measured
+                } else {
+                    EvidenceBasis::AnchorDerived
+                };
                 // Anchor peaks are raw measured peaks (not reserve-padded): Iris MLX uses
                 // `MLX_OS_APP_RESERVE_GB` (4.0 GiB), while every other training anchor uses the
                 // backend's standard SW-F352 reserve.
-                let reserve_rule = if is_iris && lane == "mlx" {
+                let reserve_rule = if query.is_iris && query.lane == "mlx" {
                     MinimumReserveRule::AtLeastBytes(gib_to_bytes(MLX_OS_APP_RESERVE_GB))
                 } else {
                     MinimumReserveRule::BackendDefault
                 };
                 return Some(MinimumResolution::Resolved(ComputedMinimum {
                     job_kind: MinimumJobKind::Training,
-                    model_id: plan.target.base_model,
-                    tier: tier_label,
-                    backend: lane.to_owned(),
-                    domain,
+                    model_id: query.plan.target.base_model,
+                    tier: query.tier_label,
+                    backend: query.lane.to_owned(),
+                    domain: query.domain,
                     minimum_bytes,
                     basis,
                     source_anchor_id: Some(anchor.id.clone()),
@@ -666,35 +742,35 @@ fn compute_training_minimum_inner(
 
     // 2. Iris floor fallback (`basis: Floor`, kept for the 6 declared adapter rows and for
     //    unanchored Iris cells until the MMA-9 campaign records training anchors; E10).
-    if let Some(objective) = iris_objective {
+    if let Some(objective) = query.iris_objective {
         let floor = if objective == IrisObjective::Generation {
-            curricula::iris_run_memory_floor(lane, &plan.config, ctx.visible_devices)
+            curricula::iris_run_memory_floor(query.lane, &query.plan.config, ctx.visible_devices)
         } else {
-            iris_objective_memory_floor(objective, lane, &plan.config)
+            iris_objective_memory_floor(objective, query.lane, &query.plan.config)
         };
         let Some(floor) = floor else {
             return Some(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Training),
                 reason: format!(
-                    "no Iris training floor declared for {} on {lane}",
-                    plan.target.base_model
+                    "no Iris training floor declared for {} on {}",
+                    query.plan.target.base_model, query.lane
                 ),
             });
         };
         let minimum_bytes = u64::from(floor.gib).saturating_mul(BYTES_PER_GIB);
         // Iris MLX floors are judged against unified memory minus `MLX_OS_APP_RESERVE_GB` (4.0 GiB),
         // whereas Iris Candle floors already fold dedicated-VRAM allocator slack into each table row.
-        let reserve_rule = if lane == "mlx" {
+        let reserve_rule = if query.lane == "mlx" {
             MinimumReserveRule::AtLeastBytes(gib_to_bytes(MLX_OS_APP_RESERVE_GB))
         } else {
             MinimumReserveRule::IncludedInMinimum
         };
         return Some(MinimumResolution::Resolved(ComputedMinimum {
             job_kind: MinimumJobKind::Training,
-            model_id: plan.target.base_model,
-            tier: tier_label,
-            backend: lane.to_owned(),
-            domain,
+            model_id: query.plan.target.base_model,
+            tier: query.tier_label,
+            backend: query.lane.to_owned(),
+            domain: query.domain,
             minimum_bytes,
             basis: EvidenceBasis::Floor,
             source_anchor_id: None,
@@ -708,9 +784,10 @@ fn compute_training_minimum_inner(
     Some(MinimumResolution::None {
         job_kind: Some(MinimumJobKind::Training),
         reason: format!(
-            "no training anchor for {} ({lane}/{})",
-            plan.target.base_model,
-            mode.as_key()
+            "no training anchor for {} ({}/{})",
+            query.plan.target.base_model,
+            query.lane,
+            query.mode.as_key()
         ),
     })
 }

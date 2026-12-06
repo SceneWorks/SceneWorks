@@ -212,6 +212,7 @@ pub(crate) async fn run_lora_train_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> WorkerResult<()> {
     let plan = parse_plan(&job.payload)?;
     let dry_run = job
@@ -222,7 +223,7 @@ pub(crate) async fn run_lora_train_job(
     if dry_run {
         run_training_dry_run(api, settings, job, &plan).await
     } else {
-        run_training_execution(api, settings, job, &plan).await
+        run_training_execution_with_admission(api, settings, job, &plan, admission).await
     }
 }
 
@@ -3366,19 +3367,40 @@ where
     preflight_training_run_async(api, settings, &job.id, plan, false).await
 }
 
-#[cfg(native_lane)]
+#[cfg(all(test, native_lane))]
 pub(crate) async fn run_training_execution(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &TrainingPlan,
 ) -> WorkerResult<()> {
-    run_training_execution_using(
+    run_training_execution_with_admission(
         api,
         settings,
         job,
         plan,
+        crate::admission::training::TrainingExecutionAdmission::default(),
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+pub(crate) async fn run_training_execution_with_admission(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    plan: &TrainingPlan,
+    admission: crate::admission::training::TrainingExecutionAdmission,
+) -> WorkerResult<()> {
+    run_training_execution_drive_observing_cancel(
+        api,
+        settings,
+        job,
+        plan,
+        admission,
         crate::inference_runtime::load_trainer,
+        std::sync::Arc::new(crate::iris_dist::CurrentExeLauncher),
+        |_| {},
     )
     .await
 }
@@ -3429,6 +3451,7 @@ pub(crate) async fn run_training_execution_drive(
         settings,
         job,
         plan,
+        crate::admission::training::TrainingExecutionAdmission::default(),
         load_trainer,
         launcher,
         |_| {},
@@ -3437,11 +3460,13 @@ pub(crate) async fn run_training_execution_drive(
 }
 
 #[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_training_execution_drive_observing_cancel(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &TrainingPlan,
+    admission: crate::admission::training::TrainingExecutionAdmission,
     load_trainer: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn gen_core::Trainer>>
         + Send
         + 'static,
@@ -3462,22 +3487,41 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     // Iris-3B (sc-25685/sc-25686): the declared memory floor refuses an undersized host BEFORE the
     // model loads, and the trainer's unused-tail condition (it prints it on stderr only) is put in
     // the job — progress message, structured log event and the result.
-    let run_notes = if sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel)
-    {
-        match iris_training_preflight(api, settings, job, plan, &prepared_run.request, backend)
+    // Under SW-7422 (D4/E5): when pre-guard already admitted the job at or above its measured
+    // minimum (`admission.admitted_at_minimum`), `iris_training_preflight` honors D4 and never
+    // refuses on the legacy floor table; instead it engages the optimized composition.
+    let (run_notes, d4_overrode_legacy_floor) =
+        if sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel) {
+            match iris_training_preflight(
+                api,
+                settings,
+                job,
+                plan,
+                &prepared_run.request,
+                backend,
+                admission,
+            )
             .await
-        {
-            Ok(notes) => notes,
-            Err(error) => return prepared_run.finish(Err(error)),
-        }
-    } else {
-        JsonObject::new()
-    };
+            {
+                Ok(preflight) => preflight,
+                Err(error) => return prepared_run.finish(Err(error)),
+            }
+        } else {
+            (JsonObject::new(), false)
+        };
 
-    // SW-7422 (MMA-6 / E5, E6): when minimum-memory admission warned that the host is below the
-    // training minimum, run in the engine's optimized composition (gradient/activation
-    // checkpointing + cached latents/text embeddings where the trainer supports them).
-    if job.memory_warning.is_some()
+    // SW-7422 (MMA-6 / D4, E5, E6): engage the optimized composition whenever the claiming
+    // worker's pre-guard selection chose `Optimized` (including jobs admitted at/above minimum
+    // below resident peak with no warning, and D4 overrides) — never keyed on `job.memory_warning`
+    // (which would miss Fits-below-resident runs and misfire on stale submit warnings).
+    let effective_composition = if d4_overrode_legacy_floor {
+        crate::admission::training::TrainingCompositionSelection::Optimized
+    } else {
+        admission.composition
+    };
+    let engage_optimized = effective_composition
+        == crate::admission::training::TrainingCompositionSelection::Optimized;
+    if engage_optimized
         && crate::admission::training::apply_optimized_training_composition(
             &mut prepared_run.request.config,
             plan,
@@ -3489,7 +3533,9 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
             job_id = %job.id,
             kernel = %plan.target.kernel,
             base_model = %plan.target.base_model,
-            "training job running below minimum selected optimized memory composition"
+            admitted_at_minimum = admission.admitted_at_minimum,
+            d4_overrode_legacy_floor,
+            "training job selected optimized memory composition"
         );
     }
 
@@ -3612,6 +3658,7 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
                 &fleet_settings,
                 &fleet_job_id,
                 &fleet_plan,
+                engage_optimized,
                 launcher.as_ref(),
                 &tx,
                 &fleet_cancel,
@@ -3717,8 +3764,10 @@ async fn evict_training_resident_engines(job_id: &str) -> WorkerResult<()> {
 }
 
 /// The Iris-only pre-load gate of [`run_training_execution_using`]: refuse a host under the
-/// declared memory floor (never admitted unbounded), and report the trainer's unused-tail condition.
-/// Returns the notes folded into the completion result (`dataWalk`, `warnings`).
+/// declared memory floor (never admitted unbounded unless pre-guard already admitted at/above a
+/// measured minimum per `D4`), and report the trainer's unused-tail condition. Returns `(notes,
+/// d4_overrode_legacy_floor)` folded into the completion result (`dataWalk`, `warnings`) and
+/// composition selection.
 #[cfg(native_lane)]
 async fn iris_training_preflight(
     api: &ApiClient,
@@ -3727,7 +3776,8 @@ async fn iris_training_preflight(
     plan: &TrainingPlan,
     request: &TrainingRequest,
     backend: &str,
-) -> WorkerResult<JsonObject> {
+    admission: crate::admission::training::TrainingExecutionAdmission,
+) -> WorkerResult<(JsonObject, bool)> {
     let lane = crate::iris_training::training_lane();
     #[cfg(target_os = "macos")]
     let capacity = {
@@ -3751,6 +3801,7 @@ async fn iris_training_preflight(
     ) {
         return Err(WorkerError::InvalidPayload(refusal));
     }
+    let mut d4_overrode_legacy_floor = false;
     if let crate::admission::AdmissionDecision::Refuse(refusal) =
         crate::admission::training::admit_iris_training_worker(
             lane,
@@ -3760,7 +3811,21 @@ async fn iris_training_preflight(
             capacity,
         )
     {
-        return Err(crate::admission::refusal_to_worker_error(refusal));
+        if admission.admitted_at_minimum {
+            // D4 / E5: live budget already covered the measured/derived minimum before the source
+            // guard, so no memory refusal happens at any phase; engage the optimized composition.
+            d4_overrode_legacy_floor = true;
+            tracing::info!(
+                event = "iris_training_preflight_d4_admitted_at_minimum",
+                job_id = %job.id,
+                base_model = %plan.target.base_model,
+                lane,
+                legacy_refusal = %refusal.message,
+                "Iris training admitted at/above minimum (D4); skipping legacy floor refusal and engaging optimized composition"
+            );
+        } else {
+            return Err(crate::admission::refusal_to_worker_error(refusal));
+        }
     }
     // S7: a generation run needs the pinned root backbone AND the Qwen3-VL text encoder — repeated
     // here (cache-only, nothing downloads) so a job enqueued before an uninstall is refused with
@@ -3803,7 +3868,7 @@ async fn iris_training_preflight(
         request.items.len(),
         request.config.batch_size.max(1) as usize,
     ) else {
-        return Ok(notes);
+        return Ok((notes, d4_overrode_legacy_floor));
     };
     notes.insert(
         "dataWalk".to_owned(),
@@ -3833,7 +3898,7 @@ async fn iris_training_preflight(
         )
         .await?;
     }
-    Ok(notes)
+    Ok((notes, d4_overrode_legacy_floor))
 }
 
 /// First-detection handling for the in-loop training cancel poller (sc-5516): trip the engine
@@ -4628,11 +4693,12 @@ fn training_result(
 /// Fail loudly if one is. Off-Mac with `backend-candle` the real `run_training_execution` above is
 /// compiled instead (sc-7817).
 #[cfg(not(native_lane))]
-async fn run_training_execution(
+async fn run_training_execution_with_admission(
     _api: &ApiClient,
     _settings: &Settings,
     _job: &JobSnapshot,
     _plan: &TrainingPlan,
+    _admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> WorkerResult<()> {
     Err(WorkerError::InvalidPayload(
         "Native LoRA training requires the macOS MLX engine or a `backend-candle` build; this \

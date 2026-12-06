@@ -6134,4 +6134,88 @@ fn mma6_training_anchor_store_parses_validates_and_matches_kernel_and_tier_speci
         load_memory_anchors(&dup.to_string()).is_err(),
         "duplicate training anchor id must fail validation"
     );
+
+    // activationBytesAtAnchor > peakBytes must fail validation.
+    let invalid_activation = serde_json::json!({
+        "schemaVersion": 1,
+        "anchors": [],
+        "trainingAnchors": [
+            {
+                "id": "train:bad:candle:adapter:opt",
+                "modelId": "z_image_turbo",
+                "backend": "candle",
+                "mode": "adapter",
+                "anchorRole": "optimized",
+                "anchorWidth": 512,
+                "anchorHeight": 512,
+                "anchorBatchSize": 1,
+                "peakBytes": 16 * 1024 * 1024 * 1024_u64,
+                "activationBytesAtAnchor": 20 * 1024 * 1024 * 1024_u64
+            }
+        ]
+    });
+    let err = load_memory_anchors(&invalid_activation.to_string())
+        .expect_err("activationBytesAtAnchor > peakBytes must fail validation");
+    assert!(
+        err.contains("activationBytesAtAnchor"),
+        "expected activationBytesAtAnchor error, got: {err}"
+    );
+}
+
+#[test]
+fn mma6_training_anchor_exact_match_handles_missing_anchor_rank_and_clamps_activations() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let adapter_no_anchor_rank = TrainingMemoryAnchor {
+        id: "train:z_image_turbo:candle:adapter:no-rank".to_owned(),
+        model_id: "z_image_turbo".to_owned(),
+        kernel: Some("z_image_lora".to_owned()),
+        backend: AnchorBackend::Candle,
+        tier: None,
+        mode: TrainingAnchorMode::Adapter,
+        anchor_role: AnchorRole::Optimized,
+        gradient_checkpointing: true,
+        anchor_width: 512,
+        anchor_height: 512,
+        anchor_batch_size: 1,
+        anchor_rank: None,
+        peak_bytes: 16 * GIB,
+        activation_bytes_at_anchor: 2 * GIB,
+        trainable_state_bytes_per_rank: 32 * 1024 * 1024,
+        repa_teacher_bytes: None,
+        architecture_facts: None,
+        source: None,
+    };
+
+    // When anchor_rank is None and trainable_state_bytes_per_rank > 0, scaling defaults anchor
+    // rank to 16: rank=16 or None is an exact match, while rank=32 is scaled (NOT exact).
+    assert!(OptimizedTrainingScaleRequest::new(512, 512, 1)
+        .with_rank(16)
+        .is_exact_match_for(&adapter_no_anchor_rank));
+    assert!(
+        OptimizedTrainingScaleRequest::new(512, 512, 1).is_exact_match_for(&adapter_no_anchor_rank)
+    );
+    assert!(
+        !OptimizedTrainingScaleRequest::new(512, 512, 1)
+            .with_rank(32)
+            .is_exact_match_for(&adapter_no_anchor_rank),
+        "rank 32 scales past default anchor rank 16 and must not classify as Measured"
+    );
+    assert!(
+        adapter_no_anchor_rank
+            .scale_training_peak(&OptimizedTrainingScaleRequest::new(512, 512, 1).with_rank(32))
+            .unwrap()
+            > adapter_no_anchor_rank.peak_bytes
+    );
+
+    // Defensive clamp in scale_training_peak when activation_bytes_at_anchor exceeds peak_bytes on
+    // a directly constructed struct.
+    let oversized_act = TrainingMemoryAnchor {
+        activation_bytes_at_anchor: 32 * GIB,
+        ..adapter_no_anchor_rank
+    };
+    let scaled_down = oversized_act
+        .scale_training_peak(&OptimizedTrainingScaleRequest::new(256, 256, 1).with_rank(16))
+        .expect("scales with clamped activation");
+    // Clamped anc_act = peak (16 GiB); at 1/4 area, req_act = 4 GiB, fixed_floor = 0 => 4 GiB.
+    assert_eq!(scaled_down, 4 * GIB);
 }

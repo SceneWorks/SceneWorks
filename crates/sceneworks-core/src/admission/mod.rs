@@ -36,7 +36,8 @@ pub use features::{
     DiscoveredEquivalentCandidates, ExactReplayPin,
 };
 pub use minimum::{
-    evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
+    compute_training_resident_peak_bytes, evaluate_pre_guard_minimum,
+    evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
     evaluate_submit_capacity_with_minimum, ComputedMinimum, HostCapacity, ImageMinimumProvider,
     IrisTrainingMinimumProvider, LegacyRefusalVerdict, MinimumJobKind, MinimumLookupContext,
     MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
