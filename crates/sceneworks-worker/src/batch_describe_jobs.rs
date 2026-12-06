@@ -1501,7 +1501,7 @@ impl VisionCaptionerDescriber {
     /// The cache key both generations use: the condensing step must hit the model the describe
     /// call loaded, so its spec and requirements are the describe call's exactly. The tier
     /// memory admission asks the refine cache about the same key ([`vision_describer_load`]).
-    fn load_key(
+    pub(crate) fn load_key(
         &self,
     ) -> (
         gen_core::core_llm::LoadSpec,

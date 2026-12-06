@@ -877,6 +877,35 @@ pub(crate) mod tests {
         cache.install(stub_key(), Box::new(StubLlm));
     }
 
+    /// How many models the refine cache loads to serve `loads` in order on one cache thread, each
+    /// load a stub model (no weights).
+    pub(crate) async fn models_loaded_for(loads: Vec<(LoadSpec, ModelRequirements)>) -> usize {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let loaded = Arc::new(AtomicUsize::new(0));
+        for (spec, reqs) in loads {
+            let counter = Arc::clone(&loaded);
+            with_cached_refiner_on(
+                &tx,
+                spec,
+                reqs,
+                "stub load",
+                move |_, _| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(StubLlm) as Box<dyn TextLlm>)
+                },
+                |_| Ok(()),
+            )
+            .await
+            .expect("stub load and run");
+        }
+        drop(tx);
+        worker.join().expect("cache worker exits");
+        loaded.load(Ordering::SeqCst)
+    }
+
     #[test]
     fn cache_worker_evicts_resident_model_after_idle_timeout() {
         let (tx, rx) = mpsc::channel::<RefineJob>();
