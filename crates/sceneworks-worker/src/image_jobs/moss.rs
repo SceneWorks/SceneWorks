@@ -517,7 +517,11 @@ fn write_moss_tensor_companion(
     index: usize,
     raw: &JsonObject,
     seed: Option<u64>,
-) -> WorkerResult<Value> {
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
+) -> WorkerResult<(
+    Value,
+    Option<sceneworks_core::attempt_staging::StagedCompanionFile>,
+)> {
     use sha2::{Digest, Sha256};
     let mut payload = plan.workflow_source.as_deref().cloned().unwrap_or_else(|| {
         JsonObject::from_iter([
@@ -556,12 +560,32 @@ fn write_moss_tensor_companion(
         "assets/tensors/{}/{index:04}.sceneworks-workflow.json",
         plan.genset_id
     );
-    let path = safe_project_path(project, &relative)?;
-    std::fs::write(path, &bytes)?;
-    Ok(
+    let (write_path, staged_companion) = if let Some(stager) = stager {
+        let mut guard = stager
+            .lock()
+            .map_err(|_| WorkerError::Engine("attempt output stager lock poisoned".into()))?;
+        let (staged_rel, staged_abs) = guard.prepare_staged_target(&relative)?;
+        (
+            staged_abs,
+            Some(sceneworks_core::attempt_staging::StagedCompanionFile {
+                staged_path: staged_rel,
+                target_path: relative.clone(),
+            }),
+        )
+    } else {
+        let path = safe_project_path(project, &relative)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        (path, None)
+    };
+    sceneworks_core::fsutil::write_atomic(&write_path, &bytes)?;
+    Ok((
         json!({"path":relative,"mimeType":"application/json","sha256":format!("{:x}",Sha256::digest(&bytes))}),
-    )
+        staged_companion,
+    ))
 }
+#[cfg(test)]
 fn emit_moss_advanced_outputs(
     tx: &tokio::sync::mpsc::Sender<GenEvent>,
     plan: &ImagePlan,
@@ -570,6 +594,29 @@ fn emit_moss_advanced_outputs(
     facts: &JsonObject,
     raw: JsonObject,
     request: &GenerationRequest,
+) -> WorkerResult<()> {
+    let active_stager = crate::progress::current_attempt_stager();
+    emit_moss_advanced_outputs_with_stager(
+        tx,
+        plan,
+        project,
+        output,
+        facts,
+        raw,
+        request,
+        active_stager.as_ref(),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn emit_moss_advanced_outputs_with_stager(
+    tx: &tokio::sync::mpsc::Sender<GenEvent>,
+    plan: &ImagePlan,
+    project: &Path,
+    output: gen_core::moss_image::MossImageAdvancedOutput,
+    facts: &JsonObject,
+    raw: JsonObject,
+    request: &GenerationRequest,
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<()> {
     let report: gen_core::moss_image_edit::MossImageEditExecutionReport =
         serde_json::from_value(facts[sceneworks_core::moss_image::EDIT_REPORT_KEY].clone())
@@ -620,25 +667,55 @@ fn emit_moss_advanced_outputs(
                 )
                 .map_err(WorkerError::InvalidPayload)?;
                 let relative = format!("assets/tensors/{}/{index:04}.npy", plan.genset_id);
-                let path = safe_project_path(project, &relative)?;
-                std::fs::create_dir_all(path.parent().expect("tensor directory"))?;
-                std::fs::write(&path, &bytes)?;
-                let metadata = sceneworks_core::tensor_artifact::inspect(&path)
+                let (write_path, staged_media_rel) = if let Some(stager) = stager {
+                    let mut guard = stager.lock().map_err(|_| {
+                        WorkerError::Engine("attempt output stager lock poisoned".into())
+                    })?;
+                    let (staged_rel, staged_abs) = guard.prepare_staged_target(&relative)?;
+                    (staged_abs, Some(staged_rel))
+                } else {
+                    let path = safe_project_path(project, &relative)?;
+                    std::fs::create_dir_all(path.parent().expect("tensor directory"))?;
+                    (path, None)
+                };
+                sceneworks_core::fsutil::write_atomic(&write_path, &bytes)?;
+                let metadata = sceneworks_core::tensor_artifact::inspect(&write_path)
                     .map_err(WorkerError::InvalidPayload)?;
                 let mut settings = raw.clone();
                 let reference_ids = sceneworks_core::moss_image::edit_reference_slots(&raw)
                     .map_err(WorkerError::InvalidPayload)?;
                 settings.insert("referenceAssetIds".into(), json!(reference_ids));
                 settings.insert("mossImageSampleIndex".into(), json!(index));
-                let companion =
-                    write_moss_tensor_companion(plan, project, index, &settings, sample.seed)?;
-                let fact = json!({"assetId":fresh_asset_id(),"type":"tensor","mediaPath":relative,"mimeType":sceneworks_core::tensor_artifact::MIME,
+                let (companion, staged_companion) = write_moss_tensor_companion(
+                    plan,
+                    project,
+                    index,
+                    &settings,
+                    sample.seed,
+                    stager,
+                )?;
+                let mut fact = json!({"assetId":fresh_asset_id(),"type":"tensor","mediaPath":relative,"mimeType":sceneworks_core::tensor_artifact::MIME,
                     "tensor":metadata,"index":index,"batchIndex":index,"parents":moss_input_parents(&plan.request)?,"displayName":format!("MOSS sampled latents {}",index+1),"createdAt":now_rfc3339(),
                     "mode":"edit_image","model":plan.request.model,"adapter":plan.adapter,"prompt":plan.request.image_prompt(index),"negativePrompt":plan.request.negative_prompt,
                     "seed":sample.seed,"count":plan.request.count,"normalizedWidth":request.width,"normalizedHeight":request.height,
                     "sourceAssetId":reference_ids.first(),
                     "rawAdapterSettings":settings,"workerExecutionReport":facts.get("workerExecutionReport"),
                     "extra":{"workflowCompanion":companion,"mossOutput":{"kind":"sampled_latents","sampleIndex":index,"nativeBatchShape":shape,"artifactSha256":metadata.sha256}}});
+                if let Some(object) = fact.as_object_mut() {
+                    if let Some(staged_rel) = staged_media_rel {
+                        object.insert(
+                            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+                            Value::String(staged_rel),
+                        );
+                    }
+                    if let Some(staged_companion) = staged_companion {
+                        object.insert(
+                            sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY.to_owned(),
+                            serde_json::to_value(vec![staged_companion])
+                                .map_err(WorkerError::Json)?,
+                        );
+                    }
+                }
                 tx.blocking_send(GenEvent::AssetWritten {
                     index,
                     fact: fact.as_object().expect("fact object").clone(),
@@ -1275,6 +1352,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
     let output_plan = plan.clone();
     let output_path = project_path.to_owned();
     let output_raw = raw.clone();
+    let output_stager = crate::progress::current_attempt_stager();
     let adapter_count = spec.adapters.len();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_owned(
         job.id.clone(),
@@ -1331,7 +1409,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     &adapter_identities,
                     &mut progress,
                 )?;
-                emit_moss_advanced_outputs(
+                emit_moss_advanced_outputs_with_stager(
                     &tx,
                     &output_plan,
                     &output_path,
@@ -1339,6 +1417,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     &facts,
                     output_raw.clone(),
                     &native,
+                    output_stager.as_ref(),
                 )?;
                 return Ok(());
             }

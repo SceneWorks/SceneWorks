@@ -72,12 +72,20 @@ async fn remote_autodetected_import_acquires_base_components_once_after_completi
                 "base cache must start empty"
             );
         }
+        let attempt = state
+            .jobs_store
+            .active_attempt_claim(id, "remote-import-worker")
+            .unwrap()
+            .expect("claimed job has attempt credentials");
         *state.test_hooks.progress_side_effects_fail_once.lock() = fail_after_enqueue;
         let endpoint = format!("/api/v1/jobs/{id}/progress");
-        let progress = json!({"workerId":"remote-import-worker", "status":"completed",
-            "stage":"completed", "progress":1, "message":"Imported detected checkpoint",
-            "result":{"modelId":created["payload"]["modelId"],
-                "family":sceneworks_core::model_family::MOSS_IMAGE}});
+        let progress = with_attempt_claim(
+            json!({"workerId":"remote-import-worker", "status":"completed",
+                "stage":"completed", "progress":1, "message":"Imported detected checkpoint",
+                "result":{"modelId":created["payload"]["modelId"],
+                    "family":sceneworks_core::model_family::MOSS_IMAGE}}),
+            &attempt,
+        );
         if cancel_before_completion {
             let (status, canceled) = request(
                 app.clone(),
@@ -87,9 +95,17 @@ async fn remote_autodetected_import_acquires_base_components_once_after_completi
             )
             .await;
             assert_eq!(status, StatusCode::OK, "{canceled}");
-            let (status, acknowledged) = request(app.clone(), "POST", &endpoint,
-                json!({"workerId":"remote-import-worker", "status":"canceled",
-                    "stage":"canceled", "progress":0, "message":"Import cancellation acknowledged"})).await;
+            let (status, acknowledged) = request(
+                app.clone(),
+                "POST",
+                &endpoint,
+                with_attempt_claim(
+                    json!({"workerId":"remote-import-worker", "status":"canceled",
+                        "stage":"canceled", "progress":0, "message":"Import cancellation acknowledged"}),
+                    &attempt,
+                ),
+            )
+            .await;
             assert_eq!(status, StatusCode::OK, "{acknowledged}");
             let (status, rejected) = request(app, "POST", &endpoint, progress).await;
             assert_eq!(status, StatusCode::CONFLICT, "{rejected}");

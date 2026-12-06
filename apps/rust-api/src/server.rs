@@ -846,6 +846,32 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let (app, state) = build_result?;
+    // SW-7059: reclaim orphaned per-attempt staging directories BEFORE `ready_app.set(app)`
+    // exposes `/api/v1/jobs/claim` (after `mark_interrupted_on_startup` inside `build`), so no
+    // live claim can race with startup orphan reclamation. `reclaim_orphaned_attempt_staging_once`
+    // also re-verifies attempt liveness directly against `jobs_store` right before deleting any
+    // candidate staging directory.
+    let reclaim_result = tokio::select! {
+        result = crate::jobs::reclaim_orphaned_attempt_staging_once(&state) => result,
+        result = &mut serve => {
+            bootstrap_maintenance.cancel();
+            result?;
+            return Ok(());
+        }
+    };
+    match reclaim_result {
+        Ok(0) => {}
+        Ok(reclaimed) => tracing::info!(
+            event = "attempt_staging_reclaimed",
+            reclaimed,
+            "reclaimed orphaned attempt staging directories"
+        ),
+        Err(error) => tracing::warn!(
+            event = "attempt_staging_reclaim_failed",
+            detail = %error.detail,
+            "could not sweep orphaned attempt staging directories"
+        ),
+    }
     state.startup_maintenance.start(
         state.settings.data_dir.clone(),
         state.jobs_store.clone(),
@@ -865,26 +891,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     let progress_side_effect_recovery =
         crate::jobs::spawn_terminal_progress_side_effect_recovery(state.clone());
-    // SW-7059: reclaim orphaned per-attempt staging directories that belong to neither an
-    // active job nor a pending terminal side-effect / completion-notification handoff.
-    tokio::spawn({
-        let state = state.clone();
-        async move {
-            match crate::jobs::reclaim_orphaned_attempt_staging_once(&state).await {
-                Ok(0) => {}
-                Ok(reclaimed) => tracing::info!(
-                    event = "attempt_staging_reclaimed",
-                    reclaimed,
-                    "reclaimed orphaned attempt staging directories"
-                ),
-                Err(error) => tracing::warn!(
-                    event = "attempt_staging_reclaim_failed",
-                    detail = %error.detail,
-                    "could not sweep orphaned attempt staging directories"
-                ),
-            }
-        }
-    });
     // SW-6056: reclaim RefMod leftovers from an interrupted publish or delete (background, non-fatal).
     tokio::spawn({
         let state = state.clone();

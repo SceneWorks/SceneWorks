@@ -1177,7 +1177,75 @@ async fn m11_startup_orphan_staging_reclamation_preserves_live_and_pending_attem
     let (_temp, app, state) = setup_app();
     let (project_id, project_path) = create_test_project(app.clone(), "Orphan Sweep Project").await;
 
-    // 1. Live active attempt (must be preserved).
+    // 1. Pending-promotion terminal attempt (side effects pending -> must be preserved).
+    // Run this first so its terminal commit releases the shared GPU slot before claiming the
+    // live active attempt below.
+    let pending_job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let pending_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-orphan-pending",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &pending_job_id,
+    )
+    .await;
+    let (pending_staged, pending_sha) = stage_file(
+        &project_path,
+        &pending_job_id,
+        &pending_claim.attempt_id,
+        "worker-orphan-pending",
+        "assets/images/gs_pending/pending.png",
+        &minimal_png_bytes(82),
+    );
+    let pending_receipt = unavailable_receipt_for(vec![(
+        0,
+        vec!["asset_orphan_pending".into()],
+        vec![pending_sha],
+    )]);
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    let (pending_status, pending_err) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{pending_job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Committed pending side effects.",
+            "workerId": "worker-orphan-pending",
+            ATTEMPT_ID_KEY: pending_claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: pending_claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-orphan-pending",
+            "executionClaimCapability": pending_claim.capability,
+            "executionReceipt": pending_receipt,
+            "result": {
+                "generationSetId": "gs_pending",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write(
+                    "asset_orphan_pending",
+                    0,
+                    "assets/images/gs_pending/pending.png",
+                    &pending_staged,
+                )],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        pending_status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{pending_err}"
+    );
+
+    // 2. Live active attempt (must be preserved).
     let live_job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
     let live_claim = register_and_claim(
         &app,
@@ -1204,7 +1272,7 @@ async fn m11_startup_orphan_staging_reclamation_preserves_live_and_pending_attem
         &minimal_png_bytes(80),
     );
 
-    // 2. Orphaned attempt dir for a nonexistent/abandoned job (must be reclaimed).
+    // 3. Orphaned attempt dir for a nonexistent/abandoned job (must be reclaimed).
     let (orphan_staged, _) = stage_file(
         &project_path,
         "job_crashed_orphan",
@@ -1214,10 +1282,362 @@ async fn m11_startup_orphan_staging_reclamation_preserves_live_and_pending_attem
         &minimal_png_bytes(81),
     );
 
+    // Verify point-in-time DB liveness check matches expected live/pending/orphan status.
+    assert!(state
+        .jobs_store
+        .is_attempt_staging_live(&live_job_id, &live_claim.attempt_id)
+        .unwrap());
+    assert!(state
+        .jobs_store
+        .is_attempt_staging_live(&pending_job_id, &pending_claim.attempt_id)
+        .unwrap());
+    assert!(!state
+        .jobs_store
+        .is_attempt_staging_live("job_crashed_orphan", "att_dead_1234")
+        .unwrap());
+
     let reclaimed = crate::jobs::reclaim_orphaned_attempt_staging_once(&state)
         .await
         .unwrap();
     assert_eq!(reclaimed, 1);
     assert!(!project_path.join(&orphan_staged).exists());
     assert!(project_path.join(&live_staged).is_file());
+    assert!(project_path.join(&pending_staged).is_file());
+}
+
+/// Regression test: HTTP `/api/v1/jobs/{id}/progress` MUST reject requests that omit
+/// `attemptId` / `attemptToken` with HTTP 409 `attempt_superseded` whenever the job holds an
+/// active server-minted `attempt_token` (both non-terminal and terminal updates).
+#[tokio::test]
+async fn attempt_progress_rejects_omitted_attempt_credentials_on_non_terminal_and_terminal_updates()
+{
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) =
+        create_test_project(app.clone(), "Auth Progress Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-auth-check",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    // Non-terminal update omitting both attemptId and attemptToken -> 409 attempt_superseded.
+    let (non_term_status, non_term_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "running",
+            "stage": "generating",
+            "progress": 0.4,
+            "message": "Unauthenticated running update.",
+            "workerId": "worker-auth-check",
+        }),
+    )
+    .await;
+    assert_eq!(non_term_status, StatusCode::CONFLICT, "{non_term_body}");
+    assert_eq!(non_term_body["code"], "attempt_superseded");
+
+    // Non-terminal update omitting only attemptToken -> 409 attempt_superseded.
+    let (partial_status, partial_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "running",
+            "stage": "generating",
+            "progress": 0.5,
+            "message": "Missing attemptToken.",
+            "workerId": "worker-auth-check",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+        }),
+    )
+    .await;
+    assert_eq!(partial_status, StatusCode::CONFLICT, "{partial_body}");
+    assert_eq!(partial_body["code"], "attempt_superseded");
+
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-auth-check",
+        "assets/images/gs_auth/img_0.png",
+        &minimal_png_bytes(90),
+    );
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_auth_0".into()], vec![sha_0])]);
+
+    // Terminal completion omitting both attemptId and attemptToken -> 409 attempt_superseded,
+    // zero public artifacts, zero DB rows, job remains non-terminal.
+    let (term_status, term_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Unauthenticated completion.",
+            "workerId": "worker-auth-check",
+            FINALIZATION_KEY_KEY: "fin-auth-0",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": receipt,
+            "result": {
+                "generationSetId": "gs_auth",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write(
+                    "asset_auth_0",
+                    0,
+                    "assets/images/gs_auth/img_0.png",
+                    &staged_0,
+                )],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(term_status, StatusCode::CONFLICT, "{term_body}");
+    assert_eq!(term_body["code"], "attempt_superseded");
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+    assert_eq!(
+        state.jobs_store.get_job(&job_id).unwrap().status,
+        JobStatus::Preparing
+    );
+
+    // Supplying matching attemptId + attemptToken succeeds and promotes atomically.
+    let (ok_status, ok_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Authenticated completion.",
+            "workerId": "worker-auth-check",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-auth-0",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": receipt,
+            "result": {
+                "generationSetId": "gs_auth",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write(
+                    "asset_auth_0",
+                    0,
+                    "assets/images/gs_auth/img_0.png",
+                    &staged_0,
+                )],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(ok_status, StatusCode::OK, "{ok_body}");
+    assert_eq!(ok_body["result"]["assetIds"], json!(["asset_auth_0"]));
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+}
+
+/// Regression test: HTTP terminal redelivery MUST reject with 409 `conflicting_finalization` when
+/// `finalizationKey` is omitted, `result` is omitted, `mediaPath`/`generationSetId` is mutated
+/// despite matching `assetIds`, or `executionReceipt` presence mismatches the committed row.
+#[tokio::test]
+async fn m11_s7_redelivery_rejects_omitted_key_omitted_result_mutated_paths_and_receipt_mismatch() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) =
+        create_test_project(app.clone(), "Strict Redelivery Project").await;
+    let caps = &[
+        "image_generate",
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+
+    // Part A: Completed job committed WITH executionReceipt + result + finalizationKey.
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(&app, &state, "worker-strict-ok", caps, &job_id).await;
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-strict-ok",
+        "assets/images/gs_strict/img_0.png",
+        &minimal_png_bytes(91),
+    );
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_strict_0".into()], vec![sha_0])]);
+    let committed_body = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Done.",
+        "workerId": "worker-strict-ok",
+        ATTEMPT_ID_KEY: claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-strict-ok",
+        "executionClaimCapability": claim.capability,
+        "executionReceipt": receipt,
+        "result": {
+            "generationSetId": "gs_strict",
+            "expectedCount": 1,
+            "assetWrites": [image_asset_write(
+                "asset_strict_0",
+                0,
+                "assets/images/gs_strict/img_0.png",
+                &staged_0,
+            )],
+        }
+    });
+
+    let (s_init, init_snap) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        committed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_init, StatusCode::OK, "{init_snap}");
+
+    // Exact redelivery still succeeds even though `jobs.result_json` was rewritten post-commit.
+    let (s_retry, retry_snap) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        committed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_retry, StatusCode::OK, "{retry_snap}");
+
+    // 1. Omitted finalizationKey -> 409 conflicting_finalization.
+    let mut no_key = committed_body.clone();
+    no_key.as_object_mut().unwrap().remove(FINALIZATION_KEY_KEY);
+    let (s_no_key, b_no_key) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        no_key,
+    )
+    .await;
+    assert_eq!(s_no_key, StatusCode::CONFLICT, "{b_no_key}");
+    assert_eq!(b_no_key["code"], "conflicting_finalization");
+
+    // 2. Omitted result -> 409 conflicting_finalization.
+    let mut no_result = committed_body.clone();
+    no_result.as_object_mut().unwrap().remove("result");
+    let (s_no_result, b_no_result) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        no_result,
+    )
+    .await;
+    assert_eq!(s_no_result, StatusCode::CONFLICT, "{b_no_result}");
+    assert_eq!(b_no_result["code"], "conflicting_finalization");
+
+    // 3. Altered mediaPath with IDENTICAL assetId -> 409 conflicting_finalization.
+    let mut altered_path = committed_body.clone();
+    altered_path["result"]["assetWrites"][0]["mediaPath"] =
+        json!("assets/images/gs_strict/tampered.png");
+    let (s_altered_path, b_altered_path) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        altered_path,
+    )
+    .await;
+    assert_eq!(s_altered_path, StatusCode::CONFLICT, "{b_altered_path}");
+    assert_eq!(b_altered_path["code"], "conflicting_finalization");
+
+    // 4. Omitted executionReceipt when committed WITH one -> 409 conflicting_finalization.
+    let mut no_receipt = committed_body.clone();
+    no_receipt
+        .as_object_mut()
+        .unwrap()
+        .remove("executionReceipt");
+    let (s_no_receipt, b_no_receipt) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        no_receipt,
+    )
+    .await;
+    assert_eq!(s_no_receipt, StatusCode::CONFLICT, "{b_no_receipt}");
+    assert_eq!(b_no_receipt["code"], "conflicting_finalization");
+
+    // Part B: Failed job committed WITHOUT executionReceipt.
+    let fail_job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let fail_claim =
+        register_and_claim(&app, &state, "worker-strict-fail", caps, &fail_job_id).await;
+    let failed_body = json!({
+        "status": "failed",
+        "stage": "failed",
+        "progress": 1.0,
+        "message": "Generation failed.",
+        "error": "oom",
+        "workerId": "worker-strict-fail",
+        ATTEMPT_ID_KEY: fail_claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: fail_claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-strict-fail",
+        "executionClaimCapability": fail_claim.capability,
+    });
+    let (s_fail, b_fail) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        failed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_fail, StatusCode::OK, "{b_fail}");
+
+    // Exact failed redelivery succeeds.
+    let (s_fail_retry, b_fail_retry) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        failed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_fail_retry, StatusCode::OK, "{b_fail_retry}");
+
+    // Failed redelivery omitting finalizationKey -> 409 conflicting_finalization.
+    let mut fail_no_key = failed_body.clone();
+    fail_no_key
+        .as_object_mut()
+        .unwrap()
+        .remove(FINALIZATION_KEY_KEY);
+    let (s_fail_no_key, b_fail_no_key) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        fail_no_key,
+    )
+    .await;
+    assert_eq!(s_fail_no_key, StatusCode::CONFLICT, "{b_fail_no_key}");
+    assert_eq!(b_fail_no_key["code"], "conflicting_finalization");
+
+    // Failed redelivery adding unexpected executionReceipt -> 409 conflicting_finalization.
+    let mut fail_extra_receipt = failed_body;
+    fail_extra_receipt["executionReceipt"] = json!(receipt);
+    let (s_extra_receipt, b_extra_receipt) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        fail_extra_receipt,
+    )
+    .await;
+    assert_eq!(s_extra_receipt, StatusCode::CONFLICT, "{b_extra_receipt}");
+    assert_eq!(b_extra_receipt["code"], "conflicting_finalization");
 }

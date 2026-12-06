@@ -1381,7 +1381,7 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         requested_gpu: "auto".into(), source_job_id: None, duplicate_of_job_id: None,
         attempts: 1, initial_status: None,
     }).unwrap();
-    claim_job_as_worker(
+    let claim = claim_job_as_worker(
         &app,
         &state,
         &job.id,
@@ -1422,7 +1422,10 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         decoded.save(root.join(&relative)).unwrap();
         facts.push(json!({"assetId":format!("policy-output-{index}"), "displayName":"MOSS edit", "type":"image", "createdAt":"2026-10-24T00:00:00Z", "mimeType":"image/png", "mediaPath":relative, "parents":[parent["id"]], "model":"moss_image_sft", "mode":"edit_image", "seed":index, "width":16, "height":16}));
     }
-    let completion = json!({"status":"completed", "stage":"completed", "progress":1, "message":"Done", "workerId":"policy-publisher", "result":{"generationSetId":set, "expectedCount":2, "generationSet":{"id":set, "model":"moss_image_sft", "mode":"edit_image", "count":2}, "assetWrites":facts}});
+    let completion = with_attempt_claim(
+        json!({"status":"completed", "stage":"completed", "progress":1, "message":"Done", "workerId":"policy-publisher", "result":{"generationSetId":set, "expectedCount":2, "generationSet":{"id":set, "model":"moss_image_sft", "mode":"edit_image", "count":2}, "assetWrites":facts}}),
+        &claim,
+    );
     let (status, response) = request(
         app.clone(),
         "POST",
@@ -1976,7 +1979,7 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
             initial_status: None,
         })
         .unwrap();
-    claim_job_as_worker(
+    let claim = claim_job_as_worker(
         &app,
         &state,
         &job.id,
@@ -2003,8 +2006,11 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
         "createdAt":"2026-10-28T00:00:00Z","mimeType":"image/png","mediaPath":second_relative,"width":16,"height":16
     }));
     let progress = |status: &str| {
-        json!({"status":status,"stage":if status=="completed"{"completed"}else{"generating"},"progress":1,
-        "message":"Literal output published","workerId":"terminal-publisher","result":if status=="running"{&first_result}else{&result}})
+        with_attempt_claim(
+            json!({"status":status,"stage":if status=="completed"{"completed"}else{"generating"},"progress":1,
+            "message":"Literal output published","workerId":"terminal-publisher","result":if status=="running"{&first_result}else{&result}}),
+            &claim,
+        )
     };
     let endpoint = format!("/api/v1/jobs/{}/progress", job.id);
     // SW-7059 (§4.4): generation-lane jobs NEVER persist or expose `assets`/`assetIds`

@@ -514,6 +514,12 @@ fn store_records_pending_side_effects_and_completion_outbox_atomically_in_commit
     // Live attempt staging keys include this pending job so startup reclamation won't delete it.
     let live = store.live_attempt_staging_keys().unwrap();
     assert!(live.contains(&(job.id.clone(), attempt.attempt_id.clone())));
+    assert!(store
+        .is_attempt_staging_live(&job.id, &attempt.attempt_id)
+        .unwrap());
+    assert!(!store
+        .is_attempt_staging_live(&job.id, "att_other_dead")
+        .unwrap());
 
     // Clear side effects -> job STILL appears in pending recovery queue because completion_event_pending == 1!
     let mut augmented = committed.job.result.clone();
@@ -530,6 +536,9 @@ fn store_records_pending_side_effects_and_completion_outbox_atomically_in_commit
         )
         .unwrap();
     assert!(store.completion_event_pending(&job.id).unwrap());
+    assert!(store
+        .is_attempt_staging_live(&job.id, &attempt.attempt_id)
+        .unwrap());
     let pending_ids = store
         .pending_terminal_progress_side_effect_job_ids(16)
         .unwrap();
@@ -551,5 +560,318 @@ fn store_records_pending_side_effects_and_completion_outbox_atomically_in_commit
     assert!(!store
         .live_attempt_staging_keys()
         .unwrap()
-        .contains(&(job.id.clone(), attempt.attempt_id)));
+        .contains(&(job.id.clone(), attempt.attempt_id.clone())));
+    assert!(!store
+        .is_attempt_staging_live(&job.id, &attempt.attempt_id)
+        .unwrap());
+}
+
+#[test]
+fn store_rejects_unauthenticated_progress_omitting_attempt_credentials_when_token_stored() {
+    let (_temp, store, job) = fixture_image_job();
+    claim_image_job(&store, "worker-1", false);
+    let attempt = store
+        .active_attempt_claim(&job.id, "worker-1")
+        .unwrap()
+        .unwrap();
+
+    let running = ProgressUpdate {
+        status: JobStatus::Running,
+        stage: ProgressStage::Generating,
+        progress: 0.5,
+        message: "halfway".into(),
+        error: None,
+        result: None,
+        eta_seconds: None,
+        peak_gpu_memory_pct: None,
+        peak_gpu_load_pct: None,
+        backend: Some("mlx".into()),
+        worker_id: Some("worker-1".into()),
+    };
+
+    // Non-terminal progress omitting both credentials (`None` and empty binding), or omitting
+    // either `attemptId` or `attemptToken`, MUST be rejected whenever `stored_attempt_token.is_some()`.
+    let empty_binding = AttemptProgressBinding::default();
+    let id_only = AttemptProgressBinding {
+        attempt_id: Some(&attempt.attempt_id),
+        attempt_token: None,
+        finalization_key: None,
+    };
+    let token_only = AttemptProgressBinding {
+        attempt_id: None,
+        attempt_token: Some(&attempt.attempt_token),
+        finalization_key: None,
+    };
+    for binding in [
+        None,
+        Some(&empty_binding),
+        Some(&id_only),
+        Some(&token_only),
+    ] {
+        let err =
+            store.update_job_progress_with_attempt(&job.id, running.clone(), binding, None, None);
+        assert!(
+            matches!(err, Err(JobsStoreError::AttemptSuperseded { .. })),
+            "expected AttemptSuperseded for non-terminal binding {binding:?}, got {err:?}"
+        );
+    }
+
+    // Valid `(attempt_id, attempt_token)` succeeds on non-terminal progress.
+    let valid_binding = AttemptProgressBinding {
+        attempt_id: Some(&attempt.attempt_id),
+        attempt_token: Some(&attempt.attempt_token),
+        finalization_key: Some("fin-auth-1"),
+    };
+    store
+        .update_job_progress_with_attempt(&job.id, running, Some(&valid_binding), None, None)
+        .unwrap();
+
+    // Commit terminal state with valid credentials.
+    let terminal = completed_update("worker-1", &["asset_0"], &attempt.attempt_id, &job.id);
+    store
+        .update_job_progress_with_attempt(
+            &job.id,
+            terminal.clone(),
+            Some(&valid_binding),
+            None,
+            None,
+        )
+        .unwrap();
+
+    // Terminal redelivery omitting attempt credentials MUST also be rejected.
+    for binding in [
+        None,
+        Some(&empty_binding),
+        Some(&id_only),
+        Some(&token_only),
+    ] {
+        let err =
+            store.update_job_progress_with_attempt(&job.id, terminal.clone(), binding, None, None);
+        assert!(
+            matches!(err, Err(JobsStoreError::AttemptSuperseded { .. })),
+            "expected AttemptSuperseded for terminal redelivery binding {binding:?}, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn store_redelivery_rejects_omitted_key_omitted_result_mutated_paths_and_receipt_presence_mismatch()
+{
+    // Part 1: Job committed WITH finalizationKey, assetWrites+stagedCompanions, and executionReceipt.
+    let (_temp, store, job) = fixture_image_job();
+    claim_image_job(&store, "worker-1", true);
+    let attempt = store
+        .active_attempt_claim(&job.id, "worker-1")
+        .unwrap()
+        .unwrap();
+    let capability = store
+        .execution_claim_capability(&job.id, "worker-1")
+        .unwrap()
+        .unwrap();
+    let h0 = "a".repeat(64);
+    let receipt = receipt_for(&["asset_0"], &[&h0]);
+    let mut update = completed_update("worker-1", &["asset_0"], &attempt.attempt_id, &job.id);
+    if let Some(writes) = update
+        .result
+        .as_mut()
+        .and_then(|r| r.get_mut("assetWrites"))
+        .and_then(Value::as_array_mut)
+    {
+        writes[0].as_object_mut().unwrap().insert(
+            "stagedCompanions".into(),
+            json!([{
+                "stagedPath": format!(".staging/attempts/{}/{}/assets/images/gs/asset_0.json", job.id, attempt.attempt_id),
+                "targetPath": "assets/images/gs/asset_0.json"
+            }]),
+        );
+    }
+    let binding = AttemptProgressBinding {
+        attempt_id: Some(&attempt.attempt_id),
+        attempt_token: Some(&attempt.attempt_token),
+        finalization_key: Some("fin-strict-1"),
+    };
+    let committed = store
+        .update_job_progress_with_attempt(
+            &job.id,
+            update.clone(),
+            Some(&binding),
+            Some(&receipt),
+            Some(&capability),
+        )
+        .unwrap();
+    assert!(committed.applied);
+
+    // Simulate post-commit promotion mutating `jobs.result_json`: exact redelivery must STILL pass!
+    let mut augmented = committed.job.result.clone();
+    augmented.remove("assetWrites");
+    augmented.insert("assetIds".into(), json!(["asset_0"]));
+    store
+        .replace_job_result_after_progress(
+            &job.id,
+            committed.job.worker_id.as_deref(),
+            JobStatus::Completed,
+            &committed.job.result,
+            &augmented,
+            true,
+        )
+        .unwrap();
+    let exact_redelivery = store
+        .update_job_progress_with_attempt(
+            &job.id,
+            update.clone(),
+            Some(&binding),
+            Some(&receipt),
+            Some(&capability),
+        )
+        .unwrap();
+    assert!(!exact_redelivery.applied);
+
+    // 1. Omitted finalizationKey -> ConflictingFinalization (409).
+    let no_key = AttemptProgressBinding {
+        attempt_id: Some(&attempt.attempt_id),
+        attempt_token: Some(&attempt.attempt_token),
+        finalization_key: None,
+    };
+    assert!(matches!(
+        store.update_job_progress_with_attempt(
+            &job.id,
+            update.clone(),
+            Some(&no_key),
+            Some(&receipt),
+            Some(&capability),
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // 2. Omitted result (`None`) -> ConflictingFinalization (409).
+    let mut omitted_result = update.clone();
+    omitted_result.result = None;
+    assert!(matches!(
+        store.update_job_progress_with_attempt(
+            &job.id,
+            omitted_result,
+            Some(&binding),
+            Some(&receipt),
+            Some(&capability),
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // 3. Altered mediaPath with identical assetIds -> ConflictingFinalization (409).
+    let mut altered_media = update.clone();
+    altered_media.result.as_mut().unwrap()["assetWrites"][0]["mediaPath"] =
+        json!("assets/images/gs/hijacked.png");
+    assert!(matches!(
+        store.update_job_progress_with_attempt(
+            &job.id,
+            altered_media,
+            Some(&binding),
+            Some(&receipt),
+            Some(&capability),
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // 4. Altered stagedCompanions with identical assetIds -> ConflictingFinalization (409).
+    let mut altered_companions = update.clone();
+    altered_companions.result.as_mut().unwrap()["assetWrites"][0]["stagedCompanions"][0]
+        ["targetPath"] = json!("assets/images/gs/hijacked.json");
+    assert!(matches!(
+        store.update_job_progress_with_attempt(
+            &job.id,
+            altered_companions,
+            Some(&binding),
+            Some(&receipt),
+            Some(&capability),
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // 5. Altered generationSetId with identical assetIds -> ConflictingFinalization (409).
+    let mut altered_genset = update.clone();
+    altered_genset.result.as_mut().unwrap()["generationSetId"] = json!("gs_hijacked");
+    assert!(matches!(
+        store.update_job_progress_with_attempt(
+            &job.id,
+            altered_genset,
+            Some(&binding),
+            Some(&receipt),
+            Some(&capability),
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // 6. Omitted executionReceipt when committed WITH receipt -> ConflictingFinalization (409).
+    assert!(matches!(
+        store.update_job_progress_with_attempt(
+            &job.id,
+            update.clone(),
+            Some(&binding),
+            None,
+            Some(&capability),
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // Part 2: Job committed WITHOUT executionReceipt and with non-asset payload.
+    let (_temp2, store2, job2) = fixture_image_job();
+    claim_image_job(&store2, "worker-1", false);
+    let attempt2 = store2
+        .active_attempt_claim(&job2.id, "worker-1")
+        .unwrap()
+        .unwrap();
+    let binding2 = AttemptProgressBinding {
+        attempt_id: Some(&attempt2.attempt_id),
+        attempt_token: Some(&attempt2.attempt_token),
+        finalization_key: Some("fin-strict-2"),
+    };
+    let non_asset_update = ProgressUpdate {
+        status: JobStatus::Completed,
+        stage: ProgressStage::Completed,
+        progress: 1.0,
+        message: "done".into(),
+        error: None,
+        result: Some(json!({ "summary": "v1" }).as_object().unwrap().clone()),
+        eta_seconds: None,
+        peak_gpu_memory_pct: None,
+        peak_gpu_load_pct: None,
+        backend: Some("mlx".into()),
+        worker_id: Some("worker-1".into()),
+    };
+    store2
+        .update_job_progress_with_attempt(
+            &job2.id,
+            non_asset_update.clone(),
+            Some(&binding2),
+            None,
+            None,
+        )
+        .unwrap();
+
+    // 7. Mutating non-asset payload on redelivery -> ConflictingFinalization (409).
+    let mut mutated_non_asset = non_asset_update.clone();
+    mutated_non_asset.result = Some(json!({ "summary": "v2" }).as_object().unwrap().clone());
+    assert!(matches!(
+        store2.update_job_progress_with_attempt(
+            &job2.id,
+            mutated_non_asset,
+            Some(&binding2),
+            None,
+            None,
+        ),
+        Err(JobsStoreError::ConflictingFinalization { .. })
+    ));
+
+    // 8. Supplying executionReceipt when committed WITHOUT receipt -> ConflictingFinalization (409, NOT InvalidResultItem 400).
+    let err = store2.update_job_progress_with_attempt(
+        &job2.id,
+        non_asset_update,
+        Some(&binding2),
+        Some(&receipt),
+        None,
+    );
+    assert!(
+        matches!(err, Err(JobsStoreError::ConflictingFinalization { .. })),
+        "expected ConflictingFinalization (409) when receipt presence mismatches, got {err:?}"
+    );
 }

@@ -3975,7 +3975,10 @@ pub(crate) async fn recover_pending_terminal_progress_side_effects_as_of(
 
 /// Reclaim orphaned per-attempt staging trees across all projects at server startup (`SW-7059`).
 /// Any `(job_id, attempt_id)` belonging to a non-terminal job or a terminal job with pending side
-/// effects or pending completion notification is preserved intact.
+/// effects or pending completion notification is preserved intact. Before deleting any candidate
+/// staging directory not present in the initial live snapshot, re-verifies point-in-time liveness
+/// against `jobs_store` (failing closed on read error) so a live claim can never have its staging
+/// removed out from under it.
 pub(crate) async fn reclaim_orphaned_attempt_staging_once(
     state: &AppState,
 ) -> Result<usize, ApiError> {
@@ -3983,6 +3986,7 @@ pub(crate) async fn reclaim_orphaned_attempt_staging_once(
         store.live_attempt_staging_keys()
     })
     .await?;
+    let jobs_store = state.jobs_store.clone();
     project_call(state.clone(), move |store| {
         let projects = store.list_projects_read_only()?;
         let mut reclaimed = 0usize;
@@ -3992,7 +3996,14 @@ pub(crate) async fn reclaim_orphaned_attempt_staging_once(
                 sceneworks_core::attempt_staging::reclaim_orphaned_attempt_staging_in_project(
                     &project_path,
                     |job_id, attempt_id, _| {
-                        live_keys.contains(&(job_id.to_owned(), attempt_id.to_owned()))
+                        if live_keys.contains(&(job_id.to_owned(), attempt_id.to_owned())) {
+                            return true;
+                        }
+                        // Point-in-time re-verification against `jobs_store` right before deleting:
+                        // fail closed (`true`) on any DB read error so a live attempt is never deleted.
+                        jobs_store
+                            .is_attempt_staging_live(job_id, attempt_id)
+                            .unwrap_or(true)
                     },
                 )?;
         }

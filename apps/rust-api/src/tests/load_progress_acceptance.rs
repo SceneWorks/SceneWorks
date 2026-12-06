@@ -948,12 +948,13 @@ async fn run(case: &str) {
         require(claimed["job"]["id"] == id, "claim selected another job")?;
         let job = serde_json::from_value(claimed["job"].clone()).map_err(|e| e.to_string())?;
         // Await normal dispatcher teardown even on failure. No timeout drops a live native task.
-        native::run_acceptance_utility_job(
+        native::run_acceptance_utility_job_with_attempt(
             &worker,
             job,
             claimed["executionClaimCapability"]
                 .as_str()
                 .map(str::to_owned),
+            Some(crate::tests::support::extract_attempt_claim(&claimed)),
         )
         .await;
         let completed = api

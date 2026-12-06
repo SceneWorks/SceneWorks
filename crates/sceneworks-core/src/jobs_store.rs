@@ -1179,6 +1179,7 @@ impl JobsStore {
         ensure_column(&transaction, "jobs", "finalization_key", "text")?;
         ensure_column(&transaction, "jobs", "committed_attempt_id", "text")?;
         ensure_column(&transaction, "jobs", "committed_artifact_ids_json", "text")?;
+        ensure_column(&transaction, "jobs", "committed_result_sha256", "text")?;
         ensure_column(
             &transaction,
             "jobs",
@@ -4725,6 +4726,7 @@ impl JobsStore {
                    finalization_key = null,
                    committed_attempt_id = null,
                    committed_artifact_ids_json = null,
+                   committed_result_sha256 = null,
                    completion_event_pending = 0
              where id = ?4 and status = 'queued'
             ",
@@ -4827,6 +4829,33 @@ impl JobsStore {
                 live.insert((job_id, attempt_id));
             }
         }
+        Ok(live)
+    }
+
+    /// Point-in-time check of whether `(job_id, attempt_id)` is still live (non-terminal job,
+    /// or terminal job with pending side effects / pending completion event). Used right before
+    /// deleting a candidate orphaned staging directory so a concurrent `/api/v1/jobs/claim` can
+    /// never have its staging removed out from under it (`SW-7059`).
+    pub fn is_attempt_staging_live(&self, job_id: &str, attempt_id: &str) -> JobsStoreResult<bool> {
+        let connection = self.open_connection()?;
+        let live: bool = connection.query_row(
+            &format!(
+                "select exists(
+                    select 1
+                      from jobs
+                     where id = ?1
+                       and (attempt_id = ?2 or committed_attempt_id = ?2)
+                       and (
+                           status not in ({terminal})
+                           or progress_side_effects_pending = 1
+                           or completion_event_pending = 1
+                       )
+                )",
+                terminal = terminal_statuses_sql(),
+            ),
+            params![job_id, attempt_id],
+            |row| row.get(0),
+        )?;
         Ok(live)
     }
 
@@ -5073,7 +5102,7 @@ impl JobsStore {
         job_id: &str,
         update: ProgressUpdate,
     ) -> JobsStoreResult<JobSnapshot> {
-        self.update_job_progress_internal(job_id, update, false, None, None, None)
+        self.update_job_progress_internal(job_id, update, false, false, None, None, None)
             .map(|outcome| outcome.job)
     }
 
@@ -5086,7 +5115,7 @@ impl JobsStore {
         job_id: &str,
         update: ProgressUpdate,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, None, None, None)
+        self.update_job_progress_internal(job_id, update, true, false, None, None, None)
     }
 
     /// HTTP terminal acceptance with an optional completed engine report.
@@ -5099,11 +5128,12 @@ impl JobsStore {
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, None, receipt, capability)
+        self.update_job_progress_internal(job_id, update, true, false, None, receipt, capability)
     }
 
     /// Authoritative HTTP progress and terminal acceptance bound to a claiming attempt
-    /// (`SW-7059` / APP-5 / §4.4). Enforces winning-attempt ownership, cancel-barrier rejection,
+    /// (`SW-7059` / APP-5 / §4.4). Enforces winning-attempt ownership (`attempt_id` + `attempt_token`
+    /// whenever the claimed row holds an `attempt_token`), cancel-barrier rejection,
     /// idempotent `(attempt_id, finalization_key)` redelivery verification, receipt admission,
     /// and durable side-effect + completion-event outbox recording in one `IMMEDIATE` transaction.
     pub fn update_job_progress_with_attempt(
@@ -5114,14 +5144,16 @@ impl JobsStore {
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, attempt, receipt, capability)
+        self.update_job_progress_internal(job_id, update, true, true, attempt, receipt, capability)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_job_progress_internal(
         &self,
         job_id: &str,
         update: ProgressUpdate,
         track_terminal_side_effects: bool,
+        require_attempt_credentials: bool,
         attempt: Option<&AttemptProgressBinding<'_>>,
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
@@ -5167,6 +5199,7 @@ impl JobsStore {
             committed_attempt_id: Option<String>,
             committed_finalization_key: Option<String>,
             committed_artifact_ids_json: Option<String>,
+            committed_result_sha256: Option<String>,
         }
         let AttemptRowState {
             attempt_id: stored_attempt_id,
@@ -5174,9 +5207,10 @@ impl JobsStore {
             committed_attempt_id,
             committed_finalization_key,
             committed_artifact_ids_json,
+            committed_result_sha256,
         } = transaction.query_row(
             "select attempt_id, attempt_token, committed_attempt_id,
-                    finalization_key, committed_artifact_ids_json
+                    finalization_key, committed_artifact_ids_json, committed_result_sha256
                from jobs where id = ?1",
             params![job_id],
             |row| {
@@ -5186,6 +5220,7 @@ impl JobsStore {
                     committed_attempt_id: row.get(2)?,
                     committed_finalization_key: row.get(3)?,
                     committed_artifact_ids_json: row.get(4)?,
+                    committed_result_sha256: row.get(5)?,
                 })
             },
         )?;
@@ -5221,14 +5256,29 @@ impl JobsStore {
                 self.progress_side_effects_pending_on_connection(&transaction, job_id)?;
             let completion_event_pending =
                 self.completion_event_pending_on_connection(&transaction, job_id)?;
-            // If the caller bound an attempt_id / attempt_token, verify it matches the committed
-            // winning attempt before allowing idempotent redelivery. Any other attempt (e.g. a
-            // superseded worker 1 racing after stale sweep or attempt 2 completion) is rejected
-            // with `AttemptSuperseded`.
-            if let Some(submitted_attempt_id) = attempt_binding.attempt_id {
-                let winning_attempt = committed_attempt_id
-                    .as_deref()
-                    .or(stored_attempt_id.as_deref());
+            // Verify winning-attempt ownership before allowing idempotent redelivery. Whenever
+            // `stored_attempt_token` is present on the row and attempt credentials are enforced
+            // (all HTTP/attempt-bound progress calls), BOTH `attemptId` and `attemptToken` MUST
+            // be supplied and match the committed winning attempt. Any other attempt or missing
+            // credentials is rejected with `AttemptSuperseded`.
+            let winning_attempt = committed_attempt_id
+                .as_deref()
+                .or(stored_attempt_id.as_deref());
+            if require_attempt_credentials && stored_attempt_token.is_some() {
+                let stored_token = stored_attempt_token.as_deref().expect("checked is_some");
+                let valid_id = attempt_binding.attempt_id.is_some()
+                    && attempt_binding.attempt_id == winning_attempt;
+                let valid_token = attempt_binding
+                    .attempt_token
+                    .is_some_and(|submitted| token_matches(submitted, stored_token));
+                if !valid_id || !valid_token {
+                    return Err(JobsStoreError::AttemptSuperseded {
+                        job_id: job_id.to_owned(),
+                        attempt_id: attempt_binding.attempt_id.map(str::to_owned),
+                        reason: format!("job already terminal ({})", current.status.as_str()),
+                    });
+                }
+            } else if let Some(submitted_attempt_id) = attempt_binding.attempt_id {
                 if winning_attempt != Some(submitted_attempt_id)
                     || stored_attempt_token.as_deref().is_some_and(|stored| {
                         attempt_binding
@@ -5257,8 +5307,8 @@ impl JobsStore {
             }
             // Idempotent re-report of the same terminal status (e.g. a lost-ack retry with the
             // same `(attempt_id, finalization_key)`) succeeds without mutating the row, ONLY
-            // after verifying status, ordered artifact_ids, and TrustedExecutionReceipt match the
-            // committed winner (`SW-7059` / AC2.3).
+            // after verifying status, finalizationKey, canonical terminal result digest, ordered
+            // artifact_ids, and TrustedExecutionReceipt match the committed winner (`SW-7059` / AC2.3).
             if current.status == update.status {
                 match (update.worker_id.as_deref(), current.worker_id.as_deref()) {
                     (Some(reporter), Some(owner)) if reporter == owner => {}
@@ -5279,20 +5329,27 @@ impl JobsStore {
                     .or(committed_finalization_key.as_deref())
                     .unwrap_or_default()
                     .to_owned();
-                if let (Some(committed_key), Some(submitted_key)) = (
-                    committed_finalization_key.as_deref(),
-                    attempt_binding.finalization_key,
-                ) {
-                    if committed_key != submitted_key {
-                        return Err(JobsStoreError::ConflictingFinalization {
-                            job_id: job_id.to_owned(),
-                            attempt_id: effective_attempt,
-                            finalization_key: submitted_key.to_owned(),
-                            detail: format!(
+                if committed_finalization_key.as_deref() != attempt_binding.finalization_key {
+                    return Err(JobsStoreError::ConflictingFinalization {
+                        job_id: job_id.to_owned(),
+                        attempt_id: effective_attempt,
+                        finalization_key: effective_key,
+                        detail: match (
+                            committed_finalization_key.as_deref(),
+                            attempt_binding.finalization_key,
+                        ) {
+                            (Some(committed_key), Some(submitted_key)) => format!(
                                 "finalizationKey '{submitted_key}' does not match committed key '{committed_key}'"
                             ),
-                        });
-                    }
+                            (Some(committed_key), None) => format!(
+                                "redelivery omitted committed finalizationKey '{committed_key}'"
+                            ),
+                            (None, Some(submitted_key)) => format!(
+                                "finalizationKey '{submitted_key}' does not match committed finalization without key"
+                            ),
+                            (None, None) => unreachable!(),
+                        },
+                    });
                 }
                 if let Some(committed_ids_json) = committed_artifact_ids_json.as_deref() {
                     let committed_ids: Vec<String> = serde_json::from_str(committed_ids_json)?;
@@ -5308,7 +5365,7 @@ impl JobsStore {
                                     .to_owned(),
                             });
                         }
-                    } else if !committed_ids.is_empty() && update.result.is_some() {
+                    } else if !committed_ids.is_empty() {
                         return Err(JobsStoreError::ConflictingFinalization {
                             job_id: job_id.to_owned(),
                             attempt_id: effective_attempt,
@@ -5317,34 +5374,91 @@ impl JobsStore {
                         });
                     }
                 }
-                if let Some(submitted_receipt) = receipt {
-                    let existing: Option<String> = transaction.query_row(
-                        "select execution_receipt_json from jobs where id = ?1",
-                        params![job_id],
-                        |row| row.get(0),
-                    )?;
-                    let Some(existing) = existing else {
-                        return Err(JobsStoreError::InvalidResultItem(
-                            "terminal execution receipt is absent".into(),
-                        ));
-                    };
-                    let committed_receipt: crate::execution_receipt::TrustedExecutionReceipt =
-                        serde_json::from_str(&existing)?;
-                    if committed_receipt.version != submitted_receipt.version
-                        || committed_receipt.execution != submitted_receipt.execution
-                        || committed_receipt.outputs != submitted_receipt.outputs
-                        || committed_receipt.stages != submitted_receipt.stages
-                        || committed_receipt.low_res_start != submitted_receipt.low_res_start
-                        || committed_receipt.chained_denoise_passes
-                            != submitted_receipt.chained_denoise_passes
-                    {
+                let submitted_result_sha256 = update
+                    .result
+                    .as_ref()
+                    .map(|submitted| {
+                        crate::execution_receipt::json_sha256(&Value::Object(submitted.clone()))
+                    })
+                    .transpose()?;
+                match (
+                    committed_result_sha256.as_deref(),
+                    submitted_result_sha256.as_deref(),
+                ) {
+                    (Some(committed_digest), Some(submitted_digest)) => {
+                        if committed_digest != submitted_digest {
+                            return Err(JobsStoreError::ConflictingFinalization {
+                                job_id: job_id.to_owned(),
+                                attempt_id: effective_attempt,
+                                finalization_key: effective_key,
+                                detail: "terminal result payload does not match committed winner"
+                                    .to_owned(),
+                            });
+                        }
+                    }
+                    (Some(_), None) => {
                         return Err(JobsStoreError::ConflictingFinalization {
                             job_id: job_id.to_owned(),
                             attempt_id: effective_attempt,
                             finalization_key: effective_key,
-                            detail: "execution receipt does not match committed winner".to_owned(),
+                            detail: "redelivery omitted committed terminal result".to_owned(),
                         });
                     }
+                    (None, Some(_)) if committed_attempt_id.is_some() => {
+                        return Err(JobsStoreError::ConflictingFinalization {
+                            job_id: job_id.to_owned(),
+                            attempt_id: effective_attempt,
+                            finalization_key: effective_key,
+                            detail: "terminal result payload supplied for finalization committed without result"
+                                .to_owned(),
+                        });
+                    }
+                    (None, _) => {}
+                }
+                let existing_receipt_json: Option<String> = transaction.query_row(
+                    "select execution_receipt_json from jobs where id = ?1",
+                    params![job_id],
+                    |row| row.get(0),
+                )?;
+                match (existing_receipt_json.as_deref(), receipt) {
+                    (Some(existing), Some(submitted_receipt)) => {
+                        let committed_receipt: crate::execution_receipt::TrustedExecutionReceipt =
+                            serde_json::from_str(existing)?;
+                        if committed_receipt.version != submitted_receipt.version
+                            || committed_receipt.execution != submitted_receipt.execution
+                            || committed_receipt.outputs != submitted_receipt.outputs
+                            || committed_receipt.stages != submitted_receipt.stages
+                            || committed_receipt.low_res_start != submitted_receipt.low_res_start
+                            || committed_receipt.chained_denoise_passes
+                                != submitted_receipt.chained_denoise_passes
+                        {
+                            return Err(JobsStoreError::ConflictingFinalization {
+                                job_id: job_id.to_owned(),
+                                attempt_id: effective_attempt,
+                                finalization_key: effective_key,
+                                detail: "execution receipt does not match committed winner"
+                                    .to_owned(),
+                            });
+                        }
+                    }
+                    (Some(_), None) => {
+                        return Err(JobsStoreError::ConflictingFinalization {
+                            job_id: job_id.to_owned(),
+                            attempt_id: effective_attempt,
+                            finalization_key: effective_key,
+                            detail: "redelivery omitted committed execution receipt".to_owned(),
+                        });
+                    }
+                    (None, Some(_)) => {
+                        return Err(JobsStoreError::ConflictingFinalization {
+                            job_id: job_id.to_owned(),
+                            attempt_id: effective_attempt,
+                            finalization_key: effective_key,
+                            detail: "execution receipt supplied for finalization committed without receipt"
+                                .to_owned(),
+                        });
+                    }
+                    (None, None) => {}
                 }
                 return Ok(ProgressUpdateOutcome {
                     job: current,
@@ -5377,9 +5491,33 @@ impl JobsStore {
                 status: current.status.as_str().to_owned(),
             });
         }
-        // Non-terminal row: verify active attempt identity & private token when supplied
-        // (and unconditionally whenever staged media paths are submitted).
-        if let Some(submitted_attempt_id) = attempt_binding.attempt_id {
+        // Non-terminal row: whenever a claimed row holds an `attempt_token` and attempt
+        // credentials are enforced (all HTTP/attempt-bound progress calls), BOTH `attemptId`
+        // and `attemptToken` MUST be supplied and match.
+        if require_attempt_credentials && stored_attempt_token.is_some() {
+            let stored_token = stored_attempt_token.as_deref().expect("checked is_some");
+            let valid_id = attempt_binding.attempt_id.is_some()
+                && attempt_binding.attempt_id == stored_attempt_id.as_deref();
+            let valid_token = attempt_binding
+                .attempt_token
+                .is_some_and(|submitted| token_matches(submitted, stored_token));
+            if !valid_id || !valid_token {
+                let reason = if attempt_binding.attempt_id.is_none()
+                    && attempt_binding.attempt_token.is_none()
+                {
+                    "attempt_credentials_required"
+                } else if !valid_id {
+                    "attempt_id_mismatch"
+                } else {
+                    "attempt_token_mismatch"
+                };
+                return Err(JobsStoreError::AttemptSuperseded {
+                    job_id: job_id.to_owned(),
+                    attempt_id: attempt_binding.attempt_id.map(str::to_owned),
+                    reason: reason.to_owned(),
+                });
+            }
+        } else if let Some(submitted_attempt_id) = attempt_binding.attempt_id {
             if stored_attempt_id.as_deref() != Some(submitted_attempt_id) {
                 return Err(JobsStoreError::AttemptSuperseded {
                     job_id: job_id.to_owned(),
@@ -5674,6 +5812,17 @@ impl JobsStore {
         } else {
             None
         };
+        let committed_result_sha256_value = if is_terminal {
+            update
+                .result
+                .as_ref()
+                .map(|submitted| {
+                    crate::execution_receipt::json_sha256(&Value::Object(submitted.clone()))
+                })
+                .transpose()?
+        } else {
+            None
+        };
         let progress = update.progress.clamp(0.0, 1.0);
         // Peaks are clamped to 0..100 and persisted as a running max so a stale
         // progress report (lower sample) can't ratchet the peak down (sc-2086).
@@ -5712,7 +5861,8 @@ impl JobsStore {
                    committed_attempt_id = coalesce(?17, committed_attempt_id),
                    finalization_key = coalesce(?18, finalization_key),
                    committed_artifact_ids_json = coalesce(?19, committed_artifact_ids_json),
-                   completion_event_pending = ?20
+                   completion_event_pending = ?20,
+                   committed_result_sha256 = coalesce(?21, committed_result_sha256)
              where id = ?15
             ",
             params![
@@ -5736,6 +5886,7 @@ impl JobsStore {
                 finalization_key_value,
                 committed_artifact_ids_value,
                 completion_event_pending,
+                committed_result_sha256_value,
             ],
         )?;
         let job = self.get_job_on_connection(&transaction, job_id)?;

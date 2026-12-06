@@ -803,7 +803,9 @@ async fn handle_job_failure_with(
     let replay_active = EXACT_REPLAY_EXPECTED
         .try_with(|expected| expected.is_some())
         .unwrap_or(false);
-    let replay_reason = if matches!(error, WorkerError::Canceled(_)) {
+    let replay_reason = if matches!(error, WorkerError::Canceled(_))
+        || crate::generation_lane::staging::is_attempt_conflict(&error)
+    {
         None
     } else if replay_active {
         use sceneworks_core::execution_receipt::ReplayUnavailable;
@@ -827,6 +829,7 @@ async fn handle_job_failure_with(
     let original_detail = error.to_string();
     let recovery_detail = match &error {
         WorkerError::Canceled(_) | WorkerError::Validation(_) => None,
+        error if crate::generation_lane::staging::is_attempt_conflict(error) => None,
         WorkerError::ProcessPoisoned(_) => Some(recovery.observe_process_fault(&original_detail)),
         _ if settings.gpu_id == "mlx" => recovery.observe(&original_detail),
         _ => None,
@@ -1301,4 +1304,67 @@ async fn poisoned_exact_replay_persists_replay_failure_and_arms_recycle() {
         .begin_recycle()
         .expect("the persisted terminal failure arms the recycle");
     assert_eq!(recycle.process_fault.as_deref(), Some("owner device lost"));
+}
+
+/// SW-7059: a 409 attempt conflict during an exact-replay job must NOT enter the
+/// `exact_replay_unavailable` branch or post `JobStatus::Failed`; it falls through cleanly to the
+/// 409 conflict no-op branch without poisoning worker recovery.
+#[cfg(test)]
+#[tokio::test]
+async fn exact_replay_attempt_conflict_does_not_post_failed_or_poison_recovery() {
+    let (base_url, posts) = crate::tests::spawn_no_user_cancel_capture_stub().await;
+    let mut settings = crate::tests::test_settings(base_url.clone(), None);
+    settings.api_url = base_url;
+    settings.gpu_id = "mlx".into();
+    let api = ApiClient::new(&settings);
+    let job: JobSnapshot = serde_json::from_value(json!({
+        "id": "job-replay-conflict", "type": "image_generate", "status": "running",
+        "projectId": null, "projectName": null, "payload": {}, "result": {},
+        "requestedGpu": "auto", "assignedGpu": null, "workerId": "test-worker",
+        "progress": 0.5, "stage": "running", "message": "running", "error": null,
+        "etaSeconds": null, "elapsedSeconds": null, "attempts": 1, "sourceJobId": null,
+        "duplicateOfJobId": null, "cancelRequested": false,
+        "createdAt": "2026-11-17T00:00:00Z", "updatedAt": "2026-11-17T00:00:00Z",
+        "startedAt": null, "completedAt": null, "canceledAt": null, "lastHeartbeatAt": null
+    }))
+    .expect("job snapshot deserializes");
+    let expected: sceneworks_core::execution_receipt::TrustedExecutionReceipt =
+        serde_json::from_value(json!({
+            "version": 1, "jobId": "job-replay-conflict", "jobType": "image_generate",
+            "workerId": "test-worker", "attemptId": "attempt", "acceptedBackend": "mlx",
+            "acceptedDevice": "mlx", "acceptedSourceRoute": null, "inferenceRevision": "rev",
+            "acceptedBindingSha256": "binding", "acceptedResultSha256": "result",
+            "execution": {}, "outputs": []
+        }))
+        .expect("receipt deserializes");
+    let recovery = mlx_worker_recovery::MlxWorkerRecovery::new();
+    let shutdown = gen_core::CancelFlag::new();
+
+    crate::progress::with_exact_replay_expected(
+        Some(expected),
+        handle_job_failure_with(
+            &recovery,
+            &api,
+            &settings,
+            &job,
+            &shutdown,
+            "Image generation failed.",
+            WorkerError::Api {
+                status: reqwest::StatusCode::CONFLICT,
+                code: Some("attempt_superseded".into()),
+                detail: "attempt was superseded".into(),
+            },
+        ),
+    )
+    .await;
+
+    let posts = posts.lock().expect("posts lock");
+    assert!(
+        posts.is_empty(),
+        "409 conflict during exact replay must not post Failed/replayUnavailable: {posts:?}"
+    );
+    assert!(
+        recovery.can_claim(),
+        "409 attempt conflict must not poison MLX recovery"
+    );
 }
