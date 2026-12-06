@@ -2761,6 +2761,7 @@ fn bound_store(bounds: Vec<ExceededBound>) -> MemoryAnchorStore {
         exceeded_bounds: bounds,
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
     }
 }
 
@@ -4263,6 +4264,7 @@ fn the_store_resolves_an_axis_free_video_anchor_only_for_an_axis_free_request() 
         exceeded_bounds: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
     };
     assert_eq!(
         store
@@ -5966,4 +5968,170 @@ fn ac3_memory_matrix_json_and_markdown_match_runtime_cell_minimum_byte_for_byte(
             );
         }
     }
+}
+
+#[test]
+fn mma6_training_anchor_scales_pixels_batch_rank_ranks_per_device_and_repa_teacher() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let adapter_anchor = TrainingMemoryAnchor {
+        id: "train:z_image_turbo:candle:adapter:optimized".to_owned(),
+        model_id: "z_image_turbo".to_owned(),
+        kernel: Some("z_image_lora".to_owned()),
+        backend: AnchorBackend::Candle,
+        tier: None,
+        mode: TrainingAnchorMode::Adapter,
+        anchor_role: AnchorRole::Optimized,
+        gradient_checkpointing: true,
+        anchor_width: 512,
+        anchor_height: 512,
+        anchor_batch_size: 1,
+        anchor_rank: Some(16),
+        peak_bytes: 18 * GIB,
+        activation_bytes_at_anchor: 2 * GIB,
+        trainable_state_bytes_per_rank: 32 * 1024 * 1024, // 32 MiB/rank => 512 MiB at rank 16
+        repa_teacher_bytes: Some(3 * GIB),
+        architecture_facts: None,
+        source: None,
+    };
+
+    // E2 acceptance: scaling back to anchor geometry returns exact anchor peak.
+    let at_anchor = OptimizedTrainingScaleRequest::new(512, 512, 1).with_rank(16);
+    assert!(at_anchor.is_exact_match_for(&adapter_anchor));
+    assert_eq!(
+        adapter_anchor.scale_training_peak(&at_anchor),
+        Some(18 * GIB)
+    );
+
+    // Larger resolution (1024^2 = 4x pixels) increases activations by +6 GiB => 24 GiB.
+    let at_1024 = OptimizedTrainingScaleRequest::new(1024, 1024, 1).with_rank(16);
+    assert!(!at_1024.is_exact_match_for(&adapter_anchor));
+    assert_eq!(adapter_anchor.scale_training_peak(&at_1024), Some(24 * GIB));
+
+    // Larger batch (batch 2 at 512^2 = 2x pixels*batch) increases activations by +2 GiB => 20 GiB.
+    let batch_2 = OptimizedTrainingScaleRequest::new(512, 512, 2).with_rank(16);
+    assert_eq!(adapter_anchor.scale_training_peak(&batch_2), Some(20 * GIB));
+
+    // Higher adapter rank (rank 64 vs 16 => +48 * 32 MiB = +1.5 GiB).
+    let rank_64 = OptimizedTrainingScaleRequest::new(512, 512, 1).with_rank(64);
+    assert_eq!(
+        adapter_anchor.scale_training_peak(&rank_64),
+        Some(18 * GIB + 48 * 32 * 1024 * 1024)
+    );
+
+    // Ranks per busiest device multiplies per-rank floor; REPA teacher is added ONCE (E2).
+    let two_ranks_repa = OptimizedTrainingScaleRequest::new(512, 512, 1)
+        .with_rank(16)
+        .with_ranks_per_device(2)
+        .with_repa(true);
+    assert_eq!(
+        adapter_anchor.scale_training_peak(&two_ranks_repa),
+        Some(2 * 18 * GIB + 3 * GIB)
+    );
+}
+
+#[test]
+fn mma6_training_anchor_store_parses_validates_and_matches_kernel_and_tier_specificity() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let raw = serde_json::json!({
+        "schemaVersion": 1,
+        "anchors": [],
+        "trainingAnchors": [
+            {
+                "id": "train:krea_2_raw:candle:adapter:opt",
+                "modelId": "krea_2_raw",
+                "kernel": "krea_lora",
+                "backend": "candle",
+                "mode": "adapter",
+                "anchorRole": "optimized",
+                "gradientCheckpointing": true,
+                "anchorWidth": 1024,
+                "anchorHeight": 1024,
+                "anchorBatchSize": 1,
+                "anchorRank": 16,
+                "peakBytes": 28 * GIB,
+                "activationBytesAtAnchor": 3 * GIB,
+                "trainableStateBytesPerRank": 16 * 1024 * 1024
+            },
+            {
+                "id": "train:krea_2_raw:candle:control:opt",
+                "modelId": "krea_2_raw",
+                "kernel": "krea_control",
+                "backend": "candle",
+                "mode": "control_net",
+                "anchorRole": "optimized",
+                "gradientCheckpointing": true,
+                "anchorWidth": 1024,
+                "anchorHeight": 1024,
+                "anchorBatchSize": 1,
+                "peakBytes": 30 * GIB,
+                "activationBytesAtAnchor": 4 * GIB
+            },
+            {
+                "id": "train:minimax_h3_image:mlx:adapter:q4:opt",
+                "modelId": "minimax_h3_image",
+                "backend": "mlx",
+                "tier": "q4",
+                "mode": "adapter",
+                "anchorRole": "optimized",
+                "gradientCheckpointing": true,
+                "anchorWidth": 1024,
+                "anchorHeight": 1024,
+                "anchorBatchSize": 1,
+                "anchorRank": 16,
+                "peakBytes": 42 * GIB,
+                "activationBytesAtAnchor": 4 * GIB
+            }
+        ]
+    });
+    let store = load_memory_anchors(&raw.to_string()).expect("training anchors store parses");
+    assert_eq!(store.training_anchors.len(), 3);
+
+    let lora_pair = store.training_anchors_for(
+        &TrainingAnchorKey::new(
+            "krea_2_raw",
+            AnchorBackend::Candle,
+            TrainingAnchorMode::Adapter,
+        )
+        .with_kernel("krea_lora"),
+    );
+    assert_eq!(
+        lora_pair.optimized.map(|a| a.id.as_str()),
+        Some("train:krea_2_raw:candle:adapter:opt")
+    );
+
+    let control_pair = store.training_anchors_for(
+        &TrainingAnchorKey::new(
+            "krea_2_raw",
+            AnchorBackend::Candle,
+            TrainingAnchorMode::ControlNet,
+        )
+        .with_kernel("krea_control"),
+    );
+    assert_eq!(
+        control_pair.optimized.map(|a| a.id.as_str()),
+        Some("train:krea_2_raw:candle:control:opt")
+    );
+
+    let h3_q4 = store.training_anchors_for(
+        &TrainingAnchorKey::new(
+            "minimax_h3_image",
+            AnchorBackend::Mlx,
+            TrainingAnchorMode::Adapter,
+        )
+        .with_kernel("minimax_h3_image_lora")
+        .with_tier("q4"),
+    );
+    assert_eq!(
+        h3_q4.optimized.map(|a| a.id.as_str()),
+        Some("train:minimax_h3_image:mlx:adapter:q4:opt")
+    );
+
+    // Duplicate training anchor id must fail validation.
+    let mut dup = raw.clone();
+    let first = dup["trainingAnchors"][0].clone();
+    dup["trainingAnchors"].as_array_mut().unwrap().push(first);
+    assert!(
+        load_memory_anchors(&dup.to_string()).is_err(),
+        "duplicate training anchor id must fail validation"
+    );
 }

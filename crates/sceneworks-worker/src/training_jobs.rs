@@ -3450,7 +3450,7 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
 ) -> WorkerResult<()> {
     let backend = backend_label(&settings.gpu_id);
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-    let prepared_run = prepare_training_run(
+    let mut prepared_run = prepare_training_run(
         api,
         settings,
         job,
@@ -3473,6 +3473,25 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     } else {
         JsonObject::new()
     };
+
+    // SW-7422 (MMA-6 / E5, E6): when minimum-memory admission warned that the host is below the
+    // training minimum, run in the engine's optimized composition (gradient/activation
+    // checkpointing + cached latents/text embeddings where the trainer supports them).
+    if job.memory_warning.is_some()
+        && crate::admission::training::apply_optimized_training_composition(
+            &mut prepared_run.request.config,
+            plan,
+            crate::iris_training::training_lane(),
+        )
+    {
+        tracing::info!(
+            event = "training_selected_optimized_composition",
+            job_id = %job.id,
+            kernel = %plan.target.kernel,
+            base_model = %plan.target.base_model,
+            "training job running below minimum selected optimized memory composition"
+        );
+    }
 
     let engine_id = prepared_run.engine_id;
     // The trainer's load inputs (the base weights, LTX-2.3's bundled TE, the caller-staged

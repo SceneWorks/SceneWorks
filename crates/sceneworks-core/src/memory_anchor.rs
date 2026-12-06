@@ -1981,6 +1981,11 @@ pub struct MemoryAnchorStore {
     /// Sampled accounting observations, NEVER input to the legacy residency/allocator laws.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observed_operating_envelopes: Vec<ObservedOperatingEnvelope>,
+    /// Training anchor rows (`SW-7422` / `MMA-6`, `E1`, `E2`): measured resident and optimized
+    /// peaks per trainable model quant, scaled by resolution × batch, adapter rank, ranks per
+    /// busiest device, and REPA teacher with zero model-file reads at runtime.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub training_anchors: Vec<TrainingMemoryAnchor>,
 }
 
 /// Exact executed recipe identity. Hashes bind actual native structs, not requested profiles.
@@ -2892,6 +2897,7 @@ pub fn load_memory_anchors(raw: &str) -> Result<MemoryAnchorStore, String> {
     validate_component_deltas(&store)?;
     validate_exceeded_bounds(&store)?;
     validate_observed_operating_envelopes(&store)?;
+    validate_training_anchors(&store)?;
     Ok(store)
 }
 
@@ -6105,6 +6111,397 @@ impl OptimizedVideoScaleRequest {
             frames,
             overlay_bytes: 0,
             mode: None,
+        }
+    }
+}
+
+/// Default REPA teacher overhead in bytes (`4 GiB`, matching `REPA_EXTRA_FLOOR_GIB = 4` in
+/// `sceneworks-options/src/training_validation/iris/curricula.rs`) used when a
+/// [`TrainingMemoryAnchor`] omits an explicit `repa_teacher_bytes` measurement.
+pub const DEFAULT_TRAINING_REPA_TEACHER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Training regime axis of a [`TrainingMemoryAnchor`] (`SW-7422` / `MMA-6`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrainingAnchorMode {
+    /// Frozen-base adapter training (LoRA / LoKr).
+    Adapter,
+    /// Full fine-tune without full activation/gradient checkpointing.
+    Full,
+    /// Full fine-tune with full activation/gradient checkpointing.
+    FullCheckpointed,
+    /// ControlNet branch training (e.g. `krea_control`).
+    ControlNet,
+}
+
+impl TrainingAnchorMode {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Adapter => "adapter",
+            Self::Full => "full",
+            Self::FullCheckpointed => "full_ac",
+            Self::ControlNet => "control",
+        }
+    }
+}
+
+/// One measured training anchor row (`SW-7422` / `MMA-6`, `E1`, `E2`, `E7`).
+///
+/// Captures a single-rank, teacher-free peak memory measurement of a training cell at its anchor
+/// geometry (`anchor_width x anchor_height x anchor_batch_size`, plus `anchor_rank` for adapters),
+/// along with the geometry-dependent activation share and per-rank trainable/optimizer state share
+/// needed by [`Self::scale_training_peak`] to scale to any request geometry without reading model
+/// files on disk.
+///
+/// Runtime lookups NEVER consult loader-closure digests or currency (`E7`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrainingMemoryAnchor {
+    pub id: String,
+    /// Catalog base model id (e.g. `"z_image_turbo"`, `"sdxl"`, `"iris_3b"`, `"krea_2_raw"`).
+    pub model_id: String,
+    /// Optional training kernel id when one base model hosts multiple distinct trainers
+    /// (e.g. `"krea_control"` vs `"krea_lora"`, `"qwen_image_2_1_edit_lora"` vs
+    /// `"qwen_image_2_1_lora"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<String>,
+    pub backend: AnchorBackend,
+    /// Optional base weight tier for multi-tier trainers (e.g. `"q4"`, `"q8"`, `"bf16"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    pub mode: TrainingAnchorMode,
+    pub anchor_role: AnchorRole,
+    /// Whether activation/gradient checkpointing was engaged during the anchor capture.
+    #[serde(default)]
+    pub gradient_checkpointing: bool,
+    pub anchor_width: u32,
+    pub anchor_height: u32,
+    pub anchor_batch_size: u32,
+    /// Adapter rank at anchor capture (`Some` for `Adapter`, `None` for full/ControlNet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_rank: Option<u32>,
+    /// Measured single-rank, teacher-free peak memory in bytes at anchor geometry.
+    pub peak_bytes: u64,
+    /// Geometry-dependent activation bytes at `(anchor_width * anchor_height * anchor_batch_size)`.
+    /// Scales linearly with `pixels * batch`. When `0` and [`Self::architecture_facts`] is present,
+    /// derived from architecture facts.
+    #[serde(default)]
+    pub activation_bytes_at_anchor: u64,
+    /// Trainable parameter + gradient + optimizer-state bytes per adapter rank unit (`Adapter`
+    /// mode). Scales linearly with requested `rank`.
+    #[serde(default)]
+    pub trainable_state_bytes_per_rank: u64,
+    /// Measured REPA teacher + projector + teacher activation overhead (added once per device when
+    /// REPA is enabled). Falls back to [`DEFAULT_TRAINING_REPA_TEACHER_BYTES`] when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repa_teacher_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_facts: Option<ArchitectureFacts>,
+    /// Advisory capture provenance (never checked for currency at runtime per `E7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AnchorSource>,
+}
+
+/// Lookup key for [`MemoryAnchorStore::training_anchors_for`] (`SW-7422`, `E1`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrainingAnchorKey<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub mode: TrainingAnchorMode,
+    pub kernel: Option<&'a str>,
+    pub tier: Option<&'a str>,
+}
+
+impl<'a> TrainingAnchorKey<'a> {
+    pub const fn new(model_id: &'a str, backend: AnchorBackend, mode: TrainingAnchorMode) -> Self {
+        Self {
+            model_id,
+            backend,
+            mode,
+            kernel: None,
+            tier: None,
+        }
+    }
+
+    pub const fn with_kernel(mut self, kernel: &'a str) -> Self {
+        self.kernel = Some(kernel);
+        self
+    }
+
+    pub const fn with_tier(mut self, tier: &'a str) -> Self {
+        self.tier = Some(tier);
+        self
+    }
+}
+
+/// Resident, optimized, and optional interim training anchors for one training cell (`E1`, `D5`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrainingAnchorPair<'a> {
+    pub resident: Option<&'a TrainingMemoryAnchor>,
+    pub optimized: Option<&'a TrainingMemoryAnchor>,
+    pub interim_source: Option<&'a TrainingMemoryAnchor>,
+}
+
+/// Request geometry for scaling a [`TrainingMemoryAnchor`] (`SW-7422` / `MMA-6`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizedTrainingScaleRequest {
+    pub width: u32,
+    pub height: u32,
+    pub batch_size: u32,
+    pub rank: Option<u32>,
+    /// Number of training ranks sharing the busiest device (`ceil(world_size / visible_devices)`).
+    pub ranks_per_device: u32,
+    /// Whether REPA (frozen DINOv2 teacher + projector) is enabled.
+    pub repa_enabled: bool,
+}
+
+impl OptimizedTrainingScaleRequest {
+    pub const fn new(width: u32, height: u32, batch_size: u32) -> Self {
+        Self {
+            width,
+            height,
+            batch_size,
+            rank: None,
+            ranks_per_device: 1,
+            repa_enabled: false,
+        }
+    }
+
+    pub const fn with_rank(mut self, rank: u32) -> Self {
+        self.rank = Some(rank);
+        self
+    }
+
+    pub const fn with_ranks_per_device(mut self, ranks_per_device: u32) -> Self {
+        self.ranks_per_device = ranks_per_device;
+        self
+    }
+
+    pub const fn with_repa(mut self, repa_enabled: bool) -> Self {
+        self.repa_enabled = repa_enabled;
+        self
+    }
+
+    /// Whether this request matches `anchor`'s captured geometry, batch, rank, single-rank, and
+    /// teacher-free coordinates exactly (yielding `EvidenceBasis::Measured` for an optimized
+    /// anchor).
+    pub fn is_exact_match_for(&self, anchor: &TrainingMemoryAnchor) -> bool {
+        let same_pixels = self.width == anchor.anchor_width && self.height == anchor.anchor_height;
+        let same_batch = self.batch_size.max(1) == anchor.anchor_batch_size.max(1);
+        let same_rank = match anchor.mode {
+            TrainingAnchorMode::Adapter => match (self.rank, anchor.anchor_rank) {
+                (Some(r), Some(a)) => r.max(1) == a.max(1),
+                (None, _) | (_, None) => true,
+            },
+            TrainingAnchorMode::Full
+            | TrainingAnchorMode::FullCheckpointed
+            | TrainingAnchorMode::ControlNet => true,
+        };
+        same_pixels
+            && same_batch
+            && same_rank
+            && self.ranks_per_device.max(1) == 1
+            && !self.repa_enabled
+    }
+}
+
+impl TrainingMemoryAnchor {
+    /// Fallback activation bytes at the anchor geometry derived from `architecture_facts` when
+    /// `activation_bytes_at_anchor` is zero.
+    fn effective_anchor_activation_bytes(&self) -> u128 {
+        if self.activation_bytes_at_anchor > 0 {
+            return u128::from(self.activation_bytes_at_anchor);
+        }
+        let Some(facts) = self.architecture_facts else {
+            return 0;
+        };
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+        let blocks = u128::from(facts.transformer_blocks.unwrap_or(24).max(1));
+        let retained_blocks = if self.gradient_checkpointing {
+            1
+        } else {
+            blocks
+        };
+        let token_area = vae_scale * vae_scale * patch * patch;
+        let pixels = u128::from(self.anchor_width) * u128::from(self.anchor_height);
+        let batch = u128::from(self.anchor_batch_size.max(1));
+        let tokens = pixels.div_ceil(token_area);
+        // Forward + backward retained hidden stream per retained block (4x hidden_dim per token).
+        let est = batch * tokens * hidden_dim * dtype_bytes * 4 * retained_blocks;
+        est.min(u128::from(self.peak_bytes))
+    }
+
+    /// Scale a training anchor peak to `request`'s geometry (`SW-7422` / `MMA-6`, `E2`):
+    /// - Activations scale linearly with `pixels * batch`.
+    /// - Trainable parameter & optimizer state scales linearly with `rank` (in `Adapter` mode).
+    /// - Per-rank scaled peak multiplies by `ranks_per_device` (ranks sharing the busiest device).
+    /// - REPA teacher overhead is added once when `request.repa_enabled` is true.
+    ///
+    /// Scaling a request back to the anchor's own geometry (`width == anchor_width`,
+    /// `height == anchor_height`, `batch_size == anchor_batch_size`, `rank == anchor_rank`,
+    /// `ranks_per_device == 1`, `repa_enabled == false`) returns `self.peak_bytes` exactly.
+    pub fn scale_training_peak(&self, request: &OptimizedTrainingScaleRequest) -> Option<u64> {
+        if self.peak_bytes == 0
+            || self.anchor_width == 0
+            || self.anchor_height == 0
+            || self.anchor_batch_size == 0
+            || request.width == 0
+            || request.height == 0
+            || request.batch_size == 0
+            || request.ranks_per_device == 0
+        {
+            return None;
+        }
+        let anc_area_batch = u128::from(self.anchor_width)
+            .checked_mul(u128::from(self.anchor_height))?
+            .checked_mul(u128::from(self.anchor_batch_size))?;
+        let req_area_batch = u128::from(request.width)
+            .checked_mul(u128::from(request.height))?
+            .checked_mul(u128::from(request.batch_size))?;
+
+        let anc_act = self.effective_anchor_activation_bytes();
+        let req_act = if req_area_batch == anc_area_batch {
+            anc_act
+        } else {
+            anc_act
+                .saturating_mul(req_area_batch)
+                .div_ceil(anc_area_batch)
+        };
+
+        let (anc_opt, req_opt) = if self.mode == TrainingAnchorMode::Adapter
+            && self.trainable_state_bytes_per_rank > 0
+        {
+            let anc_rank = u128::from(self.anchor_rank.unwrap_or(16).max(1));
+            let req_rank = u128::from(request.rank.unwrap_or(anc_rank as u32).max(1));
+            let per_rank_state = u128::from(self.trainable_state_bytes_per_rank);
+            (
+                anc_rank.saturating_mul(per_rank_state),
+                req_rank.saturating_mul(per_rank_state),
+            )
+        } else {
+            (0, 0)
+        };
+
+        let anc_var = anc_act.saturating_add(anc_opt);
+        let req_var = req_act.saturating_add(req_opt);
+        let peak = u128::from(self.peak_bytes);
+        let fixed_floor = peak.saturating_sub(anc_var);
+        let per_rank = if req_var >= anc_var {
+            peak.saturating_add(req_var - anc_var)
+        } else {
+            peak.saturating_sub(anc_var - req_var).max(fixed_floor)
+        };
+
+        let per_device = per_rank.saturating_mul(u128::from(request.ranks_per_device));
+        let teacher = if request.repa_enabled {
+            u128::from(
+                self.repa_teacher_bytes
+                    .unwrap_or(DEFAULT_TRAINING_REPA_TEACHER_BYTES),
+            )
+        } else {
+            0
+        };
+        let total = per_device.saturating_add(teacher);
+        Some(u64::try_from(total).unwrap_or(u64::MAX))
+    }
+}
+
+fn validate_training_anchors(store: &MemoryAnchorStore) -> Result<(), String> {
+    let mut seen_ids = std::collections::BTreeSet::new();
+    let mut seen_keys = std::collections::BTreeMap::new();
+    for anchor in &store.training_anchors {
+        if anchor.id.trim().is_empty() {
+            return Err("training memory anchor has an empty id".into());
+        }
+        if !seen_ids.insert(anchor.id.as_str()) {
+            return Err(format!("duplicate training memory anchor id {}", anchor.id));
+        }
+        if anchor.model_id.trim().is_empty() {
+            return Err(format!(
+                "training memory anchor {} has an empty modelId",
+                anchor.id
+            ));
+        }
+        if anchor.anchor_width == 0
+            || anchor.anchor_height == 0
+            || anchor.anchor_batch_size == 0
+            || anchor.peak_bytes == 0
+        {
+            return Err(format!(
+                "training memory anchor {} must have positive width, height, batch size, and peakBytes",
+                anchor.id
+            ));
+        }
+        let identity = (
+            anchor.model_id.as_str(),
+            anchor.backend,
+            anchor.mode,
+            anchor.kernel.as_deref(),
+            anchor.tier.as_deref(),
+            anchor.anchor_role,
+        );
+        if let Some(previous) = seen_keys.insert(identity, anchor.id.as_str()) {
+            return Err(format!(
+                "duplicate training memory anchor for ({}, {}, {}, {:?}, {:?}, {}): {} and {}",
+                anchor.model_id,
+                anchor.backend.as_key(),
+                anchor.mode.as_key(),
+                anchor.kernel,
+                anchor.tier,
+                anchor.anchor_role.as_key(),
+                previous,
+                anchor.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl MemoryAnchorStore {
+    /// Two-anchor lookup for one training cell (`SW-7422` / `MMA-6`, `E1`, `E2`, `E7`).
+    ///
+    /// Matches `(model_id, backend, mode)`, preferring exact `kernel` and `tier` matches over
+    /// kernel-agnostic / tier-agnostic anchors, and NEVER consults loader-closure currency (`E7`).
+    pub fn training_anchors_for(&self, key: &TrainingAnchorKey<'_>) -> TrainingAnchorPair<'_> {
+        let base_match = |anchor: &TrainingMemoryAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.mode == key.mode
+        };
+        let kernel_specificity = |anchor: &TrainingMemoryAnchor| -> Option<u8> {
+            match (key.kernel, anchor.kernel.as_deref()) {
+                (Some(req_k), Some(anc_k)) if req_k == anc_k => Some(2),
+                (_, None) => Some(1),
+                _ => None,
+            }
+        };
+        let tier_specificity = |anchor: &TrainingMemoryAnchor| -> Option<u8> {
+            match (key.tier, anchor.tier.as_deref()) {
+                (Some(req_t), Some(anc_t)) if req_t == anc_t => Some(2),
+                (_, None) => Some(1),
+                _ => None,
+            }
+        };
+        let best_matching = |role_pred: fn(AnchorRole) -> bool| -> Option<&TrainingMemoryAnchor> {
+            self.training_anchors
+                .iter()
+                .filter(|anchor| base_match(anchor) && role_pred(anchor.anchor_role))
+                .filter_map(|anchor| {
+                    let ks = kernel_specificity(anchor)?;
+                    let ts = tier_specificity(anchor)?;
+                    Some(((ks, ts), anchor))
+                })
+                .max_by_key(|(score, _)| *score)
+                .map(|(_, anchor)| anchor)
+        };
+        TrainingAnchorPair {
+            resident: best_matching(AnchorRole::is_resident),
+            optimized: best_matching(AnchorRole::is_optimized),
+            interim_source: best_matching(|role| role == AnchorRole::Interim),
         }
     }
 }

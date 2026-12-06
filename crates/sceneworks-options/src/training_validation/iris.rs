@@ -242,8 +242,101 @@ pub fn iris_objective(target: &TrainingTarget) -> Option<IrisObjective> {
     IrisObjective::from_base_model(&target.base_model)
 }
 
+/// Canonical catalog-only geometry of an Iris training run across all three objectives
+/// (`iris_3b`, `iris_3b_depth`, `iris_3b_restore`), shared by minimum-memory admission (`SW-7422`
+/// / `MMA-6`, `E2`) and callers so geometry scaling never drifts from validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IrisTrainingGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub batch_size: u32,
+    pub is_full: bool,
+    pub activation_checkpointing: bool,
+    pub rank: Option<u32>,
+    pub ranks_per_device: u32,
+    pub repa_enabled: bool,
+}
+
+impl IrisTrainingGeometry {
+    pub const fn tier_label(self) -> &'static str {
+        if self.is_full {
+            if self.activation_checkpointing {
+                "full_ac"
+            } else {
+                "full"
+            }
+        } else {
+            "adapter"
+        }
+    }
+}
+
+/// Extract the canonical training geometry of an Iris run (`Generation`, `Depth`, or
+/// `Restoration`) from its catalog config and visible device count (`SW-7422`, `E2`).
+pub fn iris_training_geometry(
+    objective: IrisObjective,
+    config: &TrainingConfig,
+    visible_devices: u64,
+) -> IrisTrainingGeometry {
+    let network_default = match objective {
+        IrisObjective::Generation => "lora",
+        IrisObjective::Depth | IrisObjective::Restoration => "full",
+    };
+    let network = advanced_string(config, "networkType").unwrap_or(network_default);
+    let is_full = match objective {
+        IrisObjective::Depth => true,
+        IrisObjective::Generation | IrisObjective::Restoration => {
+            network.eq_ignore_ascii_case("full")
+        }
+    };
+    let activation_checkpointing = match objective {
+        IrisObjective::Generation => iris_full_activation_checkpointing(config),
+        IrisObjective::Depth | IrisObjective::Restoration => iris_gradient_checkpointing(config),
+    };
+    let (width, height) = match objective {
+        IrisObjective::Depth => {
+            let (h, w) = depth::depth_training_size(config);
+            (w.max(1), h.max(1))
+        }
+        IrisObjective::Generation | IrisObjective::Restoration => {
+            let side = config.resolution.max(1);
+            (side, side)
+        }
+    };
+    let batch_size = config.batch_size.max(1);
+    let rank = (!is_full).then_some(config.rank.max(1));
+    let (ranks_per_device, repa_enabled) = match objective {
+        IrisObjective::Generation => {
+            let ranks = curricula::ranks_per_device(
+                curricula::iris_world_size(config),
+                visible_devices.max(1),
+            );
+            let ranks_u32 = u32::try_from(ranks).unwrap_or(u32::MAX).max(1);
+            let repa = iris_options(config)
+                .ok()
+                .is_some_and(|opts| curricula::iris_repa_enabled(&opts));
+            (ranks_u32, repa)
+        }
+        IrisObjective::Depth | IrisObjective::Restoration => (1, false),
+    };
+    IrisTrainingGeometry {
+        width,
+        height,
+        batch_size,
+        is_full,
+        activation_checkpointing,
+        rank,
+        ranks_per_device,
+        repa_enabled,
+    }
+}
+
 /// The floor (GiB, with its provenance) of an Iris run of `objective` with `config` on `lane`, or
 /// `None` when no floor row covers that shape (callers refuse rather than admit unbounded).
+///
+/// Retained strictly as the input of today's Iris refusal rule (and as the `basis: floor`
+/// fallback for declared adapter rows / unanchored cells until measured; `SW-7422`, `E10`).
+/// Measuring a model never changes what today's refusal rule refuses.
 pub fn iris_objective_memory_floor(
     objective: IrisObjective,
     lane: &str,
@@ -428,6 +521,12 @@ const CANDLE_FULL_256: IrisMemoryFloor = IrisMemoryFloor::declared(80).bounded_b
 ///   2 GiB reserve); larger adapter rows scale the activation term conservatively.
 ///
 /// A machine under its floor is refused before load, never admitted unbounded.
+///
+/// Under minimum-memory admission (`SW-7422` / `MMA-6`, `E10`), this table stays strictly as the
+/// input of today's Iris refusal rule (and as the `basis: floor` fallback for the 6 declared
+/// adapter rows / unanchored Iris cells until measured in the campaign). Minimums come from
+/// training anchor rows when present; measuring a model never changes what this refusal table
+/// refuses.
 const IRIS_MEMORY_FLOORS_GIB: [(&str, &str, u32, IrisMemoryFloor); 18] = [
     ("mlx", "adapter", 256, IrisMemoryFloor::declared(16)),
     ("mlx", "adapter", 512, IrisMemoryFloor::declared(24)),
@@ -1445,5 +1544,75 @@ mod tests {
             iris_generation_target().extra["memoryFloors"]["lanes"]["mlx"]["full_ac"]["1024"],
             json!(MLX_FULL_AC_1024.gib)
         );
+    }
+
+    #[test]
+    fn iris_training_geometry_covers_generation_depth_and_restoration() {
+        // Generation LoRA with REPA + multi-rank sharing one device.
+        let mut gen_lora = iris_generation_target().defaults;
+        gen_lora.resolution = 512;
+        gen_lora.batch_size = 2;
+        gen_lora.rank = 32;
+        gen_lora.advanced["iris"]["repa"] = json!({"weight": 0.5});
+        gen_lora.advanced["iris"]["dist"] = json!({
+            "strategy": "ddp",
+            "world": {"world_size": 3, "share_device": true}
+        });
+        let geo = iris_training_geometry(IrisObjective::Generation, &gen_lora, 2);
+        assert_eq!(geo.width, 512);
+        assert_eq!(geo.height, 512);
+        assert_eq!(geo.batch_size, 2);
+        assert!(!geo.is_full);
+        assert!(!geo.activation_checkpointing);
+        assert_eq!(geo.rank, Some(32));
+        assert_eq!(geo.ranks_per_device, 2);
+        assert!(geo.repa_enabled);
+        assert_eq!(geo.tier_label(), "adapter");
+
+        // Generation full with activation checkpointing.
+        let mut gen_full_ac = iris_generation_target().defaults;
+        gen_full_ac.resolution = 1024;
+        gen_full_ac
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        gen_full_ac.advanced["iris"]["activation_checkpointing"] = json!("full");
+        let geo_ac = iris_training_geometry(IrisObjective::Generation, &gen_full_ac, 1);
+        assert!(geo_ac.is_full);
+        assert!(geo_ac.activation_checkpointing);
+        assert_eq!(geo_ac.rank, None);
+        assert_eq!(geo_ac.tier_label(), "full_ac");
+
+        // Depth: rectangular depth_size [height, width] -> (width, height), gradientCheckpointing.
+        let mut depth_cfg = depth::iris_depth_target().defaults;
+        depth_cfg.batch_size = 2;
+        depth_cfg
+            .advanced
+            .insert("gradientCheckpointing".into(), json!(true));
+        let geo_depth = iris_training_geometry(IrisObjective::Depth, &depth_cfg, 1);
+        assert_eq!(geo_depth.width, 640);
+        assert_eq!(geo_depth.height, 480);
+        assert_eq!(geo_depth.batch_size, 2);
+        assert!(geo_depth.is_full);
+        assert!(geo_depth.activation_checkpointing);
+        assert_eq!(geo_depth.rank, None);
+        assert_eq!(geo_depth.ranks_per_device, 1);
+        assert!(!geo_depth.repa_enabled);
+        assert_eq!(geo_depth.tier_label(), "full_ac");
+
+        // Restoration: square crop, supports both full and adapter.
+        let mut restore_cfg = restore::iris_restore_target().defaults;
+        restore_cfg.resolution = 512;
+        restore_cfg.batch_size = 3;
+        restore_cfg
+            .advanced
+            .insert("networkType".into(), json!("lora"));
+        restore_cfg.rank = 8;
+        let geo_restore = iris_training_geometry(IrisObjective::Restoration, &restore_cfg, 1);
+        assert_eq!(geo_restore.width, 512);
+        assert_eq!(geo_restore.height, 512);
+        assert_eq!(geo_restore.batch_size, 3);
+        assert!(!geo_restore.is_full);
+        assert_eq!(geo_restore.rank, Some(8));
+        assert_eq!(geo_restore.tier_label(), "adapter");
     }
 }

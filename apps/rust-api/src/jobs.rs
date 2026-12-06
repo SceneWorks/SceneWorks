@@ -4935,10 +4935,23 @@ pub(crate) async fn evaluate_submit_memory_warning(
     payload: &JsonObject,
 ) -> Result<Option<sceneworks_core::admission::MemoryWarning>, ApiError> {
     let backend = crate::generation::enqueue_backend(state);
+    let visible_devices =
+        if matches!(job_type, JobType::LoraTrain | JobType::ControlTraining) && backend != "mlx" {
+            let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
+            sceneworks_core::training::iris::curricula::max_worker_devices(
+                workers
+                    .iter()
+                    .filter(|worker| !matches!(worker.status, WorkerStatus::Offline))
+                    .map(|worker| worker.gpu_id.as_str()),
+            )
+        } else {
+            1
+        };
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
     let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
     let ctx =
-        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store)
+            .with_visible_devices(visible_devices);
     let sceneworks_core::admission::MinimumResolution::Resolved(minimum) = registry.compute(&ctx)
     else {
         return Ok(None);
@@ -4959,9 +4972,26 @@ pub(crate) fn evaluate_submit_memory_warning_with_capacity(
     capacity: Option<sceneworks_core::admission::HostCapacity>,
 ) -> Option<sceneworks_core::admission::MemoryWarning> {
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    evaluate_submit_memory_warning_with_store_and_capacity(
+        job_type, payload, backend, 1, store, capacity,
+    )
+}
+
+/// Pure submit-time minimum-vs-capacity check with injectable anchor store and visible device
+/// count (`SW-7422` / `MMA-6`, `E4`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn evaluate_submit_memory_warning_with_store_and_capacity(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    visible_devices: u64,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    capacity: Option<sceneworks_core::admission::HostCapacity>,
+) -> Option<sceneworks_core::admission::MemoryWarning> {
     let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
     let ctx =
-        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store)
+            .with_visible_devices(visible_devices);
     sceneworks_core::admission::evaluate_submit_capacity_minimum(&ctx, &registry, capacity)
         .into_warning()
 }
@@ -5596,5 +5626,232 @@ mod submit_minimum_warning_tests {
         )
         .expect("lora warns on 4 GiB card");
         assert_eq!(lora_warn.minimum_bytes, base_warn.minimum_bytes + lora_size);
+    }
+
+    #[test]
+    fn mma6_ac1_and_ac2_training_submit_warnings_for_lora_full_controlnet_and_iris() {
+        let store = sceneworks_core::memory_anchor::load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": "train:z_image_turbo:mlx:adapter:opt",
+                        "modelId": "z_image_turbo",
+                        "kernel": "z_image_lora",
+                        "backend": "mlx",
+                        "mode": "adapter",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "anchorRank": 16,
+                        "peakBytes": 18 * GIB,
+                        "activationBytesAtAnchor": 2 * GIB,
+                        "trainableStateBytesPerRank": 32 * 1024 * 1024
+                    },
+                    {
+                        "id": "train:sdxl:mlx:full:opt",
+                        "modelId": "sdxl",
+                        "kernel": "sdxl_lora",
+                        "backend": "mlx",
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 28 * GIB,
+                        "activationBytesAtAnchor": 4 * GIB
+                    },
+                    {
+                        "id": "train:krea_2_raw:candle:control:opt",
+                        "modelId": "krea_2_raw",
+                        "kernel": "krea_control",
+                        "backend": "candle",
+                        "mode": "control_net",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 30 * GIB,
+                        "activationBytesAtAnchor": 4 * GIB
+                    },
+                    {
+                        "id": "train:iris_3b:candle:full:opt",
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": "candle",
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 86 * GIB,
+                        "activationBytesAtAnchor": 8 * GIB,
+                        "repaTeacherBytes": 4 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("fixture training store parses");
+
+        let mk_payload = |kernel: &str, base: &str, resolution: u32, adv: Value| -> JsonObject {
+            json!({
+                "dryRun": false,
+                "plan": {
+                    "target": { "kernel": kernel, "baseModel": base },
+                    "config": {
+                        "rank": 16,
+                        "alpha": 16,
+                        "learningRate": 0.0001,
+                        "steps": 100,
+                        "batchSize": 1,
+                        "gradientAccumulation": 1,
+                        "resolution": resolution,
+                        "saveEvery": 50,
+                        "seed": 42,
+                        "optimizer": "adamw",
+                        "advanced": adv
+                    }
+                }
+            })
+            .as_object()
+            .cloned()
+            .unwrap()
+        };
+
+        // AC1: Co-located host with 16 GiB usable unified memory warns on BOTH non-Iris LoRA
+        // (18 GiB min) and non-Iris full fine-tune (28 GiB min) before binding capture, and
+        // persists the submit warning atomically on the job without reading any model file.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let jobs_store = JobsStore::new(dir.path().join("jobs.db"));
+        jobs_store.initialize().expect("initialize store");
+        let mlx_16_cap = HostCapacity::new(BudgetDomain::UnifiedMemory, 18 * GIB, 2 * GIB);
+
+        let lora_payload = mk_payload(
+            "z_image_lora",
+            "z_image_turbo",
+            512,
+            json!({ "networkType": "lora" }),
+        );
+        let lora_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &lora_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_16_cap),
+        )
+        .expect("non-Iris LoRA below co-located host capacity must emit submit warning");
+        assert_eq!(lora_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(lora_warn.minimum_bytes, 18 * GIB);
+        assert_eq!(lora_warn.budget_bytes, 16 * GIB);
+        assert_eq!(lora_warn.basis, EvidenceBasis::Measured);
+
+        let created_lora = jobs_store
+            .create_job(CreateJob {
+                job_type: JobType::LoraTrain,
+                project_id: None,
+                project_name: None,
+                payload: lora_payload.clone(),
+                requested_gpu: "mlx".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: Some(lora_warn.clone()),
+            })
+            .expect("create LoRA job with submit warning");
+        assert_eq!(created_lora.memory_warning, Some(lora_warn));
+
+        let full_payload = mk_payload("sdxl_lora", "sdxl", 1024, json!({ "networkType": "full" }));
+        let full_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &full_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_16_cap),
+        )
+        .expect("non-Iris full fine-tune below co-located host capacity must emit submit warning");
+        assert_eq!(full_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(full_warn.minimum_bytes, 28 * GIB);
+        assert_eq!(full_warn.basis, EvidenceBasis::Measured);
+
+        // Fitting co-located host carries no submit warning.
+        let mlx_64_cap = HostCapacity::new(BudgetDomain::UnifiedMemory, 64 * GIB, 2 * GIB);
+        assert!(evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &lora_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_64_cap),
+        )
+        .is_none());
+        assert!(evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &full_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_64_cap),
+        )
+        .is_none());
+
+        // ControlNet training below Candle capacity warns at submit.
+        let control_payload = mk_payload("krea_control", "krea_2_raw", 1024, json!({}));
+        let control_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::ControlTraining,
+            &control_payload,
+            "candle",
+            1,
+            Some(&store),
+            Some(candle_submit_host_capacity(24 * GIB)),
+        )
+        .expect("ControlNet training below Candle capacity must warn at submit");
+        assert_eq!(control_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(control_warn.minimum_bytes, 30 * GIB);
+
+        // AC2: Iris training submit warning respects anchor minimum, ranks_per_device, and REPA.
+        // 2 ranks + REPA on 2 visible devices => 1 rank/device => 86 + 4 = 90 GiB anchor minimum.
+        // On an 88 GiB card (86 GiB usable), warns; on a 96 GiB card (94 GiB usable), fits.
+        let iris_repa_2ranks = mk_payload(
+            sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b",
+            512,
+            json!({
+                "networkType": "full",
+                "iris": {
+                    "repa": { "weight": 0.5 },
+                    "dist": { "strategy": "ddp", "world": { "world_size": 2, "share_device": true } }
+                }
+            }),
+        );
+        let iris_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &iris_repa_2ranks,
+            "candle",
+            2,
+            Some(&store),
+            Some(candle_submit_host_capacity(88 * GIB)),
+        )
+        .expect("Iris anchor + REPA exceeding 86 GiB usable capacity must warn at submit");
+        assert_eq!(iris_warn.minimum_bytes, 90 * GIB);
+        assert_eq!(iris_warn.basis, EvidenceBasis::AnchorDerived);
+        assert!(evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &iris_repa_2ranks,
+            "candle",
+            2,
+            Some(&store),
+            Some(candle_submit_host_capacity(96 * GIB)),
+        )
+        .is_none());
     }
 }

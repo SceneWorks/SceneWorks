@@ -41,6 +41,7 @@ pub use minimum::{
     IrisTrainingMinimumProvider, LegacyRefusalVerdict, MinimumJobKind, MinimumLookupContext,
     MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
     PreGuardRefusalEligibility, RefusalRuleContext, RefusalRuleProvider, SubmitCapacityDecision,
+    TrainingMinimumProvider,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{

@@ -15,15 +15,16 @@ use crate::contracts::{JobType, JsonObject};
 use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::memory_anchor::{
     gib_to_bytes, inference_canvas, AnchorBackend, MemoryAnchorStore, ModelQuantKey,
-    OptimizedImageScaleRequest, MLX_OS_APP_RESERVE_GB,
+    OptimizedImageScaleRequest, OptimizedTrainingScaleRequest, TrainingAnchorKey,
+    TrainingAnchorMode, MLX_OS_APP_RESERVE_GB,
 };
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
 use crate::training::iris::{
-    curricula, iris_full_activation_checkpointing, iris_objective_memory_floor,
-    is_iris_training_kernel, IrisObjective,
+    curricula, iris_objective_memory_floor, iris_training_geometry, is_iris_training_kernel,
+    IrisObjective,
 };
-use crate::training::TrainingConfig;
+use crate::training::{parse_training_bucket_config, ResolutionBucketConfig, TrainingConfig};
 
 use super::{
     AdmissionPhase, AdmissionRefusal, BackendBudget, BudgetDomain, DomainBudget, EvidenceBasis,
@@ -214,12 +215,13 @@ impl MinimumRegistry {
 
     /// Default provider set for the workspace.
     ///
-    /// MMA-1 registers [`ImageMinimumProvider`] and [`IrisTrainingMinimumProvider`].
-    /// Subsequent lane items (`MMA-4`..`MMA-7`) register their providers here.
+    /// Registers [`ImageMinimumProvider`] and [`TrainingMinimumProvider`] (covering LoRA across
+    /// every trainable family, full fine-tune, Iris-3B, and ControlNet training; `SW-7422`).
+    /// Subsequent lane items (`MMA-4`, `MMA-5`, `MMA-7`) register their providers here.
     pub fn default_providers() -> Self {
         Self::new(vec![
             Box::new(ImageMinimumProvider),
-            Box::new(IrisTrainingMinimumProvider),
+            Box::new(TrainingMinimumProvider),
         ])
     }
 
@@ -417,54 +419,131 @@ impl MinimumProvider for ImageMinimumProvider {
     }
 }
 
-/// Iris-3B training [`MinimumProvider`] (`SW-7417`, `E3`, `E10`).
+/// Unified training-lane [`MinimumProvider`] (`SW-7422` / `MMA-6`, `E1`, `E2`, `E3`, `E4`, `E10`).
 ///
-/// Reads the catalog Iris floor table (`basis: Floor`, kept until the MMA-9 campaign measures
-/// Iris training anchors) including `ranks_per_device`, REPA teacher, activation checkpointing,
-/// and task objectives. Never touches model files on disk.
+/// Covers every training job kind with zero model-file reads and zero currency checks (`E7`):
+/// - LoRA / LoKr training across every trainable family (`JobType::LoraTrain`),
+/// - Full fine-tune (`networkType == "full"`), with or without activation/gradient checkpointing,
+/// - Iris-3B training (`iris_3b`, `iris_3b_depth`, `iris_3b_restore`), including `ranks_per_device`
+///   and REPA teacher scaling,
+/// - ControlNet branch training (`JobType::ControlTraining`, e.g. `krea_control`).
+///
+/// Reads measured training anchor rows from `store.training_anchors` first (scaling activations by
+/// `pixels * batch`, adapter trainable/optimizer state by `rank`, multiplying per-rank need by
+/// `ranks_per_device`, and adding the REPA teacher once). For Iris cells without a measured
+/// training anchor yet (including the 6 declared adapter rows), falls back to the Iris floor with
+/// `basis: Floor` (`E10`); non-Iris cells without a training anchor abstain (`D3`).
+pub struct TrainingMinimumProvider;
+
+/// Legacy Iris-only training [`MinimumProvider`] alias (`SW-7417`), kept exported for
+/// compatibility and backed by [`TrainingMinimumProvider`].
 pub struct IrisTrainingMinimumProvider;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct IrisPlanTargetRef {
+struct TrainingPlanTargetRef {
     kernel: String,
     base_model: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct IrisPlanRef {
-    target: IrisPlanTargetRef,
+struct TrainingPlanRef {
+    target: TrainingPlanTargetRef,
     config: TrainingConfig,
 }
 
-impl MinimumProvider for IrisTrainingMinimumProvider {
-    fn job_kind(&self) -> MinimumJobKind {
-        MinimumJobKind::Training
+fn training_max_canvas(config: &TrainingConfig) -> (u32, u32) {
+    let side = config.resolution.max(1);
+    let mut best_w = side;
+    let mut best_h = side;
+    let mut best_area = u64::from(best_w).saturating_mul(u64::from(best_h));
+    if let Ok(Some(parsed)) = parse_training_bucket_config(&config.advanced) {
+        match parsed {
+            ResolutionBucketConfig::Legacy(buckets) => {
+                for bucket in buckets {
+                    let s = bucket.resolution.max(1);
+                    let area = u64::from(s).saturating_mul(u64::from(s));
+                    if area > best_area {
+                        best_w = s;
+                        best_h = s;
+                        best_area = area;
+                    }
+                }
+            }
+            ResolutionBucketConfig::AspectRatio(buckets) => {
+                for bucket in buckets {
+                    let w = bucket.width.max(1);
+                    let h = bucket.height.max(1);
+                    let area = u64::from(w).saturating_mul(u64::from(h));
+                    if area > best_area {
+                        best_w = w;
+                        best_h = h;
+                        best_area = area;
+                    }
+                }
+            }
+        }
     }
+    (best_w, best_h)
+}
 
-    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
-        if !matches!(ctx.job_type, JobType::LoraTrain) {
-            return None;
-        }
-        if ctx
-            .payload
-            .get("dryRun")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            return None;
-        }
-        let plan: IrisPlanRef = serde_json::from_value(ctx.payload.get("plan")?.clone()).ok()?;
-        if !is_iris_training_kernel(&plan.target.kernel) {
-            return None;
-        }
-        let lane = normalize_backend(ctx.backend)?;
-        let domain = if lane == "mlx" {
-            BudgetDomain::UnifiedMemory
-        } else {
-            BudgetDomain::DeviceVram
-        };
+fn training_base_tier(config: &TrainingConfig) -> Option<&str> {
+    config
+        .advanced
+        .get("baseTier")
+        .or_else(|| config.advanced.get("base_tier"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn training_network_type(config: &TrainingConfig) -> &str {
+    config
+        .advanced
+        .get("networkType")
+        .or_else(|| config.advanced.get("network_type"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("lora")
+}
+
+fn compute_training_minimum_inner(
+    ctx: &MinimumLookupContext<'_>,
+    iris_only: bool,
+) -> Option<MinimumResolution> {
+    if !matches!(ctx.job_type, JobType::LoraTrain | JobType::ControlTraining) {
+        return None;
+    }
+    if ctx
+        .payload
+        .get("dryRun")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let plan: TrainingPlanRef = serde_json::from_value(ctx.payload.get("plan")?.clone()).ok()?;
+    let is_iris = is_iris_training_kernel(&plan.target.kernel);
+    if iris_only && (!matches!(ctx.job_type, JobType::LoraTrain) || !is_iris) {
+        return None;
+    }
+    let lane = normalize_backend(ctx.backend)?;
+    let anchor_backend = if lane == "mlx" {
+        AnchorBackend::Mlx
+    } else {
+        AnchorBackend::Candle
+    };
+    let domain = if lane == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let is_control =
+        matches!(ctx.job_type, JobType::ControlTraining) || plan.target.kernel == "krea_control";
+
+    let (mode, scale_req, tier_label, base_tier, iris_objective) = if is_iris {
         let Some(objective) = IrisObjective::from_base_model(&plan.target.base_model) else {
             return Some(MinimumResolution::None {
                 job_kind: Some(MinimumJobKind::Training),
@@ -474,6 +553,120 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
                 ),
             });
         };
+        let geo = iris_training_geometry(objective, &plan.config, ctx.visible_devices);
+        let mode = if geo.is_full {
+            if geo.activation_checkpointing {
+                TrainingAnchorMode::FullCheckpointed
+            } else {
+                TrainingAnchorMode::Full
+            }
+        } else {
+            TrainingAnchorMode::Adapter
+        };
+        let mut req = OptimizedTrainingScaleRequest::new(geo.width, geo.height, geo.batch_size)
+            .with_ranks_per_device(geo.ranks_per_device)
+            .with_repa(geo.repa_enabled);
+        if let Some(rank) = geo.rank {
+            req = req.with_rank(rank);
+        }
+        (
+            mode,
+            req,
+            geo.tier_label().to_owned(),
+            None,
+            Some(objective),
+        )
+    } else if is_control {
+        let (width, height) = training_max_canvas(&plan.config);
+        let req = OptimizedTrainingScaleRequest::new(width, height, plan.config.batch_size.max(1));
+        let base_tier = training_base_tier(&plan.config);
+        let tier_label = match base_tier {
+            Some(bt) => format!("{bt}:control"),
+            None => "control".to_owned(),
+        };
+        (
+            TrainingAnchorMode::ControlNet,
+            req,
+            tier_label,
+            base_tier,
+            None,
+        )
+    } else {
+        let (width, height) = training_max_canvas(&plan.config);
+        let is_full = training_network_type(&plan.config).eq_ignore_ascii_case("full");
+        let checkpointed = plan
+            .config
+            .advanced
+            .get("gradientCheckpointing")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mode = if is_full {
+            if checkpointed {
+                TrainingAnchorMode::FullCheckpointed
+            } else {
+                TrainingAnchorMode::Full
+            }
+        } else {
+            TrainingAnchorMode::Adapter
+        };
+        let mut req =
+            OptimizedTrainingScaleRequest::new(width, height, plan.config.batch_size.max(1));
+        if !is_full {
+            req = req.with_rank(plan.config.rank.max(1));
+        }
+        let base_tier = training_base_tier(&plan.config);
+        let tier_label = match base_tier {
+            Some(bt) => format!("{bt}:{}", mode.as_key()),
+            None => mode.as_key().to_owned(),
+        };
+        (mode, req, tier_label, base_tier, None)
+    };
+
+    // 1. Measured/derived training anchor row from the store (preferred for every training kind,
+    //    including Iris-3B; E1, E2, E10). Never consults loader-closure currency (E7).
+    if let Some(store) = ctx.store {
+        let mut key = TrainingAnchorKey::new(&plan.target.base_model, anchor_backend, mode)
+            .with_kernel(&plan.target.kernel);
+        if let Some(bt) = base_tier {
+            key = key.with_tier(bt);
+        }
+        let pair = store.training_anchors_for(&key);
+        if let Some(anchor) = pair.optimized.or(pair.resident).or(pair.interim_source) {
+            if let Some(minimum_bytes) = anchor.scale_training_peak(&scale_req) {
+                let basis =
+                    if anchor.anchor_role.is_optimized() && scale_req.is_exact_match_for(anchor) {
+                        EvidenceBasis::Measured
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    };
+                // Anchor peaks are raw measured peaks (not reserve-padded): Iris MLX uses
+                // `MLX_OS_APP_RESERVE_GB` (4.0 GiB), while every other training anchor uses the
+                // backend's standard SW-F352 reserve.
+                let reserve_rule = if is_iris && lane == "mlx" {
+                    MinimumReserveRule::AtLeastBytes(gib_to_bytes(MLX_OS_APP_RESERVE_GB))
+                } else {
+                    MinimumReserveRule::BackendDefault
+                };
+                return Some(MinimumResolution::Resolved(ComputedMinimum {
+                    job_kind: MinimumJobKind::Training,
+                    model_id: plan.target.base_model,
+                    tier: tier_label,
+                    backend: lane.to_owned(),
+                    domain,
+                    minimum_bytes,
+                    basis,
+                    source_anchor_id: Some(anchor.id.clone()),
+                    reserve_rule,
+                    exact_replay_pinned: false,
+                    unpriced_overlay: false,
+                }));
+            }
+        }
+    }
+
+    // 2. Iris floor fallback (`basis: Floor`, kept for the 6 declared adapter rows and for
+    //    unanchored Iris cells until the MMA-9 campaign records training anchors; E10).
+    if let Some(objective) = iris_objective {
         let floor = if objective == IrisObjective::Generation {
             curricula::iris_run_memory_floor(lane, &plan.config, ctx.visible_devices)
         } else {
@@ -488,8 +681,6 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
                 ),
             });
         };
-        let tier =
-            iris_training_tier_label(&plan.target.kernel, &plan.target.base_model, &plan.config);
         let minimum_bytes = u64::from(floor.gib).saturating_mul(BYTES_PER_GIB);
         // Iris MLX floors are judged against unified memory minus `MLX_OS_APP_RESERVE_GB` (4.0 GiB),
         // whereas Iris Candle floors already fold dedicated-VRAM allocator slack into each table row.
@@ -498,10 +689,10 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
         } else {
             MinimumReserveRule::IncludedInMinimum
         };
-        Some(MinimumResolution::Resolved(ComputedMinimum {
+        return Some(MinimumResolution::Resolved(ComputedMinimum {
             job_kind: MinimumJobKind::Training,
             model_id: plan.target.base_model,
-            tier,
+            tier: tier_label,
             backend: lane.to_owned(),
             domain,
             minimum_bytes,
@@ -510,30 +701,37 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
             reserve_rule,
             exact_replay_pinned: false,
             unpriced_overlay: false,
-        }))
+        }));
+    }
+
+    // 3. Non-Iris training cell without a training anchor yet: abstain cleanly (`D3`).
+    Some(MinimumResolution::None {
+        job_kind: Some(MinimumJobKind::Training),
+        reason: format!(
+            "no training anchor for {} ({lane}/{})",
+            plan.target.base_model,
+            mode.as_key()
+        ),
+    })
+}
+
+impl MinimumProvider for TrainingMinimumProvider {
+    fn job_kind(&self) -> MinimumJobKind {
+        MinimumJobKind::Training
+    }
+
+    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
+        compute_training_minimum_inner(ctx, false)
     }
 }
 
-fn iris_training_tier_label(kernel: &str, base_model: &str, config: &TrainingConfig) -> String {
-    let is_full =
-        crate::resolved_options::TrainingExecutionOptions::for_config(config, kernel, base_model)
-            .map(|opts| opts.common.network_type.eq_ignore_ascii_case("full"))
-            .unwrap_or_else(|_| {
-                config
-                    .advanced
-                    .get("networkType")
-                    .or_else(|| config.advanced.get("network_type"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("full"))
-            });
-    if is_full {
-        if iris_full_activation_checkpointing(config) {
-            "full_ac".to_owned()
-        } else {
-            "full".to_owned()
-        }
-    } else {
-        "adapter".to_owned()
+impl MinimumProvider for IrisTrainingMinimumProvider {
+    fn job_kind(&self) -> MinimumJobKind {
+        MinimumJobKind::Training
+    }
+
+    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
+        compute_training_minimum_inner(ctx, true)
     }
 }
 
@@ -1925,5 +2123,465 @@ mod tests {
             .clone();
         assert!(unpriced_min.unpriced_overlay);
         assert_eq!(unpriced_min.minimum_bytes, base_min.minimum_bytes);
+    }
+
+    fn training_payload(
+        kernel: &str,
+        base_model: &str,
+        resolution: u32,
+        batch_size: u32,
+        rank: u32,
+        advanced: Value,
+    ) -> JsonObject {
+        json_obj(json!({
+            "dryRun": false,
+            "plan": {
+                "target": {
+                    "kernel": kernel,
+                    "baseModel": base_model
+                },
+                "config": {
+                    "rank": rank,
+                    "alpha": rank,
+                    "learningRate": 0.0001,
+                    "steps": 100,
+                    "batchSize": batch_size,
+                    "gradientAccumulation": 1,
+                    "resolution": resolution,
+                    "saveEvery": 50,
+                    "seed": 42,
+                    "optimizer": "adamw",
+                    "advanced": advanced
+                }
+            }
+        }))
+    }
+
+    fn fixture_training_anchor_store() -> MemoryAnchorStore {
+        let raw = json!({
+            "schemaVersion": 1,
+            "anchors": [],
+            "trainingAnchors": [
+                {
+                    "id": "train:z_image_turbo:candle:adapter:opt",
+                    "modelId": "z_image_turbo",
+                    "kernel": "z_image_lora",
+                    "backend": "candle",
+                    "mode": "adapter",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": true,
+                    "anchorWidth": 512,
+                    "anchorHeight": 512,
+                    "anchorBatchSize": 1,
+                    "anchorRank": 16,
+                    "peakBytes": 16 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 2 * BYTES_PER_GIB,
+                    "trainableStateBytesPerRank": 32 * 1024 * 1024
+                },
+                {
+                    "id": "train:sdxl:mlx:full:opt",
+                    "modelId": "sdxl",
+                    "kernel": "sdxl_lora",
+                    "backend": "mlx",
+                    "mode": "full",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": false,
+                    "anchorWidth": 1024,
+                    "anchorHeight": 1024,
+                    "anchorBatchSize": 1,
+                    "peakBytes": 28 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 4 * BYTES_PER_GIB
+                },
+                {
+                    "id": "train:sdxl:mlx:full_ac:opt",
+                    "modelId": "sdxl",
+                    "kernel": "sdxl_lora",
+                    "backend": "mlx",
+                    "mode": "full_checkpointed",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": true,
+                    "anchorWidth": 1024,
+                    "anchorHeight": 1024,
+                    "anchorBatchSize": 1,
+                    "peakBytes": 22 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 2 * BYTES_PER_GIB
+                },
+                {
+                    "id": "train:krea_2_raw:candle:control:opt",
+                    "modelId": "krea_2_raw",
+                    "kernel": "krea_control",
+                    "backend": "candle",
+                    "mode": "control_net",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": true,
+                    "anchorWidth": 1024,
+                    "anchorHeight": 1024,
+                    "anchorBatchSize": 1,
+                    "peakBytes": 30 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 4 * BYTES_PER_GIB
+                },
+                {
+                    "id": "train:iris_3b:candle:full:opt",
+                    "modelId": "iris_3b",
+                    "kernel": "iris_train",
+                    "backend": "candle",
+                    "mode": "full",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": false,
+                    "anchorWidth": 512,
+                    "anchorHeight": 512,
+                    "anchorBatchSize": 1,
+                    "peakBytes": 84 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 8 * BYTES_PER_GIB,
+                    "repaTeacherBytes": 4 * BYTES_PER_GIB
+                },
+                {
+                    "id": "train:iris_3b_depth:mlx:full_ac:opt",
+                    "modelId": "iris_3b_depth",
+                    "kernel": "iris_train",
+                    "backend": "mlx",
+                    "mode": "full_checkpointed",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": true,
+                    "anchorWidth": 640,
+                    "anchorHeight": 480,
+                    "anchorBatchSize": 1,
+                    "peakBytes": 54 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 4 * BYTES_PER_GIB
+                },
+                {
+                    "id": "train:iris_3b_restore:candle:full_ac:opt",
+                    "modelId": "iris_3b_restore",
+                    "kernel": "iris_train",
+                    "backend": "candle",
+                    "mode": "full_checkpointed",
+                    "anchorRole": "optimized",
+                    "gradientCheckpointing": true,
+                    "anchorWidth": 1024,
+                    "anchorHeight": 1024,
+                    "anchorBatchSize": 1,
+                    "peakBytes": 81 * BYTES_PER_GIB,
+                    "activationBytesAtAnchor": 8 * BYTES_PER_GIB
+                }
+            ]
+        });
+        load_memory_anchors(&raw.to_string()).expect("fixture training store parses")
+    }
+
+    #[test]
+    fn mma6_training_provider_covers_lora_full_controlnet_and_iris_objectives() {
+        let store = fixture_training_anchor_store();
+        let registry = MinimumRegistry::default_providers();
+
+        // 1. Non-Iris LoRA at exact anchor geometry => Measured; scaled => AnchorDerived.
+        let lora_anchor = training_payload(
+            "z_image_lora",
+            "z_image_turbo",
+            512,
+            1,
+            16,
+            json!({ "networkType": "lora" }),
+        );
+        let min_lora = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &lora_anchor,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("z_image_turbo LoRA min")
+            .clone();
+        assert_eq!(min_lora.basis, EvidenceBasis::Measured);
+        assert_eq!(min_lora.minimum_bytes, 16 * BYTES_PER_GIB);
+        assert_eq!(
+            min_lora.source_anchor_id.as_deref(),
+            Some("train:z_image_turbo:candle:adapter:opt")
+        );
+
+        let lora_scaled = training_payload(
+            "z_image_lora",
+            "z_image_turbo",
+            1024,
+            2,
+            32,
+            json!({ "networkType": "lora" }),
+        );
+        let min_lora_scaled = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &lora_scaled,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("scaled LoRA min")
+            .clone();
+        assert_eq!(min_lora_scaled.basis, EvidenceBasis::AnchorDerived);
+        assert!(min_lora_scaled.minimum_bytes > min_lora.minimum_bytes);
+
+        // 2. Non-Iris full fine-tune (uncheckpointed vs checkpointed).
+        let full_plain = training_payload(
+            "sdxl_lora",
+            "sdxl",
+            1024,
+            1,
+            16,
+            json!({ "networkType": "full", "gradientCheckpointing": false }),
+        );
+        let full_ac = training_payload(
+            "sdxl_lora",
+            "sdxl",
+            1024,
+            1,
+            16,
+            json!({ "networkType": "full", "gradientCheckpointing": true }),
+        );
+        let min_full = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &full_plain,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("sdxl full min")
+            .clone();
+        let min_full_ac = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &full_ac,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("sdxl full_ac min")
+            .clone();
+        assert_eq!(min_full.minimum_bytes, 28 * BYTES_PER_GIB);
+        assert_eq!(min_full_ac.minimum_bytes, 22 * BYTES_PER_GIB);
+        assert_eq!(min_full.tier, "full");
+        assert_eq!(min_full_ac.tier, "full_ac");
+
+        // 3. ControlNet training (`JobType::ControlTraining`, `krea_control`).
+        let control = training_payload("krea_control", "krea_2_raw", 1024, 1, 16, json!({}));
+        let min_ctrl = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ControlTraining,
+                &control,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("control training min")
+            .clone();
+        assert_eq!(min_ctrl.basis, EvidenceBasis::Measured);
+        assert_eq!(min_ctrl.tier, "control");
+        assert_eq!(min_ctrl.minimum_bytes, 30 * BYTES_PER_GIB);
+
+        // 4. Iris-3B full reads from anchor row (Measured / AnchorDerived), while declared adapter
+        //    stays basis: Floor until measured (E10).
+        let iris_full = training_payload(
+            crate::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b",
+            512,
+            1,
+            16,
+            json!({ "networkType": "full" }),
+        );
+        let min_iris_full = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &iris_full,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("iris_3b full anchor min")
+            .clone();
+        assert_eq!(min_iris_full.basis, EvidenceBasis::Measured);
+        assert_eq!(min_iris_full.minimum_bytes, 84 * BYTES_PER_GIB);
+        assert_eq!(
+            min_iris_full.source_anchor_id.as_deref(),
+            Some("train:iris_3b:candle:full:opt")
+        );
+
+        let iris_adapter = training_payload(
+            crate::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b",
+            512,
+            1,
+            16,
+            json!({ "networkType": "lora" }),
+        );
+        let min_iris_adapter = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &iris_adapter,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("iris_3b adapter floor min")
+            .clone();
+        assert_eq!(min_iris_adapter.basis, EvidenceBasis::Floor);
+        assert!(min_iris_adapter.source_anchor_id.is_none());
+
+        // 5. Iris depth (rectangular depth_size) and restoration from anchor rows.
+        let iris_depth = training_payload(
+            crate::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b_depth",
+            512,
+            1,
+            16,
+            json!({
+                "networkType": "full",
+                "gradientCheckpointing": true,
+                "iris": { "depth_size": [480, 640] }
+            }),
+        );
+        let min_depth = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &iris_depth,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("iris_3b_depth anchor min")
+            .clone();
+        assert_eq!(min_depth.basis, EvidenceBasis::Measured);
+        assert_eq!(min_depth.minimum_bytes, 54 * BYTES_PER_GIB);
+
+        let iris_restore = training_payload(
+            crate::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b_restore",
+            1024,
+            1,
+            16,
+            json!({ "networkType": "full", "gradientCheckpointing": true }),
+        );
+        let min_restore = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &iris_restore,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("iris_3b_restore anchor min")
+            .clone();
+        assert_eq!(min_restore.basis, EvidenceBasis::Measured);
+        assert_eq!(min_restore.minimum_bytes, 81 * BYTES_PER_GIB);
+
+        // 6. Dry runs never resolve a minimum (load no weights).
+        let mut dry = lora_anchor.clone();
+        dry.insert("dryRun".to_owned(), json!(true));
+        assert!(registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &dry,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .is_none());
+
+        // 7. Non-Iris training cell with no anchor abstains cleanly (D3).
+        let unanchored = training_payload(
+            "wan_lora",
+            "wan_2_2",
+            512,
+            1,
+            16,
+            json!({ "networkType": "lora" }),
+        );
+        assert!(registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::LoraTrain,
+                &unanchored,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .is_none());
+    }
+
+    #[test]
+    fn mma6_training_pre_guard_and_submit_warn_below_minimum_for_lora_full_and_controlnet() {
+        let store = fixture_training_anchor_store();
+        let registry = MinimumRegistry::default_providers();
+
+        for (job_type, payload, backend, domain) in [
+            (
+                JobType::LoraTrain,
+                training_payload(
+                    "z_image_lora",
+                    "z_image_turbo",
+                    512,
+                    1,
+                    16,
+                    json!({ "networkType": "lora" }),
+                ),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::LoraTrain,
+                training_payload(
+                    "sdxl_lora",
+                    "sdxl",
+                    1024,
+                    1,
+                    16,
+                    json!({ "networkType": "full", "gradientCheckpointing": false }),
+                ),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::ControlTraining,
+                training_payload("krea_control", "krea_2_raw", 1024, 1, 16, json!({})),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+        ] {
+            let ctx = MinimumLookupContext::new(&job_type, &payload, backend, Some(&store));
+            let min = registry.compute(&ctx).resolved().expect("min").clone();
+
+            // Pre-guard: 1 byte below => Warn (never newly refused; D8); exact => Fits.
+            let below = StubBudget::with_domain(backend, domain, min.minimum_bytes - 1);
+            let exact = StubBudget::with_domain(backend, domain, min.minimum_bytes);
+            assert!(
+                matches!(
+                    evaluate_pre_guard_minimum(&ctx, &registry, &[], &below),
+                    PreGuardDecision::Warn { .. }
+                ),
+                "{} must warn below minimum",
+                min.model_id
+            );
+            assert!(
+                matches!(
+                    evaluate_pre_guard_minimum(&ctx, &registry, &[], &exact),
+                    PreGuardDecision::Fits { .. }
+                ),
+                "{} must fit at minimum",
+                min.model_id
+            );
+
+            // Submit capacity: 1 byte below => Warn; exact => Fits (no warning).
+            let cap_below = HostCapacity::new(domain, min.minimum_bytes - 1, 0);
+            let cap_exact = HostCapacity::new(domain, min.minimum_bytes, 0);
+            let submit_warn =
+                evaluate_submit_capacity_minimum(&ctx, &registry, Some(cap_below)).into_warning();
+            assert_eq!(
+                submit_warn.as_ref().map(|w| w.phase),
+                Some(MemoryWarningPhase::Submit)
+            );
+            assert!(
+                evaluate_submit_capacity_minimum(&ctx, &registry, Some(cap_exact))
+                    .warning()
+                    .is_none()
+            );
+        }
     }
 }

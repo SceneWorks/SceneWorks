@@ -237,6 +237,22 @@ pub(crate) async fn iris_plan_check(
     } else {
         "candle"
     };
+    let plan_warning_payload = json!({
+        "dryRun": false,
+        "plan": {
+            "target": {
+                "kernel": target.kernel,
+                "baseModel": target.base_model,
+            },
+            "config": config,
+        }
+    });
+    let memory_warning = match plan_warning_payload.as_object() {
+        Some(obj) => {
+            crate::jobs::evaluate_submit_memory_warning(&state, &JobType::LoraTrain, obj).await?
+        }
+        None => None,
+    };
     Ok(Json(json!({
         "ok": first_refusal.is_none(),
         "refusal": first_refusal,
@@ -246,6 +262,7 @@ pub(crate) async fn iris_plan_check(
         "shareDevice": share_device,
         "timeoutSecs": timeout_secs,
         "memory": iris_rank_memory_json(lane, &config),
+        "memoryWarning": memory_warning,
         "teacher": teacher,
         "receipt": iris_curriculum_receipt(&config),
         "engineChecked": engine_checked,

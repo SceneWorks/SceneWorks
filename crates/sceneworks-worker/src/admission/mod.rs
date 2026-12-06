@@ -26,16 +26,18 @@ pub use sceneworks_core::admission::{
     MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
     PreGuardRefusalEligibility, PricedPlan, PricingError, PricingOutcome, PricingPlan,
     RefusalRuleContext, RefusalRuleProvider, RouteAdmissionProfile, RouteFailurePolicy,
-    SubmitCapacityDecision, MEMORY_STRATEGY_KEY,
+    SubmitCapacityDecision, TrainingMinimumProvider, MEMORY_STRATEGY_KEY,
 };
 
-/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `E3`, `D8`, `D12`).
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7422`, `E3`, `D8`, `D12`).
 ///
-/// MMA-1 registers Iris training (`CatalogOnly`) and image jobs (`DeferredToLane`). Subsequent
-/// lane items (`MMA-3`..`MMA-7`) register their refusal-rule providers here.
+/// Registers Iris training (`CatalogOnly`), non-Iris training (`DeferredToLane`: LoRA across
+/// every trainable family, full fine-tune, and ControlNet), and image jobs (`DeferredToLane`).
+/// Subsequent lane items (`MMA-3`, `MMA-4`, `MMA-5`, `MMA-7`) register their providers here.
 pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
     vec![
         Box::new(training::IrisTrainingRefusalRuleProvider),
+        Box::new(training::TrainingDeferredRefusalRuleProvider),
         Box::new(training::ImageDeferredRefusalRuleProvider),
     ]
 }

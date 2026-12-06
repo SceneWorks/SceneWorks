@@ -284,6 +284,11 @@ fn memory_refusal_for_floor(
 /// Typed [`crate::admission::AdmissionDecision`] for any Iris training objective, evaluated
 /// through [`crate::admission::AdmissionPipeline`] under `family` (`TrainingIrisWorker` or
 /// `TrainingIrisApiSubmit`).
+///
+/// Under `SW-7422` (`MMA-6`, `E10`), this remains strictly today's Iris refusal rule backed by
+/// `IRIS_MEMORY_FLOORS_GIB` / `DEPTH_FLOORS_GIB` / `RESTORE_FLOORS_GIB` (including
+/// `ranks_per_device` and the REPA teacher). Minimum-memory admission reads training anchor rows
+/// first; measuring a model never changes what this refusal rule refuses.
 pub(crate) fn iris_plan_memory_decision(
     family: crate::admission::AdmissionRouteFamily,
     lane: &str,

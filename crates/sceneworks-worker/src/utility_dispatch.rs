@@ -2732,4 +2732,257 @@ mod minimum_admission_pre_guard_tests {
             "reclaimable cached generator residency must credit live headroom without eviction, got {decision:?}"
         );
     }
+
+    #[test]
+    fn mma6_ac1_and_ac2_worker_pre_guard_for_lora_full_controlnet_and_iris() {
+        let store = sceneworks_core::memory_anchor::load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": "train:z_image_turbo:candle:adapter:opt",
+                        "modelId": "z_image_turbo",
+                        "kernel": "z_image_lora",
+                        "backend": "candle",
+                        "mode": "adapter",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "anchorRank": 16,
+                        "peakBytes": 16 * GIB,
+                        "activationBytesAtAnchor": 2 * GIB,
+                        "trainableStateBytesPerRank": 32 * 1024 * 1024
+                    },
+                    {
+                        "id": "train:sdxl:mlx:full:opt",
+                        "modelId": "sdxl",
+                        "kernel": "sdxl_lora",
+                        "backend": "mlx",
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 28 * GIB,
+                        "activationBytesAtAnchor": 4 * GIB
+                    },
+                    {
+                        "id": "train:krea_2_raw:candle:control:opt",
+                        "modelId": "krea_2_raw",
+                        "kernel": "krea_control",
+                        "backend": "candle",
+                        "mode": "control_net",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 30 * GIB,
+                        "activationBytesAtAnchor": 4 * GIB
+                    },
+                    {
+                        "id": "train:iris_3b:candle:full:opt",
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": "candle",
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 86 * GIB,
+                        "activationBytesAtAnchor": 8 * GIB,
+                        "repaTeacherBytes": 4 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("training fixture store parses");
+
+        let mk_payload = |kernel: &str, base: &str, resolution: u32, adv: serde_json::Value| {
+            json!({
+                "dryRun": false,
+                "plan": {
+                    "target": { "kernel": kernel, "baseModel": base },
+                    "config": {
+                        "rank": 16,
+                        "alpha": 16,
+                        "learningRate": 0.0001,
+                        "steps": 100,
+                        "batchSize": 1,
+                        "gradientAccumulation": 1,
+                        "resolution": resolution,
+                        "saveEvery": 50,
+                        "seed": 42,
+                        "optimizer": "adamw",
+                        "advanced": adv
+                    }
+                }
+            })
+            .as_object()
+            .cloned()
+            .unwrap()
+        };
+
+        let reserve_candle = crate::admission::budget::candle_vram_reserve_bytes();
+
+        // AC1: Non-Iris LoRA (z_image_turbo), full fine-tune (sdxl), and ControlNet (krea_control)
+        // below their minimum warn and run (never refused).
+        let lora_payload = mk_payload(
+            "z_image_lora",
+            "z_image_turbo",
+            512,
+            json!({ "networkType": "lora" }),
+        );
+        let candle_12 = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::from_total_and_free(
+                    BudgetDomain::DeviceVram,
+                    12 * GIB,
+                    12 * GIB,
+                    0,
+                    reserve_candle,
+                ),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        match evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &lora_payload,
+            "candle",
+            1,
+            Some(&store),
+            &candle_12,
+        ) {
+            PreGuardDecision::Warn { warning, .. } => {
+                assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+                assert_eq!(warning.minimum_bytes, 16 * GIB);
+                assert_eq!(warning.basis, EvidenceBasis::Measured);
+            }
+            other => panic!("non-Iris LoRA below minimum must warn, got {other:?}"),
+        }
+
+        let full_payload = mk_payload("sdxl_lora", "sdxl", 1024, json!({ "networkType": "full" }));
+        let mlx_24 = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(
+                crate::admission::budget::mlx_live_pre_guard_snapshot_from_readings(
+                    Some(24 * GIB),
+                    None,
+                    Some(24 * GIB),
+                    0,
+                    0,
+                )
+                .expect("mlx 24 GiB snapshot"),
+            ),
+            0,
+            MarginPolicy::ZERO,
+        );
+        match evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &full_payload,
+            "mlx",
+            1,
+            Some(&store),
+            &mlx_24,
+        ) {
+            PreGuardDecision::Warn { warning, .. } => {
+                assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+                assert_eq!(warning.minimum_bytes, 28 * GIB);
+                assert_eq!(warning.basis, EvidenceBasis::Measured);
+            }
+            other => panic!("non-Iris full fine-tune below minimum must warn, got {other:?}"),
+        }
+
+        let control_payload = mk_payload("krea_control", "krea_2_raw", 1024, json!({}));
+        match evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::ControlTraining,
+            &control_payload,
+            "candle",
+            1,
+            Some(&store),
+            &candle_12,
+        ) {
+            PreGuardDecision::Warn { warning, .. } => {
+                assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+                assert_eq!(warning.minimum_bytes, 30 * GIB);
+            }
+            other => panic!("ControlNet training below minimum must warn, got {other:?}"),
+        }
+
+        // AC2: Iris training warns when anchor minimum (86 GiB) exceeds usable budget (80 GiB)
+        // while old table (79 GiB) admits on an 82 GiB card, and refuses when old table refuses
+        // (including ranks-per-device + REPA teacher).
+        let iris_payload = mk_payload(
+            sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b",
+            512,
+            json!({ "networkType": "full" }),
+        );
+        let candle_82 = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::from_total_and_free(
+                    BudgetDomain::DeviceVram,
+                    82 * GIB,
+                    82 * GIB,
+                    0,
+                    reserve_candle,
+                ),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        assert!(
+            matches!(
+                evaluate_worker_pre_guard_minimum_with_budget(
+                    &JobType::LoraTrain,
+                    &iris_payload,
+                    "candle",
+                    1,
+                    Some(&store),
+                    &candle_82,
+                ),
+                PreGuardDecision::Warn { .. }
+            ),
+            "Iris anchor above budget while table admits must warn, not refuse"
+        );
+
+        let iris_repa_2ranks = mk_payload(
+            sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b",
+            512,
+            json!({
+                "networkType": "full",
+                "iris": {
+                    "repa": { "weight": 0.5 },
+                    "dist": { "strategy": "ddp", "world": { "world_size": 2, "share_device": true } }
+                }
+            }),
+        );
+        assert!(
+            matches!(
+                evaluate_worker_pre_guard_minimum_with_budget(
+                    &JobType::LoraTrain,
+                    &iris_repa_2ranks,
+                    "candle",
+                    1,
+                    Some(&store),
+                    &candle_82,
+                ),
+                PreGuardDecision::Refuse { .. }
+            ),
+            "Iris with 2 ranks sharing 1 device + REPA must refuse before source guard"
+        );
+    }
 }

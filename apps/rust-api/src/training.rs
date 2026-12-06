@@ -3032,16 +3032,13 @@ async fn prepare_training_submission(
                 ));
             }
         }
-        // A FULL base fine-tune (sc-14056) trains every DiT weight, so it holds the full-precision
-        // master weights + optimizer state + (without gradient checkpointing, sc-14989) the whole
-        // retained backward graph — an envelope far larger than a frozen-base LoRA run, and one that at
-        // production resolution exceeds any consumer Mac. Refuse a full-tune this machine can't hold,
-        // platform-aware, with an actionable message. Only the full path needs this; a LoRA/LoKr run
-        // rides the base-installed check above. Inert for non-full runs and for non-MLX platforms
-        // (the worker probe returns no budget), and a no-op when the base isn't installed.
-        // Iris-3B (sc-25685/sc-25686): a routed training lane is never admitted unbounded. On the
-        // co-located macOS API the declared unified-memory floor refuses an undersized Mac here,
-        // before a job exists; the worker repeats the gate on every lane (VRAM on Candle).
+        // Iris-3B (sc-25685/sc-25686, SW-7422 / E10): today's catalog-only Iris refusal rule
+        // (`IRIS_MEMORY_FLOORS_GIB`) refuses an undersized co-located Mac before a job exists, and
+        // the worker repeats the exact same rule before the source guard on every lane (VRAM on
+        // Candle). Measuring a model never changes what this rule refuses. Non-Iris LoRA, full
+        // fine-tune, and ControlNet runs are never refused here (`D8`); all training lanes receive
+        // their catalog-only submit capacity warning in `enqueue_training_submission` before
+        // binding capture (`E4`).
         if sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel) {
             if let Some(refusal) = sceneworks_worker::admission::training::admit_iris_training_api(
                 &target.base_model,
