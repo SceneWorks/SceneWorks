@@ -30,8 +30,8 @@ Standing rules this design keeps:
   on a grid and never derived from one anchor alone. Michael changed the rule from one anchor to two some
   months ago and restated it on 2026-12-06. It is written in `FEATURE_DEVELOPMENT.md` (memory-fit matrix:
   measure the lowest- and highest-memory fits, estimate between) and in the SW-F363 regime rows, but the
-  runtime store and derivation code still follow the one-anchor design (§3.3). `AGENTS.md` is cited as its
-  home by the calibration runbook, the anchor-plan schema and the harness, and does not contain it.
+  runtime store and derivation code still follow the one-anchor design (§3.3). `AGENTS.md` states it only for a new model's
+  fit matrix; PR #3618 rewrites that bullet as the general rule.
 - **No new memory gates** beyond this admission rule: no CI check, lint, coverage assertion or invariant
   that requires an anchor to exist.
 - **The runtime never demotes a stale measurement.** A pin bump or a changed loader closure changes nothing

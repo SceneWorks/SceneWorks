@@ -286,7 +286,7 @@ from this table.
   applying the declared posture changes behaviour outside this design, so it is a question for Michael.
 - **Stale doc comment.** `candle_memory_strategy/estimates.rs:647` still describes a loader-closure currency
   check that no longer exists. MMA-3 corrects the comment while it edits that file.
-- **The two-anchor rule is missing from `AGENTS.md`.** `docs/calibration-runbook.md:166`,
-  `packages/schemas/memory-anchor-plan.schema.json` and `scripts/memory-calibration-harness.mjs:1614` cite
-  "the AGENTS.md two-anchor rule", and `AGENTS.md` does not contain it; `FEATURE_DEVELOPMENT.md` does. Adding
-  it to `AGENTS.md` is a one-paragraph doc change that does not depend on this design.
+- **`AGENTS.md` states the two-anchor rule narrowly.** Its memory-fit bullet covered only a new model's
+  fit matrix and never named the two anchors or "per model quant"; the calibration runbook, the anchor-plan
+  schema and the harness cite it as "the AGENTS.md two-anchor rule". PR #3618 (separate from this design)
+  rewrites the bullet as the general rule.
