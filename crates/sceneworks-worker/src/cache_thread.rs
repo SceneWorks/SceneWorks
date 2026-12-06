@@ -879,17 +879,47 @@ pub(crate) fn release_backend_cache_after_evict() {
     }
 }
 
-/// Off-Mac (candle/CUDA) this is intentionally a no-op (epic 10765, sc-10766). candle's CUDA backend
-/// uses cudarc, which exposes no `empty_cache`/trim to call here — but none is needed: dropping the
-/// evicted model is what frees its VRAM. GPU-measured (sc-13960, RTX PRO 6000): a full generator drop
-/// returns most of that VRAM to the DRIVER — `nvidia-smi` free RISES (a resident ~45.7 GB QwenEdit's
-/// drop gave ~45 GB back) — so the incoming load has room without any separate driver-level trim. (The
-/// stronger "cudarc keeps the freed pages pooled in-process so `nvidia-smi` free stays flat" framing
-/// holds at most for a WITHIN-DEVICE component free under sequential residency, where the device stays
-/// alive; it does NOT hold for a full evict, which drops the device.) The VRAM fit-gate therefore
-/// budgets on predicted peak, not resident deltas — and predicts the post-evict `free` via
-/// `reclaimable_pool_gb` rather than trying to read it (the gate runs before the evict).
-#[cfg(any(not(target_os = "macos"), test))]
+/// A CUDA graph's parameter/upload caches can keep the context alive after the model is dropped.
+/// Finish its queued asynchronous frees and return cached-free pool pages before acknowledging
+/// eviction. Dropping the model alone does not guarantee driver-visible free VRAM in that case.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+pub(crate) fn release_backend_cache_after_evict() {
+    release_cuda_backend_cache_after_evict();
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn release_cuda_backend_cache_after_evict() {
+    use runtime_cuda::media::candle_core::cuda::cudarc::driver::result;
+
+    if !crate::owner_device_cleanup_allowed() {
+        return;
+    }
+    // Stay on the cache owner's existing context. With no current context, its last reference
+    // already went away (or this was a CPU model); creating a new device here would be unnecessary.
+    match result::ctx::get_current() {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "Could not inspect CUDA context after cache eviction");
+            return;
+        }
+    }
+    if let Err(error) = result::ctx::synchronize() {
+        tracing::warn!(%error, "Could not synchronize CUDA cache eviction");
+        return;
+    }
+    // The per-GPU worker's CUDA_VISIBLE_DEVICES maps its physical card to logical device 0,
+    // just as runtime_cuda::media::default_device does. Use the current pool, including a custom
+    // pool, and trim only unused pages; other resident models' live allocations remain valid.
+    if let Some(pool) = runtime_cuda::media::cuda_mempool::MemPool::device_current(0) {
+        if !pool.trim() {
+            tracing::warn!("Could not trim CUDA memory pool after cache eviction");
+        }
+    }
+}
+
+// Ordinary unit seams own no CUDA/Metal allocations and must not initialize a device.
+#[cfg(any(test, all(not(target_os = "macos"), not(feature = "backend-candle"))))]
 pub(crate) fn release_backend_cache_after_evict() {}
 
 #[cfg(test)]
@@ -900,6 +930,58 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
+    /// A live context (as retained by graph parameter caches) must not pin a dropped model's
+    /// freed pool pages. Keep a second allocation live to prove cleanup releases only free pages.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[test]
+    #[ignore = "requires an isolated CUDA device"]
+    fn cuda_eviction_returns_freed_pages_with_a_retained_context() {
+        use runtime_cuda::media::candle_core::cuda::cudarc::driver::{result, CudaContext};
+        use runtime_cuda::media::cuda_mempool::MemPool;
+
+        struct RestoreThreshold(MemPool, u64);
+        impl Drop for RestoreThreshold {
+            fn drop(&mut self) {
+                assert!(self.0.set_release_threshold(self.1));
+                result::ctx::synchronize().expect("restore pool synchronization");
+                assert!(self.0.trim());
+            }
+        }
+
+        let context = CudaContext::new(0).expect("CUDA context");
+        let stream = context.default_stream();
+        let pool = MemPool::device_current(0).expect("current CUDA pool");
+        let _restore = RestoreThreshold(pool, pool.release_threshold().expect("release threshold"));
+        let live = stream.alloc_zeros::<u8>(4096).expect("live allocation");
+        const BYTES: usize = 256 * 1024 * 1024;
+        // Exercise both queued frees under the default policy and a pool retaining free pages.
+        for threshold in [0, u64::MAX] {
+            assert!(pool.set_release_threshold(threshold));
+            let model = stream.alloc_zeros::<u8>(BYTES).expect("model allocation");
+            stream.synchronize().expect("allocation completion");
+            drop(model);
+            // No synchronization here: admission must see completed frees after cleanup itself.
+            let reserved = pool.reserved().expect("reserved before cleanup");
+            let (free_before, _) = result::mem_get_info().expect("free before cleanup");
+
+            release_cuda_backend_cache_after_evict();
+
+            let after = pool.reserved().expect("reserved after cleanup");
+            assert!(reserved.saturating_sub(after) >= BYTES as u64);
+            let (free_after, _) = result::mem_get_info().expect("free after cleanup");
+            assert!(free_after.saturating_sub(free_before) >= BYTES);
+            println!(
+                "threshold={threshold} released_pool_bytes={} driver_free_increase={}",
+                reserved - after,
+                free_after - free_before,
+            );
+        }
+        assert!(stream
+            .clone_dtoh(&live)
+            .expect("live allocation survives")
+            .iter()
+            .all(|b| *b == 0));
+    }
     struct DropProbe(Arc<AtomicUsize>);
 
     impl Drop for DropProbe {
