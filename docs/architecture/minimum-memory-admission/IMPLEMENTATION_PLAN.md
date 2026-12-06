@@ -1,6 +1,6 @@
 # Minimum-memory admission: implementation plan
 
-**Status:** draft 0.3, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
+**Status:** draft 0.4, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
 Michael approves a reviewed draft, this plan becomes one SW feature written with a single `create_work`
 call, every item `ready`, with the `blocked_by` edges below.
 
@@ -17,7 +17,8 @@ named in §4.
   PR to `main` after feature acceptance.
 - **Walking skeleton first:** MMA-1 delivers the whole path (packaged store → minimum → worker refusal
   before the source guard → API refusal before binding capture → stamp) for the image cells that already
-  have a measured optimized anchor (the six `minimax_h3_image` rows).
+  have a measured optimized anchor (the six `minimax_h3_image` rows; the three MLX ones also have their
+  resident anchor, so the skeleton covers both anchors).
 - **Shared seam:** MMA-1 adds one minimum provider per job kind behind a single call in
   `utility_dispatch.rs` and in the API submit path. Lane items add their provider in their own module and
   touch the shared files only to register it.
@@ -55,25 +56,34 @@ size: low to medium.
 - **Validation:** cfg-free unit tests in `sceneworks-core`; worker and API tests with stubs that fail when
   the guard, downloader, evictor or binding capture is called.
 
-### MMA-2 · task · Every image and video anchor usable without files, and the matrix shows the minimum
+### MMA-2 · task · Two anchors per image and video model quant, usable without files; the matrix shows them
 
-- **Goal:** the extractor writes component bytes, architecture facts and full cell identity (mode, variant,
-  decoder) into every image and video anchor row, reading the pinned artifacts' file sizes and configs at
-  extraction time. It promotes every fully optimized capture already in the corpus (84 combinations,
-  REQUIREMENTS §3.3) to an optimized row. For the rest, the existing law derives the optimized composition
-  from resident and staged anchors (D5) with no files at runtime. LoRA and import records gain a recorded size. The matrix publishes
-  minimum, basis and source per cell, plus the resident-versus-optimized difference where both exist.
+- **Goal:** the extractor writes component bytes (every component, including ones only some modes load),
+  architecture facts and model-quant identity into every image and video anchor row, reading the pinned
+  artifacts' file sizes and configs at extraction time, and marks each row as the resident or the optimized
+  anchor. It promotes every resident and fully optimized capture already in the corpus (139 and 84
+  combinations, REQUIREMENTS §3.3). The law derives partly optimized compositions between the two anchors,
+  and derives job modes from the model quant's anchors instead of refusing across mode (E1, E2). Model
+  quants missing the optimized anchor use the D5 interim minimum with no files at runtime. LoRA and import
+  records gain a recorded size. `config/memory-calibration-plan.json` plans the missing anchors for MMA-9.
+  The matrix publishes both anchors per model quant and the minimum, basis and source per cell, plus the
+  resident-derived-versus-measured optimized difference where both exist.
 - **Acceptance:**
-  - Every image and video cell with a derivable anchor reports a minimum with basis `anchor_derived` in a
-    test with no model directory present; a cell outside the derivable domain reports `none`.
-  - A request with a LoRA adds the LoRA record's recorded size to the minimum.
-  - The regenerated `memory-matrix.md` shows the minimum column with the bytes the runtime computes.
+  - For a model quant with both anchors, a partly optimized composition derives to a value between them, and
+    an edit-mode request derives a minimum from the text-to-image anchors, in tests with no model directory
+    present.
+  - Every image and video cell with a derivable anchor reports a minimum (basis `measured` or
+    `anchor_derived`); a cell outside the derivable domain reports `none`.
+  - The regenerated `memory-matrix.md` shows the anchor and minimum columns with the bytes the runtime
+    computes, and a LoRA request adds the LoRA record's recorded size.
 - **Inherits:** E1, E2, E7.
 - **Touches:** `scripts/extract-memory-anchors.mjs`, `scripts/generate-memory-matrix.mjs`,
-  `memory_anchor.rs` (row fields), `config/memory-calibration-plan.json` (planned optimized captures per
-  shipped cell), LoRA manifest and import record schemas.
+  `memory_anchor.rs` (row fields, two-anchor lookup, cross-mode derivation; module header rewritten to the
+  two-anchor rule), `candle_memory_strategy/estimates.rs` (mode identity), `docs/memory-strategy-contract.md`
+  (§ on derivation), `config/memory-calibration-plan.json` (planned resident and optimized rows per shipped
+  model quant), LoRA manifest and import record schemas.
 - **Blocked by:** MMA-1.
-- **Size:** ~1,500 lines.
+- **Size:** ~1,900 lines.
 - **Validation:** extractor and generator tests assert shape, not pinned counts; Rust derivation tests over
   the packaged store.
 
@@ -195,15 +205,15 @@ size: low to medium.
 - **Validation:** unit tests with temporary directories on each OS lane; Windows FAT behaviour through a
   stamp fixture with a zero change time.
 
-### MMA-9 · task · Measure every shipped cell's minimum and integrate
+### MMA-9 · task · Capture both anchors of every shipped model quant and integrate
 
-- **Goal:** terminal item. Capture the optimized anchor for every shipped cell in REQUIREMENTS §4, and the
-  resident anchor in the same run where a cell has no anchor at all, with component bytes and architecture
-  facts recorded; raise any cell the runners cannot capture to Michael; regenerate the store and matrix; run
-  the decision-diff; feature-end review; final PR.
+- **Goal:** terminal item. Capture each missing resident and optimized anchor for every shipped model quant
+  in REQUIREMENTS §4, with component bytes and architecture facts recorded; raise any model quant the
+  runners cannot capture to Michael; regenerate the store and matrix; run the decision-diff; feature-end
+  review; final PR.
 - **Acceptance:**
-  - The final matrix shows a measured minimum for every shipped cell in §4, or Michael's recorded decision
-    for a cell that could not be captured (AT4).
+  - The final matrix shows both measured anchors for every shipped model quant in §4, or Michael's recorded
+    decision for one that could not be captured (AT4).
   - AT1–AT3 pass on a CUDA runner and a Mac runner.
   - The decision-diff shows new refusals only in the D8 class (AT5).
 - **Inherits:** E9, E10.
@@ -237,7 +247,7 @@ feature branch one at a time. MMA-8 can start at once.
 | D2 (b) | The scaling rules in MMA-1 and MMA-4 to MMA-7 drop out; each provider returns the anchor value. |
 | D3 (b) | Every unmeasured cell refuses from MMA-1 onward; MMA-9's campaign must run before the feature branch is usable. |
 | D4 (b) | MMA-3 to MMA-7 lose "optimized composition when own candidates do not fit"; E6 shrinks. |
-| D5 (b) | MMA-2 drops the derived minimum; image and video cells abstain until MMA-9. |
+| D5 (b) | MMA-2 drops the interim one-anchor minimum; model quants without a measured optimized anchor abstain until MMA-9. |
 | D6, D7 | MMA-8 changes only its stamp-match rule. |
 | D8 (b) | MMA-3 to MMA-7 never refuse on an `anchor_derived` minimum. |
 | D9 | MMA-7 gains or loses the named utilities. |
@@ -246,20 +256,27 @@ feature branch one at a time. MMA-8 can start at once.
 
 ## 5. Campaign size (MMA-9)
 
-These are my estimates, not measurements. Confidence: low. Cells now include job mode, which the first draft
-left out, so the image and video count is a range.
+These are my estimates, not measurements. Confidence: low. Draft 0.4 counts anchors per model quant, as the
+two-anchor rule requires; draft 0.3 counted optimized captures per job mode, which over-counted modes and
+under-counted resident anchors.
 
-| Job kind | Optimized captures | Resident captures (cells with no anchor) | Minutes per capture (load + a few steps) |
+Starting point, image and video (REQUIREMENTS §3.3): about 331 shipped model quants. 139 classified
+combinations already have a resident anchor and 84 an optimized anchor; the 62 unclassified combinations
+hold some more resident captures. About one in five combinations engages no measure (48 of 231 classified),
+where one capture is both anchors. Whether every corpus combination is a shipped model quant was not
+checked.
+
+| Job kind | Optimized captures | Resident captures | Minutes per capture (load + a few steps) |
 |---|---|---|---|
-| Image and video | ~320–370 (331 tier/backend combinations × modes, less the 84 already captured fully optimized) | ~150–200 | 3–10 |
+| Image and video | ~190–250 | ~130–190 | 3–10 |
 | LLM / VLM | ~40 (about 7 models × 3 tiers × 2 backends) | ~40 | 2–5 |
 | Training | ~50 (trainable families × backends × adapter or full) | ~50 | 5–15 |
 | Audio and other | ~20 | ~20 | 3–10 |
 
-Total: about 690–790 captures. At the per-capture minutes above that is roughly 35–135 runner-hours. Spread
-over the CUDA runners and the two Mac runners, that is about 2–6 days of wall time, plus weight downloads for
-the 93 combinations with no retained evidence. The runner count comes from the live inventory at dispatch,
-not from this table.
+Total: about 540–660 captures, roughly 30–110 runner-hours at the per-capture minutes above. Spread over
+the CUDA runners and the two Mac runners, that is about 2–5 days of wall time, plus weight downloads for the
+93 combinations with no retained evidence. The runner count comes from the live inventory at dispatch, not
+from this table.
 
 ## 6. Out of plan, recorded so it is not lost
 
@@ -269,3 +286,7 @@ not from this table.
   applying the declared posture changes behaviour outside this design, so it is a question for Michael.
 - **Stale doc comment.** `candle_memory_strategy/estimates.rs:647` still describes a loader-closure currency
   check that no longer exists. MMA-3 corrects the comment while it edits that file.
+- **The two-anchor rule is missing from `AGENTS.md`.** `docs/calibration-runbook.md:166`,
+  `packages/schemas/memory-anchor-plan.schema.json` and `scripts/memory-calibration-harness.mjs:1614` cite
+  "the AGENTS.md two-anchor rule", and `AGENTS.md` does not contain it; `FEATURE_DEVELOPMENT.md` does. Adding
+  it to `AGENTS.md` is a one-paragraph doc change that does not depend on this design.

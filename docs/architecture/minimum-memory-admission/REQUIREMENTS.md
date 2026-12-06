@@ -1,6 +1,6 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.3, for review. Nothing here is tracked in CodeGraph yet; items are created only after
+**Status:** draft 0.4, for review. Nothing here is tracked in CodeGraph yet; items are created only after
 Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -25,8 +25,13 @@ VisionCaptioner, JoyCaption, and the other model-loading lanes in §4.
 
 Standing rules this design keeps:
 
-- Memory evidence is **two measured anchors per cell** (fully resident and fully optimized). Every other
-  composition and geometry is **derived**, never measured on a grid.
+- Memory evidence is **two measured anchors per model quant** (§2): fully resident and fully optimized.
+  Every composition between them, every request geometry and every job mode is **derived**, never measured
+  on a grid and never derived from one anchor alone. Michael changed the rule from one anchor to two some
+  months ago and restated it on 2026-12-06. It is written in `FEATURE_DEVELOPMENT.md` (memory-fit matrix:
+  measure the lowest- and highest-memory fits, estimate between) and in the SW-F363 regime rows, but the
+  runtime store and derivation code still follow the one-anchor design (§3.3). `AGENTS.md` is cited as its
+  home by the calibration runbook, the anchor-plan schema and the harness, and does not contain it.
 - **No new memory gates** beyond this admission rule: no CI check, lint, coverage assertion or invariant
   that requires an anchor to exist.
 - **The runtime never demotes a stale measurement.** A pin bump or a changed loader closure changes nothing
@@ -41,13 +46,14 @@ Standing rules this design keeps:
 | Term | Meaning in this document |
 |---|---|
 | **SW-F352** | The completed CodeGraph feature (part "APP-4" of the Shared Generation Architecture, "SGA", in `docs/architecture/shared-generation-architecture/`) that routed every lane's memory decision through one `AdmissionPipeline`. Its requirements are numbered ADM-1…ADM-8; ADM-7 forbids newly refusing a request that is admitted today unless Michael approves the exception. |
-| **Cell** | One (catalog model, quant tier, backend, job mode, transformer variant, decoder) combination. Backend is Candle/CUDA or MLX/Metal. Job mode is text-to-image, edit, image-to-video and so on. This matches the identity the anchor lookups already refuse to cross (`candle_memory_strategy/estimates.rs:663-665,695-703`, `memory_anchor.rs:41-44`). |
+| **Model quant** | One (catalog model, quant tier, backend, transformer variant, decoder) combination: the unit the two anchors are measured for. A variant or decoder that loads different weights is a different model quant; job mode is not part of it. |
+| **Cell** | One (catalog model, quant tier, backend, job mode, transformer variant, decoder) combination: the unit admission prices. Every cell of a model quant is derived from that model quant's two anchors. Backend is Candle/CUDA or MLX/Metal. Job mode is text-to-image, edit, image-to-video and so on. This matches the identity the anchor lookups already refuse to cross (`candle_memory_strategy/estimates.rs:663-665,695-703`, `memory_anchor.rs:41-44`). |
 | **Request geometry** | The size of the work inside a cell: image width, height and batch; video frames; reference count and size; LLM prompt, output and image tokens; training resolution, batch and adapter rank. |
 | **Anchor geometry** | The request geometry at which an anchor was captured. |
 | **Equivalent measure** | A memory optimization that SW-F352 lets admission choose on its own because it keeps the requested output within a recorded quality bound (`FeatureClass::Equivalent`; `crates/sceneworks-core/src/admission/features.rs:155-173`). Tiled decode, chunked attention, staged residency and windowed transformer residency are examples. Recipe and diagnostic features are not. |
 | **Optimized composition** | Every equivalent measure the engine implements for the cell **today**, engaged at once. |
-| **Resident anchor** | A measured peak of the cell with no memory optimization engaged. |
-| **Optimized anchor** | A measured peak of the cell in its optimized composition. The store's `optimized` regime (`memory_calibration.rs:574-581`) is the slot for it. |
+| **Resident anchor** | A measured peak of the model quant with no memory optimization engaged (the `:resident` regime row). For an engine that stages every request (`enginesThatAlwaysStage` in `config/anchor-lane-default-strategy.json`; today MLX `minimax_h3_image`), its staged composition is the resident anchor. The Candle lane-default base row, which engages staged residency, is not the resident anchor. |
+| **Optimized anchor** | A measured peak of the model quant in its optimized composition. The store's `optimized` regime (`memory_calibration.rs:574-581`) is the slot for it. Where the engine implements no equivalent measure, one capture is both anchors. |
 | **Minimum** | The memory the request needs in the cell's optimized composition at the request geometry. It is the least memory the job can run in. |
 | **Basis** | Where a minimum came from: `measured` (the optimized anchor at its own geometry), `anchor_derived` (scaled from an anchor), `floor` (a declared value kept from today's tables) or `none` (no minimum). These are `EvidenceBasis` values from SW-F352 (`admission/posture.rs:29-43`). |
 | **Capacity** | The most memory the machine could ever give a job: device VRAM total (Candle) or unified memory total (MLX), less the reserve SW-F352 already applies. |
@@ -95,14 +101,25 @@ So a machine that can never run a model can download it in full, verify it, and 
   a fully optimized measurement — 147 were captured only in resident, staged or partly bounded
   compositions, and 62 have no implemented-measure row in the generated matrix to classify them against.
   The per-combination table is in [evidence/executed-captures.md](evidence/executed-captures.md).
-- **The runtime store does not hold them.** `config/memory-anchors.json` keeps one derivation anchor per
+- **Both anchors exist for few model quants.** Counting only the 231 classified combinations, with
+  "resident" meaning a capture with nothing engaged (or the staged capture of an engine that always stages):
+  54 have both anchors, 85 have only the resident anchor, 30 only the optimized anchor, and 62 have
+  neither (their only captures are Candle lane-default staged rows). Of the 54, 44 are combinations whose
+  engine implements no measure, where one capture is both anchors; **10 are real resident-and-optimized
+  pairs**: `flux2_dev`, `flux_dev` and `flux_schnell` Candle q4; `ltx_2_5` MLX bf16; `minimax_h3_image` MLX
+  bf16, q4 and q8; `qwen_image` MLX bf16, q4 and q8. Per combination: the "Resident" column of
+  [evidence/executed-captures.md](evidence/executed-captures.md).
+- **The runtime store does not hold them, and the code still follows one anchor.** `config/memory-anchors.json` keeps one derivation anchor per
   cell, and the image law needs that anchor to be unbounded (next bullet), so the extractor keeps the
   resident or staged capture and leaves deeper captures in the corpus. The store has 331 image and video
   combinations (157 Candle, 174 MLX): 218 with a derivation anchor (37 of those carry an
   `underivedReason`) and 113 `analyticOnly` (93 with no retained evidence). Only 7 of its rows are fully
   optimized captures: six `minimax_h3_image` regime rows and one `ltx_2_5` MLX bf16 anchor. The matrix
   shows bounded rungs as "Anchored" because it **derives** them from the one anchor, not because they
-  were measured.
+  were measured. The regime rows that hold the second anchor exist for `minimax_h3_image` only (commit
+  `a32a72c37e`), and the lookups never read them. The `memory_anchor.rs` module header and
+  `docs/memory-strategy-contract.md:80-95` still describe one anchor plus analytic derivation as
+  self-sufficient.
 - **Job kinds.** The store has no rows for LLM and vision-language models, training or audio; its schema
   covers the image and video routing catalog only (`memory_anchor.rs:24-33`). Some of those models have
   hand-entered numbers in `evidence.json` instead (for example `minMemoryGbByTier` for the describers;
@@ -225,8 +242,8 @@ different answer changes the named requirement and the plan items listed in IMPL
 **D3 — A cell or request with no minimum.**
 - (a) *Recommended.* Both checks abstain, the job's memory stamp records basis `none`, and the lane's
   current admission runs unchanged. No job that runs today is refused for lack of a measurement. This is the
-  state while the feature is delivered and for models added later; E9 requires every shipped cell to have a
-  minimum before the feature completes.
+  state while the feature is delivered and for models added later; E9 requires every shipped model quant to
+  have both anchors before the feature completes.
 - (b) Refuse until measured. Every unmeasured cell becomes unusable at once.
 - (c) Use total weight bytes as a stand-in. Wrong for compositions that stream transformer blocks: their
   true minimum is **below** total weight bytes, so this refuses jobs that fit.
@@ -243,12 +260,14 @@ different answer changes the named requirement and the plan items listed in IMPL
   a GPU watchdog kill, or a kernel panic of the whole machine. Approving (a) accepts that risk for a
   minimum with basis `anchor_derived`; a `measured` minimum carries it only for geometry scaling.
 
-**D5 — Derived minimums before the campaign.**
-- (a) *Recommended.* Where a cell has a resident or staged anchor, the existing law derives the optimized
-  composition from it once the anchor row carries its component bytes and architecture facts (E1). That
-  value serves as the minimum with basis `anchor_derived` until the campaign measures the optimized
-  anchor. It can cover the 181 image and video combinations whose anchor is derivable, without new
-  measurement.
+**D5 — Interim minimums before the campaign.** This is about the feature branch before MMA-9 only. The
+two-anchor rule (§1) governs the end state either way: one-anchor derivation never stands as final
+evidence.
+- (a) *Recommended.* Where a model quant has a resident or staged anchor but no optimized anchor, the
+  existing law derives the optimized composition from that one anchor once its row carries component bytes
+  and architecture facts (E1). That value serves as the minimum with basis `anchor_derived` until the
+  campaign measures the optimized anchor. It can cover the 181 image and video combinations whose anchor
+  is derivable, without new measurement.
 - (b) Only measured optimized anchors count; all other cells abstain (D3) until the campaign.
 
 **D6 — Windows volumes with no change time** (FAT, exFAT, some SMB). Today their files are hashed on every
@@ -298,27 +317,38 @@ trainer block swap) the engine may lack an equivalent measure that would lower t
 
 ## 6. Requirements
 
-### E1 — One minimum per cell, recorded with the measurements, usable without files
+### E1 — Two anchors per model quant, recorded with the measurements, usable without files
 
-Every shipped cell has one minimum source in the anchor store (D1): its optimized anchor when measured;
-otherwise its resident or staged anchor derived into the optimized composition (D5). The extractor
-promotes every fully optimized capture already in the corpus (the 84 combinations in
-[evidence/executed-captures.md](evidence/executed-captures.md)) to an optimized row, alongside the cell's
-derivation anchor, so existing measurements are used before anything is re-captured. Every anchor row the
+Every shipped model quant has two anchor rows in the anchor store (D1): a resident anchor and an optimized
+anchor. The minimum of every cell of that model quant is its optimized anchor, scaled by E2. Before the
+campaign, a model quant missing its optimized anchor uses the interim minimum of D5. The extractor
+promotes every resident and fully optimized capture already in the corpus (139 resident and 84 optimized
+combinations in [evidence/executed-captures.md](evidence/executed-captures.md)) to anchor rows, so existing
+measurements are used before anything is re-captured. Candle lane-default staged rows stay in the store as
+recorded captures and serve as D5 interim sources; they are not one of the two anchors.
+
+Compositions between the two anchors (the ladder's partly optimized rungs) are derived from both anchors:
+the existing per-phase law starts from the resident anchor and takes each bounded term the composition
+engages from the optimized anchor's measured phase, in place of today's architecture-bound estimate. A
+derived value then lies between the two anchors' peaks at the same geometry; the matrix reports any that
+does not, as a report, never a check. Every anchor row the
 minimum uses carries the facts the law needs: component bytes at the row's tier, architecture facts, the
 measured composition, the anchor geometry and the cell identity. The capture and extraction tooling writes
 them; it may read model files and configs while doing so. The runtime reads none.
 
-The lookup reads optimized rows wherever the store keeps them (`regime_anchors`, and ordinary anchors
-measured with all four bounded measures engaged, like `ltx_2_5` MLX bf16). The derivation lookups for the
-ladder stay on `anchors`, so a regime row still cannot shadow a derivation anchor.
+The lookups read both anchors wherever the store keeps them (`regime_anchors`, and ordinary anchors that
+are a resident or fully optimized capture, like `ltx_2_5` MLX bf16). Each row says which anchor it is, so
+no row can stand in for the other anchor.
 
 The memory matrix publishes, for each cell, the minimum at the anchor geometry, its basis and its source
 capture. Where a cell has both anchors, the matrix also reports how far the resident-derived minimum is from
 the measured one. That figure is a report, never a check.
 
-**Accept:** for a cell with each basis, a test computes the minimum from the packaged store and a request
-payload with no model directory present; the matrix row shows the same bytes.
+**Accept:**
+- For a cell with each basis, a test computes the minimum from the packaged store and a request payload
+  with no model directory present; the matrix row shows the same bytes.
+- For a model quant with both anchors, a partly optimized composition derives to a value between the two
+  anchors' peaks.
 
 ### E2 — The minimum scales to the request geometry for every job kind
 
@@ -343,8 +373,15 @@ Request features that are not geometry:
 - **Imported checkpoints** of a known family use that family's cell at the same tier, adjusted by the
   difference between the import record's weight bytes and the family's component bytes.
 
-A request the law cannot scale (a different variant or decoder, the cases `memory_anchor.rs` already
-refuses) has no minimum and falls under D3.
+**Job mode is derived, not measured.** Anchors are per model quant, so each job kind's rule covers its
+modes: a mode's extra conditioning (edit references, an image-to-video start frame, a control image) is a
+geometry term, and a component that only that mode loads adds its recorded bytes from the anchor row plus
+its activation from architecture facts, with basis `anchor_derived`. Today the lookups refuse across mode
+(`candle_memory_strategy/estimates.rs:663-665,695-703`); this requirement removes that refusal for modes of
+the same model quant.
+
+A request the law cannot scale (a different variant or decoder, which is a different model quant) has no
+minimum and falls under D3.
 
 **Accept:** a fixture optimized anchor of each job kind scales to two request geometries, the larger one
 yielding the larger minimum, and scaling a request back to the anchor geometry returns the anchor's peak.
@@ -429,12 +466,11 @@ revision changes, its file set changes, or a file's content changes as detected 
 within the volume, a completed `.partial` download, an import, and on a Windows FAT/exFAT fixture; changing
 one byte of a file with a new modification time causes exactly one re-hash.
 
-### E9 — Every shipped cell has a measured minimum at feature end
+### E9 — Every shipped model quant has both anchors at feature end
 
-At feature completion every shipped cell of every lane in §4 has a measured optimized anchor. Captures
-already in the corpus count; the campaign measures only the cells still missing one. Where a cell
-has no anchor at all, the same capture run also records its resident anchor, so the cell has both anchors
-the evidence rule calls for. Captures run once, at the end, through the existing campaign workflow on the
+At feature completion every shipped model quant of every lane in §4 has a measured resident anchor and a
+measured optimized anchor (one capture where the engine implements no measure). Captures already in the
+corpus count; the campaign measures only the anchors still missing. Captures run once, at the end, through the existing campaign workflow on the
 CUDA and Mac runners. A cell the runners cannot capture (for example gated weights the runners cannot
 download) is raised to Michael during the campaign with its reason, for his decision; there is no
 pre-approved exception list.
@@ -442,8 +478,10 @@ pre-approved exception list.
 This is a completion criterion of the feature, not a CI check: nothing fails a build when a later model lands
 without an anchor (D3 covers it at runtime).
 
-**Accept:** the regenerated matrix lists a minimum with basis `measured` for every shipped cell in §4, or
-Michael's recorded decision for a cell that could not be captured.
+**Accept:** the regenerated matrix lists both anchors for every shipped model quant in §4, and a minimum
+with basis `measured` (at anchor geometry and mode) or `anchor_derived` from that model quant's measured
+optimized anchor for every shipped cell; or Michael's recorded decision for a model quant that could not be
+captured.
 
 ### E10 — Existing behaviour is kept where this design does not change it
 
@@ -466,7 +504,7 @@ Michael's recorded decision for a cell that could not be captured.
    capped just above the measured minimum, the job completes with the optimized composition stamped.
 3. **AT3, verify once.** Two consecutive jobs on the same freshly downloaded model: the second job's log shows
    no hashing. Repeated after moving the model folder.
-4. **AT4, coverage.** The final matrix shows a measured minimum for every shipped cell in §4 (E9).
+4. **AT4, coverage.** The final matrix shows both measured anchors for every shipped model quant in §4 (E9).
 5. **AT5, no unapproved refusals.** The decision-diff over the public cells shows new refusals only in the D8
    class.
 
