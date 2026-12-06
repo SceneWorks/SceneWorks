@@ -1311,6 +1311,21 @@ pub(crate) async fn report_memory_warning(
     }
 }
 
+/// Non-blocking spawn helper for reporting a `Run`-phase [`sceneworks_core::admission::MemoryWarning`]
+/// from inside a synchronous generator-cache closure (`SW-7419`, `E5`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn spawn_report_memory_warning(
+    runtime: &tokio::runtime::Handle,
+    api: ApiClient,
+    settings: Settings,
+    job_id: String,
+    warning: sceneworks_core::admission::MemoryWarning,
+) {
+    runtime.spawn(async move {
+        report_memory_warning(&api, &settings, &job_id, &warning).await;
+    });
+}
+
 pub(crate) fn number_from_f64(value: f64) -> ContractNumber {
     Number::from_f64(value).unwrap_or_else(|| Number::from(0))
 }

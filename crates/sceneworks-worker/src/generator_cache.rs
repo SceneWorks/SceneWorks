@@ -186,6 +186,19 @@ pub(crate) struct GeneratorRequestLoad {
     prepared_h3: Option<PreparedH3CacheContext>,
     #[cfg(target_os = "macos")]
     pub(crate) scail2_fit: Option<std::sync::Arc<crate::video_admission::Scail2PluralFit>>,
+    #[cfg(target_os = "macos")]
+    pub(crate) minimum: Option<crate::admission::ComputedMinimum>,
+}
+
+impl GeneratorRequestLoad {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_minimum(
+        mut self,
+        minimum: Option<crate::admission::ComputedMinimum>,
+    ) -> Self {
+        self.minimum = minimum;
+        self
+    }
 }
 
 impl From<LoadSpec> for GeneratorRequestLoad {
@@ -201,6 +214,8 @@ impl From<(LoadSpec, Option<PreparedH3CacheContext>)> for GeneratorRequestLoad {
             prepared_h3,
             #[cfg(target_os = "macos")]
             scail2_fit: None,
+            #[cfg(target_os = "macos")]
+            minimum: None,
         }
     }
 }
@@ -1840,6 +1855,8 @@ where
         prepared_h3,
         #[cfg(target_os = "macos")]
         scail2_fit,
+        #[cfg(target_os = "macos")]
+        minimum,
     } = load;
     // One resident engine across the generator and transform caches (sc-25683): a resident
     // restoration transform is dropped before a generator can load on top of it. A no-op when no
@@ -1872,7 +1889,11 @@ where
                 fit.check_live(&spec, MemoryCacheState::Cold, "cold_load", 0)?;
                 spec
             }
-            None => crate::mlx_fit_gate::apply_residency_policy(spec, engine_id)?,
+            None => crate::mlx_fit_gate::apply_residency_policy_with_minimum(
+                spec,
+                engine_id,
+                minimum.as_ref(),
+            )?,
         };
         #[cfg(not(target_os = "macos"))]
         let spec = crate::mlx_fit_gate::apply_residency_policy(spec, engine_id)?;
@@ -5701,6 +5722,8 @@ mod tests {
                     prepared_h3: None,
                     #[cfg(target_os = "macos")]
                     scail2_fit: None,
+                    #[cfg(target_os = "macos")]
+                    minimum: None,
                 },
                 "reconfiguration test",
                 0,

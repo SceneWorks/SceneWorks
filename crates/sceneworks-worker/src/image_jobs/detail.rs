@@ -1049,7 +1049,7 @@ pub(crate) async fn run_image_detail_job(
             &control_file,
         );
         let edge = engine_dim(params.tile);
-        let (evaluation, provider_spec) = admit_sdxl_bespoke_memory(
+        let (evaluation, provider_spec, warning) = admit_sdxl_bespoke_memory(
             &request,
             settings,
             provider_spec,
@@ -1061,6 +1061,9 @@ pub(crate) async fn run_image_detail_job(
             control_certified,
         )
         .await?;
+        if let Some(warning) = warning {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
         let receipt = (
             evaluation.context.selection.strategy,
             evaluation.context.predicted_peak_bytes,

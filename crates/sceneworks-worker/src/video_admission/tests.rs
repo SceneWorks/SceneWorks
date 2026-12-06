@@ -7600,6 +7600,9 @@ fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_
         reserve_rule: MinimumReserveRule::BackendDefault,
         exact_replay_pinned: false,
         unpriced_overlay: false,
+
+        optimized_strategy: MemoryStrategy::Resident,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
     };
     let at_plus_one = crate::mlx_fit_gate::MlxMemoryBudget {
         total_gb: (32 * GIB + 1024 * 1024) as f64 / (GIB as f64),
@@ -7648,6 +7651,9 @@ fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_
         reserve_rule: MinimumReserveRule::BackendDefault,
         exact_replay_pinned: false,
         unpriced_overlay: false,
+
+        optimized_strategy: MemoryStrategy::Resident,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
     };
     // Dedicated VRAM reserve is 2 GiB, so 18 GiB free -> 16 GiB usable.
     assert!(crate::admission::video::video_minimum_covers_candle_budget(

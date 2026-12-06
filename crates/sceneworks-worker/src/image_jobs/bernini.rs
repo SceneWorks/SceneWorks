@@ -676,16 +676,35 @@ pub(super) async fn generate_candle_bernini_image_stream(
     let reference_count = candle_bernini_still_reference_count(task);
     let adapters = resolve_adapters(request, settings)?;
     let adapter_resident_bytes = bernini_adapter_resident_bytes(&adapters, quant)?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier_key,
+        request.width,
+        request.height,
+        request.count.max(1),
+        reference_count,
+        adapter_resident_bytes,
+        shared_admission_mode,
+        exact_replay_pin.is_some(),
+    );
     // Bernini still-image tiers have not been CUDA-calibrated. Keep the exact load-time weight and
     // independently resident packed-adapter floor live until the catalog gains measured tier rows.
-    admit_candle_base_floor_with_resident_overlay(
+    if let Some(warning) = admit_candle_base_floor_with_resident_overlay(
         &request.model,
         "Bernini still image",
         settings,
         &[weights_dir.as_path()],
         adapter_resident_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )
-    .await?;
+    .await?
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let offload_policy = gen_core::OffloadPolicy::Resident;
 
     // i2i (`edit_image`): resolve the source image into the engine's `Conditioning::Reference` (the
@@ -781,47 +800,53 @@ pub(super) async fn generate_candle_bernini_image_stream(
         tier_key,
         adapter_resident_bytes,
     );
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_image(
-        engine_id,
-        &request.model,
-        &strategy_spec,
-        candle_certified_load_spec(
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
-            settings,
+            &request.model,
             &strategy_spec,
+            candle_certified_load_spec(
+                engine_id,
+                settings,
+                &strategy_spec,
+                &request.model_manifest_entry,
+                tier_key,
+            ),
             &request.model_manifest_entry,
             tier_key,
-        ),
-        &request.model_manifest_entry,
-        tier_key,
-        shared_admission_mode,
-        // The still route accepts an absent overlay or exactly "lora"; the declaration's two
-        // overlay-bearing rows are keyed on the same spelling.
-        (adapter_count > 0).then_some("lora"),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            // A Bernini still is one frame of one image; `route_ok` requires exactly this.
-            batch: 1,
-            frames: 1,
-            reference_count,
-        },
-        reference_count > 0,
-        // This lane has no PiD, no hires-fix second pass, and no phase plan — there is nothing to
-        // derive these from, so they are honest constants rather than invented values.
-        false,
-        false,
-        false,
-        budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak_gb,
-        adapter_resident_bytes,
-        if reclaimable_gb > 0.0 {
-            gen_core::MemoryCacheState::Warm
-        } else {
-            gen_core::MemoryCacheState::Cold
-        },
-    )?;
+            shared_admission_mode,
+            // The still route accepts an absent overlay or exactly "lora"; the declaration's two
+            // overlay-bearing rows are keyed on the same spelling.
+            (adapter_count > 0).then_some("lora"),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                // A Bernini still is one frame of one image; `route_ok` requires exactly this.
+                batch: 1,
+                frames: 1,
+                reference_count,
+            },
+            reference_count > 0,
+            // This lane has no PiD, no hires-fix second pass, and no phase plan — there is nothing to
+            // derive these from, so they are honest constants rather than invented values.
+            false,
+            false,
+            false,
+            budget,
+            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            predicted_peak_gb,
+            adapter_resident_bytes,
+            if reclaimable_gb > 0.0 {
+                gen_core::MemoryCacheState::Warm
+            } else {
+                gen_core::MemoryCacheState::Cold
+            },
+            None,
+            None,
+            0,
+            None,
+            cell_minimum.as_ref(),
+        )?;
     if memory_evaluation.is_none() {
         tracing::info!(
             model = %request.model,

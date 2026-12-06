@@ -505,7 +505,13 @@ impl RefusalRuleProvider for ImageDeferredRefusalRuleProvider {
     ) -> Option<PreGuardRefusalEligibility> {
         matches!(
             job_type,
-            JobType::ImageGenerate | JobType::ImageEdit | JobType::ImageDetail
+            JobType::ImageGenerate
+                | JobType::ImageEdit
+                | JobType::ImageDetail
+                | JobType::ImageUpscale
+                | JobType::ImageDepth
+                | JobType::ImageDlss5
+                | JobType::VectorGenerate
         )
         .then_some(PreGuardRefusalEligibility::DeferredToLane)
     }
@@ -953,6 +959,9 @@ mod tests {
             reserve_rule: MinimumReserveRule::BackendDefault,
             exact_replay_pinned: false,
             unpriced_overlay: false,
+
+            optimized_strategy: MemoryStrategy::Resident,
+            optimized_parameters: gen_core::MemoryStrategyParameters::default(),
         };
         assert_eq!(
             select_training_composition(&min, Some(24 * GIB), 16 * GIB - 1),

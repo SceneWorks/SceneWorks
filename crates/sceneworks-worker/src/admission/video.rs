@@ -664,6 +664,9 @@ pub fn compute_video_minimum_from_store(
         reserve_rule: MinimumReserveRule::BackendDefault,
         exact_replay_pinned,
         unpriced_overlay: false,
+
+        optimized_strategy: MemoryStrategy::Resident,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
     })
 }
 

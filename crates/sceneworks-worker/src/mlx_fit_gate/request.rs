@@ -510,7 +510,7 @@ pub(super) fn evaluate_request_with_budget(
 
 /// [`evaluate_request_with_budget`] carrying this request's warm-policy proposal (sc-18317).
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn evaluate_request_with_budget_and_warm_policy(
     generator: &dyn gen_core::Generator,
     plan: &MlxRequestPlan,
@@ -524,7 +524,7 @@ pub(super) fn evaluate_request_with_budget_and_warm_policy(
     additional_evidence: &[MemoryEvidence],
     reference_pricing: Option<ReferencePricing<'_>>,
 ) -> WorkerResult<MlxRequestEvaluation> {
-    evaluate_request_with_budget_using_bundle(
+    evaluate_request_with_budget_using_bundle_and_minimum(
         generator,
         plan,
         inputs,
@@ -537,11 +537,13 @@ pub(super) fn evaluate_request_with_budget_and_warm_policy(
         additional_evidence,
         None,
         reference_pricing,
+        None,
+        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn evaluate_request_with_budget_using_bundle(
     generator: &dyn gen_core::Generator,
     plan: &MlxRequestPlan,
@@ -556,7 +558,43 @@ pub(super) fn evaluate_request_with_budget_using_bundle(
     evidence_bundle: Option<&EvidenceBundle>,
     reference_pricing: Option<ReferencePricing<'_>>,
 ) -> WorkerResult<MlxRequestEvaluation> {
-    select_request_with_budget_using_bundle(
+    evaluate_request_with_budget_using_bundle_and_minimum(
+        generator,
+        plan,
+        inputs,
+        cache_state,
+        load_policy,
+        warm_policy,
+        budget,
+        total_peak_bytes,
+        external_committed_bytes,
+        additional_evidence,
+        evidence_bundle,
+        reference_pricing,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn evaluate_request_with_budget_using_bundle_and_minimum(
+    generator: &dyn gen_core::Generator,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    cache_state: MemoryCacheState,
+    load_policy: OffloadPolicy,
+    warm_policy: crate::execution_planner::WarmPolicyProposal,
+    budget: MemoryBudget,
+    total_peak_bytes: u64,
+    external_committed_bytes: u64,
+    additional_evidence: &[MemoryEvidence],
+    evidence_bundle: Option<&EvidenceBundle>,
+    reference_pricing: Option<ReferencePricing<'_>>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> WorkerResult<MlxRequestEvaluation> {
+    select_request_with_budget_using_bundle_and_minimum(
         MlxAdmissionPhase::Generation,
         generator
             .descriptor()
@@ -593,6 +631,8 @@ pub(super) fn evaluate_request_with_budget_using_bundle(
         additional_evidence,
         evidence_bundle,
         reference_pricing,
+        minimum,
+        exact_replay,
     )?
     .into_evaluation()
 }
@@ -654,9 +694,189 @@ impl MlxRequestAdmission {
     }
 }
 
+/// Build the cell's optimized composition (`D4`, `E5`, `E6`) validated against `contract` when
+/// the lane's own candidates do not fit but the live budget covers `minimum`.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn build_minimum_override_mlx_evaluation(
+    contract: &MemoryProviderContract,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    mode: MemoryMode,
+    mode_key: &str,
+    geometry: MemoryGeometry,
+    cache_state: MemoryCacheState,
+    budget: MemoryBudget,
+    calibration_abi: u32,
+    calibration_fingerprint: Option<&str>,
+    minimum: &crate::admission::ComputedMinimum,
+) -> MlxRequestEvaluation {
+    // 1. Prefer the anchor's declared optimized composition if the contract validates it directly.
+    let anchor_candidate = MemorySelection {
+        strategy: minimum.optimized_strategy,
+        parameters: minimum.optimized_parameters,
+        tier: plan.tier,
+    };
+    let (selection, memory) = if contract.validate_selection(&anchor_candidate).is_ok() {
+        (
+            anchor_candidate,
+            memory_for_selection(contract, anchor_candidate),
+        )
+    } else {
+        // 2. Otherwise walk implemented rungs from deepest to shallowest and pick the deepest
+        //    contract-validated composition (enabling staged residency when implemented).
+        let mut chosen: Option<(MemorySelection, GenerationMemory)> = None;
+        let stages_implemented = matches!(
+            contract
+                .capability(MemoryStrategy::StagedResidency)
+                .map(|cap| &cap.support),
+            Some(gen_core::MemoryStrategySupport::Implemented)
+        );
+        for strategy in MemoryStrategy::ALL.into_iter().rev() {
+            if !matches!(
+                contract.capability(strategy).map(|cap| &cap.support),
+                Some(gen_core::MemoryStrategySupport::Implemented)
+            ) {
+                continue;
+            }
+            let declared_engaged = contract.engaged_composition(strategy);
+            let (mut param_candidates, _) = estimate_floor_parameters(
+                contract,
+                &declared_engaged,
+                strategy,
+                plan.tier,
+                mode_key,
+                inputs.overlay.as_deref(),
+                geometry,
+                inputs.use_pid,
+            );
+            if stages_implemented
+                && strategy != MemoryStrategy::StagedResidency
+                && !declared_engaged.contains(&MemoryStrategy::StagedResidency)
+            {
+                let staged: Vec<_> = param_candidates
+                    .iter()
+                    .cloned()
+                    .map(|mut c| {
+                        c.parameters.stage_residency = Some(true);
+                        c
+                    })
+                    .collect();
+                // Prefer staged first so the lowest-memory composition is selected.
+                let mut combined = staged;
+                combined.extend(param_candidates);
+                param_candidates = combined;
+            }
+            for param_cand in param_candidates {
+                let candidate = MemorySelection {
+                    strategy,
+                    parameters: param_cand.parameters,
+                    tier: plan.tier,
+                };
+                if contract.validate_selection(&candidate).is_ok() {
+                    chosen = Some((candidate, memory_for_selection(contract, candidate)));
+                    break;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        chosen.unwrap_or_else(|| {
+            let mem = crate::admission::image::generation_memory_for_strategy(
+                minimum.optimized_strategy,
+                minimum.optimized_parameters,
+            );
+            (anchor_candidate, mem)
+        })
+    };
+
+    let optimization_authority = if !selection.strategy.is_optimized() {
+        MemoryOptimizationAuthority::Resident
+    } else if minimum.basis == crate::admission::EvidenceBasis::Measured {
+        MemoryOptimizationAuthority::Calibrated
+    } else {
+        MemoryOptimizationAuthority::Estimated
+    };
+    MlxRequestEvaluation {
+        memory,
+        admitted_peak_bytes: minimum.minimum_bytes,
+        prefix_kv_cache: None,
+        process_limit_bytes: None,
+        decode_quality_decisions: Vec::new(),
+        equivalent_candidates: Vec::new(),
+        context: MemoryRunContext {
+            selection,
+            optimization_authority,
+            calibration_abi,
+            calibration_fingerprint: calibration_fingerprint.unwrap_or_default().to_owned(),
+            load_shape: contract.load_shape,
+            mode,
+            has_reference: inputs.has_reference,
+            use_pid: inputs.use_pid,
+            has_phases: inputs.has_phases,
+            geometry,
+            reference_resources: inputs.reference_resources.clone(),
+            overlay: inputs.overlay.clone(),
+            budget,
+            predicted_peak_bytes: minimum.minimum_bytes,
+            cache_state,
+            evidence_revision: minimum
+                .source_anchor_id
+                .clone()
+                .unwrap_or_else(|| REQUEST_EVIDENCE_REVISION.to_owned()),
+            low_res_start: None,
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn select_request_with_budget_using_bundle(
+    phase: MlxAdmissionPhase,
+    declared_floors: &'static [gen_core::ComponentPrecisionFloor],
+    declared_contract: Option<&MemoryProviderContract>,
+    prefix_kv_cache_surcharge: Option<u64>,
+    prefix_kv_cache_shed_transient: &dyn Fn(Option<u32>) -> Option<u64>,
+    predict_peak: impl FnOnce(u64) -> gen_core::MemoryPeakBreakdown,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    cache_state: MemoryCacheState,
+    load_policy: OffloadPolicy,
+    warm_policy: crate::execution_planner::WarmPolicyProposal,
+    budget: MemoryBudget,
+    total_peak_bytes: u64,
+    external_committed_bytes: u64,
+    additional_evidence: &[MemoryEvidence],
+    evidence_bundle: Option<&EvidenceBundle>,
+    reference_pricing: Option<ReferencePricing<'_>>,
+) -> WorkerResult<MlxRequestAdmission> {
+    select_request_with_budget_using_bundle_and_minimum(
+        phase,
+        declared_floors,
+        declared_contract,
+        prefix_kv_cache_surcharge,
+        prefix_kv_cache_shed_transient,
+        predict_peak,
+        plan,
+        inputs,
+        cache_state,
+        load_policy,
+        warm_policy,
+        budget,
+        total_peak_bytes,
+        external_committed_bytes,
+        additional_evidence,
+        evidence_bundle,
+        reference_pricing,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
     phase: MlxAdmissionPhase,
     declared_floors: &'static [gen_core::ComponentPrecisionFloor],
     declared_contract: Option<&MemoryProviderContract>,
@@ -684,6 +904,8 @@ pub(crate) fn select_request_with_budget_using_bundle(
     additional_evidence: &[MemoryEvidence],
     evidence_bundle: Option<&EvidenceBundle>,
     reference_pricing: Option<ReferencePricing<'_>>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
 ) -> WorkerResult<MlxRequestAdmission> {
     use crate::memory_strategy::{Budget, Candidate, RequestScope, Selection};
 
@@ -995,6 +1217,7 @@ pub(crate) fn select_request_with_budget_using_bundle(
     // as the fail-closed precheck and the request-scoped MLX ceiling. Otherwise a covered request
     // with existing committed memory could be admitted against the legacy 2 GiB reserve even though
     // its record captured a larger non-process share.
+    let standard_reserve_bytes = budget.reserved_headroom_bytes;
     let mut budget = budget_for_admission(budget, &admission);
     tracing::info!(
         event = "mlx_memory_admission_path",
@@ -1059,6 +1282,13 @@ pub(crate) fn select_request_with_budget_using_bundle(
     budget.committed_bytes = budget
         .committed_bytes
         .saturating_sub(attributable_resident_bytes);
+    let minimum_live_budget_bytes = {
+        let mut std_budget = budget;
+        std_budget.reserved_headroom_bytes = minimum.map_or(standard_reserve_bytes, |m| {
+            m.reserve_rule.resolve_reserve_bytes(standard_reserve_bytes)
+        });
+        std_budget.effective_bytes()
+    };
     let predicted_peak_bytes = modeled_peak_bytes;
     let (resident_selection, resident) = resident_evidence(
         contract,
@@ -1155,6 +1385,42 @@ pub(crate) fn select_request_with_budget_using_bundle(
             }
         }
         if evidence.is_empty() {
+            if exact_replay.is_none() {
+                if let Some(min) = minimum.filter(|m| {
+                    !m.exact_replay_pinned
+                        && m.domain == crate::admission::BudgetDomain::UnifiedMemory
+                        && minimum_live_budget_bytes >= m.minimum_bytes
+                }) {
+                    let mut override_budget = budget;
+                    override_budget.reserved_headroom_bytes = min
+                        .reserve_rule
+                        .resolve_reserve_bytes(standard_reserve_bytes);
+                    let eval = build_minimum_override_mlx_evaluation(
+                        contract,
+                        plan,
+                        inputs,
+                        mode,
+                        mode_key,
+                        geometry,
+                        cache_state,
+                        override_budget,
+                        calibration_abi,
+                        calibration_fingerprint,
+                        min,
+                    );
+                    tracing::info!(
+                        event = "mlx_request_minimum_override_admitted",
+                        route = plan.engine_id,
+                        model = %plan.model_id,
+                        strategy = ?eval.context.selection.strategy,
+                        minimum_bytes = min.minimum_bytes,
+                        live_budget_bytes = minimum_live_budget_bytes,
+                        basis = min.basis.as_key(),
+                        "live MLX budget covers cell minimum; admitting optimized composition instead of refusing (D4)"
+                    );
+                    return Ok(MlxRequestAdmission::Admitted(Box::new(eval)));
+                }
+            }
             let minimum_required_host = admission
                 .evidence
                 .iter()
@@ -1514,6 +1780,42 @@ pub(crate) fn select_request_with_budget_using_bundle(
             needed_gb,
             available_gb,
         } => {
+            if exact_replay.is_none() {
+                if let Some(min) = minimum.filter(|m| {
+                    !m.exact_replay_pinned
+                        && m.domain == crate::admission::BudgetDomain::UnifiedMemory
+                        && minimum_live_budget_bytes >= m.minimum_bytes
+                }) {
+                    let mut override_budget = budget;
+                    override_budget.reserved_headroom_bytes = min
+                        .reserve_rule
+                        .resolve_reserve_bytes(standard_reserve_bytes);
+                    let eval = build_minimum_override_mlx_evaluation(
+                        contract,
+                        plan,
+                        inputs,
+                        mode,
+                        mode_key,
+                        geometry,
+                        cache_state,
+                        override_budget,
+                        calibration_abi,
+                        calibration_fingerprint,
+                        min,
+                    );
+                    tracing::info!(
+                        event = "mlx_request_minimum_override_admitted",
+                        route = plan.engine_id,
+                        model = %plan.model_id,
+                        strategy = ?eval.context.selection.strategy,
+                        minimum_bytes = min.minimum_bytes,
+                        live_budget_bytes = minimum_live_budget_bytes,
+                        basis = min.basis.as_key(),
+                        "live MLX budget covers cell minimum; admitting optimized composition instead of legacy reject (D4)"
+                    );
+                    return Ok(MlxRequestAdmission::Admitted(Box::new(eval)));
+                }
+            }
             let alternative = admission
                 .lower_alternative
                 .as_ref()
@@ -1855,10 +2157,30 @@ pub(super) fn request_total_peak_bytes(plan: &MlxRequestPlan, geometry: MemoryGe
 #[cfg(target_os = "macos")]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn preflight_load_rejection(engine_id: &str, spec: &LoadSpec) -> Option<WorkerError> {
+    preflight_load_rejection_with_minimum(engine_id, spec, None, None, None)
+}
+
+/// Minimum-aware sibling of [`preflight_load_rejection`] (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn preflight_load_rejection_with_minimum(
+    engine_id: &str,
+    spec: &LoadSpec,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> Option<WorkerError> {
     if spec.offload_policy == OffloadPolicy::Sequential {
         return None;
     }
-    let ResidencyOutcome::Reject { available_gb, .. } = decide_residency_for_spec(engine_id, spec)
+    let ResidencyOutcome::Reject { available_gb, .. } = decide_residency_for_spec_with_minimum(
+        engine_id,
+        spec,
+        live_budget_bytes,
+        minimum,
+        exact_replay,
+    )
+    .outcome
     else {
         return None;
     };
@@ -1889,6 +2211,20 @@ pub(crate) fn preflight_request(
     inputs: &MlxRequestInputs,
     budget: MemoryBudget,
 ) -> WorkerResult<MlxRequestAdmission> {
+    preflight_request_with_minimum(spec, plan, inputs, budget, None, None)
+}
+
+/// Minimum-aware sibling of [`preflight_request`] (`SW-7419` / `MMA-3`, `D4`, `E5`, `E6`).
+#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn preflight_request_with_minimum(
+    spec: &LoadSpec,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    budget: MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> WorkerResult<MlxRequestAdmission> {
     // Fail closed before deriving a contract for this actual candidate spec. The selector also
     // resolves the same pure provider bound before grading, including every warm-cache request.
     crate::memory_strategy::reference_workspace_bytes(
@@ -1901,7 +2237,7 @@ pub(crate) fn preflight_request(
         .map_err(|error| {
             crate::classify_engine_error("MLX pre-load memory contract failed", error)
         })?;
-    preflight_request_with_contract(
+    preflight_request_with_contract_and_minimum(
         contract.as_ref(),
         spec.offload_policy,
         plan,
@@ -1911,12 +2247,15 @@ pub(crate) fn preflight_request(
             spec,
             registry: crate::inference_runtime::media(),
         }),
+        minimum,
+        exact_replay,
     )
 }
 
 /// [`preflight_request`] once the registry contract is resolved — split out so the tier probe's
 /// pricing is testable against a fixture contract without a `LoadSpec` or the linked registry.
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 pub(super) fn preflight_request_with_contract(
     contract: Option<&MemoryProviderContract>,
     load_policy: OffloadPolicy,
@@ -1925,7 +2264,31 @@ pub(super) fn preflight_request_with_contract(
     budget: MemoryBudget,
     reference_pricing: Option<ReferencePricing<'_>>,
 ) -> WorkerResult<MlxRequestAdmission> {
-    select_request_with_budget_using_bundle(
+    preflight_request_with_contract_and_minimum(
+        contract,
+        load_policy,
+        plan,
+        inputs,
+        budget,
+        reference_pricing,
+        None,
+        None,
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn preflight_request_with_contract_and_minimum(
+    contract: Option<&MemoryProviderContract>,
+    load_policy: OffloadPolicy,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    budget: MemoryBudget,
+    reference_pricing: Option<ReferencePricing<'_>>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> WorkerResult<MlxRequestAdmission> {
+    select_request_with_budget_using_bundle_and_minimum(
         MlxAdmissionPhase::TierProbe,
         declared_component_floors(plan.engine_id),
         contract,
@@ -1957,12 +2320,15 @@ pub(super) fn preflight_request_with_contract(
         &[],
         None,
         reference_pricing,
+        minimum,
+        exact_replay,
     )
 }
 
 /// Evaluate one real MLX request after cache lookup and immediately before generation.
 #[cfg(target_os = "macos")]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn evaluate_request(
     generator: &dyn gen_core::Generator,
     plan: &MlxRequestPlan,
@@ -1972,13 +2338,41 @@ pub(crate) fn evaluate_request(
     warm_policy: crate::execution_planner::WarmPolicyProposal,
     external_committed_bytes: u64,
 ) -> WorkerResult<MlxRequestEvaluation> {
+    evaluate_request_with_minimum(
+        generator,
+        plan,
+        inputs,
+        cache_state,
+        load_policy,
+        warm_policy,
+        external_committed_bytes,
+        None,
+        None,
+    )
+}
+
+/// Minimum-aware sibling of [`evaluate_request`] (`SW-7419` / `MMA-3`, `D4`, `E5`, `E6`).
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn evaluate_request_with_minimum(
+    generator: &dyn gen_core::Generator,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    cache_state: MemoryCacheState,
+    load_policy: OffloadPolicy,
+    warm_policy: crate::execution_planner::WarmPolicyProposal,
+    external_committed_bytes: u64,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> WorkerResult<MlxRequestEvaluation> {
     if inputs.reference_resources.is_some() {
         return Err(missing_reference_pricing(plan.engine_id));
     }
     let geometry = request_geometry(inputs);
     let budget = crate::admission::budget::probe_mlx_live_request_budget(plan.engine_id)?;
     let total_peak_bytes = request_total_peak_bytes(plan, geometry);
-    evaluate_request_with_budget_and_warm_policy(
+    evaluate_request_with_budget_using_bundle_and_minimum(
         generator,
         plan,
         inputs,
@@ -1990,6 +2384,9 @@ pub(crate) fn evaluate_request(
         external_committed_bytes,
         &[],
         None,
+        None,
+        minimum,
+        exact_replay,
     )
 }
 
@@ -1997,6 +2394,7 @@ pub(crate) fn evaluate_request(
 #[cfg(target_os = "macos")]
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn evaluate_request_with_reference_spec(
     generator: &dyn gen_core::Generator,
     plan: &MlxRequestPlan,
@@ -2007,10 +2405,40 @@ pub(crate) fn evaluate_request_with_reference_spec(
     external_committed_bytes: u64,
     reference_spec: &LoadSpec,
 ) -> WorkerResult<MlxRequestEvaluation> {
+    evaluate_request_with_reference_spec_and_minimum(
+        generator,
+        plan,
+        inputs,
+        cache_state,
+        load_policy,
+        warm_policy,
+        external_committed_bytes,
+        reference_spec,
+        None,
+        None,
+    )
+}
+
+/// Minimum-aware sibling of [`evaluate_request_with_reference_spec`] (`SW-7419` / `MMA-3`).
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn evaluate_request_with_reference_spec_and_minimum(
+    generator: &dyn gen_core::Generator,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    cache_state: MemoryCacheState,
+    load_policy: OffloadPolicy,
+    warm_policy: crate::execution_planner::WarmPolicyProposal,
+    external_committed_bytes: u64,
+    reference_spec: &LoadSpec,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> WorkerResult<MlxRequestEvaluation> {
     let geometry = request_geometry(inputs);
     let budget = crate::admission::budget::probe_mlx_live_request_budget(plan.engine_id)?;
     let total_peak_bytes = request_total_peak_bytes(plan, geometry);
-    evaluate_request_with_budget_and_warm_policy(
+    evaluate_request_with_budget_using_bundle_and_minimum(
         generator,
         plan,
         inputs,
@@ -2021,9 +2449,12 @@ pub(crate) fn evaluate_request_with_reference_spec(
         total_peak_bytes,
         external_committed_bytes,
         &[],
+        None,
         Some(ReferencePricing {
             spec: reference_spec,
             registry: crate::inference_runtime::media(),
         }),
+        minimum,
+        exact_replay,
     )
 }

@@ -6215,4 +6215,101 @@ mod submit_minimum_warning_tests {
             "24 GiB GPU covers 18 GiB SVD floor and must not warn"
         );
     }
+
+    #[test]
+    fn mma3_ac2_submit_imported_sdxl_checkpoint_uses_import_record_bytes_without_file_reads() {
+        let store =
+            sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+        let base_sdxl = sceneworks_core::admission::compute_image_cell_minimum(
+            &sceneworks_core::admission::ImageCellMinimumRequest {
+                model_id: "sdxl",
+                imported_family: None,
+                imported_weight_bytes: None,
+                imported_transformer_only: false,
+                backend: "candle",
+                tier: "bf16",
+                width: 1024,
+                height: 1024,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "image_generation",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            },
+            store,
+        )
+        .resolved()
+        .expect("sdxl candle bf16 minimum")
+        .clone();
+        let sdxl_anchors =
+            store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                "sdxl",
+                sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                "bf16",
+            ));
+        let sdxl_anchor = sdxl_anchors
+            .optimized
+            .or(sdxl_anchors.interim_source)
+            .or(sdxl_anchors.resident)
+            .expect("sdxl anchor");
+        let extra_bytes = GIB;
+        let import_bytes = sdxl_anchor
+            .component_bytes
+            .expect("sdxl anchor component bytes")
+            .total()
+            + extra_bytes;
+        let expected_min = base_sdxl.minimum_bytes + extra_bytes;
+
+        let payload = json!({
+            "model": "imported_sdxl_juggernaut",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "modelPath": "/nonexistent/imported_sdxl_juggernaut.safetensors",
+            "modelManifestEntry": {
+                "id": "imported_sdxl_juggernaut",
+                "modelFamily": "sdxl",
+                "importPlan": {
+                    "summary": {
+                        "family": "sdxl",
+                        "sizeBytes": import_bytes
+                    }
+                }
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let below_warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "candle",
+            Some(HostCapacity::new(
+                BudgetDomain::DeviceVram,
+                expected_min - 1,
+                0,
+            )),
+        )
+        .expect("below adjusted minimum must warn at submit");
+        assert_eq!(below_warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(below_warning.minimum_bytes, expected_min);
+        assert_eq!(below_warning.basis, EvidenceBasis::AnchorDerived);
+
+        let above = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "candle",
+            Some(HostCapacity::new(
+                BudgetDomain::DeviceVram,
+                expected_min + 1,
+                0,
+            )),
+        );
+        assert!(
+            above.is_none(),
+            "one byte above adjusted imported SDXL minimum must not warn at submit"
+        );
+    }
 }

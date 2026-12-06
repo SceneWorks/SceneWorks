@@ -525,8 +525,21 @@ fn sdxl_control_admission_paths(spec: &LoadSpec) -> WorkerResult<(&Path, Vec<&Pa
 }
 
 #[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(test), allow(dead_code))]
 fn apply_sdxl_control_mlx_residency(spec: LoadSpec) -> WorkerResult<LoadSpec> {
-    crate::mlx_fit_gate::apply_residency_policy(spec, SDXL_CONTROL_ENGINE_ID)
+    apply_sdxl_control_mlx_residency_with_minimum(spec, None).map(|(spec, _)| spec)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn apply_sdxl_control_mlx_residency_with_minimum(
+    spec: LoadSpec,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<(LoadSpec, Option<crate::admission::MemoryWarning>)> {
+    crate::mlx_fit_gate::apply_residency_policy_with_minimum_decision(
+        spec,
+        SDXL_CONTROL_ENGINE_ID,
+        minimum,
+    )
 }
 
 #[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
@@ -673,10 +686,40 @@ pub(super) async fn generate_sdxl_control_stream(
     let mut spec = attached_spec.into_load_spec();
     spec = spec.with_resolved_route(request.model.clone());
 
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let cell_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let cell_tier = crate::payload::tier_for_bits(quant_bits, "bf16");
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        cell_backend,
+        cell_tier,
+        request.width,
+        request.height,
+        request.count.max(1),
+        1,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+
     // This bespoke route bypasses the generator cache, so apply the same provider-derived MLX
     // residency/fit contract here on the final spec before its uncached load.
     #[cfg(target_os = "macos")]
-    let spec = apply_sdxl_control_mlx_residency(spec)?;
+    let spec = {
+        let (spec, warning) =
+            apply_sdxl_control_mlx_residency_with_minimum(spec, cell_minimum.as_ref())?;
+        if let Some(warning) = warning {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
+        spec
+    };
 
     // Every Candle conditioning route is admitted before its uncached provider load. Derive the
     // footprint from the FINAL spec, after request adapters, required named components, and any
@@ -684,14 +727,19 @@ pub(super) async fn generate_sdxl_control_stream(
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
         let (base, overlays) = sdxl_control_admission_paths(&spec)?;
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             &request.model,
             "SDXL OpenPose ControlNet",
             base,
             &overlays,
+            cell_minimum.as_ref(),
+            exact_replay_pin.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
     let prompt = request.prompt.clone();

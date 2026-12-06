@@ -523,33 +523,45 @@ fn validate_terminal_candidate(
 /// Pure admission decision over injected live facts. `total_bytes` is total memory in the selected
 /// backend-specific pool, not current free memory: concurrency and cache reclamation remain owned
 /// by their existing runtime guards.
+#[cfg_attr(not(test), allow(dead_code))]
 fn vector_admission_refusal(
     model: &Value,
     backend: VectorBackend,
     facts: Option<&VectorDeviceFacts>,
 ) -> Option<VectorAdmissionRefusal> {
+    vector_admission_evaluate(model, backend, facts, None, None).err()
+}
+
+/// Minimum-aware pure vector admission decision over injected live facts (`SW-7419` / `MMA-3`).
+fn vector_admission_evaluate(
+    model: &Value,
+    backend: VectorBackend,
+    facts: Option<&VectorDeviceFacts>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, VectorAdmissionRefusal> {
     // Preserve the manifest/provider availability refusal as the first authority. The defensive
     // 8B refusal below still prevents an accidental `available: true` edit from promoting it.
     if !provider_is_available(model, backend) {
-        return None;
+        return Ok(None);
     }
 
     let id = model_id(model);
     let Some(contract) = model.pointer("/vector/deviceAdmission") else {
-        return Some(VectorAdmissionRefusal::MissingContract { model: id, backend });
+        return Err(VectorAdmissionRefusal::MissingContract { model: id, backend });
     };
     if contract.get("schemaVersion").and_then(Value::as_u64) != Some(SCHEMA_VERSION) {
-        return Some(invalid(&id, backend, "schemaVersion must be 1"));
+        return Err(invalid(&id, backend, "schemaVersion must be 1"));
     }
     if contract.get("basis").and_then(Value::as_str) != Some(FLOOR_BASIS) {
-        return Some(invalid(
+        return Err(invalid(
             &id,
             backend,
             "basis must be exact_safetensors_bytes",
         ));
     }
     if contract.get("measured").and_then(Value::as_bool) != Some(false) {
-        return Some(invalid(
+        return Err(invalid(
             &id,
             backend,
             "the static weights floor must declare measured=false",
@@ -560,7 +572,7 @@ fn vector_admission_refusal(
         .and_then(Value::as_u64)
         .filter(|bytes| *bytes > 0)
     else {
-        return Some(invalid(
+        return Err(invalid(
             &id,
             backend,
             "staticWeightFloorBytes must be a positive integer",
@@ -571,7 +583,7 @@ fn vector_admission_refusal(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if declared != backend.device_class() {
-        return Some(VectorAdmissionRefusal::WrongDeviceClass {
+        return Err(VectorAdmissionRefusal::WrongDeviceClass {
             model: id,
             backend,
             declared: declared.to_owned(),
@@ -582,30 +594,32 @@ fn vector_admission_refusal(
         match validate_terminal_candidate(contract, backend) {
             Ok(devices) => Some(devices),
             Err(TerminalCandidateError::Pending) => {
-                return Some(VectorAdmissionRefusal::TerminalCandidatePending {
+                return Err(VectorAdmissionRefusal::TerminalCandidatePending {
                     model: id,
                     backend,
                 });
             }
             Err(TerminalCandidateError::Invalid(detail)) => {
-                return Some(invalid(&id, backend, detail));
+                return Err(invalid(&id, backend, detail));
             }
         }
     } else {
         None
     };
     let Some(facts) = facts else {
-        let decision = crate::admission::utility::admit_starvector_memory(
+        let resolved = crate::admission::utility::admit_starvector_memory_with_minimum(
             &id,
             backend.manifest_key(),
             required_bytes,
             None,
+            minimum,
+            exact_replay,
         );
-        debug_assert!(decision.refusal().is_some());
-        return Some(VectorAdmissionRefusal::DeviceMetadataUnavailable { model: id, backend });
+        debug_assert!(resolved.decision.refusal().is_some());
+        return Err(VectorAdmissionRefusal::DeviceMetadataUnavailable { model: id, backend });
     };
     if facts.device_class != backend.device_class() {
-        return Some(VectorAdmissionRefusal::WrongDeviceClass {
+        return Err(VectorAdmissionRefusal::WrongDeviceClass {
             model: id,
             backend,
             declared: facts.device_class.to_owned(),
@@ -619,28 +633,31 @@ fn vector_admission_refusal(
                 && device.device_name == facts.device_name
         })
     }) {
-        return Some(VectorAdmissionRefusal::UnsupportedTerminalDevice {
+        return Err(VectorAdmissionRefusal::UnsupportedTerminalDevice {
             model: id,
             backend,
             device_name: facts.device_name.clone(),
             total_bytes: facts.total_bytes,
         });
     }
-    match crate::admission::utility::admit_starvector_memory(
+    let resolved = crate::admission::utility::admit_starvector_memory_with_minimum(
         &id,
         backend.manifest_key(),
         required_bytes,
         Some(facts.total_bytes),
-    ) {
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
         crate::admission::AdmissionDecision::Refuse(_) => {
-            Some(VectorAdmissionRefusal::InsufficientDeviceMemory {
+            Err(VectorAdmissionRefusal::InsufficientDeviceMemory {
                 model: id,
                 backend,
                 required_bytes,
                 available_bytes: facts.total_bytes,
             })
         }
-        _ => None,
+        _ => Ok(resolved.warning),
     }
 }
 
@@ -686,9 +703,13 @@ async fn live_device_facts(_gpu_id: &str) -> Option<VectorDeviceFacts> {
     None
 }
 
-/// Read the active native lane's live device metadata and return a user-facing typed refusal.
-/// The vector job calls this immediately before native provider resolution/load.
-pub(crate) async fn vector_admission_error(model: &Value, gpu_id: &str) -> Option<String> {
+/// Read the active native lane's live device metadata and evaluate minimum-aware admission,
+/// returning `Ok(warning)` on admit or `Err(message)` on typed refusal (`SW-7419` / `MMA-3`).
+pub(crate) async fn vector_admission_check(
+    model: &Value,
+    payload: &serde_json::Map<String, Value>,
+    gpu_id: &str,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, String> {
     #[cfg(target_os = "macos")]
     let backend = VectorBackend::Mlx;
 
@@ -696,7 +717,17 @@ pub(crate) async fn vector_admission_error(model: &Value, gpu_id: &str) -> Optio
     let backend = VectorBackend::Candle;
 
     let facts = live_device_facts(gpu_id).await;
-    vector_admission_refusal(model, backend, facts.as_ref()).map(|refusal| refusal.to_string())
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+    let lookup_ctx = sceneworks_core::admission::MinimumLookupContext::new(
+        &sceneworks_core::contracts::JobType::VectorGenerate,
+        payload,
+        backend.manifest_key(),
+        store,
+    );
+    let cell_minimum = registry.compute(&lookup_ctx).resolved().cloned();
+    vector_admission_evaluate(model, backend, facts.as_ref(), cell_minimum.as_ref(), None)
+        .map_err(|refusal| refusal.to_string())
 }
 
 #[cfg(test)]

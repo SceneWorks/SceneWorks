@@ -290,7 +290,36 @@ pub(super) async fn run_candle_strict_control<P: CandleStrictControl>(
     // cannot be added ungated.
     match provider.conditioning_admission() {
         crate::conditioning_fit::ConditioningAdmission::Floor(footprint) => {
-            admit_conditioning_overlay(settings, &footprint).await?;
+            let exact_replay_pin = request.exact_replay_memory_pin();
+            let overlay_bytes =
+                crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, None);
+            let tier_key = request
+                .resolved_quant_bits()
+                .map(|bits| crate::payload::tier_for_bits(Some(bits), "bf16"))
+                .unwrap_or("bf16");
+            let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+                &request.model,
+                &request.model_manifest_entry,
+                "candle",
+                tier_key,
+                request.width,
+                request.height,
+                request.count.max(1),
+                1,
+                overlay_bytes,
+                &request.mode,
+                exact_replay_pin.is_some(),
+            );
+            if let Some(warning) = admit_conditioning_overlay(
+                settings,
+                &footprint,
+                cell_minimum.as_ref(),
+                exact_replay_pin.as_ref(),
+            )
+            .await?
+            {
+                crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+            }
         }
         crate::conditioning_fit::ConditioningAdmission::GatedInPreamble { gate } => {
             tracing::debug!(
