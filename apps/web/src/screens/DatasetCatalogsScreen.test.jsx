@@ -650,6 +650,70 @@ describe("DatasetCatalogsScreen", () => {
     expect(container.textContent).not.toContain("Old view");
   });
 
+  it("previews the exact kept local images and requires acknowledgement of omissions", async () => {
+    catalogs = [catalog({
+      sourceConfig: { kind: "local_images", paths: ["C:\\data\\photos"] },
+      processing: { state: "completed" },
+    })];
+    const original = fetch.getMockImplementation();
+    const copy = vi.fn();
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/image-shortlist/preview")) {
+        return response({
+          fingerprint: "confirmed-preview",
+          rows: [
+            { recordId: "kept", relativePath: "a/portrait.png", hasCaption: true,
+              namedCaptionCount: 1, invalidSidecars: [], omission: null },
+            { recordId: "bad-caption", relativePath: "b/portrait.png", hasCaption: false,
+              namedCaptionCount: 0, invalidSidecars: ["json"], omission: null },
+            { recordId: "missing", relativePath: "missing.png", hasCaption: false,
+              namedCaptionCount: 0, invalidSidecars: [], omission: "missing" },
+          ],
+        });
+      }
+      if (path.endsWith("/image-shortlist/materialize")) {
+        copy(JSON.parse(options.body));
+        return response({ dataset: { id: "dataset-local", name: "Kept images" } }, 201);
+      }
+      return original(url, options);
+    });
+    const button = (label) => [...container.querySelectorAll("button")]
+      .find((candidate) => candidate.textContent.includes(label));
+    await act(async () => button("Refresh").click());
+    await flush();
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    await act(async () => button("Preview kept images").click());
+    const shortlist = container.querySelector('[aria-label="Kept image shortlist"]');
+    expect(shortlist.textContent).toContain("a/portrait.png · Caption present · 1 named");
+    expect(shortlist.textContent).toContain("b/portrait.png · Missing caption · Could not import .json");
+    expect(shortlist.textContent).toContain("missing.png · Source missing");
+
+    await act(async () => {
+      const project = container.querySelector('[aria-label="Shortlist workspace"]');
+      project.value = "project-1";
+      project.dispatchEvent(new Event("change", { bubbles: true }));
+      const name = container.querySelector('[aria-label="Shortlist dataset name"]');
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(name, "Kept images");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector('[aria-label="Shortlist workspace"]').value).toBe("project-1");
+    expect(container.querySelector('[aria-label="Shortlist dataset name"]').value).toBe("Kept images");
+    const submit = button("Create training dataset");
+    expect(submit.disabled).toBe(true);
+    expect(copy).not.toHaveBeenCalled();
+    await act(async () => container.querySelector('[aria-label="Build a dataset from kept images"] input[type="checkbox"]').click());
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    expect(copy).toHaveBeenCalledOnce();
+    expect(copy).toHaveBeenCalledWith({
+      projectId: "project-1", name: "Kept images", fingerprint: "confirmed-preview",
+      acknowledgeOmissions: true, idempotencyKey: expect.any(String),
+    });
+    expect(container.textContent).toContain("Created Kept images in Training Studio.");
+  });
+
   it("aborts and ignores stale materialization completion after switching catalogs", async () => {
     catalogs = [
       catalog(),

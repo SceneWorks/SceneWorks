@@ -466,6 +466,12 @@
   opacity: 0.7;
 }
 
+.catalog-shortlist-rows {
+  max-block-size: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .catalog-record-inspector {
   background: var(--surface-2);
   border: 1px solid var(--border);

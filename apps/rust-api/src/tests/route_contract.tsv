@@ -77,6 +77,8 @@ PATCH	/api/v1/projects/:project_id/assets/:asset_id/tags	token
 GET	/api/v1/projects/:project_id/training/datasets	token
 HEAD	/api/v1/projects/:project_id/training/datasets	token
 POST	/api/v1/projects/:project_id/training/datasets	token
+POST	/api/v1/catalogs/:catalog_id/image-shortlist/materialize	token
+POST	/api/v1/catalogs/:catalog_id/image-shortlist/preview	token
 POST	/api/v1/catalogs/:catalog_id/materialize	token
 POST	/api/v1/projects/:project_id/training/uploads	token
 DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id	token

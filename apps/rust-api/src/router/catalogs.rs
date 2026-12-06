@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalogs::image_shortlist::{materialize_image_shortlist, preview_image_shortlist};
 use crate::catalogs::{bulk_review_catalog_records, undo_catalog_record_reviews};
 
 pub(super) fn routes() -> Router<AppState> {
@@ -60,6 +61,14 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/v1/catalogs/:catalog_id/on-disk",
             delete(delete_catalog_on_disk),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/image-shortlist/preview",
+            post(preview_image_shortlist),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/image-shortlist/materialize",
+            post(materialize_image_shortlist),
         )
         .route(
             "/api/v1/catalogs/:catalog_id/materialize",

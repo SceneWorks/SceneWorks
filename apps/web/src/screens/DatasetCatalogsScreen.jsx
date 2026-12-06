@@ -7,6 +7,7 @@ import { isAbortError } from "../api.js";
 import { catalogThumbnailUrl } from "../api/media.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { Icon } from "../components/Icons.jsx";
+import { CatalogImageShortlist } from "./CatalogImageShortlist.jsx";
 import { RequiredModelsNotice } from "../components/RequiredModelsNotice.jsx";
 import { PERSON_DETECT_MODEL_ID, POSE_DETECT_MODEL_ID } from "../constants.js";
 import { missingRequiredModels } from "../modelEligibility.js";
@@ -431,7 +432,9 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     try {
       const [views, projectList] = await Promise.all([
         catalogsApi.catalogsItemSavedViews(catalogId, token, { signal: controller.signal }),
-        local ? Promise.resolve([]) : projectsApi.projects(token, { signal: controller.signal }),
+        !local || sourceKind === LOCAL_IMAGE_SOURCE_KIND
+          ? projectsApi.projects(token, { signal: controller.signal })
+          : Promise.resolve([]),
       ]);
       if (controller.signal.aborted) return;
       setSavedViews(views ?? []);
@@ -741,6 +744,9 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
           {savedViews.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}
         </select>
       </form>
+      {sourceKind === LOCAL_IMAGE_SOURCE_KIND ? (
+        <CatalogImageShortlist key={catalogId} catalogId={catalogId} token={token} projects={projects} />
+      ) : null}
       {!local ? <form className="catalog-materialize-form" noValidate onSubmit={materializeResults}>
         <div className="catalog-section-heading">
           <div>

@@ -46,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use crate::catalog_scan_supervisor::CatalogScanSpawn;
 use crate::{project_call, public_job_snapshot, ApiError, ApiJson, AppState};
 
+pub(crate) mod image_shortlist;
 mod local_images;
 
 // Path overlap checks and registry mutations must observe one another. The

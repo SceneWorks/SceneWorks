@@ -15,6 +15,10 @@ export const catalogsApi = {
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/reviews/bulk`, token, options),
   catalogsItemUndoReview: (catalogId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/reviews/undo`, token, options),
+  catalogsItemImageShortlistPreview: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/image-shortlist/preview`, token, options),
+  catalogsItemImageShortlistMaterialize: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/image-shortlist/materialize`, token, options),
   catalogsItemMaterialize: (catalogId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/materialize`, token, options),
   catalogs: (token, options = {}) =>

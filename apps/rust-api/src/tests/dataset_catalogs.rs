@@ -4088,3 +4088,209 @@ async fn attaching_a_catalog_moved_into_its_read_only_source_performs_no_writes(
     assert_eq!(refused["code"], "catalog_source_overlap");
     assert_eq!(snapshot(), before);
 }
+
+#[tokio::test]
+async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("shortlist-source");
+    let write = |name: &str, color: u8| {
+        let path = source.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(32, 24, image::Rgb([color, 50, 80]))
+            .save(path)
+            .unwrap();
+    };
+    for (name, color) in [
+        ("a/same.png", 10),
+        ("b/same.png", 20),
+        ("duplicate.png", 20),
+        ("missing.png", 30),
+        ("changed.png", 40),
+        ("invalid.png", 50),
+        ("rejected.png", 60),
+    ] {
+        write(name, color);
+    }
+    std::fs::write(source.join("a/SAME.TXT"), b" TXT has priority \n").unwrap();
+    std::fs::write(
+        source.join("a/same.json"),
+        br#"{"caption":"loses to TXT","creative":"A named caption"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("b/Same.JSON"),
+        br#"{"text":"JSON fallback","instruction":"A second named caption"}"#,
+    )
+    .unwrap();
+    std::fs::write(source.join("invalid.json"), br#"{"caption":99}"#).unwrap();
+
+    let catalog_root = temporary.path().join("shortlist-catalog");
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (status, catalog) = request(
+        app.clone(), "POST", "/api/v1/catalogs",
+        json!({"name":"Shortlist", "path":catalog_root, "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{catalog}");
+    let catalog_id = catalog["id"].as_str().unwrap();
+    let prefix = format!("/api/v1/catalogs/{catalog_id}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 7).await;
+    let (_, page) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/curation/query"),
+        json!({"limit":20}),
+    )
+    .await;
+    for item in page["items"].as_array().unwrap() {
+        let relative = item["metadata"]["localSource"]["relativePath"]
+            .as_str()
+            .unwrap();
+        let id = item["id"].as_str().unwrap();
+        let decision = if relative == "rejected.png" {
+            "exclude"
+        } else {
+            "include"
+        };
+        let (status, value) = request(
+            app.clone(), "PUT", &format!("{prefix}/records/{id}/review"),
+            json!({"decision":decision, "expectedContentHash":item["metadata"]["acquisition"]["contentHash"]}),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+    }
+    let (_, project) =
+        create_project_with_request(app.clone(), &"Shortlist project", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let preview_path = format!("{prefix}/image-shortlist/preview");
+    let materialize_path = format!("{prefix}/image-shortlist/materialize");
+    let (status, preview) = request(app.clone(), "POST", &preview_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["rows"].as_array().unwrap().len(), 6);
+
+    let mut body = json!({
+        "projectId": project_id, "name": "Kept photos", "fingerprint": preview["fingerprint"],
+        "acknowledgeOmissions": true, "idempotencyKey": "kept-photos-retry"
+    });
+    std::fs::write(source.join("a/SAME.TXT"), b"Updated TXT takes priority").unwrap();
+    let (status, stale_caption) =
+        request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale_caption}");
+    assert_eq!(stale_caption["code"], "catalog_image_shortlist_changed");
+    let (status, updated_preview) = request(app.clone(), "POST", &preview_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{updated_preview}");
+    body["fingerprint"] = updated_preview["fingerprint"].clone();
+    std::fs::remove_file(source.join("missing.png")).unwrap();
+    write("changed.png", 41);
+    let (status, stale) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(stale["code"], "catalog_image_shortlist_changed");
+
+    let (status, preview) = request(app.clone(), "POST", &preview_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let row = |path: &str| {
+        preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["relativePath"] == path)
+            .unwrap()
+    };
+    assert_eq!(row("missing.png")["omission"], "missing");
+    assert_eq!(row("changed.png")["omission"], "changed");
+    assert_eq!(row("duplicate.png")["omission"], "duplicate_content");
+    assert_eq!(row("invalid.png")["invalidSidecars"], json!(["json"]));
+    assert_eq!(row("invalid.png")["hasCaption"], false);
+    assert_eq!(row("a/same.png")["hasCaption"], true);
+    assert_eq!(row("a/same.png")["namedCaptionCount"], 1);
+    assert_eq!(row("b/same.png")["hasCaption"], true);
+    assert_eq!(row("b/same.png")["namedCaptionCount"], 2);
+    body["fingerprint"] = preview["fingerprint"].clone();
+    body["acknowledgeOmissions"] = json!(false);
+    let (status, unconfirmed) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{unconfirmed}");
+
+    body["acknowledgeOmissions"] = json!(true);
+    let (status, created) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["requestedCount"], 6);
+    assert_eq!(created["materializedCount"], 3);
+    assert_eq!(created["skipped"].as_array().unwrap().len(), 3);
+    let dataset_id = created["dataset"]["id"].as_str().unwrap();
+    let original_hashes: BTreeMap<_, _> = ["a/same.png", "b/same.png", "invalid.png"]
+        .into_iter()
+        .map(|relative| {
+            (
+                relative,
+                sceneworks_core::hashing::sha256_bytes(
+                    &std::fs::read(source.join(relative)).unwrap(),
+                ),
+            )
+        })
+        .collect();
+    std::fs::rename(&source, temporary.path().join("shortlist-offline")).unwrap();
+
+    let (status, dataset) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dataset}");
+    let items = dataset["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let workspace = state.project_store.get_project(project_id).unwrap();
+    let dataset_root = std::path::Path::new(&workspace.path)
+        .join("training")
+        .join("datasets")
+        .join(dataset_id);
+    for item in items {
+        let relative = item["catalogSource"]["relativePath"].as_str().unwrap();
+        assert_eq!(item["contentHash"], original_hashes[relative]);
+        let persisted = dataset_root.join(item["path"].as_str().unwrap());
+        let copied_hash =
+            sceneworks_core::hashing::sha256_bytes(&std::fs::read(persisted).unwrap());
+        assert_eq!(copied_hash, original_hashes[relative]);
+    }
+    let saved = |path: &str| {
+        items
+            .iter()
+            .find(|item| item["catalogSource"]["relativePath"] == path)
+            .unwrap()
+    };
+    assert_eq!(
+        saved("a/same.png")["caption"]["text"],
+        "Updated TXT takes priority"
+    );
+    assert_eq!(
+        saved("a/same.png")["captions"]["creative"],
+        "A named caption"
+    );
+    assert_eq!(saved("b/same.png")["caption"]["text"], "JSON fallback");
+    assert_eq!(
+        saved("b/same.png")["captions"]["instruction"],
+        "A second named caption"
+    );
+    assert_eq!(saved("b/same.png")["captions"]["text"], "JSON fallback");
+    let (status, readiness) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/readiness"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    let (status, retried) = request(app.clone(), "POST", &materialize_path, body).await;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    assert_eq!(retried["reusedExisting"], true);
+    assert_eq!(retried["dataset"]["id"], dataset_id);
+    let (status, list) = request(
+        app,
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}

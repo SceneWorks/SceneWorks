@@ -1605,6 +1605,45 @@ impl Catalog {
         })
     }
 
+    /// Read the entire reviewed shortlist at one SQLite snapshot. Changes in
+    /// other tabs cannot insert or remove kept records between pages.
+    pub fn kept_records_for_materialization(
+        &self,
+        limit: usize,
+    ) -> CatalogResult<Vec<CatalogRecord>> {
+        let database_path = self.database_path();
+        let snapshot = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let mut query = CatalogSearchRequest {
+            limit: 200,
+            filters: vec![CatalogRecordFilter {
+                field: "reviewDecision".to_owned(),
+                values: vec!["include".to_owned()],
+            }],
+            ..Default::default()
+        };
+        let mut records = Vec::new();
+        loop {
+            let page = self.search_records(&query)?;
+            records.extend(page.records);
+            if records.len() > limit {
+                return Err(CatalogError::InvalidCatalog(format!(
+                    "Keep at most {limit} records for a single training dataset."
+                )));
+            }
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        snapshot
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        Ok(records)
+    }
+
     fn search_count(
         &self,
         request: &CatalogSearchRequest,
