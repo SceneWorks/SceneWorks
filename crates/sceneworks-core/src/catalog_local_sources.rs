@@ -9,6 +9,11 @@ use crate::catalog_store::CatalogError;
 use crate::safe_path::{is_link_or_reparse_point, portable_relative_path_parts};
 
 pub const LOCAL_IMAGE_SOURCE_KIND: &str = "local_images";
+pub const LOCAL_VIDEO_SOURCE_KIND: &str = "local_videos";
+
+pub fn is_read_only_local_source(kind: &str) -> bool {
+    matches!(kind, LOCAL_IMAGE_SOURCE_KIND | LOCAL_VIDEO_SOURCE_KIND)
+}
 
 pub fn canonical_source_directory(path: &Path) -> io::Result<PathBuf> {
     let metadata = fs::symlink_metadata(path)?;
@@ -79,7 +84,8 @@ impl CatalogDirectory {
         read_entries(&mut self.0)
     }
 
-    pub fn read(&self, name: &str, max_bytes: u64) -> io::Result<Vec<u8>> {
+    /// Open a regular file relative to a held directory without following a link.
+    pub fn open_file(&self, name: &str) -> io::Result<File> {
         let name = std::ffi::OsStr::new(name);
         validate_component(name)?;
         let file = open_child_file(&self.0, name, false)?;
@@ -90,6 +96,12 @@ impl CatalogDirectory {
                 "Catalog source entry is not a regular file",
             ));
         }
+        Ok(file)
+    }
+
+    pub fn read(&self, name: &str, max_bytes: u64) -> io::Result<Vec<u8>> {
+        let file = self.open_file(name)?;
+        let metadata = file.metadata()?;
         if metadata.len() > max_bytes {
             return Err(source_size_error());
         }
@@ -132,6 +144,19 @@ fn validate_component(name: &std::ffi::OsStr) -> io::Result<()> {
     portable_relative_path_parts(value)
         .map_err(|detail| io::Error::new(io::ErrorKind::InvalidInput, detail))?;
     Ok(())
+}
+
+pub fn open_source_file(root: &Path, relative: &str) -> io::Result<File> {
+    let relative = portable_relative_path_parts(relative)
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+    let parent = relative.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let file_name = relative
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    CatalogDirectory::open(root)?
+        .directory(parent, false)?
+        .open_file(file_name)
 }
 
 pub fn read_source_file(root: &Path, relative: &str, max_bytes: u64) -> io::Result<Vec<u8>> {

@@ -13,6 +13,9 @@ export function posePreviewUrl(jobId, skeletonFile) {
 export function catalogThumbnailUrl(catalogId, recordId) {
   return withMediaTicket(`${API_BASE_URL}/api/v1/catalogs/${encodeURIComponent(catalogId)}/records/${encodeURIComponent(recordId)}/thumbnail`);
 }
+export function catalogVideoUrl(catalogId, recordId) {
+  return withMediaTicket(`${API_BASE_URL}/api/v1/catalogs/${encodeURIComponent(catalogId)}/records/${encodeURIComponent(recordId)}/video`);
+}
 // Ticket-bearing media URLs may be data/blob URLs as well as API files. Preserve
 // the browser Response/stream contract and caller-owned status/body consumption.
 export const mediaResponse = (url, options) => fetchResource(url, options);

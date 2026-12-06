@@ -31,9 +31,29 @@ pub(super) async fn run_local_image_scan(
     prepared: PreparedCatalogScan,
     cancellation: tokio_util::sync::CancellationToken,
 ) {
-    let CatalogScanPlan::LocalImages(source) = prepared.plan else {
+    let CatalogScanPlan::LocalImages(source) = &prepared.plan else {
         return;
     };
+    let source = source.clone();
+    run_local_scan(prepared, source, cancellation, "images", scan).await;
+}
+
+pub(super) async fn run_local_scan<F>(
+    prepared: PreparedCatalogScan,
+    source: PathBuf,
+    cancellation: tokio_util::sync::CancellationToken,
+    media_kind: &'static str,
+    scan: F,
+) where
+    F: FnOnce(
+            &mut Catalog,
+            &Path,
+            &mut CatalogProcessingProgress,
+            &tokio_util::sync::CancellationToken,
+        ) -> Result<(), CatalogError>
+        + Send
+        + 'static,
+{
     let config_dir = prepared.config_dir;
     let catalog_id = prepared.catalog_id;
     let path_for_scan = config_dir.clone();
@@ -49,7 +69,7 @@ pub(super) async fn run_local_image_scan(
         }
         let mut progress = CatalogProcessingProgress {
             state: CatalogProcessingState::Running,
-            message: Some("Reading local images".to_owned()),
+            message: Some(format!("Reading local {media_kind}")),
             ..CatalogProcessingProgress::default()
         };
         catalog.set_processing_progress(&progress)?;
@@ -63,11 +83,11 @@ pub(super) async fn run_local_image_scan(
                 CatalogProcessingState::Failed
             };
             progress.message = Some(if paused {
-                "Local image scan paused. Resume to finish indexing the source.".to_owned()
+                format!("Local {media_kind} scan paused. Resume to finish indexing the source.")
             } else if scan_cancellation.is_cancelled() {
                 "Catalog processing was interrupted; restart it to continue".to_owned()
             } else {
-                format!("Local image scan failed: {error}")
+                format!("Local {media_kind} scan failed: {error}")
             });
             progress.updated_at = catalog_timestamp_now();
             catalog.set_processing_progress(&progress)?;
@@ -182,7 +202,7 @@ fn scan(
     Ok(())
 }
 
-fn ensure_running(
+pub(super) fn ensure_running(
     catalog: &Catalog,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<(), CatalogError> {
@@ -212,7 +232,7 @@ fn indexed_images(catalog: &Catalog) -> Result<Vec<CatalogRecord>, CatalogError>
     }
 }
 
-fn source_relative_path(path: &Path) -> Option<String> {
+pub(super) fn source_relative_path(path: &Path) -> Option<String> {
     let relative = path
         .components()
         .map(|part| part.as_os_str().to_str())

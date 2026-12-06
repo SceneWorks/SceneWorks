@@ -19,6 +19,8 @@ export const catalogsApi = {
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/materialize`, token, options),
   catalogs: (token, options = {}) =>
     apiFetch(`/api/v1/catalogs`, token, options),
+  catalogsItemVideoShots: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-shots`, token, options),
   catalogsItemStatus: (catalogId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/status`, token, options),
   catalogsAttach: (token, options = {}) =>

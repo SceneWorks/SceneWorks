@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalogs::local_videos::{catalog_record_video, edit_video_shot};
 use crate::catalogs::{bulk_review_catalog_records, undo_catalog_record_reviews};
 
 pub(super) fn routes() -> Router<AppState> {
@@ -46,6 +47,14 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/v1/catalogs/:catalog_id/records/:record_id/thumbnail",
             get(catalog_record_thumbnail),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/records/:record_id/video",
+            get(catalog_record_video),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/video-shots",
+            post(edit_video_shot),
         )
         .route(
             "/api/v1/catalogs/:catalog_id/analyzer-config",

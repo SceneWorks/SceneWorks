@@ -4088,3 +4088,302 @@ async fn attaching_a_catalog_moved_into_its_read_only_source_performs_no_writes(
     assert_eq!(refused["code"], "catalog_source_overlap");
     assert_eq!(snapshot(), before);
 }
+
+#[tokio::test]
+async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("local-videos");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    let cuts = source.join("nested/three-shots.mp4");
+    let variable = source.join("variable.mp4");
+    let uncut = source.join("stable.mp4");
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let make_fixture = |path: &std::path::Path, arguments: &[&str]| {
+        let output = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-y",
+                "-filter_complex_threads",
+                "1",
+            ])
+            .args(arguments)
+            .args(["-c:v", "mpeg4", "-g", "1", "-threads", "1", "-q:v", "2"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "Fixture encoding failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    make_fixture(
+        &cuts,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=96x64:r=12:d=0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=96x64:r=12:d=0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:s=96x64:r=12:d=0.5",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0[out]",
+            "-map",
+            "[out]",
+        ],
+    );
+    make_fixture(
+        &variable,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=green:s=96x64:r=10:d=0.6",
+            "-vf",
+            "select=not(eq(n\\,1)+eq(n\\,3))",
+            "-fps_mode",
+            "vfr",
+        ],
+    );
+    make_fixture(
+        &uncut,
+        &["-f", "lavfi", "-i", "color=gray:s=96x64:r=12:d=10"],
+    );
+    let original = std::fs::read(&cuts).unwrap();
+    std::fs::write(source.join("corrupt.mp4"), b"not a video").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&cuts, source.join("not-another-video.mp4")).unwrap();
+
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (status, catalog) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({"name":"Local video", "path":temporary.path().join("catalog"),
+            "sourceConfig":{"kind":"local_videos", "paths":[source], "options":{}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{catalog}");
+    let id = catalog["id"].as_str().unwrap();
+    let prefix = format!("/api/v1/catalogs/{id}");
+    let query = format!("{prefix}/curation/query");
+    let edit_uri = format!("{prefix}/video-shots");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, page) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    let items = page["items"].as_array().unwrap();
+    let source_path = |record: &Value| {
+        record["metadata"]["localSource"]["relativePath"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let shot = |record: &Value| record["metadata"]["videoShot"].clone();
+    let selector = |name| {
+        items
+            .iter()
+            .find(|record| source_path(record) == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(items.len(), 6, "{page}");
+    assert_eq!(
+        selector("corrupt.mp4")["metadata"]["acquisition"]["availability"],
+        "unreadable"
+    );
+    assert_eq!(shot(&selector("stable.mp4"))["endUs"], 10_000_000);
+    let mut detected = items
+        .iter()
+        .filter(|record| source_path(record) == "nested/three-shots.mp4")
+        .cloned()
+        .collect::<Vec<_>>();
+    detected.sort_by_key(|record| shot(record)["startUs"].as_u64().unwrap());
+    assert_eq!(
+        detected
+            .iter()
+            .map(|record| shot(record)["startUs"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 500_000, 1_000_000]
+    );
+    let first = &detected[0];
+    let first_id = first["id"].as_str().unwrap();
+    let hash = |record: &Value| record["metadata"]["acquisition"]["contentHash"].clone();
+    let preview = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{first_id}/video"))
+                .header(axum::http::header::RANGE, "bytes=0-41")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        preview.headers()[axum::http::header::CONTENT_RANGE]
+            .to_str()
+            .unwrap(),
+        format!("bytes 0-41/{}", original.len())
+    );
+    let response_bytes = axum::body::to_bytes(preview.into_body(), 42).await.unwrap();
+    assert_eq!(&response_bytes[..], &original[..42]);
+    let preview = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{first_id}/thumbnail"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::OK);
+    assert_eq!(
+        preview.headers()[axum::http::header::CONTENT_TYPE],
+        "image/jpeg"
+    );
+
+    let (status, split) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":first_id,"expectedContentHash":hash(first),"operation":"split","atUs":125_000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{split}");
+    assert_eq!(shot(&split["item"])["endUs"], 83_333);
+    let (status, stale) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":first_id,"expectedContentHash":hash(first),"operation":"split","atUs":200_000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+
+    let variable_shot = selector("variable.mp4");
+    let (status, trimmed) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":variable_shot["id"],"expectedContentHash":hash(&variable_shot),
+            "operation":"trim","start":{"frame":1},"end":{"atUs":500_000}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{trimmed}");
+    assert_eq!(shot(&trimmed["item"])["startUs"], 200_000);
+    assert_eq!(shot(&trimmed["item"])["endUs"], 500_000);
+
+    let (status, added) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":first_id,"expectedContentHash":hash(&split["item"]),
+            "operation":"add","start":{"frame":6},"end":{"frame":9}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(shot(&added["item"])["startUs"], 500_000);
+    assert_eq!(shot(&added["item"])["endUs"], 750_000);
+    let added_id = added["item"]["id"].as_str().unwrap().to_owned();
+    let (status, kept) = request(
+        app.clone(),
+        "PUT",
+        &format!("{prefix}/records/{added_id}/review"),
+        json!({"decision":"include","expectedContentHash":hash(&added["item"])}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(std::fs::read(&cuts).unwrap(), original);
+
+    drop(app);
+    drop(state);
+    let (app, state) = create_app_with_state(settings).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":0})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, kept) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20,"filters":[{"field":"reviewDecision","values":["include"]}]
+        }),
+    )
+    .await;
+    assert_eq!(kept["items"][0]["id"], added_id, "{kept}");
+    assert_eq!(shot(&kept["items"][0])["endUs"], 750_000);
+
+    std::fs::copy(&uncut, &variable).unwrap();
+    std::fs::remove_file(&cuts).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":1})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 3).await;
+    let (_, updated) = request(app.clone(), "GET", &format!("{prefix}/status"), Value::Null).await;
+    let message = updated["processing"]["message"].as_str().unwrap();
+    assert!(message.contains("1 changed, 1 missing"), "{message}");
+    let (_, removed) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":40,"filters":[{"field":"availability","values":["missing"]}]
+        }),
+    )
+    .await;
+    assert!(removed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|record| record["id"] == added_id));
+    let preview = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{added_id}/video"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::NOT_FOUND);
+}
