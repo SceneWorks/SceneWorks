@@ -815,6 +815,28 @@ pub(super) async fn generate_candle_krea_control_stream(
     // — so pricing the file would over-count a packed base by several GB and could refuse a render that
     // fits, the one direction this gate must never take. A DENSE branch (`branch_tier == None`, i.e. a
     // bf16 base) loads at exactly the published bytes, so there it is counted and the floor is tighter.
+    let preamble_exact_replay = request.exact_replay_memory_pin();
+    let preamble_overlay_bytes = if adapter_bytes > 0 {
+        adapter_bytes
+    } else {
+        crate::admission::image::request_overlay_bytes_for_minimum(
+            &request.loras,
+            Some(&memory_spec),
+        )
+    };
+    let preamble_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        request.width,
+        request.height,
+        request.count.max(1),
+        1,
+        preamble_overlay_bytes,
+        "edit_image",
+        preamble_exact_replay.is_some(),
+    );
     if let Some(convrot_dit) = convrot_dit.as_deref() {
         // The bf16 surface supplies only tokenizer/Qwen3-VL/VAE on this route; its dense transformer is
         // not loaded. Price the actual ConvRot DiT plus the two weight-bearing shared component dirs so
@@ -822,14 +844,19 @@ pub(super) async fn generate_candle_krea_control_stream(
         let shared_components = [admitted_text_encoder.clone(), base.join("vae")];
         let shared_component_paths: Vec<&Path> =
             shared_components.iter().map(PathBuf::as_path).collect();
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "Krea 2 INT8-ConvRot",
             "pose-ControlNet shared components",
             convrot_dit,
             &shared_component_paths,
+            preamble_minimum.as_ref(),
+            preamble_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     } else {
         // Price the exact component set so a replacement does not silently keep charging the
         // bundled encoder while omitting the selected file. Tokenizer/config files are negligible;
@@ -840,14 +867,19 @@ pub(super) async fn generate_candle_krea_control_stream(
         if branch_tier.is_none() {
             component_paths.push(control.as_path());
         }
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "Krea 2",
             "pose-ControlNet branch",
             &transformer,
             &component_paths,
+            preamble_minimum.as_ref(),
+            preamble_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
     let provider_memory_contract = crate::inference_runtime::media()
         .memory_strategy_contract(KREA_CONTROL_ENGINE_ID, &memory_spec)
@@ -871,7 +903,7 @@ pub(super) async fn generate_candle_krea_control_stream(
     // sc-13960 two-pass: walk the ladder against raw free, then — only if reclaiming the cudarc pool
     // would step it off a needless rung (a strict improvement; the reclaimed budget only grows) — evict
     // the resident generator and act on the reclaimed walk.
-    let (fit, _budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
+    let (fit, resolved_budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
         // sc-16069: ONE seam (`fit_ladder_for_entry`) reads every manifest row for the resolved tier,
@@ -916,7 +948,38 @@ pub(super) async fn generate_candle_krea_control_stream(
         crate::generator_cache::evict_cached_generator,
     )
     .await?;
-    let (offload_policy, tile_vae_decode, chunk_attention) = match fit {
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes = if adapter_bytes > 0 {
+        adapter_bytes
+    } else {
+        crate::admission::image::request_overlay_bytes_for_minimum(
+            &request.loras,
+            Some(&memory_spec),
+        )
+    };
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        request.width,
+        request.height,
+        request.count.max(1),
+        1,
+        overlay_bytes,
+        "edit_image",
+        exact_replay_pin.is_some(),
+    );
+    let live_budget_bytes = resolved_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let mut krea_below_minimum_warning: Option<sceneworks_core::admission::MemoryWarning> = None;
+    let (mut offload_policy, mut tile_vae_decode, mut chunk_attention) = match fit {
         // Big-card fast path (or no signal): monolithic full-speed decode, unchunked attention.
         crate::krea_control_fit::KreaControlFit::Unknown
         | crate::krea_control_fit::KreaControlFit::Fits {
@@ -926,7 +989,16 @@ pub(super) async fn generate_candle_krea_control_stream(
             // Measured or estimate-scoped (sc-18097) — the knobs are identical; only
             // `incurred_peak_gb_with_adapter_bytes` (computed above) distinguishes them.
             estimate_scoped: _,
-        } => (gen_core::OffloadPolicy::Resident, false, false),
+        } => {
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
+            (gen_core::OffloadPolicy::Resident, false, false)
+        }
         // Constrained card: the fit ladder engaged the cheapest sufficient set of rungs to fit —
         // sequential residency (sc-12176), the seam-free tiled VAE decode (sc-11744), and query-row
         // attention chunking (sc-11745). All three are speed-only; the branch tier is not among them.
@@ -946,6 +1018,13 @@ pub(super) async fn generate_candle_krea_control_stream(
                 "Krea control VRAM fit ladder: predicted peak exceeds free VRAM — engaging rungs \
                  (sequential residency, VAE-decode tiling, attention chunking) to fit"
             );
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
             (offload_policy, tile, chunk)
         }
         // The `candle.control` block exists but carries NO peak row for the resolved base tier
@@ -975,6 +1054,13 @@ pub(super) async fn generate_candle_krea_control_stream(
                  reactive CUDA OOM. Add direct peakGbByTier and sequentialPeakGbByTier measurements \
                  for it."
             );
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
             (offload_policy, tile, chunk)
         }
         // Generic stale-evidence fallback: engage every speed-only rung and let the reactive CUDA-OOM
@@ -1002,6 +1088,13 @@ pub(super) async fn generate_candle_krea_control_stream(
                  request. Using the bounded best-effort fallback; the logged calibration peak is not \
                  a verified peak for this request's geometry and artifacts."
             );
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
             (offload_policy, tile, chunk)
         }
         // Won't fit even at the deepest rung, on CURRENT evidence ⇒ reject before the reactive CUDA OOM.
@@ -1026,40 +1119,19 @@ pub(super) async fn generate_candle_krea_control_stream(
             } else {
                 needed_gb.max((available_gb + f64::EPSILON).next_up())
             };
-            let exact_replay_pin = request.exact_replay_memory_pin();
-            let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
-                &request.model,
-                &request.model_manifest_entry,
-                "candle",
-                tier,
-                request.width,
-                request.height,
-                request.count.max(1),
-                1,
-                0,
-                "edit_image",
-                exact_replay_pin.is_some(),
-            );
-            let live_budget_bytes = {
-                let free_b = crate::admission::budget::gib_to_bytes_rounded(available_gb);
-                let default_res = crate::admission::budget::candle_vram_reserve_bytes();
-                let res = cell_minimum.as_ref().map_or(default_res, |m| {
-                    m.reserve_rule.resolve_reserve_bytes(default_res)
-                });
-                free_b.saturating_sub(res)
-            };
             let resolved =
                 crate::admission::image::admit_candle_krea_control_floor_first_with_minimum(
                     KREA_CONTROL_ENGINE_ID,
                     None,
                     Some(refusal_peak_gb),
                     Some(available_gb),
-                    Some(live_budget_bytes),
+                    live_budget_bytes,
                     cell_minimum.as_ref(),
                     exact_replay_pin.as_ref(),
                 );
             match resolved.decision {
                 crate::admission::AdmissionDecision::Admit(_) => {
+                    krea_below_minimum_warning = resolved.warning;
                     (gen_core::OffloadPolicy::Sequential, true, true)
                 }
                 crate::admission::AdmissionDecision::Refuse(refusal) => {
@@ -1073,6 +1145,17 @@ pub(super) async fn generate_candle_krea_control_stream(
             }
         }
     };
+    if let Some(warning) = krea_below_minimum_warning {
+        if cell_minimum
+            .as_ref()
+            .is_some_and(|m| m.optimized_strategy.is_optimized())
+        {
+            offload_policy = gen_core::OffloadPolicy::Sequential;
+            tile_vae_decode = true;
+            chunk_attention = true;
+        }
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     // SW-7060 / LANE-3: peak residency is recorded automatically by `generator_cache` into
     // `admission::budget` when `"krea_2_turbo_control"` loads.
 

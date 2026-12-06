@@ -904,6 +904,8 @@ pub(super) async fn generate_stream_using(
             }),
         };
         let admitted_tier = effective_tier.unwrap_or("default").to_owned();
+        let overlay_bytes =
+            crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
         let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
             &request.model,
             &request.model_manifest_entry,
@@ -913,7 +915,7 @@ pub(super) async fn generate_stream_using(
             memory_height,
             native_batch_images,
             reference_count,
-            0,
+            overlay_bytes,
             reference_memory_mode,
             request.exact_replay_memory_pin().is_some(),
         );

@@ -626,7 +626,7 @@ pub(super) fn start_cached_gen_stream<D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     drive: D,
 ) -> (
@@ -892,7 +892,7 @@ pub(super) fn start_cached_gen_stream_with_request_state<D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     drive: D,
 ) -> (
@@ -933,7 +933,7 @@ pub(super) fn start_cached_gen_stream_with_request_state_using<D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
@@ -1040,7 +1040,7 @@ pub(super) fn start_cached_gen_stream_with_request_state_using_owned<D, L>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     factory: CachedGeneratorFactory<L>,
     drive: D,

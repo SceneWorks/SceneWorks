@@ -167,7 +167,7 @@ async fn run_image_dlss5_job_using(
     .await
     .map_err(|error| task_join_error("DLSS 5 source task", error))??;
     let (width, height) = original.dimensions();
-    make_room(settings, width, height).await?;
+    make_room(api, settings, job, width, height).await?;
 
     report(
         api,
@@ -267,7 +267,13 @@ async fn report(
 /// Refuse a pass the GPU has no room for. A model this worker keeps warm is released first; the
 /// tool is another process, so it can't reuse that memory.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult<()> {
+async fn make_room(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    width: u32,
+    height: u32,
+) -> WorkerResult<()> {
     let free_gb = || async {
         let gpu_id = settings.gpu_id.clone();
         crate::load_progress::spawn_blocking(move || {
@@ -281,27 +287,73 @@ async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult
     };
     // An unreadable card is not refused: the tool reports its own failure.
     let required = dlss5::required_vram_gb(width, height);
+    let manifest_entry = job
+        .payload
+        .get("modelManifestEntry")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        "dlss5",
+        &manifest_entry,
+        "candle",
+        "native",
+        width,
+        height,
+        1,
+        0,
+        0,
+        "image_dlss5",
+        false,
+    );
     let check = |free: Option<f64>| {
-        let decision = crate::admission::utility::admit_dlss5(required, free);
-        match decision {
+        let live_budget_bytes = free.map(|f| {
+            let free_b = crate::admission::budget::gib_to_bytes_rounded(f);
+            let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+            let res = cell_minimum.as_ref().map_or(default_res, |m| {
+                m.reserve_rule.resolve_reserve_bytes(default_res)
+            });
+            free_b.saturating_sub(res)
+        });
+        let resolved = crate::admission::utility::admit_dlss5_with_minimum(
+            required,
+            free,
+            live_budget_bytes,
+            cell_minimum.as_ref(),
+            None,
+        );
+        match resolved.decision {
             crate::admission::AdmissionDecision::Refuse(refusal) => {
                 Err(dlss5::check_free_vram(width, height, free.unwrap_or(0.0))
                     .err()
                     .unwrap_or(refusal.message))
             }
-            _ => Ok(()),
+            _ => Ok(resolved.warning),
         }
     };
-    if check(free_gb().await).is_ok() {
+    if let Ok(warning) = check(free_gb().await) {
+        if let Some(warning) = warning {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
         return Ok(());
     }
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
-    check(free_gb().await).map_err(WorkerError::Engine)
+    let warning = check(free_gb().await).map_err(WorkerError::Engine)?;
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
-async fn make_room(_settings: &Settings, _width: u32, _height: u32) -> WorkerResult<()> {
+async fn make_room(
+    _api: &ApiClient,
+    _settings: &Settings,
+    _job: &JobSnapshot,
+    _width: u32,
+    _height: u32,
+) -> WorkerResult<()> {
     Ok(())
 }
 

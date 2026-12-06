@@ -1166,6 +1166,7 @@ pub fn extract_imported_checkpoint_family(payload: &JsonObject) -> Option<String
     let entry_val = payload.get("modelManifestEntry");
     let candidate = entry_val
         .and_then(|e| e.get("family"))
+        .or_else(|| entry_val.and_then(|e| e.get("modelFamily")))
         .or_else(|| entry_val.and_then(|e| e.pointer("/importPlan/summary/family")))
         .or_else(|| entry_val.and_then(|e| e.pointer("/importPlan/family")))
         .or_else(|| payload.get("family"))
@@ -1210,13 +1211,18 @@ pub fn is_imported_checkpoint_transformer_only(payload: &JsonObject) -> bool {
     {
         if matches!(
             shape.to_ascii_lowercase().as_str(),
-            "transformer" | "dit" | "unet" | "diffusion_model"
+            "transformer"
+                | "transformer_file"
+                | "transformer_directory"
+                | "dit"
+                | "unet"
+                | "diffusion_model"
         ) {
             return true;
         }
         if matches!(
             shape.to_ascii_lowercase().as_str(),
-            "checkpoint" | "fused" | "complete"
+            "checkpoint" | "fused" | "fused_checkpoint" | "complete" | "comfy_ui_tree"
         ) {
             return false;
         }
@@ -1262,6 +1268,7 @@ fn infer_imported_checkpoint_tier(payload: &JsonObject) -> Option<String> {
                 e.contains_key("importPlan")
                     || e.contains_key("importSourceShape")
                     || e.contains_key("family")
+                    || e.contains_key("modelFamily")
             });
             is_imported.then(|| "bf16".to_owned())
         }
@@ -2342,10 +2349,10 @@ mod tests {
             .or(sdxl_anchors.interim_source)
             .or(sdxl_anchors.resident)
             .expect("sdxl candle bf16 anchor");
-        let sdxl_total = anchor
+        let sdxl_components = anchor
             .component_bytes
-            .expect("sdxl anchor must carry component bytes")
-            .total();
+            .expect("sdxl anchor must carry component bytes");
+        let sdxl_total = sdxl_components.total();
         assert!(sdxl_total > 0, "sdxl anchor must have component bytes");
 
         // 1. Larger imported SDXL checkpoint (+1 GiB over packaged SDXL weights) via
@@ -2448,6 +2455,89 @@ mod tests {
             .expect("imported exact sdxl minimum")
             .clone();
         assert_eq!(exact_min.minimum_bytes, base_sdxl.minimum_bytes);
+
+        // 4. Transformer-only checkpoint (`"importSourceShape": "transformer_file"` + `"modelFamily"`)
+        //    must adjust against `components.transformer`, NOT `components.total()`.
+        assert!(
+            sdxl_components.transformer > 0 && sdxl_components.transformer < sdxl_total,
+            "sdxl packaged anchor must distinguish transformer bytes from total component bytes"
+        );
+        let transformer_delta = 512 * 1024 * 1024_u64;
+        let imported_transformer_bytes = sdxl_components.transformer + transformer_delta;
+        let transformer_payload = json_obj(json!({
+            "model": "imported_sdxl_dit_only",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "modelManifestEntry": {
+                "id": "imported_sdxl_dit_only",
+                "modelFamily": "sdxl",
+                "importSourceShape": "transformer_file",
+                "sizeBytes": imported_transformer_bytes
+            }
+        }));
+        assert!(is_imported_checkpoint_transformer_only(
+            &transformer_payload
+        ));
+        assert_eq!(
+            extract_imported_checkpoint_family(&transformer_payload).as_deref(),
+            Some("sdxl")
+        );
+        let transformer_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &transformer_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("imported transformer_file sdxl minimum")
+            .clone();
+        assert_eq!(
+            transformer_min.minimum_bytes,
+            base_sdxl.minimum_bytes + transformer_delta,
+            "transformer_file import must adjust against components.transformer, not components.total()"
+        );
+        assert_ne!(
+            transformer_min.minimum_bytes,
+            base_sdxl
+                .minimum_bytes
+                .saturating_sub(sdxl_total.saturating_sub(imported_transformer_bytes)),
+            "transformer_file must not be treated as a fused full-model checkpoint"
+        );
+
+        // 5. Fused/complete shapes explicitly stay non-transformer-only.
+        for shape in [
+            "checkpoint",
+            "fused",
+            "fused_checkpoint",
+            "complete",
+            "comfy_ui_tree",
+        ] {
+            let fused = json_obj(json!({
+                "modelManifestEntry": { "importSourceShape": shape }
+            }));
+            assert!(
+                !is_imported_checkpoint_transformer_only(&fused),
+                "shape {shape} must not be classified as transformer-only"
+            );
+        }
+        for shape in [
+            "transformer",
+            "transformer_file",
+            "transformer_directory",
+            "dit",
+            "unet",
+            "diffusion_model",
+        ] {
+            let dit = json_obj(json!({
+                "modelManifestEntry": { "importSourceShape": shape }
+            }));
+            assert!(
+                is_imported_checkpoint_transformer_only(&dit),
+                "shape {shape} must be classified as transformer-only"
+            );
+        }
     }
 
     #[test]

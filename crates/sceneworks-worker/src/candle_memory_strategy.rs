@@ -182,7 +182,9 @@ pub(crate) fn minimum_override_candle_evaluation(
     let basis = if minimum.basis == crate::admission::EvidenceBasis::Measured {
         crate::memory_strategy::CandidateBasis::Measured
     } else {
-        crate::memory_strategy::CandidateBasis::AnchorDerived
+        crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+            lane: crate::memory_strategy::AnchorDerivationLane::Image,
+        }
     };
     CandleMemoryEvaluation {
         memory,

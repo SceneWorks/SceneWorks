@@ -269,26 +269,57 @@ pub(crate) fn decide(
     footprint: &ConditioningFootprint,
     budget: Option<VramBudget>,
 ) -> ConditioningFit {
+    decide_with_minimum(footprint, budget, None, None).0
+}
+
+/// Minimum-aware conditioning admission decision (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+pub(crate) fn decide_with_minimum(
+    footprint: &ConditioningFootprint,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> (
+    ConditioningFit,
+    Option<sceneworks_core::admission::MemoryWarning>,
+) {
     let Some(floor_gb) = conditioning_floor_gb(footprint) else {
-        return ConditioningFit::NoWeightEvidence;
+        return (ConditioningFit::NoWeightEvidence, None);
     };
     let Some(budget) = budget else {
-        return ConditioningFit::NoBudget { floor_gb };
+        return (ConditioningFit::NoBudget { floor_gb }, None);
     };
-    match crate::admission::image::admit_candle_conditioning_floor(
+    let live_budget_bytes = {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(budget.free_gb);
+        let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+        let res = minimum.map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    };
+    let resolved = crate::admission::image::admit_candle_conditioning_floor_with_minimum(
         &footprint.model_label,
         Some(floor_gb),
         Some(budget.free_gb),
-    ) {
-        crate::admission::AdmissionDecision::Refuse(_) => ConditioningFit::TooBig {
-            floor_gb,
-            available_gb: budget.free_gb,
-        },
+        Some(live_budget_bytes),
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
+        crate::admission::AdmissionDecision::Refuse(_) => (
+            ConditioningFit::TooBig {
+                floor_gb,
+                available_gb: budget.free_gb,
+            },
+            None,
+        ),
         crate::admission::AdmissionDecision::Admit(_)
-        | crate::admission::AdmissionDecision::NotRouted { .. } => ConditioningFit::Fits {
-            floor_gb,
-            available_gb: budget.free_gb,
-        },
+        | crate::admission::AdmissionDecision::NotRouted { .. } => (
+            ConditioningFit::Fits {
+                floor_gb,
+                available_gb: budget.free_gb,
+            },
+            resolved.warning,
+        ),
     }
 }
 

@@ -985,6 +985,18 @@ pub(crate) fn apply_residency_policy_with_minimum(
     engine_id: &str,
     minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<LoadSpec> {
+    apply_residency_policy_with_minimum_decision(spec, engine_id, minimum).map(|(spec, _)| spec)
+}
+
+/// Minimum-aware sibling of [`apply_residency_policy`] returning both the adjusted [`LoadSpec`]
+/// and any below-minimum [`MemoryWarning`](crate::admission::MemoryWarning) (`SW-7419` / `MMA-3`,
+/// `D4`, `D8`, `E5`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn apply_residency_policy_with_minimum_decision(
+    spec: LoadSpec,
+    engine_id: &str,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<(LoadSpec, Option<crate::admission::MemoryWarning>)> {
     if spec.prepared_file_pins().is_prepared() {
         spec.validate_prepared_file_pins().map_err(|error| {
             crate::classify_engine_error("MLX residency source validation failed", error)
@@ -994,20 +1006,21 @@ pub(crate) fn apply_residency_policy_with_minimum(
     // workspace inside the cache transaction. The generic source sum includes the unselected SFT
     // transformer during full-FP32 acceleration and must not choose a different load policy.
     if sceneworks_core::moss_image::is_moss(engine_id) {
-        return Ok(spec);
+        return Ok((spec, None));
     }
     // Respect an offload policy already chosen upstream (defensive: the MLX cache seam normally sees
     // the default `Resident`, but never downgrade a `Sequential` set by another gate).
     if spec.offload_policy == OffloadPolicy::Sequential {
-        return Ok(spec);
+        return Ok((spec, None));
     }
-    let outcome = if spec.prepared_file_pins().is_prepared() {
+    let decision = if spec.prepared_file_pins().is_prepared() {
         try_decide_residency_for_spec_with_minimum(engine_id, &spec, minimum)?
     } else {
-        decide_residency_for_spec_with_minimum(engine_id, &spec, None, minimum, None).outcome
+        decide_residency_for_spec_with_minimum(engine_id, &spec, None, minimum, None)
     };
-    match outcome {
-        ResidencyOutcome::Resident => Ok(spec),
+    let warning = decision.warning;
+    match decision.outcome {
+        ResidencyOutcome::Resident => Ok((spec, warning)),
         ResidencyOutcome::Sequential => {
             let (total_bytes, te_bytes, _) = if spec.prepared_file_pins().is_prepared() {
                 spec_component_bytes_checked(engine_id, &spec)?
@@ -1025,7 +1038,7 @@ pub(crate) fn apply_residency_policy_with_minimum(
             // shape, while its lower rungs are eager. Production reaches both honestly by coupling
             // the deferred shape only to the cold-load branch that selected Sequential residency.
             // Resident hosts retain the eager shape and its four lower-rung bindings.
-            Ok(spec)
+            Ok((spec, warning))
         }
         ResidencyOutcome::Reject {
             needed_gb,
@@ -1404,7 +1417,7 @@ pub(super) fn try_decide_residency_for_spec_with_minimum(
     engine_id: &str,
     spec: &LoadSpec,
     minimum: Option<&crate::admission::ComputedMinimum>,
-) -> WorkerResult<ResidencyOutcome> {
+) -> WorkerResult<ResidencyDecision> {
     let budget = crate::admission::budget::probe_mlx_total_unified_gib()
         .ok()
         .map(|total_gb| MlxMemoryBudget { total_gb });
@@ -1418,8 +1431,7 @@ pub(super) fn try_decide_residency_for_spec_with_minimum(
         None,
         minimum,
         None,
-    )
-    .outcome)
+    ))
 }
 
 /// The residency outcome for a candidate tier's WEIGHTS DIR — a bare-`Dir` convenience over

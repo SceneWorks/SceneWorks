@@ -420,7 +420,7 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         Path::new("models/image_encoder"),
         &image_encoder,
     );
-    let (memory_evaluation, provider_spec) = admit_sdxl_bespoke_memory(
+    let (memory_evaluation, provider_spec, warning) = admit_sdxl_bespoke_memory(
         request,
         settings,
         provider_spec,
@@ -432,6 +432,9 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         ip_artifacts_certified,
     )
     .await?;
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     sceneworks_core::admission::stamp_memory_strategy_rung(
         &mut raw_settings,
         memory_evaluation.context.selection.strategy,

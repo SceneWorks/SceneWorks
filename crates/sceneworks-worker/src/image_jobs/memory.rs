@@ -925,6 +925,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
 ) -> WorkerResult<(
     crate::candle_memory_strategy::CandleMemoryEvaluation,
     LoadSpec,
+    Option<sceneworks_core::admission::MemoryWarning>,
 )> {
     let WeightsSource::Dir(weights_dir) = &spec.weights else {
         return Err(WorkerError::InvalidPayload(
@@ -1005,6 +1006,14 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         frames: 1,
         reference_count,
     };
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     let evaluation =
         match crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
             "sdxl",
@@ -1031,14 +1040,6 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         )? {
             Some(evaluation) => evaluation,
             None => {
-                let live_budget_bytes = budget.map(|b| {
-                    let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
-                    let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
-                    let res = cell_minimum.as_ref().map_or(default_res, |m| {
-                        m.reserve_rule.resolve_reserve_bytes(default_res)
-                    });
-                    free_b.saturating_sub(res)
-                });
                 if exact_replay_pin.is_none()
                     && contract.calibration.is_some()
                     && cell_minimum.as_ref().is_some_and(|min| {
@@ -1092,7 +1093,13 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
                 }
             }
         };
-    Ok((evaluation, spec))
+    let warning = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    );
+    Ok((evaluation, spec, warning))
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

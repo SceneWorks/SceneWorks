@@ -981,11 +981,32 @@ pub(super) async fn generate_flux2_edit_stream(
         },
     )
     .await?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        memory_inputs.reference_count,
+        overlay_bytes,
+        &memory_inputs.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -1046,7 +1067,7 @@ pub(super) async fn generate_flux2_edit_stream(
                     // sc-20799: every FLUX.2 edit engine — Klein AND dev — is evaluated here now, so
                     // there is no "route has no request-scoped memory" arm left to settle: the real
                     // proposal reaches the first item and an inert one every later item.
-                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         generator,
                         &memory_plan,
                         &memory_inputs,
@@ -1054,7 +1075,24 @@ pub(super) async fn generate_flux2_edit_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes
@@ -1613,11 +1651,32 @@ pub(super) async fn generate_flux2_dev_control_stream(
         },
     )
     .await?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        &memory_inputs.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         FLUX2_DEV_CONTROL_ENGINE_ID,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "FLUX.2-dev control load failed".to_owned(),
         move |generator,
               initial_cache_state,
@@ -1661,7 +1720,7 @@ pub(super) async fn generate_flux2_dev_control_stream(
                     control_scale,
                     identity_init,
                 );
-                let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                     generator,
                     &memory_plan,
                     &memory_inputs,
@@ -1669,7 +1728,24 @@ pub(super) async fn generate_flux2_dev_control_stream(
                     loaded_policy.offload_policy,
                     warm_policy.take(),
                     external_committed_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
                 )?;
+                if let Some(warning) =
+                    crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                        &memory_evaluation,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )
+                {
+                    crate::progress::spawn_report_memory_warning(
+                        &run_warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
                 cache_state = gen_core::MemoryCacheState::Warm;
                 let _request_memory_limit = memory_evaluation
                     .process_limit_bytes
@@ -1974,7 +2050,8 @@ mod flux2_dev_admission_tests {
             .find("evaluate_declared_mlx_load_shape_for_request(")
             .expect("the edit lane lost its declared load-shape evaluation");
         let evaluation = body
-            .find("crate::mlx_fit_gate::evaluate_request(")
+            .find("crate::mlx_fit_gate::evaluate_request_with_minimum(")
+            .or_else(|| body.find("crate::mlx_fit_gate::evaluate_request("))
             .expect("the edit lane lost its request-scoped evaluation");
         assert!(declaration < evaluation);
         // The whole defect was `engine_id != "flux2_dev_edit"` guards wrapped around the declared
@@ -2004,7 +2081,7 @@ mod flux2_dev_admission_tests {
             "apply_declared_mlx_load_policy_for_request(",
             "MlxRequestPlan::for_spec_and_manifest(",
             "start_cached_gen_stream_with_request_state(",
-            "crate::mlx_fit_gate::evaluate_request(",
+            "crate::mlx_fit_gate::evaluate_request_with_minimum(",
             "flux2_control_generate_one_scoped(",
             "Some(&memory_evaluation),",
         ] {

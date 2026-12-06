@@ -100,6 +100,7 @@ struct SenseNovaDirectAdmission {
     total_gb: Option<f64>,
     free_gb: Option<f64>,
     predicted_peak_gb: Option<f64>,
+    warning: Option<sceneworks_core::admission::MemoryWarning>,
 }
 
 #[cfg(native_lane)]
@@ -229,6 +230,7 @@ async fn sensenova_direct_admission(
         total_gb,
         free_gb: total_gb,
         predicted_peak_gb,
+        warning: resolved.warning,
     }))
 }
 
@@ -331,6 +333,7 @@ async fn sensenova_direct_admission(
         total_gb: Some(total_gb),
         free_gb: Some(free_gb),
         predicted_peak_gb: Some(predicted_peak_gb),
+        warning: resolved.warning,
     }))
 }
 
@@ -696,6 +699,12 @@ pub(crate) async fn run_vqa_job(
     let weights_dir = resolve_weights_dir(&request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
     let direct_admission = sensenova_direct_admission(&request, settings, &weights_dir).await?;
+    if let Some(warning) = direct_admission
+        .as_ref()
+        .and_then(|admission| admission.warning.as_ref())
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
 
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
@@ -1118,6 +1127,12 @@ pub(crate) async fn run_interleave_job(
     let weights_dir = resolve_weights_dir(&request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
     let direct_admission = sensenova_direct_admission(&request, settings, &weights_dir).await?;
+    if let Some(warning) = direct_admission
+        .as_ref()
+        .and_then(|admission| admission.warning.as_ref())
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
 
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
@@ -2766,6 +2781,7 @@ mod tests {
             total_gb: Some(128.0),
             free_gb: Some(128.0),
             predicted_peak_gb: Some(24.0),
+            warning: None,
         }
     }
 
@@ -3026,6 +3042,7 @@ mod tests {
             total_gb: Some(8.0),
             free_gb: Some(8.0),
             predicted_peak_gb: Some(24.0),
+            warning: None,
         };
         let error = sensenova_admitted_context(&contract, &admission, interleave_shape())
             .expect_err("a 24 GB request must not be admitted into an 8 GB budget");

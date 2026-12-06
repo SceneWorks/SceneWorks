@@ -1614,13 +1614,15 @@ pub(crate) async fn run_vector_job(
 ) -> WorkerResult<()> {
     let payload: VectorJobPayload = serde_json::from_value(Value::Object(job.payload.clone()))
         .map_err(|error| WorkerError::InvalidPayload(format!("invalid VectorRequest: {error}")))?;
-    if let Some(error) = crate::vector_admission::vector_admission_error(
+    if let Some(warning) = crate::vector_admission::vector_admission_check(
         &payload.model_manifest_entry,
+        &job.payload,
         &settings.gpu_id,
     )
     .await
+    .map_err(WorkerError::InvalidPayload)?
     {
-        return Err(WorkerError::InvalidPayload(error));
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
     let provider = NativeStarVectorProvider::resolve(settings, &payload)?;
     run_vector_job_with_provider(api, settings, job, Arc::new(provider)).await

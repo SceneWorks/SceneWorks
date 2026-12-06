@@ -1249,6 +1249,8 @@ async fn enqueue_replayed_vector_raster_child(
         serde_json::from_value(source.binding.clone()).map_err(|error| {
             ApiError::bad_request(format!("Invalid recorded raster source binding: {error}"))
         })?;
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(state, &source.job.job_type, &payload).await?;
     crate::portable_admission::validate_frozen_replay_binding(
         state,
         &source.job.job_type,
@@ -1278,7 +1280,7 @@ async fn enqueue_replayed_vector_raster_child(
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
-                    memory_warning: None,
+                    memory_warning,
                 },
                 provenance.as_ref(),
                 download_binding.as_ref(),
@@ -1647,6 +1649,12 @@ async fn create_vector_prompt_workflow_internal(
             duplicate_of_job_id,
         } => (None, Some(duplicate_of_job_id.to_owned()), 1),
     };
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::VectorGenerate,
+        &parent_payload,
+    )
+    .await?;
     let portable_binding = if let Some(source) = &replay_source {
         let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
             serde_json::from_value(source.binding.clone()).map_err(|error| {
@@ -1701,7 +1709,7 @@ async fn create_vector_prompt_workflow_internal(
                     duplicate_of_job_id,
                     attempts,
                     initial_status: Some(JobStatus::PendingWorkflow),
-                    memory_warning: None,
+                    memory_warning,
                 },
                 portable_binding.as_ref(),
             )

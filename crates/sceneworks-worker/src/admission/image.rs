@@ -447,6 +447,137 @@ fn build_optimized_minimum_admitted_plan(
     }
 }
 
+/// Compute request LoRA/overlay bytes for cell-minimum sizing (`SW-7419`).
+///
+/// Mirrors `sceneworks_core::admission::minimum::extract_image_overlay_bytes` (checking
+/// `sizeBytes`, `fileSizeBytes`, and `/source/sizeBytes` on each `request.loras` entry) and falls
+/// back to prepared adapter pin sizes already in `LoadSpec` (zero extra disk reads) when a
+/// request-level LoRA record omits its size field.
+pub(crate) fn request_overlay_bytes_for_minimum(
+    loras: &[serde_json::Value],
+    spec: Option<&gen_core::LoadSpec>,
+) -> u64 {
+    let mut from_request: u64 = 0;
+    for lora in loras {
+        if let Some(size) = lora
+            .get("sizeBytes")
+            .or_else(|| lora.get("fileSizeBytes"))
+            .or_else(|| lora.pointer("/source/sizeBytes"))
+            .and_then(serde_json::Value::as_u64)
+            .filter(|&b| b > 0)
+        {
+            from_request = from_request.saturating_add(size);
+        }
+    }
+    if from_request > 0 {
+        return from_request;
+    }
+    let Some(spec) = spec else {
+        return 0;
+    };
+    let mut from_spec: u64 = 0;
+    for adapter in &spec.adapters {
+        if let Ok(Some(pin)) = spec.prepared_file_pin_for(&adapter.path) {
+            from_spec = from_spec.saturating_add(pin.target_fingerprint().size);
+        } else {
+            from_spec = from_spec.saturating_add(gen_core::safetensors_path_bytes(&adapter.path));
+        }
+    }
+    from_spec
+}
+
+/// Emit a below-minimum `Run`-phase [`MemoryWarning`] when a completed MLX request evaluation ran
+/// on a standard-reserve live budget strictly below `minimum.minimum_bytes` (`SW-7419`, `D8`, `E5`).
+#[cfg(target_os = "macos")]
+pub(crate) fn below_minimum_warning_for_mlx_evaluation(
+    evaluation: &crate::mlx_fit_gate::MlxRequestEvaluation,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+) -> Option<MemoryWarning> {
+    if exact_replay.is_some() {
+        return None;
+    }
+    let min =
+        minimum.filter(|m| !m.exact_replay_pinned && m.domain == BudgetDomain::UnifiedMemory)?;
+    let live_budget_bytes = mlx_minimum_live_budget_bytes(evaluation.context.budget, Some(min));
+    if live_budget_bytes < min.minimum_bytes {
+        Some(MemoryWarning::below_minimum(
+            Some(min.model_id.clone()),
+            Some(min.tier.clone()),
+            Some(min.backend.clone()),
+            min.domain,
+            min.minimum_bytes,
+            min.basis,
+            live_budget_bytes,
+            MemoryWarningPhase::Run,
+        ))
+    } else {
+        None
+    }
+}
+
+/// Emit a below-minimum [`MemoryWarning`] for a Candle lane whose live device-VRAM budget is
+/// strictly below `minimum.minimum_bytes` yet today's rule admitted (`SW-7419`, `D8`, `E5`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn below_minimum_warning_for_candle_budget(
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&ComputedMinimum>,
+    exact_replay: Option<&ExactReplayPin>,
+    phase: MemoryWarningPhase,
+) -> Option<MemoryWarning> {
+    if exact_replay.is_some() {
+        return None;
+    }
+    let min = minimum.filter(|m| !m.exact_replay_pinned && m.domain == BudgetDomain::DeviceVram)?;
+    let avail = live_budget_bytes?;
+    if avail < min.minimum_bytes {
+        Some(MemoryWarning::below_minimum(
+            Some(min.model_id.clone()),
+            Some(min.tier.clone()),
+            Some(min.backend.clone()),
+            min.domain,
+            min.minimum_bytes,
+            min.basis,
+            avail,
+            phase,
+        ))
+    } else {
+        None
+    }
+}
+
+/// Strategy depth rank for comparing how aggressive an optimization composition is.
+/// Deeper strategies engage strictly more memory optimizations than shallower ones.
+const fn strategy_depth_rank(strategy: MemoryStrategy) -> u8 {
+    match strategy {
+        MemoryStrategy::Resident => 0,
+        MemoryStrategy::StagedResidency => 1,
+        MemoryStrategy::BoundedDecode => 2,
+        MemoryStrategy::BoundedAttention => 3,
+        MemoryStrategy::BoundedTransformerResidency => 4,
+    }
+}
+
+/// Resolve the MLX unified live budget for minimum-memory comparisons using the standard
+/// `mlx_unified_reserve_bytes` resolved through `minimum.reserve_rule`, aligning the MLX
+/// `Evidence` path (whose `budget.reserved_headroom_bytes` holds `foreign_reserve_bytes`)
+/// with `mlx_fit_gate/request.rs`, API submit, and the pre-guard (`SW-7419`).
+fn mlx_minimum_live_budget_bytes(
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&ComputedMinimum>,
+) -> u64 {
+    let total_gb = budget.total_bytes as f64 / crate::fit_gate::BYTES_PER_GIB;
+    let standard_reserve_bytes = super::budget::mlx_unified_reserve_bytes(total_gb);
+    let mut std_budget = budget;
+    std_budget.reserved_headroom_bytes = minimum.map_or(standard_reserve_bytes, |m| {
+        m.reserve_rule.resolve_reserve_bytes(standard_reserve_bytes)
+    });
+    std_budget.effective_bytes()
+}
+
 /// Apply the MMA-3 minimum-memory admission rule (`D4`, `D8`, `E5`, `E6`, `E10`) on top of an
 /// image route family's legacy [`AdmissionDecision`].
 ///
@@ -568,8 +699,7 @@ pub fn apply_image_minimum_policy(
                 plan.minimum_bytes = Some(min.minimum_bytes);
                 plan.minimum_basis = Some(min.basis);
                 if engage_optimized_below_minimum
-                    && opt_strategy.is_optimized()
-                    && !plan.strategy.is_optimized()
+                    && strategy_depth_rank(plan.strategy) < strategy_depth_rank(opt_strategy)
                 {
                     plan.strategy = opt_strategy;
                     plan.parameters = opt_parameters;
@@ -828,7 +958,10 @@ pub(crate) fn admit_mlx_image_plan_with_minimum(
     );
     let request = input.into_admission_request();
     let legacy = AdmissionPipeline::admit_plan(&request, &budget);
-    let live_budget_bytes = Some(evaluation.context.budget.effective_bytes());
+    let live_budget_bytes = Some(mlx_minimum_live_budget_bytes(
+        evaluation.context.budget,
+        minimum,
+    ));
     let resolved = apply_image_minimum_policy(
         legacy,
         engine_id,
@@ -909,7 +1042,10 @@ pub(crate) fn admit_mlx_image_run_with_minimum(
         mlx_admission_input_and_budget(engine_id, tier, &evaluation, cache_state, exact_replay);
     let request = input.into_admission_request();
     let legacy = AdmissionPipeline::admit_run(plan_admitted, &request, &budget);
-    let live_budget_bytes = Some(evaluation.context.budget.effective_bytes());
+    let live_budget_bytes = Some(mlx_minimum_live_budget_bytes(
+        evaluation.context.budget,
+        minimum,
+    ));
     let resolved = apply_image_minimum_policy(
         legacy,
         engine_id,

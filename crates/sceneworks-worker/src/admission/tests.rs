@@ -4024,3 +4024,193 @@ fn mma3_all_16_image_route_families_minimum_plus_one_and_minus_one() {
         Some("budget_probe_unavailable")
     );
 }
+
+/// SW-7419 review finding 5: when live budget is strictly below the cell minimum and today's
+/// legacy rule admits a *shallower* optimized strategy (e.g. `StagedResidency`),
+/// `apply_image_minimum_policy` must upgrade it all the way to the cell's full optimized
+/// composition (`BoundedTransformerResidency`) with updated `parameters` and `plan_digest`.
+#[test]
+fn mma3_below_minimum_upgrades_shallower_staged_residency_to_full_optimized() {
+    use super::image::apply_image_minimum_policy;
+    use sceneworks_core::admission::{
+        AdmissionDecision, AdmissionPhase, AdmittedPlan, BudgetDomain, EvidenceBasis,
+        MemoryWarningPhase,
+    };
+
+    let min_bytes = 12 * GIB;
+    let opt_params = MemoryStrategyParameters {
+        stage_residency: Some(true),
+        decode_tile_edge: Some(512),
+        attention_chunk_size: Some(1024),
+        transformer_window_size: Some(4),
+        ..Default::default()
+    };
+    let mut minimum = sample_mma3_minimum(
+        "flux2_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        min_bytes,
+        EvidenceBasis::Measured,
+        MemoryStrategy::BoundedTransformerResidency,
+    );
+    minimum.optimized_parameters = opt_params;
+
+    let staged_params = MemoryStrategyParameters {
+        stage_residency: Some(true),
+        ..Default::default()
+    };
+    let mut domain_peaks = std::collections::BTreeMap::new();
+    domain_peaks.insert(BudgetDomain::DeviceVram, 10 * GIB);
+    let staged_digest = AdmittedPlan::compute_plan_digest(
+        "flux2_dev",
+        "candle",
+        "q4",
+        MemoryStrategy::StagedResidency,
+        &staged_params,
+        None,
+        EvidenceBasis::Measured,
+        &domain_peaks,
+        false,
+    );
+    let legacy_plan = AdmittedPlan {
+        route_id: "flux2_dev".to_owned(),
+        backend: "candle".to_owned(),
+        phase: AdmissionPhase::Plan,
+        tier: "q4".to_owned(),
+        strategy: MemoryStrategy::StagedResidency,
+        parameters: staged_params,
+        parameter_summary: format!("{staged_params:?}"),
+        selected_feature_id: None,
+        evidence_basis: EvidenceBasis::Measured,
+        binding_domain: BudgetDomain::DeviceVram,
+        binding_stage_id: "legacy_staged".to_owned(),
+        domain_peaks,
+        priced_peak_bytes: 10 * GIB,
+        budget_snapshot: None,
+        unpriced_legacy_admitted: false,
+        reselected_at_run: false,
+        skipped_non_equivalent: Vec::new(),
+        plan_digest: staged_digest.clone(),
+        minimum_bytes: None,
+        minimum_basis: None,
+    };
+
+    let resolved = apply_image_minimum_policy(
+        AdmissionDecision::Admit(legacy_plan),
+        "flux2_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        AdmissionPhase::Plan,
+        MemoryWarningPhase::Claim,
+        MemoryCacheState::Cold,
+        Some(&minimum),
+        Some(min_bytes - 1),
+        None,
+        None,
+        true,
+        None,
+    );
+    let admitted = resolved
+        .decision
+        .admitted()
+        .expect("below minimum where legacy admits must still admit");
+    assert_eq!(
+        admitted.strategy,
+        MemoryStrategy::BoundedTransformerResidency,
+        "shallower StagedResidency plan below minimum must upgrade to full BoundedTransformerResidency"
+    );
+    assert_eq!(admitted.parameters, opt_params);
+    assert_ne!(
+        admitted.plan_digest, staged_digest,
+        "plan_digest must be recomputed after upgrading strategy"
+    );
+    assert!(
+        resolved.warning.is_some(),
+        "below-minimum upgrade must emit a MemoryWarning"
+    );
+}
+
+/// SW-7419 review finding 8: MLX `Evidence` path evaluations carry `foreign_reserve_bytes` in
+/// `evaluation.context.budget.reserved_headroom_bytes`, which can be much larger than
+/// `mlx_unified_reserve_bytes`. `admit_mlx_image_plan_with_minimum` and
+/// `admit_mlx_image_run_with_minimum` must resolve `live_budget_bytes` using
+/// `mlx_unified_reserve_bytes` resolved through `minimum.reserve_rule`, matching
+/// `mlx_fit_gate/request.rs`, API submit, and the pre-guard.
+#[test]
+fn mma3_mlx_evidence_path_reserve_aligns_with_unified_reserve() {
+    use super::image::{admit_mlx_image_plan_with_minimum, admit_mlx_image_run_with_minimum};
+    use sceneworks_core::admission::BudgetDomain;
+
+    let minimum_bytes = 12 * GIB;
+    let minimum = sample_mma3_minimum(
+        "flux1_dev",
+        "mlx",
+        "q4",
+        BudgetDomain::UnifiedMemory,
+        minimum_bytes,
+        EvidenceBasis::Measured,
+        MemoryStrategy::BoundedDecode,
+    );
+    // Host has 16 GiB total, 1 GiB committed, standard unified reserve is 2 GiB =>
+    // standard-reserve live budget = 13 GiB (>= 12 GiB minimum!).
+    // Evidence path puts a 6 GiB foreign_reserve_bytes into `budget.reserved_headroom_bytes`,
+    // making raw `budget.effective_bytes()` = 9 GiB (< 12 GiB minimum) and causing legacy refusal
+    // against a 14 GiB candidate.
+    let total = 16 * GIB;
+    let committed = GIB;
+    let foreign_reserve = 6 * GIB;
+    let make_evidence_eval =
+        |cache_state: MemoryCacheState| crate::mlx_fit_gate::MlxRequestEvaluation {
+            memory: GenerationMemory::default(),
+            prefix_kv_cache: None,
+            decode_quality_decisions: Vec::new(),
+            admitted_peak_bytes: 14 * GIB,
+            process_limit_bytes: Some(total - foreign_reserve),
+            equivalent_candidates: Vec::new(),
+            context: sample_run_context(
+                MemoryStrategy::Resident,
+                MemoryStrategyParameters::default(),
+                MemoryOptimizationAuthority::Calibrated,
+                total,
+                committed,
+                foreign_reserve,
+                14 * GIB,
+                cache_state,
+            ),
+        };
+
+    let plan_admitted = admit_mlx_image_plan_with_minimum(
+        "flux1_dev",
+        "q4",
+        make_evidence_eval(MemoryCacheState::Cold),
+        None,
+        Some(&minimum),
+    )
+    .expect("standard-reserve live budget (13 GiB) >= 12 GiB minimum must admit via D4 override");
+    assert_eq!(
+        plan_admitted.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(
+        plan_admitted.warning.is_none(),
+        "standard-reserve live budget covers minimum, so no warning should be emitted"
+    );
+
+    let run_admitted = admit_mlx_image_run_with_minimum(
+        &plan_admitted.admitted_plan,
+        "flux1_dev",
+        "q4",
+        make_evidence_eval(MemoryCacheState::Warm),
+        MemoryCacheState::Warm,
+        None,
+        Some(&minimum),
+    )
+    .expect("Run must also align reserve with mlx_unified_reserve_bytes");
+    assert_eq!(
+        run_admitted.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(run_admitted.warning.is_none());
+}
