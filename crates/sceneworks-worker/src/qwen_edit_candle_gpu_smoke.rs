@@ -30,8 +30,10 @@
 //!   qwen_edit_worker_lane_gpu_smoke -- --ignored --nocapture
 //! ```
 
+use crate::inference_runtime::cuda::calibration::qwen_image::{
+    QwenEdit, QwenEditPaths, QwenEditRequest,
+};
 use gen_core::{CancelFlag, Image, OffloadPolicy, PreviewFrame, PreviewSink, Progress};
-use runtime_cuda::calibration::qwen_image::{QwenEdit, QwenEditPaths, QwenEditRequest};
 
 use super::smoke_support::{
     env_or, image_std, mean_abs_frame_delta, save_png, DEGENERATE_STD_FLOOR_DEFAULT,

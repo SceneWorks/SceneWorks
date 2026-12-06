@@ -4356,3 +4356,143 @@ fn sw7063_utility_dispatch_matches_job_classification_table_exhaustively() {
         classify_job_type(&unknown)
     );
 }
+
+// ---------------------------------------------------------------------------
+// SW-7064 / LANE-5: Single platform backend boundary in `inference_runtime`
+// ---------------------------------------------------------------------------
+
+const LANE5_PLATFORM_BACKEND_CRATES: &[&str] = &[
+    "runtime_macos",
+    "runtime_cuda",
+    "runtime_cpu",
+    "runtime_ios",
+    "mlx_rs",
+];
+
+fn lane5_direct_backend_crate_references(source: &str) -> Vec<String> {
+    fn scan(tokens: proc_macro2::TokenStream, hits: &mut BTreeSet<String>) {
+        use proc_macro2::TokenTree;
+        for token in tokens {
+            match token {
+                TokenTree::Ident(ident) => {
+                    let raw = ident.to_string();
+                    let name = raw.strip_prefix("r#").unwrap_or(&raw);
+                    if LANE5_PLATFORM_BACKEND_CRATES.contains(&name) {
+                        hits.insert(name.to_owned());
+                    }
+                }
+                TokenTree::Group(group) => scan(group.stream(), hits),
+                _ => {}
+            }
+        }
+    }
+
+    let file = parse(source);
+    let mut hits = BTreeSet::new();
+    scan(file.into_token_stream(), &mut hits);
+    hits.into_iter().collect()
+}
+
+#[test]
+fn sw7064_lane5_backend_boundary_guard_rejects_direct_refs_and_accepts_facade() {
+    for violating in [
+        "use runtime_macos::utilities::face::FaceAnalysis;",
+        "use runtime_cuda::calibration::flux::FluxEdit;",
+        "use mlx_rs::Array;",
+        "fn clear() { mlx_rs::memory::clear_cache(); }",
+        "#[cfg(all(not(target_os = \"macos\"), feature = \"backend-candle\"))] fn probe() { let _ = runtime_cuda::catalog(); }",
+        "extern crate runtime_macos as rt;",
+        "fn mac() { println!(\"{}\", runtime_macos::PLATFORM); }",
+    ] {
+        assert!(
+            !lane5_direct_backend_crate_references(violating).is_empty(),
+            "SW-7064 / LANE-5 guard must reject `{violating}`"
+        );
+    }
+
+    let clean = r#"
+        // Direct references to runtime_macos, runtime_cuda, and mlx_rs live only in inference_runtime.
+        use crate::inference_runtime::{self, converters, memory_helpers, utilities, MediaImage};
+        #[cfg(target_os = "macos")]
+        use crate::inference_runtime::mlx::Array;
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        use crate::inference_runtime::cuda::calibration::flux::FluxEdit;
+
+        fn helper() -> &'static str {
+            crate::inference_runtime::clear_backend_cache_for_production();
+            "runtime_cuda::attention::SHARED_ATTENTION_ROUTING / mlx_rs:memory"
+        }
+    "#;
+    assert!(
+        lane5_direct_backend_crate_references(clean).is_empty(),
+        "SW-7064 / LANE-5 guard must accept crate::inference_runtime facades, comments, and string literals"
+    );
+}
+
+#[test]
+fn sw7064_lane5_only_inference_runtime_references_platform_backend_crates() {
+    let repo_root = root();
+    let allowed_boundary: BTreeSet<&str> = [
+        "crates/sceneworks-worker/src/inference_runtime.rs",
+        "crates/sceneworks-worker/src/inference_runtime/mlx.rs",
+        "crates/sceneworks-worker/src/inference_runtime/cuda.rs",
+        "crates/sceneworks-worker/src/architecture_structural_tests.rs",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut offenders = Vec::new();
+    for dir in [
+        repo_root.join("crates/sceneworks-worker/src"),
+        repo_root.join("crates/sceneworks-worker/tests/studies"),
+    ] {
+        for path in rust_sources(&dir) {
+            let rel = path
+                .strip_prefix(&repo_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if allowed_boundary.contains(rel.as_str()) {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {rel}: {error}"));
+            let hits = lane5_direct_backend_crate_references(&source);
+            if !hits.is_empty() {
+                offenders.push(format!("{rel}: {}", hits.join(", ")));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "SW-7064 / LANE-5 violation: direct platform backend crate references (`runtime_macos`, \
+         `runtime_cuda`, `mlx_rs`) must live exclusively in `inference_runtime.rs` and \
+         `inference_runtime/{{mlx,cuda}}.rs`:\n{offenders:#?}"
+    );
+
+    // Cross-boundary hygiene inside `inference_runtime/`:
+    // - `none.rs` must reference zero backend crates (already covered above, double-checked here).
+    // - `mlx.rs` must not reference `runtime_cuda`.
+    // - `cuda.rs` must not reference `runtime_macos` or `mlx_rs`.
+    let mlx_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/inference_runtime/mlx.rs"),
+    )
+    .unwrap();
+    let mlx_hits = lane5_direct_backend_crate_references(&mlx_src);
+    assert!(
+        !mlx_hits.iter().any(|hit| hit == "runtime_cuda"),
+        "SW-7064 / LANE-5 violation: inference_runtime/mlx.rs must not reference runtime_cuda: {mlx_hits:?}"
+    );
+
+    let cuda_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/inference_runtime/cuda.rs"),
+    )
+    .unwrap();
+    let cuda_hits = lane5_direct_backend_crate_references(&cuda_src);
+    assert!(
+        !cuda_hits
+            .iter()
+            .any(|hit| hit == "runtime_macos" || hit == "mlx_rs"),
+        "SW-7064 / LANE-5 violation: inference_runtime/cuda.rs must not reference runtime_macos or mlx_rs: {cuda_hits:?}"
+    );
+}

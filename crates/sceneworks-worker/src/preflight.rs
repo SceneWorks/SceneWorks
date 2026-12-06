@@ -43,10 +43,7 @@ the Mac itself, or reboot and reopen.";
 /// for the logs).
 #[cfg(target_os = "macos")]
 pub fn metal_preflight() -> Result<(), String> {
-    let probe = mlx_rs::Array::from_slice(&[1.0f32], &[1])
-        .as_dtype(mlx_rs::Dtype::Float16)
-        .and_then(|array| array.eval());
-    match probe {
+    match crate::inference_runtime::mlx::run_metal_preflight_probe() {
         Ok(()) => Ok(()),
         Err(error) => Err(format!(
             "{METAL_UNAVAILABLE}\n\nUnderlying MLX error: {error}"
@@ -182,20 +179,7 @@ pub(crate) fn cuda_driver_error_guidance(message: &str) -> Option<&'static str> 
 /// so the `SCENEWORKS_GPU_CHECK=1` sidecar relays either verbatim.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub fn cuda_preflight() -> Result<(), String> {
-    use runtime_cuda::media::candle_core::{DType, Tensor};
-
-    let probe = || -> Result<(), String> {
-        let device = runtime_cuda::media::default_device().map_err(|error| error.to_string())?;
-        // One closure so the three candle_core::Error tails share a single conversion.
-        let op = || -> Result<Vec<f32>, runtime_cuda::media::candle_core::Error> {
-            Tensor::new(&[1.0f32], &device)?
-                .to_dtype(DType::F16)?
-                .to_dtype(DType::F32)?
-                .to_vec1::<f32>()
-        };
-        op().map(|_| ()).map_err(|error| error.to_string())
-    };
-    match std::panic::catch_unwind(probe) {
+    match std::panic::catch_unwind(crate::inference_runtime::cuda::run_cuda_preflight_probe) {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => Err(cuda_preflight_message(&error)),
         // A panic here is the driver library itself being unloadable, which is its OWN

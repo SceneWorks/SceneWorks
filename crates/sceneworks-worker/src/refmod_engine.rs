@@ -417,10 +417,7 @@ fn vae_encode_facts(
     config: &str,
     unified_memory: bool,
 ) -> Result<gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts, String> {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::memory_helpers::minimax_h3::config::MiniMaxH3VaeConfig;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::memory_helpers::minimax_h3::config::MiniMaxH3VaeConfig;
+    use crate::inference_runtime::memory_helpers::minimax_h3::config::MiniMaxH3VaeConfig;
     let geometry = gen_core::refmod::RefModEncoderGeometry::MINIMAX_H3;
     let class = serde_json::from_str::<serde_json::Value>(config).map_err(|e| e.to_string())?;
     let (cfg, clip_length, token_drop) = if class["_class_name"] == "AutoencoderKLMiniMaxH3Image" {
@@ -474,18 +471,7 @@ fn vae_encode_facts(
 /// macOS test pins the defaults to the MLX constants so the two cannot drift unseen.
 #[cfg(native_lane)]
 fn vae_tile() -> (u64, u64) {
-    #[cfg(target_os = "macos")]
-    {
-        use runtime_macos::memory_helpers::minimax_h3::memory_strategy::{
-            DECODE_OVERLAP, DECODE_TILE_EDGE,
-        };
-        (u64::from(DECODE_TILE_EDGE), u64::from(DECODE_OVERLAP))
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let defaults = gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts::default();
-        (defaults.tile_edge, defaults.tile_overlap)
-    }
+    crate::inference_runtime::minimax_h3_vae_tile()
 }
 
 /// The stored file's bytes, read whole before it is decoded; a file that is gone fails the decode.

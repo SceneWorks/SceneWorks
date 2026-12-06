@@ -49,10 +49,8 @@ pub const DEPTH_ANYTHING_V2_FILE: &str = "model.safetensors";
 // once (sc-8952). macOS uses the native-MLX `mlx_gen_depth` port (sc-8242); off-Mac + candle uses
 // the candle/CUDA `candle_gen_depth` sibling (sc-8413). Both expose the same
 // `DepthAnythingV2::from_dir` + `estimate_control_rgb8` surface, so only the crate differs.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::utilities::depth as depth_backend;
-#[cfg(target_os = "macos")]
-use runtime_macos::utilities::depth as depth_backend;
+#[cfg(native_lane)]
+use crate::inference_runtime::utilities::depth as depth_backend;
 
 /// Estimate a depth control image from an arbitrary RGB input, loading the Depth Anything V2
 /// estimator from `weights_dir` (a directory containing `model.safetensors`).

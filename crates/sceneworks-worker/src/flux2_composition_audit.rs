@@ -72,9 +72,11 @@ fn memory_strategy<'a>(registry: &'a ProviderRegistry, id: &str) -> Option<&'a M
 /// `flux2_dev` is this one" is decided by identity, not by a transcribed copy of the descriptor
 /// that would go stale the first time an unrelated field moved.
 fn provider_only_registry() -> ProviderRegistry {
-    runtime_cuda::calibration::flux2::register_providers(ProviderRegistryBuilder::new())
-        .build()
-        .expect("candle-gen-flux2's own registrations must form a valid registry")
+    crate::inference_runtime::cuda::calibration::flux2::register_providers(
+        ProviderRegistryBuilder::new(),
+    )
+    .build()
+    .expect("candle-gen-flux2's own registrations must form a valid registry")
 }
 
 /// Where the `register_providers` above is actually DEFINED, re-exports notwithstanding.
@@ -91,7 +93,9 @@ fn provider_only_registry() -> ProviderRegistry {
 /// cannot rewrite it (verified: a `pub use inner as aliased` renders `krate::inner::f` through
 /// both spellings). So this names the crate the control genuinely came from.
 fn control_registrar_definition() -> &'static str {
-    std::any::type_name_of_val(&runtime_cuda::calibration::flux2::register_providers)
+    std::any::type_name_of_val(
+        &crate::inference_runtime::cuda::calibration::flux2::register_providers,
+    )
 }
 
 /// The shipped CUDA bundle still routes `flux2_dev` to `candle-gen-flux2`, unwrapped.
@@ -226,8 +230,8 @@ fn the_bundle_keeps_flux2_devs_memory_strategy_route_intact() {
 /// one.)
 #[test]
 fn the_audited_composition_is_the_full_cuda_bundle() {
-    assert_eq!(runtime_cuda::PLATFORM, "cuda");
-    assert_eq!(runtime_cuda::BACKEND, "candle");
+    assert_eq!(crate::inference_runtime::cuda::PLATFORM, "cuda");
+    assert_eq!(crate::inference_runtime::cuda::BACKEND, "candle");
     // ...and the control really is candle-gen-flux2's registrar. Both sides of the identity
     // assertions reach it through `candle-gen-catalog`'s own alias, so without this a catalog that
     // re-pointed that alias at a wrapper would move them together and stay green.

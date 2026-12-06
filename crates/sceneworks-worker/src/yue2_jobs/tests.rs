@@ -2207,7 +2207,7 @@ fn run_layout_names_match_the_linked_engine() {
 mod real_weights {
     use super::*;
     use crate::inference_runtime::candle_audio_yue2 as y2;
-    use runtime_macos::audio::candle_core::{DType, Device};
+    use crate::inference_runtime::mlx::audio::candle_core::{DType, Device};
 
     struct CpuYue2 {
         descriptor: gen_core::ModelDescriptor,

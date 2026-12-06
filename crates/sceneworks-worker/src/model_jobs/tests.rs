@@ -759,7 +759,7 @@ mod anima_convert_tests {
             // pinned table, so a future mlx-gen rev can't silently repartition the checkpoint.
             #[cfg(target_os = "macos")]
             assert_eq!(
-                runtime_macos::converters::anima::is_dit_quant_target(key),
+                crate::inference_runtime::mlx::converters::anima::is_dit_quant_target(key),
                 *expected,
                 "crate drift for `{key}` — runtime_macos::converters::anima::is_dit_quant_target diverged from the pin"
             );

@@ -1076,23 +1076,8 @@ pub fn collect_engine_capability_facts() -> Result<Vec<EngineCapabilityFacts>, S
                     ))
             });
             entry.memory_route_witnesses.dedup();
-            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-            {
-                entry.bespoke_memory_route_waivers = runtime_cuda::BESPOKE_MEMORY_ROUTE_WAIVERS
-                    .iter()
-                    .map(|waiver| BespokeMemoryRouteWaiverFact {
-                        provider_id: waiver.provider_id.to_owned(),
-                        crate_name: waiver.crate_name.to_owned(),
-                        owner: waiver.owner.to_owned(),
-                        reason: waiver.reason.to_owned(),
-                        contract_path: waiver.contract_path.to_owned(),
-                        verification_path: waiver.verification_path.to_owned(),
-                    })
-                    .collect();
-                entry
-                    .bespoke_memory_route_waivers
-                    .sort_by(|left, right| left.provider_id.cmp(&right.provider_id));
-            }
+            entry.bespoke_memory_route_waivers =
+                crate::inference_runtime::bespoke_memory_route_waivers();
         }
         if entry.memory_route_witnesses.is_empty() {
             return Err(format!(

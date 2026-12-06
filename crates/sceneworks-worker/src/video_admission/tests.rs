@@ -516,7 +516,7 @@ fn mlx_svd_remains_unmodelled_in_core() {
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn candle_svd_transcription_is_pinned_to_the_provider_owned_runtime_authority() {
-    let provider = runtime_cuda::vae_tiling("svd_xt")
+    let provider = crate::inference_runtime::cuda::vae_tiling("svd_xt")
         .expect("advance the SceneWorks inference pin to the sc-19104 Candle SVD authority");
     assert_eq!(
         provider,
@@ -2080,10 +2080,14 @@ fn an_operator_wan_budget_override_is_priced_at_its_own_decision() {
         .profile
         .working_set_bytes()
     };
-    let single_pass =
-        runtime_macos::conservative_video_decode_memory_profile("wan2_2_t2v_14b", 768, 512, 33)
-            .expect("conservative single pass")
-            .working_set_bytes();
+    let single_pass = crate::inference_runtime::mlx::conservative_video_decode_memory_profile(
+        "wan2_2_t2v_14b",
+        768,
+        512,
+        33,
+    )
+    .expect("conservative single pass")
+    .working_set_bytes();
     let tiled = price(None);
     assert!(tiled < single_pass, "the limit alone plans a tile");
     assert_eq!(price(Some("8")), tiled);
@@ -2273,9 +2277,14 @@ fn mlx_wan_decode_is_priced_at_the_planner_decision_for_the_applied_limit() {
         budgeted.evidence_revision,
         "video-provider-budgeted-decode-profile-v1"
     );
-    let (expected, decision) =
-        runtime_macos::budgeted_video_decode_memory_profile("wan2_2_t2v_14b", 768, 512, 33, limit)
-            .expect("Wan plans its decode from a budget");
+    let (expected, decision) = crate::inference_runtime::mlx::budgeted_video_decode_memory_profile(
+        "wan2_2_t2v_14b",
+        768,
+        512,
+        33,
+        limit,
+    )
+    .expect("Wan plans its decode from a budget");
     assert_eq!(decision, "tiled");
     assert_eq!(
         budgeted.profile.working_set_bytes(),
@@ -5451,10 +5460,14 @@ fn the_packaged_wan_decode_profile_reads_the_budget_override() {
     let overridden = price();
     std::env::remove_var(WAN_VAE_BUDGET_ENV);
     crate::generator_cache::set_test_applied_mlx_memory_limit(None);
-    let single_pass =
-        runtime_macos::conservative_video_decode_memory_profile("wan2_2_t2v_14b", 768, 512, 33)
-            .expect("conservative single pass")
-            .working_set_bytes();
+    let single_pass = crate::inference_runtime::mlx::conservative_video_decode_memory_profile(
+        "wan2_2_t2v_14b",
+        768,
+        512,
+        33,
+    )
+    .expect("conservative single pass")
+    .working_set_bytes();
     assert_eq!(
         tiled.evidence_revision,
         BUDGETED_DECODE_PROFILE_EVIDENCE_REVISION
@@ -5473,10 +5486,14 @@ fn the_packaged_wan_decode_profile_reads_the_budget_override() {
 fn the_packaged_mlx_encode_profile_prices_what_each_provider_encodes() {
     let geometry = wan_geometry(768, 512, 97);
     let still = encode_request("image_to_video", 1);
-    let one_frame = runtime_macos::conservative_video_decode_memory_profile("ltx_2_3", 768, 512, 1)
-        .expect("LTX one-frame conservative profile");
-    let clip = runtime_macos::conservative_video_decode_memory_profile("ltx_2_3", 768, 512, 97)
-        .expect("LTX clip conservative profile");
+    let one_frame = crate::inference_runtime::mlx::conservative_video_decode_memory_profile(
+        "ltx_2_3", 768, 512, 1,
+    )
+    .expect("LTX one-frame conservative profile");
+    let clip = crate::inference_runtime::mlx::conservative_video_decode_memory_profile(
+        "ltx_2_3", 768, 512, 97,
+    )
+    .expect("LTX clip conservative profile");
     assert!(one_frame.working_set_bytes() < clip.working_set_bytes());
     for strategy in [MemoryStrategy::Resident, MemoryStrategy::BoundedDecode] {
         let selection = selection_for(strategy);
@@ -5543,8 +5560,10 @@ fn the_packaged_mlx_encode_profile_prices_what_each_provider_encodes() {
 fn the_packaged_cuda_encode_profile_prices_each_engines_encode_on_every_rung() {
     let geometry = wan_geometry(768, 512, 97);
     let profile = |provider: &str, frames: u32| {
-        runtime_cuda::conservative_video_decode_memory_profile(provider, 768, 512, frames)
-            .unwrap_or_else(|| panic!("{provider} conservative profile at {frames} frames"))
+        crate::inference_runtime::cuda::conservative_video_decode_memory_profile(
+            provider, 768, 512, frames,
+        )
+        .unwrap_or_else(|| panic!("{provider} conservative profile at {frames} frames"))
     };
     assert!(
         profile("ltx_2_3_distilled", 1).working_set_bytes()

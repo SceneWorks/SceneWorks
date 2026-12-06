@@ -877,11 +877,12 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         })
     })?;
     let contract =
-        runtime_cuda::memory_helpers::sdxl::provider_contract_for_spec(&spec).map_err(|error| {
-            crate::provider_error(error, |error| {
-                WorkerError::InvalidPayload(format!("SDXL receipt refused: {error}"))
-            })
-        })?;
+        crate::inference_runtime::cuda::memory_helpers::sdxl::provider_contract_for_spec(&spec)
+            .map_err(|error| {
+                crate::provider_error(error, |error| {
+                    WorkerError::InvalidPayload(format!("SDXL receipt refused: {error}"))
+                })
+            })?;
     let runtime_overlay_bytes = contract.asset_facts.overlay_bytes;
     let artifact_is_certified = additional_artifacts_certified
         && candle_certified_load_spec("sdxl", settings, &spec, &request.model_manifest_entry, tier);

@@ -8718,7 +8718,7 @@ fn write_audited_flux2_encoder_fixture(
         gen_core_testkit::write_multimodal_encoder_contract_fixture_with_quant(
             &encoder_root,
             contract,
-            runtime_macos::converters::flux2::config::DEV_VISION_ENCODER_CONTRACT,
+            crate::inference_runtime::mlx::converters::flux2::config::DEV_VISION_ENCODER_CONTRACT,
             quant_bits,
         )
     } else {
@@ -10994,7 +10994,7 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
         );
     }
     let contract =
-        runtime_macos::memory_helpers::sensenova::memory_strategy::memory_strategy_contract(
+        crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::memory_strategy_contract(
             engine, &spec,
         )
         .unwrap();
@@ -11007,7 +11007,7 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
                 .fingerprint
                 .clone()
         ),
-        runtime_macos::memory_helpers::sensenova::memory_strategy::production_calibration_fingerprint(
+        crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::production_calibration_fingerprint(
             engine, &spec
         )
     );
@@ -11168,7 +11168,7 @@ fn installed_flux2_dev_request_uses_the_staged_ladder() {
         gen_core::LoadShapeDeclarationResult::Refused
     );
     let contract =
-        runtime_macos::memory_helpers::flux2::memory_strategy::registered_dev_t2i_contract(&spec)
+        crate::inference_runtime::mlx::memory_helpers::flux2::memory_strategy::registered_dev_t2i_contract(&spec)
             .unwrap();
     let generator = RequestGenerator {
         descriptor: crate::inference_runtime::media_descriptor("flux2_dev")
@@ -11431,7 +11431,9 @@ fn mlx_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_reque
 #[cfg(target_os = "macos")]
 #[test]
 fn mlx_production_pricing_site_prices_the_linked_turbo_cache_only_for_an_eligible_request() {
-    use runtime_macos::memory_helpers::qwen_image_2_1::{memory_strategy::derived, quant::Tier};
+    use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1::{
+        memory_strategy::derived, quant::Tier,
+    };
     let descriptor = crate::inference_runtime::media_descriptor("qwen_image_2_1_turbo")
         .expect("the linked MLX registry carries qwen_image_2_1_turbo");
     assert!(
@@ -13845,8 +13847,8 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
         if std::env::var("SC23648_DIAG_ROUTE").is_ok_and(|route| route == id) {
             // Diagnostic on the development host's real capacity, independent of the emulated
             // admission budget. Exercise only the provider's advertised staging/decode knobs.
-            mlx_rs::memory::clear_cache();
-            mlx_rs::memory::reset_peak_memory();
+            crate::inference_runtime::mlx::clear_cache();
+            crate::inference_runtime::mlx::reset_peak_memory();
             let generator = crate::inference_runtime::load(id, &spec).unwrap();
             let request = gen_core::GenerationRequest {
                 prompt: prompt.clone(),
@@ -13873,24 +13875,24 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                     ) {
                         phase_peaks.push((
                             format!("{event:?}"),
-                            mlx_rs::memory::get_peak_memory(),
-                            mlx_rs::memory::get_active_memory(),
+                            (crate::inference_runtime::mlx::peak_memory_bytes() as usize),
+                            (crate::inference_runtime::mlx::active_memory_bytes() as usize),
                         ));
-                        mlx_rs::memory::reset_peak_memory();
+                        crate::inference_runtime::mlx::reset_peak_memory();
                     }
                 })
                 .unwrap();
             phase_peaks.push((
                 "complete".to_owned(),
-                mlx_rs::memory::get_peak_memory(),
-                mlx_rs::memory::get_active_memory(),
+                (crate::inference_runtime::mlx::peak_memory_bytes() as usize),
+                (crate::inference_runtime::mlx::active_memory_bytes() as usize),
             ));
             eprintln!("SC23648 diagnostic phases {id}: {phase_peaks:?}");
 
             eprintln!(
                 "SC23648 diagnostic {id}: {:?}, final decode-phase peak {} bytes",
                 std::mem::discriminant(&output),
-                mlx_rs::memory::get_peak_memory()
+                (crate::inference_runtime::mlx::peak_memory_bytes() as usize)
             );
         }
         assert!(
@@ -13984,8 +13986,8 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                 if std::env::var("SC23584_RENDER")
                     .is_ok_and(|route| route == "all" || route == id) =>
             {
-                mlx_rs::memory::clear_cache();
-                mlx_rs::memory::reset_peak_memory();
+                crate::inference_runtime::mlx::clear_cache();
+                crate::inference_runtime::mlx::reset_peak_memory();
                 let generator = crate::inference_runtime::load(id, &spec).unwrap();
                 for index in 0..count {
                     let mut request = gen_core::GenerationRequest {
@@ -14016,7 +14018,7 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                         .pixels
                         .iter()
                         .any(|pixel| *pixel != images[0].pixels[0]));
-                    let peak = mlx_rs::memory::get_peak_memory() as u64;
+                    let peak = (crate::inference_runtime::mlx::peak_memory_bytes() as usize) as u64;
                     eprintln!("SC23584 {id} sequential item {index}: cold-inclusive active peak {peak} bytes");
                     assert!(
                         peak <= gib_to_bytes(6.0),
@@ -15192,11 +15194,7 @@ mod adaln_exclusion_reaches_the_estimate_floor {
     #[cfg(native_lane)]
     #[test]
     fn the_h3_eviction_figures_are_the_pinned_engines_own() {
-        use platform_runtime::memory_helpers::minimax_h3::memory_strategy as h3;
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        use runtime_cuda as platform_runtime;
-        #[cfg(target_os = "macos")]
-        use runtime_macos as platform_runtime;
+        use crate::inference_runtime::memory_helpers::minimax_h3::memory_strategy as h3;
 
         assert_eq!(TEXT_ENCODER_BYTES, h3::TEXT_ENCODER_BYTES);
         assert_eq!(DIT_BF16_BYTES, h3::DIT_BF16_BYTES);

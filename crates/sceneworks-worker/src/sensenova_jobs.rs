@@ -39,17 +39,15 @@ use sceneworks_core::image_request::ImageRequest;
 // VQA/interleave path. Each lane keeps its own engine-typed imports; the document-assembly +
 // request-parsing helpers below are backend-neutral and shared.
 #[cfg(target_os = "macos")]
-use mlx_rs::ops::divide;
-#[cfg(target_os = "macos")]
-use mlx_rs::Array;
-#[cfg(target_os = "macos")]
-use runtime_macos::media::image::{decoded_to_image, resize_bicubic_u8};
+use crate::inference_runtime::mlx::media::image::{decoded_to_image, resize_bicubic_u8};
 #[cfg(all(target_os = "macos", test))]
-use runtime_macos::media::tokenizer::TextTokenizer;
+use crate::inference_runtime::mlx::media::tokenizer::TextTokenizer;
 #[cfg(target_os = "macos")]
-use runtime_macos::media::Image;
+use crate::inference_runtime::mlx::media::Image;
 #[cfg(target_os = "macos")]
-use runtime_macos::utilities::sensenova::{
+use crate::inference_runtime::mlx::tensor_ops::divide;
+#[cfg(target_os = "macos")]
+use crate::inference_runtime::mlx::utilities::sensenova::{
     load_runtime, smart_resize, Sampler, T2iOptions, INTERLEAVE_RESOLUTIONS,
     INTERLEAVE_SYSTEM_MESSAGE,
 };
@@ -57,20 +55,24 @@ use runtime_macos::utilities::sensenova::{
 // drive directly (they assert loader/tier behavior, not admission). Production now goes through the
 // provider-owned `load_runtime`, so these are test-only.
 #[cfg(all(target_os = "macos", test))]
-use runtime_macos::utilities::sensenova::{load_raw, load_tokenizer, NeoChatConfig, T2iModel};
+use crate::inference_runtime::mlx::utilities::sensenova::{
+    load_raw, load_tokenizer, NeoChatConfig, T2iModel,
+};
+#[cfg(target_os = "macos")]
+use crate::inference_runtime::mlx::Array;
 
 // Candle (Windows/CUDA) understanding path (sc-5501). `Image` is the neutral `gen_core::Image`
 // (`load_reference_image`'s return); the source-image preprocessing + tensor construction live in
-// `image_to_chw01_candle` (the `image` crate's resampler + `runtime_cuda::media::candle_core`).
+// `image_to_chw01_candle` (the `image` crate's resampler + Candle `candle_core`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use gen_core::Image;
+use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::media::candle_core::{DType, Device, Tensor};
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::utilities::sensenova::{
+use crate::inference_runtime::cuda::utilities::sensenova::{
     load_understanding_with_spec, smart_resize, tensor_to_image, Sampler, T2iOptions,
     INTERLEAVE_RESOLUTIONS, INTERLEAVE_SYSTEM_MESSAGE,
 };
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use gen_core::Image;
 
 // ---------------------------------------------------------------------------
 // Worker-owned direct memory admission (SC-20799 gap 3).
@@ -679,12 +681,14 @@ fn map_sensenova_progress_event(
 /// instead of failing the job. Everything else keeps the old `Engine(context: error)` shape.
 #[cfg(target_os = "macos")]
 fn map_sensenova_engine_error(
-    error: runtime_macos::media::Error,
+    error: crate::inference_runtime::mlx::media::Error,
     context: &str,
     cancel_message: &str,
 ) -> WorkerError {
     match error {
-        runtime_macos::media::Error::Canceled => WorkerError::Canceled(cancel_message.to_owned()),
+        crate::inference_runtime::mlx::media::Error::Canceled => {
+            WorkerError::Canceled(cancel_message.to_owned())
+        }
         other => crate::generation_error(context, other),
     }
 }
@@ -692,12 +696,12 @@ fn map_sensenova_engine_error(
 /// Candle sibling of the macOS mapping above (same typed-cancel contract, `CandleError::Canceled`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn map_sensenova_engine_error(
-    error: runtime_cuda::media::CandleError,
+    error: crate::inference_runtime::cuda::media::CandleError,
     context: &str,
     cancel_message: &str,
 ) -> WorkerError {
     match error {
-        runtime_cuda::media::CandleError::Canceled => {
+        crate::inference_runtime::cuda::media::CandleError::Canceled => {
             WorkerError::Canceled(cancel_message.to_owned())
         }
         other => crate::generation_error(context, other),
@@ -2139,7 +2143,7 @@ mod tests {
     #[test]
     fn engine_cancel_maps_to_worker_canceled_with_terminal_message() {
         let mapped = map_sensenova_engine_error(
-            runtime_macos::media::Error::Canceled,
+            crate::inference_runtime::mlx::media::Error::Canceled,
             "SenseNova VQA failed",
             VQA_CANCEL_MESSAGE,
         );
@@ -2153,7 +2157,7 @@ mod tests {
     #[test]
     fn engine_failure_keeps_the_engine_error_shape() {
         let mapped = map_sensenova_engine_error(
-            runtime_macos::media::Error::Msg("boom".to_owned()),
+            crate::inference_runtime::mlx::media::Error::Msg("boom".to_owned()),
             "SenseNova interleave failed",
             INTERLEAVE_CANCEL_MESSAGE,
         );
@@ -2168,7 +2172,7 @@ mod tests {
     #[test]
     fn engine_cancel_maps_to_worker_canceled_with_terminal_message_candle() {
         let mapped = map_sensenova_engine_error(
-            runtime_cuda::media::CandleError::Canceled,
+            crate::inference_runtime::cuda::media::CandleError::Canceled,
             "SenseNova VQA failed",
             VQA_CANCEL_MESSAGE,
         );
@@ -2177,7 +2181,7 @@ mod tests {
             "typed engine Canceled must map to WorkerError::Canceled, got {mapped:?}"
         );
         let failed = map_sensenova_engine_error(
-            runtime_cuda::media::CandleError::Msg("boom".to_owned()),
+            crate::inference_runtime::cuda::media::CandleError::Msg("boom".to_owned()),
             "SenseNova interleave failed",
             INTERLEAVE_CANCEL_MESSAGE,
         );
@@ -2918,7 +2922,7 @@ mod tests {
     /// rather than copied, so a pin bump that moves them moves these tests too.
     #[cfg(target_os = "macos")]
     fn test_contract(streamable: bool) -> gen_core::MemoryProviderContract {
-        use runtime_macos::memory_helpers::sensenova::memory_strategy::{
+        use crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::{
             ATTENTION_CHUNK_SIZE, TRANSFORMER_WINDOW_SIZE,
         };
         let mut contract = gen_core::MemoryProviderContract::compatibility_default(
@@ -3050,7 +3054,7 @@ mod tests {
             assert_eq!(
                 context.selection.parameters.attention_chunk_size,
                 Some(
-                    runtime_macos::memory_helpers::sensenova::memory_strategy::ATTENTION_CHUNK_SIZE
+                    crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::ATTENTION_CHUNK_SIZE,
                 ),
             );
             assert_eq!(context.selection.parameters.transformer_window_size, None);
@@ -3091,7 +3095,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_deferred_contract_admits_bounded_transformer_residency_for_interleave() {
-        use runtime_macos::memory_helpers::sensenova::memory_strategy::{
+        use crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::{
             ATTENTION_CHUNK_SIZE, TRANSFORMER_WINDOW_SIZE,
         };
         let contract = test_contract(true);

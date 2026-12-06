@@ -1544,7 +1544,7 @@ async fn run_describer_comparison(backend: &str) {
         // it the evicted describer's buffers stay in MLX's allocator cache, which the next load's
         // admission does not count as available: a 128 GB Mac refused Qwen3.8 bf16 after Qwen4 bf16.
         #[cfg(target_os = "macos")]
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     }
     let [qwen4, qwen38] = runs.as_slice() else {
         unreachable!("two describers")

@@ -32,12 +32,12 @@ mod driver {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
+    use crate::inference_runtime::mlx::media::weights::Weights;
+    use crate::inference_runtime::mlx::utilities::face::FaceAnalysis;
     use gen_core::{
         AdapterKind, AdapterSpec, CancelFlag, GenerationOutput, GenerationRequest, Image, LoadSpec,
         TrainingConfig, TrainingItem, TrainingProgress, TrainingRequest, WeightsSource,
     };
-    use runtime_macos::media::weights::Weights;
-    use runtime_macos::utilities::face::FaceAnalysis;
 
     use crate::image_jobs::{INSTANTID_ARCFACE_FILE, INSTANTID_SCRFD_FILE};
 
@@ -512,9 +512,7 @@ mod driver {
                 }
             };
 
-        let generator = runtime_macos::catalog()
-            .expect("runtime_macos catalog")
-            .media()
+        let generator = crate::inference_runtime::media()
             .load(MODEL_ID, &spec)
             .expect("load z_image_turbo generator");
 

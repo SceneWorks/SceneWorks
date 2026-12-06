@@ -174,10 +174,7 @@ pub(super) const INSTANTID_ENGINE: &str = "candle_instantid";
 // route/identity/overlay-key/evidence-revision are deliberately backend-neutral
 // so cross-backend evidence is not split); only `provider_contract` differs — the
 // MLX one takes the numeric tier, the candle one is dense-only.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::memory_helpers::instantid::memory_strategy as instantid_memory;
-#[cfg(target_os = "macos")]
-use runtime_macos::memory_helpers::instantid::memory_strategy as instantid_memory;
+use crate::inference_runtime::memory_helpers::instantid::memory_strategy as instantid_memory;
 
 use instantid_memory::{InstantIdMemoryIdentity, InstantIdRoute};
 

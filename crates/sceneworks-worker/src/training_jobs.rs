@@ -1729,25 +1729,7 @@ fn validate_weights_free_training_request(
     })?;
 
     if plan.target.base_model == "ltx_2_5" {
-        #[cfg(target_os = "macos")]
-        runtime_macos::converters::ltx::training::validate_ltx25_training_request(request)
-            .map_err(|error| {
-                crate::provider_error(error, |error| {
-                    WorkerError::InvalidPayload(format!(
-                        "{engine_id} trainer rejected the LTX-2.5 plan before model load: {error}"
-                    ))
-                })
-            })?;
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        runtime_cuda::converters::ltx::training::validate_ltx25_training_request(request).map_err(
-            |error| {
-                crate::provider_error(error, |error| {
-                    WorkerError::InvalidPayload(format!(
-                        "{engine_id} trainer rejected the LTX-2.5 plan before model load: {error}"
-                    ))
-                })
-            },
-        )?;
+        crate::inference_runtime::validate_ltx25_training_request(engine_id, request)?;
     }
 
     validate_new_family_request(plan, engine_id, request)?;
@@ -1758,14 +1740,7 @@ fn validate_weights_free_training_request(
 /// training vocabulary helper (macOS MLX or Candle CUDA).
 #[cfg(native_lane)]
 fn normalize_training_cfg(value: &str) -> String {
-    #[cfg(target_os = "macos")]
-    {
-        runtime_macos::media::train::vocab::normalize_cfg(value)
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        runtime_cuda::media::train::flow_match::normalize_cfg(value)
-    }
+    crate::inference_runtime::normalize_training_cfg(value)
 }
 
 /// Validate the exact weights-free contract shared by the new native families through the linked
@@ -1834,16 +1809,7 @@ fn validate_new_family_request(
         normalized.config.timestep_type = "sigmoid".to_owned();
     }
     let label = format!("{engine_id} trainer");
-    #[cfg(target_os = "macos")]
-    {
-        runtime_macos::media::train::vocab::validate_common_request(&label, &normalized)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        runtime_cuda::media::train::flow_match::validate_flow_match_request(&normalized, &label)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
-    }
+    crate::inference_runtime::validate_new_family_training_request(&label, &normalized)
 }
 
 #[cfg(all(test, native_lane))]
@@ -11770,9 +11736,9 @@ mod tests {
             .len();
         assert!(bytes > 8, "adapter is non-empty: {bytes} bytes");
 
-        let tensors = runtime_cuda::media::candle_core::safetensors::load(
+        let tensors = crate::inference_runtime::cuda::media::candle_core::safetensors::load(
             &output.adapter_path,
-            &runtime_cuda::media::candle_core::Device::Cpu,
+            &crate::inference_runtime::cuda::media::candle_core::Device::Cpu,
         )
         .expect("saved adapter is valid safetensors");
         let a_count = tensors
@@ -11792,7 +11758,7 @@ mod tests {
         assert!(
             b_factors.iter().any(|(_, tensor)| {
                 tensor
-                    .to_dtype(runtime_cuda::media::candle_core::DType::F32)
+                    .to_dtype(crate::inference_runtime::cuda::media::candle_core::DType::F32)
                     .and_then(|tensor| tensor.abs())
                     .and_then(|tensor| tensor.max_all())
                     .and_then(|tensor| tensor.to_scalar::<f32>())
