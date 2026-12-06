@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, qwen4Dispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES } from './load-progress-acceptance.mjs';
+import { removeQwen4Hubs, QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, qwen4Dispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
   assert.equal(admission(env,'darwin'),'tests::load_progress_acceptance::image_mlx');
@@ -468,4 +468,33 @@ test('the metadata dry run resolves concrete files and proves other tiers are no
   assert.deepEqual(resolved.excluded.map(row => [row.variant, row.requested, row.filesInRepository > 0]), [['q8',0,true],['bf16',0,true]]);
   tree[tierRepo.repo] = tree[tierRepo.repo].filter(file => !file.path.includes('ngram'));
   await assert.rejects(resolveInstallFiles(plan, fetchImpl), /nothing matches q4\/ngram-table/);
+});
+
+test('qwen4 cleanup removes only the run-owned hub, in the controller and in an always-run workflow step', async () => {
+  const output = await mkdtemp(path.join(os.tmpdir(), 'qwen4-hub-'));
+  try {
+    const app = path.join(output, 'state', '.tmpA', 'data');
+    const hub = path.join(app, 'qwen4-fresh-hub', 'models--x', 'blobs');
+    await mkdir(hub, {recursive:true});
+    await writeFile(path.join(hub, 'weights'), 'w', 'utf8');
+    await writeFile(path.join(app, 'keep.json'), '{}', 'utf8');
+    await mkdir(path.join(output, 'state', '.tmpB', 'qwen4-fresh-hub'), {recursive:true});
+    await mkdir(path.join(output, 'evidence', 'data', 'qwen4-fresh-hub'), {recursive:true});
+    assert.deepEqual(await removeQwen4Hubs(output), [path.join(app, 'qwen4-fresh-hub')]);
+    await assert.rejects(stat(path.join(app, 'qwen4-fresh-hub')));
+    assert((await stat(path.join(app, 'keep.json'))).isFile());
+    assert((await stat(path.join(output, 'state', '.tmpB', 'qwen4-fresh-hub'))).isDirectory());
+    assert((await stat(path.join(output, 'evidence', 'data', 'qwen4-fresh-hub'))).isDirectory());
+    assert.deepEqual(await removeQwen4Hubs(path.join(output, 'missing')), []);
+  } finally { await rm(output, {recursive:true, force:true}); }
+  const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'mlx' \}\}\n\s+shell: bash\n\s+run: \|\n\s+for hub in "\$LOAD_PROGRESS_OUTPUT"\/state\/\*\/data\/qwen4-fresh-hub; do/);
+  assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'cuda' \}\}\n\s+shell: powershell/);
+  assert.match(workflow, /Join-Path \(Join-Path \$_\.FullName 'data'\) 'qwen4-fresh-hub'/);
+  // The free-disk check runs after the build, right before the native test.
+  const controller = await readFile(new URL('./load-progress-acceptance.mjs', import.meta.url), 'utf8');
+  const build = controller.indexOf('const executable=receipt.binary.path;');
+  const disk = controller.indexOf('const disk = await statfs(output);');
+  const native = controller.indexOf("receipt.status='running'; await persist();");
+  assert(build > 0 && build < disk && disk < native, 'the tier disk check must sit between the build and the native test');
 });

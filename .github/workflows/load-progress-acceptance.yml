@@ -82,7 +82,7 @@ permissions:
 jobs:
   accept:
     runs-on: ${{ inputs.backend == 'mlx' && startsWith(inputs.case, 'qwen4_') && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
-    # qwen4 downloads its tier (up to ~114 GB for bf16) before it builds and runs.
+    # qwen4 builds, then downloads its tier (up to ~114 GB for bf16), then runs.
     timeout-minutes: ${{ startsWith(inputs.case, 'qwen4_') && 420 || 180 }}
     concurrency:
       # Distinct pending requests must remain queued; preserve the existing physical GPU1 binding.
@@ -206,6 +206,26 @@ jobs:
           if errorlevel 1 exit /b %errorlevel%
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           if "%BUILD_ONLY%"=="true" (node scripts/load-progress-acceptance.mjs --build-only) else (node scripts/load-progress-acceptance.mjs)
+      # The Qwen4 cases install into <output>/state/<app state>/data/qwen4-fresh-hub. The test and the
+      # controller remove it; this also covers a timeout, a cancel or a killed process. Nothing else.
+      - name: Remove the Qwen4 run-owned hub (macOS)
+        if: ${{ always() && startsWith(inputs.case, 'qwen4_') && inputs.backend == 'mlx' }}
+        shell: bash
+        run: |
+          for hub in "$LOAD_PROGRESS_OUTPUT"/state/*/data/qwen4-fresh-hub; do
+            if [ -d "$hub" ]; then echo "$hub"; rm -rf -- "$hub"; fi
+          done
+      - name: Remove the Qwen4 run-owned hub (Windows)
+        if: ${{ always() && startsWith(inputs.case, 'qwen4_') && inputs.backend == 'cuda' }}
+        shell: powershell
+        run: |
+          $state = Join-Path $env:LOAD_PROGRESS_OUTPUT 'state'
+          if (Test-Path -LiteralPath $state) {
+            Get-ChildItem -LiteralPath $state -Directory -Force | ForEach-Object {
+              $hub = Join-Path (Join-Path $_.FullName 'data') 'qwen4-fresh-hub'
+              if (Test-Path -LiteralPath $hub) { Write-Output $hub; Remove-Item -LiteralPath $hub -Recurse -Force }
+            }
+          }
       - name: Retain progress POSTs, output identities and failure evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

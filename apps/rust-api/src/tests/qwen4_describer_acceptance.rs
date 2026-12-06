@@ -490,14 +490,26 @@ async fn install(
         .and_then(|rows| rows.iter().find(|model| model["id"] == MODEL_ID))
         .ok_or("Qwen4 missing from the API catalog")?;
     save(root, "installed-tier.json", projected)?;
-    for variant in projected["variants"].as_array().ok_or("no variants")? {
+    check_installed_variants(projected, tier)?;
+    Ok(json!({"jobs": ran, "repositories": listed.keys().collect::<Vec<_>>()}))
+}
+/// The catalog lists the installed tier as installed and every other tier as not installed.
+fn check_installed_variants(projected: &Value, tier: &str) -> Result<()> {
+    let variants = projected["variants"].as_array().ok_or("no variants")?;
+    require(
+        variants
+            .iter()
+            .any(|variant| variant["variant"] == tier && variant["installState"] == "installed"),
+        format!("the catalog does not list {tier} as installed"),
+    )?;
+    for variant in variants {
         let installed = variant["installState"] == "installed";
         require(
             installed == (variant["variant"] == tier),
             format!("the catalog projects {variant} after installing {tier}"),
         )?;
     }
-    Ok(json!({"jobs": ran, "repositories": listed.keys().collect::<Vec<_>>()}))
+    Ok(())
 }
 
 fn prompt_from_image(inputs: &Inputs, tier: &str, task: &str, assets: &[&String]) -> Value {
@@ -790,6 +802,23 @@ pub(super) async fn exercise(
         describe_from_images(api, worker, ledger, root, &inputs, tier, receipt).await?;
     receipt["defaultDescriber"] = default_describer(api, &inputs).await?;
     Ok(())
+}
+
+#[test]
+fn the_catalog_check_requires_the_selected_tier_installed_and_no_other() {
+    let row = |q4: &str, q8: &str| {
+        json!({"variants": [
+            {"variant": "q4", "installState": q4},
+            {"variant": "q8", "installState": q8},
+            {"variant": "bf16", "installState": "not_installed"},
+        ]})
+    };
+    assert!(check_installed_variants(&row("installed", "not_installed"), "q4").is_ok());
+    assert!(check_installed_variants(&row("not_installed", "not_installed"), "q4").is_err());
+    assert!(check_installed_variants(&row("installed", "installed"), "q4").is_err());
+    assert!(check_installed_variants(&json!({"variants": []}), "q4").is_err());
+    assert!(check_installed_variants(&row("installed", "not_installed"), "bf16").is_err());
+    assert!(check_installed_variants(&json!({}), "q4").is_err());
 }
 
 #[test]

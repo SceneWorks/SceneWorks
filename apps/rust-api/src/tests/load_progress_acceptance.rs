@@ -800,6 +800,23 @@ async fn output_evidence(
         Ok(json!({"file":name,"sha256":sha(&bytes),"bytes":bytes.len(),"rms":rms,"asset":asset}))
     }
 }
+/// The model whose frozen snapshot a case reads from the runner's hub, if any. SenseNova checks its
+/// own selected tier, and Qwen4 installs its tier into an empty hub after this point.
+fn frozen_weights_model(case: &str) -> Option<&'static str> {
+    if case.starts_with("sensenova_") || case.starts_with("qwen4_") {
+        None
+    } else if case == "audio" {
+        Some("chatterbox_tts")
+    } else {
+        Some("moss_image_sft")
+    }
+}
+/// `run`'s pre-worker inventory of that snapshot; `None` when the case reads none.
+fn frozen_weights(case: &str, settings: &Settings) -> Result<Option<Value>> {
+    frozen_weights_model(case)
+        .map(|model| snapshot_inventory(settings, model))
+        .transpose()
+}
 async fn run(case: &str) {
     assert_eq!(
         std::env::var("LOAD_PROGRESS_CASE").as_deref(),
@@ -913,13 +930,8 @@ async fn run(case: &str) {
         url: url.clone(),
     };
     let outcome = std::panic::AssertUnwindSafe(async {
-        let model = if case == "audio" {
-            "chatterbox_tts"
-        } else {
-            "moss_image_sft"
-        };
-        if !case.starts_with("sensenova_") {
-            receipt["weights"] = snapshot_inventory(&settings, model)?;
+        if let Some(weights) = frozen_weights(case, &settings)? {
+            receipt["weights"] = weights;
         }
         receipt["statePath"] = json!(state);
         let gpu = if cfg!(target_os = "macos") {
@@ -1480,4 +1492,24 @@ fn training_export_collector_accepts_normal_completion_and_requires_the_actual_e
     assert!(training_export_evidence(&completed).is_err());
     std::fs::remove_file(&output).unwrap();
     assert!(training_export_evidence(&completed).is_err());
+}
+/// `run` prepares a Qwen4 case exactly as here: seeded manifests, then the empty run-owned hub. Its
+/// pre-worker step must read no frozen snapshot, or every dispatch fails before the install.
+#[test]
+fn a_qwen4_case_reads_no_frozen_snapshot_from_its_empty_hub() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp);
+    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+    let (guard, hub) = qwen4_describer::fresh_hub(&settings);
+    for case in ["qwen4_q4", "qwen4_q8", "qwen4_bf16"] {
+        assert_eq!(frozen_weights_model(case), None);
+        assert_eq!(frozen_weights(case, &settings).unwrap(), None, "{case}");
+    }
+    // The same hub really is empty for the cases that do read a frozen snapshot.
+    assert_eq!(frozen_weights_model("image_mlx"), Some("moss_image_sft"));
+    assert_eq!(frozen_weights_model("audio"), Some("chatterbox_tts"));
+    assert_eq!(frozen_weights_model("sensenova_q4"), None);
+    assert!(frozen_weights("image_mlx", &settings).is_err());
+    drop(guard);
+    std::fs::remove_dir_all(hub).unwrap();
 }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, appendFile, mkdir, mkdtemp, open, stat, statfs, realpath } from 'node:fs/promises';
+import { readFile, readdir, rm, writeFile, appendFile, mkdir, mkdtemp, open, stat, statfs, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripJsoncComments } from './lib/jsonc.mjs';
@@ -361,12 +361,9 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     const qwen4 = QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE);
     if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !qwen4) { receipt.status='checked-no-model-execution'; return receipt; }
     if (qwen4) {
-      // The run installs the tier itself into an empty hub under the output; it needs the room.
+      // The run installs the tier itself into an empty hub under the output (disk checked after the build).
       receipt.installPlan = await qwen4InstallPlan(env.LOAD_PROGRESS_CASE);
-      const disk = await statfs(output);
-      receipt.disk = {freeBytes:disk.bavail * disk.bsize, requiredBytes:receipt.installPlan.plannedBytes + QWEN4_FREE_MARGIN_BYTES};
       await persist();
-      if (!buildOnly && !checkOnly) assert(receipt.disk.freeBytes >= receipt.disk.requiredBytes, 'not enough free disk for the tier install; see controller.json');
     } else if (!buildOnly && !cpu) {
       receipt.cache=await cacheInventory(env.HF_HUB_CACHE,env.LOAD_PROGRESS_CASE); await persist();
       if (needsPublicProvision(env.LOAD_PROGRESS_CASE, receipt.cache, {buildOnly, checkOnly})) {
@@ -428,6 +425,13 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       receipt.status='passed'; return receipt;
     }
     const executable=receipt.binary.path;
+    if (qwen4) {
+      // After the build, which may itself have used the margin: the tier and the margin must fit now.
+      const disk = await statfs(output);
+      receipt.disk = {freeBytes:disk.bavail * disk.bsize, requiredBytes:receipt.installPlan.plannedBytes + QWEN4_FREE_MARGIN_BYTES};
+      await persist();
+      assert(receipt.disk.freeBytes >= receipt.disk.requiredBytes, 'not enough free disk for the tier install; see controller.json');
+    }
     receipt.status='running'; await persist();
     // One fresh libtest process, one exact ignored test; no cargo test zero-match success.
     await execute(executable,[filter,'--ignored','--exact','--nocapture','--test-threads=1'],'native');
@@ -447,7 +451,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       const prompts = formatted.text.split('\n---\n');
       assert.equal(prompts.length, 2);
       assert(prompts.every(prompt => prompt.startsWith('[3:2]\nDescription: ')), 'Studio batch formatting lost a scene or its aspect ratio');
-      const exported = serializePromptBatchExport({name:`${result.catalogId} product acceptance`, prompts, variables:[]});
+      const exported = serializePromptBatchExport({name:QWEN4_CASES.includes(result.case) ? 'Qwen4 describer acceptance' : 'SenseNova product acceptance', prompts, variables:[]});
       assert.deepEqual(fromPromptBatchImport(exported).prompts, prompts);
       await writeFile(path.join(evidence,'studio-prompt-batch.json'), exported);
     }
@@ -455,7 +459,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       // (d) The API's default describer is the one the web app names when nothing is chosen.
       const {VISION_CAPTION_MODEL_ID, VISION_CAPTION_MODEL_REPO} = await import('../apps/web/src/constants.js');
       assert.deepEqual([result.defaultDescriber?.catalogId, result.defaultDescriber?.model], [VISION_CAPTION_MODEL_ID, VISION_CAPTION_MODEL_REPO]);
-      assert.equal(result.freshHubRemoved, true, 'the run-owned hub was not removed');
+      // The test's own removal is recorded; the controller's finally and the workflow remove what it left.
     }
     if (['sensenova_q4','sensenova_bf16_product',...QWEN4_CASES].includes(result.case)) {
       const {validateVisionCaption} = await import('../apps/web/src/ideogramCaption.js');
@@ -465,7 +469,25 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     }
     receipt.status='passed'; return receipt;
   } catch(error) { receipt.status='failed'; receipt.error=error.message; throw error; }
-  finally { receipt.finishedAt=new Date().toISOString(); await persist(); }
+  finally {
+    // The native test removes its hub itself; this covers a test that failed or died before that.
+    if (QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
+    receipt.finishedAt=new Date().toISOString(); await persist();
+  }
+}
+// Remove only `<output>/state/<app state>/data/qwen4-fresh-hub`, the hub a Qwen4 case installed into.
+export const QWEN4_HUB = 'qwen4-fresh-hub';
+export async function removeQwen4Hubs(output) {
+  const state = path.join(output, 'state');
+  const removed = [];
+  for (const entry of await readdir(state, {withFileTypes:true}).catch(() => [])) {
+    if (!entry.isDirectory()) continue;
+    const hub = path.join(state, entry.name, 'data', QWEN4_HUB);
+    if (!(await stat(hub).catch(() => null))?.isDirectory()) continue;
+    await rm(hub, {recursive:true, force:true});
+    removed.push(hub);
+  }
+  return removed;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   if (process.argv.includes('--help')) {
