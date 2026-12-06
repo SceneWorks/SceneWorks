@@ -30,10 +30,14 @@ fn os() -> &'static str {
     std::env::consts::OS
 }
 
-fn on_this_os(row: &Value) -> bool {
+fn on_os(row: &Value, os: &str) -> bool {
     row["platforms"]
         .as_array()
-        .is_none_or(|platforms| platforms.iter().any(|platform| platform == os()))
+        .is_none_or(|platforms| platforms.iter().any(|platform| platform == os))
+}
+
+fn on_this_os(row: &Value) -> bool {
+    on_os(row, os())
 }
 
 fn patterns(row: &Value) -> Result<Vec<String>> {
@@ -58,13 +62,35 @@ fn tier_row(entry: &Value, tier: &str) -> Result<Value> {
 
 /// The rows this platform may install for the model: every tier's row and the co-requisites.
 fn platform_rows(entry: &Value) -> Result<Vec<Value>> {
+    rows_on(entry, os())
+}
+
+/// The rows `os` may install for the model.
+fn rows_on(entry: &Value, os: &str) -> Result<Vec<Value>> {
     Ok(entry["downloads"]
         .as_array()
         .ok_or("missing downloads")?
         .iter()
-        .filter(|row| on_this_os(row))
+        .filter(|row| on_os(row, os))
         .cloned()
         .collect())
+}
+
+/// The selectors the API sends for a download row: its `files`, or the whole repository when the
+/// row lists none (the API's `download_row_selectors`).
+fn row_selectors(row: &Value) -> Result<Vec<String>> {
+    let selectors = patterns(row)?;
+    Ok(if selectors.is_empty() {
+        vec!["*".to_owned()]
+    } else {
+        selectors
+    })
+}
+
+/// The test-only stop point: run every step that executes no model and downloads no weight, then
+/// stop before the first download. Never set by the workflow.
+pub(super) fn setup_only() -> bool {
+    std::env::var("LOAD_PROGRESS_QWEN4_SETUP_ONLY").as_deref() == Ok("1")
 }
 
 /// The run-owned empty hub the install writes into. Hold the guard for the whole run.
@@ -84,37 +110,149 @@ pub(super) fn fresh_hub(
     (guard, hub)
 }
 
-/// Real publisher metadata for every row this platform may admit (each Qwen4 tier, its block
-/// draft, and the default describer's rows), fetched before the app exists. Metadata only: tree
-/// listings, LFS ids and the hashes of small non-LFS files.
-pub(super) async fn publisher_metadata(
-    root: &Path,
-) -> Result<BTreeMap<(String, String), Vec<PortableArtifactFile>>> {
-    let mut rows = platform_rows(&model_entry(MODEL_ID)?)?;
-    rows.extend(platform_rows(&model_entry(DEFAULT_DESCRIBER_ID)?)?);
+/// One publisher ledger per (repository, revision): every file of the pinned tree.
+pub(super) type PublisherLedger = BTreeMap<(String, String), Vec<PortableArtifactFile>>;
+
+/// Real publisher metadata for every repository `os` may admit for Qwen4 (each tier's repository
+/// and its block draft) and for the default describer, fetched before the app exists. Metadata
+/// only: tree listings, LFS ids and the hashes of small non-LFS files. Each pinned tree is listed
+/// whole, so [`serve`] answers any selector the API sends (a tier's globs, or `*` for a row
+/// without `files`, as the Vision Captioner's) exactly as Hugging Face would.
+pub(super) async fn publisher_metadata(root: &Path, os: &str) -> Result<PublisherLedger> {
+    let mut rows = rows_on(&model_entry(MODEL_ID)?, os)?;
+    rows.extend(rows_on(&model_entry(DEFAULT_DESCRIBER_ID)?, os)?);
     let client = reqwest::Client::new();
-    let mut ledger: BTreeMap<(String, String), Vec<PortableArtifactFile>> = BTreeMap::new();
+    let mut ledger = PublisherLedger::new();
     for row in rows {
-        let (repo, revision) = (field(&row, "repo")?, field(&row, "revision")?);
-        let selectors = patterns(&row)?;
-        let files = resolve_pinned_hf_files(&client, HF, None, repo, revision, &selectors)
-            .await
-            .map_err(|e| format!("{repo}@{revision}: {e}"))?;
-        let entries = ledger
-            .entry((repo.to_owned(), revision.to_owned()))
-            .or_default();
-        for file in files {
-            if !entries.contains(&file) {
-                entries.push(file);
-            }
+        let key = (
+            field(&row, "repo")?.to_owned(),
+            field(&row, "revision")?.to_owned(),
+        );
+        if ledger.contains_key(&key) {
+            continue;
         }
+        let files = resolve_pinned_hf_files(&client, HF, None, &key.0, &key.1, &["*".to_owned()])
+            .await
+            .map_err(|e| format!("{}@{}: {e}", key.0, key.1))?;
+        ledger.insert(key, files);
     }
     let evidence: Vec<_> = ledger
         .iter()
         .map(|((repo, rev), files)| json!({"repo":repo,"revision":rev,"files":files}))
         .collect();
-    save(root, "publisher-metadata.json", &json!(evidence))?;
+    save(
+        root,
+        &format!("publisher-metadata-{os}.json"),
+        &json!(evidence),
+    )?;
     Ok(ledger)
+}
+
+/// The files Hugging Face returns for `selectors` at a pinned revision, from the full tree:
+/// `resolve_pinned_hf_files`'s rules (glob match on the path, every selector must match a file,
+/// a non-empty closure, ordered by path).
+fn serve(
+    ledger: &PublisherLedger,
+    repo: &str,
+    revision: &str,
+    selectors: &[String],
+) -> Result<Vec<PortableArtifactFile>> {
+    let tree = ledger
+        .get(&(repo.to_owned(), revision.to_owned()))
+        .ok_or_else(|| format!("unknown publisher metadata: {repo}@{revision}"))?;
+    let globs = selectors
+        .iter()
+        .map(|selector| glob::Pattern::new(selector).map_err(|e| format!("{selector}: {e}")))
+        .collect::<Result<Vec<_>>>()?;
+    let mut matched = vec![false; globs.len()];
+    let mut selected = BTreeMap::new();
+    for file in tree {
+        let path = file.relative_path.to_string_lossy().replace('\\', "/");
+        let mut any = false;
+        for (index, glob) in globs.iter().enumerate() {
+            if glob.matches(&path) {
+                matched[index] = true;
+                any = true;
+            }
+        }
+        if any {
+            selected.insert(file.relative_path.clone(), file.clone());
+        }
+    }
+    if let Some(index) = matched.iter().position(|hit| !hit) {
+        return Err(format!(
+            "{repo}@{revision}: selector {} matched no files",
+            selectors[index]
+        ));
+    }
+    require(
+        !selected.is_empty(),
+        format!("{repo}@{revision}: empty closure"),
+    )?;
+    Ok(selected.into_values().collect())
+}
+
+/// Answer the API's pinned-metadata requests from `ledger`, recording each request.
+pub(super) fn configure_metadata(
+    state: &crate::AppState,
+    ledger: PublisherLedger,
+) -> Arc<Mutex<Vec<Value>>> {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    *state.test_hooks.pinned_metadata_remote.lock() =
+        Some(Arc::new(move |repo, revision, selectors| {
+            let served = serve(&ledger, repo, revision, selectors);
+            log.lock().unwrap().push(json!({
+                "repo": repo, "revision": revision, "selectors": selectors,
+                "files": served.as_ref().map(Vec::len).ok(), "error": served.as_ref().err(),
+            }));
+            served
+        }));
+    requests
+}
+
+/// Every row `os` may install for Qwen4, and the default describer's, is served from `ledger`:
+/// each tier's files stay in its own folder and match the row's estimated size within 1%.
+pub(super) fn check_rows_served(ledger: &PublisherLedger, os: &str) -> Result<Value> {
+    let mut served = Vec::new();
+    for id in [MODEL_ID, DEFAULT_DESCRIBER_ID] {
+        for row in rows_on(&model_entry(id)?, os)? {
+            let (repo, revision) = (field(&row, "repo")?, field(&row, "revision")?);
+            let files = serve(ledger, repo, revision, &row_selectors(&row)?)?;
+            let bytes: u64 = files.iter().map(|file| file.size_bytes).sum();
+            if let Some(tier) = row["variant"]
+                .as_str()
+                .filter(|_| row["coRequisite"] != true)
+            {
+                let folder = format!("{tier}/");
+                require(
+                    files.iter().all(|file| {
+                        file.relative_path
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                            .starts_with(&folder)
+                    }),
+                    format!("{repo}: the {tier} row selects files outside {folder}"),
+                )?;
+            }
+            // Qwen4's estimates are the published tier sizes; the captioner's is a rounded guess.
+            if let Some(estimate) = row["estimatedSizeBytes"]
+                .as_u64()
+                .filter(|_| id == MODEL_ID)
+            {
+                require(
+                    bytes.abs_diff(estimate) * 100 <= estimate,
+                    format!(
+                        "{repo} {}: {bytes} bytes vs estimate {estimate}",
+                        row["variant"]
+                    ),
+                )?;
+            }
+            served.push(json!({"model": id, "repo": repo, "variant": row["variant"],
+                "files": files.len(), "bytes": bytes}));
+        }
+    }
+    Ok(json!(served))
 }
 
 /// Every file under each repository's snapshots: repository -> {(revision, relative path)}.
@@ -407,48 +545,13 @@ async fn install(
     hub: &Path,
 ) -> Result<Value> {
     let entry = model_entry(MODEL_ID)?;
-    let row = tier_row(&entry, tier)?;
-    require(hub_inventory(hub)?.is_empty(), "the hub was not empty")?;
-    let job = api
-        .json(
-            "POST",
-            &format!("/api/v1/models/{MODEL_ID}/download"),
-            json!({ "variant": tier }),
-        )
-        .await?;
-    let payload = &job["payload"];
-    require(
-        payload["repo"] == row["repo"]
-            && payload["revision"] == row["revision"]
-            && payload["files"] == row["files"]
-            && payload["variant"] == tier,
-        format!("the install requested other files than the {tier} row: {payload}"),
-    )?;
-    // Only the utility worker reaches Hugging Face. The GPU worker stays offline, so a load can
-    // never fetch a missing file behind the install's back.
-    let mut downloader = worker.clone();
-    downloader.huggingface_base_url = HF.into();
+    let job = enqueue_install(api, tier, hub).await?;
     let mut ran = Vec::new();
     for _ in 0..4 {
-        let (utility, _) = native::register_acceptance_cpu_utility_worker(&downloader)
-            .await
-            .map_err(|e| e.to_string())?;
-        let claimed = api
-            .json(
-                "POST",
-                "/api/v1/jobs/claim",
-                json!({"workerId": utility.worker_id}),
-            )
-            .await?;
-        if claimed["job"].is_null() {
+        let Some((utility, claimed)) = claim_download(api, worker).await? else {
             break;
-        }
+        };
         let claimed_job = &claimed["job"];
-        require(
-            claimed_job["type"] == "model_download"
-                && claimed_job["payload"]["modelId"] == MODEL_ID,
-            format!("the utility worker claimed another job: {claimed_job}"),
-        )?;
         let id = field(claimed_job, "id")?.to_owned();
         let snapshot = serde_json::from_value(claimed_job.clone()).map_err(|e| e.to_string())?;
         native::run_acceptance_utility_job(
@@ -493,6 +596,127 @@ async fn install(
     check_installed_variants(projected, tier)?;
     Ok(json!({"jobs": ran, "repositories": listed.keys().collect::<Vec<_>>()}))
 }
+/// Ask the app to install `tier` into the empty hub; the job requests exactly the tier's row.
+async fn enqueue_install(api: &Api, tier: &str, hub: &Path) -> Result<Value> {
+    let row = tier_row(&model_entry(MODEL_ID)?, tier)?;
+    require(hub_inventory(hub)?.is_empty(), "the hub was not empty")?;
+    let job = api
+        .json(
+            "POST",
+            &format!("/api/v1/models/{MODEL_ID}/download"),
+            json!({ "variant": tier }),
+        )
+        .await?;
+    let payload = &job["payload"];
+    require(
+        payload["repo"] == row["repo"]
+            && payload["revision"] == row["revision"]
+            && payload["files"] == row["files"]
+            && payload["variant"] == tier,
+        format!("the install requested other files than the {tier} row: {payload}"),
+    )?;
+    Ok(job)
+}
+
+/// Claim the next queued job as the CPU utility worker; it must be one of Qwen4's downloads.
+/// Only the utility worker reaches Hugging Face. The GPU worker stays offline, so a load can
+/// never fetch a missing file behind the install's back.
+async fn claim_download(
+    api: &Api,
+    worker: &sceneworks_worker::Settings,
+) -> Result<Option<(sceneworks_worker::Settings, Value)>> {
+    let mut downloader = worker.clone();
+    downloader.huggingface_base_url = HF.into();
+    let (utility, _) = native::register_acceptance_cpu_utility_worker(&downloader)
+        .await
+        .map_err(|e| e.to_string())?;
+    // The registered utility worker is keyed, so its claim presents the key the worker sends.
+    let mut body = json!({"workerId": utility.worker_id});
+    if let Some(key) = sceneworks_core::worker_proof::worker_key_from_env_or_file(
+        &utility.credentials_dir,
+        &utility.worker_id,
+    )
+    .map_err(|e| e.to_string())?
+    {
+        body["portableProofKey"] = json!(key);
+    }
+    let claimed = api.json("POST", "/api/v1/jobs/claim", body).await?;
+    if claimed["job"].is_null() {
+        return Ok(None);
+    }
+    let job = &claimed["job"];
+    require(
+        job["type"] == "model_download" && job["payload"]["modelId"] == MODEL_ID,
+        format!("the utility worker claimed another job: {job}"),
+    )?;
+    Ok(Some((utility, claimed)))
+}
+
+/// The test-only setup phase ([`setup_only`]): everything the case does before its first
+/// download, against real publisher metadata, executing no model and downloading no weight.
+/// The install is enqueued, its row's pinned ledger recorded by the API and every download job
+/// claimed, then each is canceled unrun; (c)'s enqueue refusal and (d) run as in the full case.
+/// The other platform's rows are resolved against its own real metadata too.
+#[allow(clippy::too_many_arguments)]
+async fn setup(
+    api: &Api,
+    state: &crate::AppState,
+    worker: &sceneworks_worker::Settings,
+    root: &Path,
+    project: &str,
+    tier: &str,
+    hub: &Path,
+    receipt: &mut Value,
+) -> Result<()> {
+    let row = tier_row(&model_entry(MODEL_ID)?, tier)?;
+    let job = enqueue_install(api, tier, hub).await?;
+    // The API records the row's ledger in the background while the download is queued.
+    let mut recorded = false;
+    for _ in 0..120 {
+        recorded = crate::portable_admission::trusted_pinned_ledger_recorded(state, &row);
+        if recorded {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    require(
+        recorded,
+        format!("the API recorded no pinned ledger for the {tier} row"),
+    )?;
+    let mut claimed = Vec::new();
+    while let Some((_, next)) = claim_download(api, worker).await? {
+        require(
+            claimed.len() < 4,
+            "more downloads than the tier and its draft",
+        )?;
+        let next = &next["job"];
+        claimed.push(json!({"id": next["id"], "repo": next["payload"]["repo"],
+            "variant": next["payload"]["variant"], "files": next["payload"]["files"]}));
+    }
+    require(
+        claimed.iter().any(|run| run["id"] == job["id"]),
+        "the tier's own download was not claimable",
+    )?;
+    for run in &claimed {
+        let id = field(run, "id")?;
+        api.json("POST", &format!("/api/v1/jobs/{id}/cancel"), json!({}))
+            .await?;
+    }
+    receipt["installEnqueued"] = json!({"job": job["id"], "claimed": claimed});
+    let other = if os() == "macos" { "windows" } else { "macos" };
+    let other_ledger = publisher_metadata(root, other).await?;
+    receipt["rowsServed"][other] = check_rows_served(&other_ledger, other)?;
+    let inputs = inputs(api, root, project).await?;
+    receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, tier).await?;
+    receipt["defaultDescriber"] = default_describer(api, &inputs).await?;
+    require(
+        hub_inventory(hub)?.is_empty(),
+        "the setup phase wrote into the hub",
+    )?;
+    receipt["setupOnly"] = json!(true);
+    Ok(())
+}
+
 /// The catalog lists the installed tier as installed and every other tier as not installed.
 fn check_installed_variants(projected: &Value, tier: &str) -> Result<()> {
     let variants = projected["variants"].as_array().ok_or("no variants")?;
@@ -771,6 +995,7 @@ pub(super) async fn default_describer(api: &Api, inputs: &Inputs) -> Result<Valu
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn exercise(
     api: &Api,
+    state: &crate::AppState,
     worker: &sceneworks_worker::Settings,
     ledger: &HttpLedger,
     root: &Path,
@@ -784,6 +1009,9 @@ pub(super) async fn exercise(
     receipt["variant"] = json!(tier);
     receipt["compiledManifestSha256"] =
         json!(sha(&serde_json::to_vec(&entry).map_err(|e| e.to_string())?));
+    if setup_only() {
+        return setup(api, state, worker, root, project, tier, hub, receipt).await;
+    }
     // Install first: nothing else is queued, so the utility worker claims only the downloads.
     receipt["install"] = install(api, worker, root, tier, hub).await?;
     save(root, "receipt.json", receipt)?;
@@ -956,4 +1184,51 @@ async fn refusals_and_the_default_describer_without_a_model() {
     let (refused, default) = outcome.unwrap();
     assert_eq!(refused["tier"], "q8");
     assert_eq!(default["catalogId"], DEFAULT_DESCRIBER_ID);
+}
+
+#[test]
+fn the_publisher_ledger_serves_globs_and_whole_repositories_like_the_hub() {
+    let file = |path: &str| PortableArtifactFile {
+        relative_path: path.into(),
+        size_bytes: 1,
+        sha256: format!("sha256:{}", "0".repeat(64)),
+    };
+    let key = ("o/r".to_owned(), "a".repeat(40));
+    let ledger = PublisherLedger::from([(
+        key.clone(),
+        vec![
+            file("q4/config.json"),
+            file("q4/model-00001.safetensors"),
+            file("q4/model-00002.safetensors"),
+            file("q8/model-00001.safetensors"),
+            file("README.md"),
+        ],
+    )]);
+    let names = |selectors: &[&str]| {
+        let selectors: Vec<String> = selectors.iter().map(|s| (*s).to_owned()).collect();
+        serve(&ledger, &key.0, &key.1, &selectors).map(|files| {
+            files
+                .iter()
+                .map(|f| f.relative_path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        names(&["q4/config.json", "q4/model-*.safetensors"]).unwrap(),
+        [
+            "q4/config.json",
+            "q4/model-00001.safetensors",
+            "q4/model-00002.safetensors"
+        ]
+    );
+    // A row without `files` asks for the whole repository.
+    assert_eq!(names(&["*"]).unwrap().len(), 5);
+    assert!(names(&["q4/ngram-table-*.safetensors"]).is_err());
+    assert!(names(&[]).is_err());
+    assert!(serve(&ledger, "o/other", &key.1, &["*".to_owned()]).is_err());
+    assert_eq!(row_selectors(&json!({"files": []})).unwrap(), ["*"]);
+    assert_eq!(
+        row_selectors(&json!({"files": ["q4/*"]})).unwrap(),
+        ["q4/*"]
+    );
 }
