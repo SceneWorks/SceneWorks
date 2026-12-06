@@ -1019,6 +1019,12 @@ where
 
     task_result?;
 
+    if chunks_delivered > 0 && !terminal_chunk_delivered {
+        return Err(WorkerError::Engine(
+            "chunk stream ended without a terminal chunk (is_final = true)".to_owned(),
+        ));
+    }
+
     Ok(StreamConsumeOutcome::Completed(GenerationExecutionReport {
         effective_steps,
         actual_outer_steps,

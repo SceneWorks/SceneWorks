@@ -1113,10 +1113,14 @@ async fn run_restore_training_smoke(full: bool) {
         .await
         .expect("the restore job runs on the trained model");
     let asset = completed_result(&posts, restore_job_id)["assetWrites"][0].clone();
-    let restored =
-        image::open(PathBuf::from(&project.path).join(asset["mediaPath"].as_str().unwrap()))
-            .unwrap()
-            .to_rgb8();
+    let media_rel = asset
+        .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+        .or_else(|| asset.get("mediaPath"))
+        .and_then(Value::as_str)
+        .expect("restored asset path");
+    let restored = image::open(PathBuf::from(&project.path).join(media_rel))
+        .unwrap()
+        .to_rgb8();
     assert_eq!(restored.dimensions(), (128, 96));
     eprintln!(
         "RESULT status=pass trainer=iris_3b_restore arm={arm} backend={} steps={STEPS} crop={SIZE} \

@@ -2534,6 +2534,36 @@ async fn sw7062_pipe16_mocked_multi_chunk_producer_ordering_backpressure_and_can
             "chunk 1 must be suppressed after cancel"
         );
     }
+
+    // 5. Truncated chunk stream (non-terminal chunks only, exiting Ok(())) fails closed.
+    {
+        let cancel = CancelFlag::new();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let producer = tokio::spawn(async move {
+            tx.send(make_chunk_event(0, false)).await.unwrap();
+            tx.send(make_chunk_event(1, false)).await.unwrap();
+            Ok(())
+        });
+        let mut control = FakeStreamControl::new();
+        let mut sink = FakeOutputSink::default();
+        let recovery = MlxWorkerRecovery::new();
+        let err = consume_stream_events(
+            StreamConsumerConfig::for_video(fast_watchdog(), "Video canceled.", None),
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            &recovery,
+        )
+        .await
+        .expect_err("truncated chunk stream without terminal chunk must fail closed");
+        assert!(
+            err.to_string()
+                .contains("chunk stream ended without a terminal chunk (is_final = true)"),
+            "unexpected error: {err}"
+        );
+    }
 }
 
 #[tokio::test]
