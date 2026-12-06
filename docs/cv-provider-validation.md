@@ -80,8 +80,11 @@ Windows retains `setup-python` and passes its exact interpreter path to the nati
 Node provisioning entry point, without Bash or a WSL dependency. Path setup is
 also native Node on both platforms. Tools install in a run-private CPython 3.12 venv. The primary wheel hashes pin
 Ultralytics 8.3.0, PyTorch 2.8.0, torchvision 0.23.0, NumPy 1.26.4,
-safetensors 0.6.2, OpenCV 4.10.0.84 and Pillow 11.3.0. Dependency resolution is
+safetensors 0.6.2, OpenCV 4.10.0.84 and Pillow 13.0.0. Dependency resolution is
 recorded; every selected wheel is length/hash checked before an offline install.
+The manifest's `lockProvenance` retains the original resolution and installation
+report hashes; `packageOverrides` records the subsequent Pillow security upgrade.
+The package inventory and `wheelBytes` describe the amended lock.
 The tool installer and producer reject ordinary/local execution before any
 model-capable import. The CPU job uses one thread and never selects MPS/CUDA.
 Its tensors, source-file hashes, model/image identities, package versions,

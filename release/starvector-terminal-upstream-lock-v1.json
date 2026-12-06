@@ -45,7 +45,7 @@
     "tokenizers": "0.21.1",
     "safetensors": "0.5.3",
     "accelerate": "1.4.0",
-    "Pillow": "11.3.0",
+    "Pillow": "13.0.0",
     "numpy": "1.26.4",
     "omegaconf": "2.3.0",
     "fairscale": "0.4.13",

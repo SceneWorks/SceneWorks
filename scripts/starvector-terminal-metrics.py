@@ -15,7 +15,7 @@ import stat
 
 _LPIPS = None
 _CLIP = {}
-PACKAGES = {"numpy": "2.2.6", "scikit-image": "0.25.2", "lpips": "0.1.4", "torch": "2.7.0", "torchvision": "0.22.0", "Pillow": "11.3.0", "open-clip-torch": "3.1.0"}
+PACKAGES = {"numpy": "2.2.6", "scikit-image": "0.25.2", "lpips": "0.1.4", "torch": "2.7.0", "torchvision": "0.22.0", "Pillow": "13.0.0", "open-clip-torch": "3.1.0"}
 
 
 def fail(message):

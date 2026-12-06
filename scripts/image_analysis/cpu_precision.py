@@ -226,7 +226,7 @@ def measure(args):
     from onnxruntime.capi import onnxruntime_pybind11_state
 
     versions = {d: version(d) for d in ("onnx", "onnxruntime", "numpy", "Pillow")}
-    if versions != {"onnx": "1.19.1", "onnxruntime": "1.26.0", "numpy": "1.26.4", "Pillow": "11.3.0"}:
+    if versions != {"onnx": "1.19.1", "onnxruntime": "1.26.0", "numpy": "1.26.4", "Pillow": "13.0.0"}:
         raise ValueError(f"Unexpected dependency versions: {versions}")
     spec, inputs = verified_inputs(args.fixtures)
     capi = Path(onnxruntime_pybind11_state.__file__).resolve()

@@ -18,7 +18,7 @@ The product JPEG stores 4608 × 2304 grayscale pixels with EXIF orientation 6. I
 For local checks of the gate, JPEG and pinned source assets without model execution, run the following from the repository root.
 
 ```sh
-uv run --no-project --python 3.12 --with Pillow==11.3.0 python -m unittest discover \
+uv run --no-project --python 3.12 --with Pillow==13.0.0 python -m unittest discover \
   -s scripts/image_analysis -p test_fixtures.py
 actionlint .github/workflows/cv-provider-validation.yml
 ```
