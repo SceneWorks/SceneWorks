@@ -15,8 +15,8 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, Response, StatusCode};
 use axum::Json;
 use sceneworks_core::catalog_local_sources::{
-    canonical_source_directory, require_disjoint_catalog_paths, CatalogDirectory,
-    LOCAL_IMAGE_SOURCE_KIND,
+    canonical_source_directory, is_read_only_local_source, require_disjoint_catalog_paths,
+    CatalogDirectory, LOCAL_IMAGE_SOURCE_KIND, LOCAL_VIDEO_SOURCE_KIND,
 };
 use sceneworks_core::catalog_store::{
     AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings,
@@ -48,6 +48,7 @@ use crate::{project_call, public_job_snapshot, ApiError, ApiJson, AppState};
 
 pub(crate) mod image_shortlist;
 mod local_images;
+pub(crate) mod local_videos;
 
 // Path overlap checks and registry mutations must observe one another. The
 // registry's existing disk lock still serializes its individual writes.
@@ -310,10 +311,11 @@ enum CatalogScanPlan {
         options: CatalogParquetScanOptions,
     },
     LocalImages(PathBuf),
+    LocalVideos(PathBuf),
 }
 
 fn local_source(source: &CatalogSourceConfig) -> Option<&FsPath> {
-    (source.kind == LOCAL_IMAGE_SOURCE_KIND)
+    is_read_only_local_source(&source.kind)
         .then(|| source.paths.first().map(PathBuf::as_path))
         .flatten()
 }
@@ -1563,15 +1565,24 @@ pub(crate) async fn catalog_record_thumbnail(
             .pointer("/localSource/relativePath")
             .is_some()
         {
+            let directory_name = if catalog
+                .contract_state()?
+                .source_config
+                .is_some_and(|source| source.kind == LOCAL_VIDEO_SOURCE_KIND)
+            {
+                local_videos::THUMBNAIL_DIRECTORY
+            } else {
+                local_images::THUMBNAIL_DIRECTORY
+            };
             let file = FsPath::new(relative)
-                .strip_prefix(local_images::THUMBNAIL_DIRECTORY)
+                .strip_prefix(directory_name)
                 .ok()
                 .and_then(FsPath::to_str)
                 .ok_or_else(|| {
                     CatalogError::NotFound("Catalog thumbnail was not found".to_owned())
                 })?;
             let directory = CatalogDirectory::open(catalog.root())?
-                .directory(FsPath::new(local_images::THUMBNAIL_DIRECTORY), false)?;
+                .directory(FsPath::new(directory_name), false)?;
             let bytes = directory
                 .read(file, local_images::THUMBNAIL_MAX_BYTES)
                 .map_err(|error| {
@@ -1773,6 +1784,15 @@ pub(crate) async fn run_catalog_analysis(
     let (catalog_name, analyzer_config) = catalog_call(move || {
         let registry = CatalogRegistry::new(config_dir);
         let catalog = registry.open_attached(&validation_id)?;
+        if catalog
+            .contract_state()?
+            .source_config
+            .is_some_and(|source| source.kind == LOCAL_VIDEO_SOURCE_KIND)
+        {
+            return Err(CatalogError::InvalidCatalog(
+                "Image catalog analysis is unavailable for local video shots".to_owned(),
+            ));
+        }
         let analyzer_config = catalog.analyzer_config()?;
         if analyzer_config.revision != expected_revision {
             return Err(CatalogError::Conflict(
@@ -1929,7 +1949,10 @@ async fn request_processing_state(
             }));
         }
         catalog.request_processing_control(expected_revision, desired_state)?;
-        if matches!(response_scan_plan, Some(CatalogScanPlan::LocalImages(_))) {
+        if matches!(
+            response_scan_plan,
+            Some(CatalogScanPlan::LocalImages(_) | CatalogScanPlan::LocalVideos(_))
+        ) {
             catalog.set_processing_progress(&local_scan_pending())?;
         }
         Ok((catalog_response(&attached, &catalog)?, response_scan_plan))
@@ -2296,21 +2319,25 @@ fn scan_plan(
             "Catalog source path must be absolute".to_owned(),
         ));
     }
-    if source_config.kind == LOCAL_IMAGE_SOURCE_KIND {
+    if is_read_only_local_source(&source_config.kind) {
         if !source_config
             .options
             .as_object()
             .is_some_and(serde_json::Map::is_empty)
         {
             return Err(CatalogError::InvalidCatalog(
-                "Local image folders do not accept scanner options".to_owned(),
+                "Local folders do not accept scanner options".to_owned(),
             ));
         }
-        return Ok(Some(CatalogScanPlan::LocalImages(source.clone())));
+        return Ok(Some(match source_config.kind.as_str() {
+            LOCAL_IMAGE_SOURCE_KIND => CatalogScanPlan::LocalImages(source.clone()),
+            LOCAL_VIDEO_SOURCE_KIND => CatalogScanPlan::LocalVideos(source.clone()),
+            _ => unreachable!("local source kind validated"),
+        }));
     }
     if source_config.kind != "parquet" {
         return Err(CatalogError::InvalidCatalog(
-            "Catalog processing supports Parquet and local image folders".to_owned(),
+            "Catalog processing supports Parquet and local media folders".to_owned(),
         ));
     }
     let options =
@@ -2402,6 +2429,10 @@ async fn run_catalog_scan(
     prepared: PreparedCatalogScan,
     cancellation: tokio_util::sync::CancellationToken,
 ) {
+    if matches!(prepared.plan, CatalogScanPlan::LocalVideos(_)) {
+        local_videos::run_local_video_scan(prepared, cancellation).await;
+        return;
+    }
     if matches!(prepared.plan, CatalogScanPlan::LocalImages(_)) {
         local_images::run_local_image_scan(prepared, cancellation).await;
         return;

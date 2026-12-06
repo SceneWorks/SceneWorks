@@ -1,3 +1,4 @@
+import { CatalogVideoShotEditor, formatCatalogVideoTime } from "./CatalogVideoShotEditor.jsx";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { catalogsApi } from "../api/catalogsResources.js";
 import { projectsApi } from "../api/projectsResources.js";
@@ -18,6 +19,8 @@ import { isDesktop, tauriInvoke } from "../runtime.js";
 import { persistNavigationPreferences } from "../uiPreferences.js";
 
 const LOCAL_IMAGE_SOURCE_KIND = "local_images";
+const LOCAL_VIDEO_SOURCE_KIND = "local_videos";
+const isLocalSource = (kind) => kind === LOCAL_IMAGE_SOURCE_KIND || kind === LOCAL_VIDEO_SOURCE_KIND;
 
 const EMPTY_CREATE = {
   name: "",
@@ -93,7 +96,8 @@ function count(value) {
 
 function CatalogListItem({ catalog, selected, onSelect }) {
   const processing = catalog.processing ?? {};
-  const localImages = catalog.sourceConfig?.kind === LOCAL_IMAGE_SOURCE_KIND;
+  const kind = catalog.sourceConfig?.kind;
+  const local = isLocalSource(kind);
   return (
     <button
       aria-current={selected ? "true" : undefined}
@@ -109,9 +113,9 @@ function CatalogListItem({ catalog, selected, onSelect }) {
         {catalog.availability === "available" ? processingLabel(processing.state) : "Unavailable"}
       </span>
       <span className="catalog-list-metrics">
-        {count(catalog.counts?.recordCount)} {localImages ? "images" : "rows"}
+        {count(catalog.counts?.recordCount)} {kind === LOCAL_VIDEO_SOURCE_KIND ? "shots" : local ? "images" : "rows"}
         <span aria-hidden="true"> · </span>
-        {count(catalog.counts?.processedCount)} {localImages ? "scanned" : "analyzed"}
+        {count(catalog.counts?.processedCount)} {local ? "scanned" : "analyzed"}
         <span aria-hidden="true"> · </span>
         {formatBytes(catalog.storage?.totalBytes)}
       </span>
@@ -281,7 +285,8 @@ function curationFromSaved(saved) {
 
 function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
   useMediaTicket();
-  const local = sourceKind === LOCAL_IMAGE_SOURCE_KIND;
+  const local = isLocalSource(sourceKind);
+  const localVideo = sourceKind === LOCAL_VIDEO_SOURCE_KIND;
   const initialQuery = local ? LOCAL_CURATION : PRIMARY_CURATION;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(initialQuery);
@@ -507,6 +512,32 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     }
   }
 
+  async function editVideoShot(record, operation) {
+    const signal = mutationAbortRef.current.signal;
+    if (reviewBusy || !reviewable(record)) return;
+    setReviewBusy(true);
+    setError("");
+    try {
+      const result = await catalogsApi.catalogsItemVideoShots(catalogId, token, {
+        method: "POST",
+        body: JSON.stringify({
+          recordId: record.id,
+          expectedContentHash: record.metadata.acquisition.contentHash,
+          ...operation,
+        }),
+        signal,
+      });
+      if (signal.aborted) return;
+      setSelectedIds(new Set());
+      await runRef.current?.();
+      if (!signal.aborted) setSelectedRecord(result.item);
+    } catch (err) {
+      if (!signal.aborted) setError(safeCatalogError(err, "edit the video shot"));
+    } finally {
+      if (!signal.aborted) setReviewBusy(false);
+    }
+  }
+
   async function submitBulkReview(decision) {
     const signal = mutationAbortRef.current.signal;
     const records = items.filter((record) => selectedIds.has(record.id) && reviewable(record))
@@ -613,7 +644,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         <div>
           <h3>Curate records</h3>
           <p className="muted">{local
-            ? "Review images in place. Keep or reject them without changing the source files."
+            ? (localVideo ? "Review and edit shots without changing the source videos." : "Review images in place. Keep or reject them without changing the source files.")
             : "Search analyzed records, review thumbnails, and reproduce seeded samples without loading the catalog into the browser."}</p>
         </div>
         <button className="primary-action" onClick={openCuration} type="button">Browse catalog</button>
@@ -860,6 +891,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
           const review = reviews[record.id];
           const label = record.metadata?.localSource?.relativePath ?? record.metadata?.caption ?? record.id;
           const availability = record.metadata?.acquisition?.availability;
+          const shot = localVideo ? record.metadata?.videoShot : null;
           const decisionLabel = review?.decision === "include" ? "Kept" : review?.decision === "exclude" ? "Rejected" : "Undecided";
           const tile = (
             <button className={`catalog-thumbnail-card catalog-thumbnail-card--${review?.decision ?? "default"}`}
@@ -870,6 +902,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
                   loading="lazy" src={catalogThumbnailUrl(catalogId, record.id)} />
               )}
               <span title={label}>{label}</span>
+              {shot ? <small>{formatCatalogVideoTime(shot.startUs)}–{formatCatalogVideoTime(shot.endUs)}</small> : null}
               <small>{local ? `${decisionLabel}${availability === "available" ? "" : ` · ${availability}`}`
                 : `${record.metadata?.analysis?.medium ?? record.metadata?.medium ?? "Unclassified"}${review ? ` · ${review.decision}` : ""}`}</small>
             </button>
@@ -894,6 +927,18 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         <aside className="catalog-record-inspector">
           <div className="catalog-section-heading"><h4>Inspect record</h4><button onClick={() => setSelectedRecord(null)} type="button">Close</button></div>
           <strong>{selectedRecord.metadata?.localSource?.relativePath ?? selectedRecord.id}</strong>
+          {localVideo && selectedRecord.metadata?.acquisition?.message ? (
+            <p className="muted">{selectedRecord.metadata.acquisition.message}</p>
+          ) : null}
+          {localVideo && reviewable(selectedRecord) && selectedRecord.metadata?.videoShot ? (
+            <CatalogVideoShotEditor
+              catalogId={catalogId}
+              disabled={reviewBusy}
+              key={`${selectedRecord.id}:${selectedRecord.metadata.acquisition.contentHash}`}
+              onEdit={(operation) => editVideoShot(selectedRecord, operation)}
+              record={selectedRecord}
+            />
+          ) : null}
           {(!local || selectedRecord.metadata?.caption) ? <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p> : null}
           {!local ? <code>{JSON.stringify(selectedRecord.metadata?.analysis ?? {}, null, 2)}</code> : null}
           <div className="catalog-record-review-actions">
@@ -1217,8 +1262,8 @@ export function DatasetCatalogsScreen() {
   }
 
   const analyzerEntries = useMemo(() => Object.entries(selected?.analyzerVersions ?? {}), [selected]);
-  const selectedIsLocalImages = selected?.sourceConfig?.kind === LOCAL_IMAGE_SOURCE_KIND;
-  const selectedSourceIsSchedulable = (selected?.sourceConfig?.kind === "parquet" || selectedIsLocalImages)
+  const selectedIsLocal = isLocalSource(selected?.sourceConfig?.kind);
+  const selectedSourceIsSchedulable = (selected?.sourceConfig?.kind === "parquet" || selectedIsLocal)
     && selected.sourceConfig.paths?.length === 1;
 
   return (
@@ -1273,15 +1318,16 @@ export function DatasetCatalogsScreen() {
               >
                 <option value="parquet">Parquet dataset folder</option>
                 <option value={LOCAL_IMAGE_SOURCE_KIND}>Local images (read-only)</option>
+                <option value={LOCAL_VIDEO_SOURCE_KIND}>Local videos (read-only)</option>
               </select>
-              <small className="muted" id="catalog-source-support">Local image folders support JPEG, PNG, and WebP, including subfolders.</small>
+              <small className="muted" id="catalog-source-support">Local folders include subfolders. Images support JPEG, PNG, and WebP. Videos support MP4, MOV, and WebM.</small>
             </label>
             <label className="settings-field">
-              <span>Source folder {createDraft.sourceKind !== LOCAL_IMAGE_SOURCE_KIND ? <small>(optional)</small> : null}</span>
+              <span>Source folder {!isLocalSource(createDraft.sourceKind) ? <small>(optional)</small> : null}</span>
               <span className="catalog-path-input">
                 <input
                   aria-label="Source folder"
-                  required={createDraft.sourceKind === LOCAL_IMAGE_SOURCE_KIND}
+                  required={isLocalSource(createDraft.sourceKind)}
                   onChange={(event) => setCreateDraft((draft) => ({ ...draft, sourcePath: event.target.value }))}
                   placeholder="Absolute source path"
                   value={createDraft.sourcePath}
@@ -1392,7 +1438,7 @@ export function DatasetCatalogsScreen() {
                     >
                       <Icon.Play /> Restart
                     </button>
-                  ) : selectedIsLocalImages && selected.processing?.state === "completed" ? (
+                  ) : selectedIsLocal && selected.processing?.state === "completed" ? (
                     <button className="secondary-action" disabled={Boolean(busy)}
                       onClick={() => changeProcessing("resume")} type="button">Rescan source folder</button>
                   ) : null}
@@ -1407,7 +1453,7 @@ export function DatasetCatalogsScreen() {
 
               <CatalogCuration key={selected.id} catalogId={selected.id} token={token}
                 sourceKind={selected.sourceConfig?.kind}
-                inventoryVersion={selectedIsLocalImages && selected.processing?.state === "completed"
+                inventoryVersion={selectedIsLocal && selected.processing?.state === "completed"
                   ? `${selected.processingControl?.revision}:${selected.processing.updatedAt}`
                   : null} />
 
@@ -1422,7 +1468,7 @@ export function DatasetCatalogsScreen() {
                 ) : <p className="muted">No source has been configured yet.</p>}
               </section>
 
-              {!selectedIsLocalImages ? <section className="catalog-detail-section" aria-labelledby="catalog-analyzers-title">
+              {!selectedIsLocal ? <section className="catalog-detail-section" aria-labelledby="catalog-analyzers-title">
                 <h3 id="catalog-analyzers-title">Analyzer configuration</h3>
                 <form className="catalog-analyzer-form" onSubmit={saveAnalyzerConfig}>
                   <div className="catalog-analyzer-toggles">

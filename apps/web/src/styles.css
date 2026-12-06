@@ -491,6 +491,28 @@
   white-space: pre-wrap;
 }
 
+.catalog-video-editor {
+  display: grid;
+  gap: 12px;
+}
+
+.catalog-video-editor video {
+  width: 100%;
+  max-height: 320px;
+  background: #111;
+}
+
+.catalog-video-bounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.catalog-video-bounds > div {
+  display: grid;
+  gap: 6px;
+}
+
 .catalog-record-review-actions {
   align-items: center;
   display: flex;

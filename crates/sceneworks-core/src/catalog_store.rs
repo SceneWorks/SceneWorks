@@ -1055,6 +1055,12 @@ impl Catalog {
                 // A transient read failure cannot tell us that bytes changed.
                 // Keep the previous fingerprint and review for the next scan.
                 let availability = record.metadata["acquisition"]["availability"].clone();
+                let video_source_stamp =
+                    if incoming.is_some() && record.metadata.get("videoShot").is_some() {
+                        record.metadata.pointer("/localSource/modifiedNs").cloned()
+                    } else {
+                        None
+                    };
                 record = NewCatalogRecord {
                     id: old.id,
                     image_path: old.image_path,
@@ -1064,6 +1070,9 @@ impl Catalog {
                     metadata: old.metadata.clone(),
                 };
                 record.metadata["acquisition"]["availability"] = availability;
+                if let Some(stamp) = video_source_stamp {
+                    record.metadata["localSource"]["modifiedNs"] = stamp;
+                }
                 if record.metadata == old.metadata
                     && record.thumbnail_path.as_ref() == old.thumbnail_path.as_ref()
                 {
@@ -2076,10 +2085,10 @@ impl Catalog {
         let mut normalized = state.clone();
         if let Some(source) = normalized.source_config.as_mut() {
             normalize_source_config(source)?;
-            if source.kind == crate::catalog_local_sources::LOCAL_IMAGE_SOURCE_KIND {
+            if crate::catalog_local_sources::is_read_only_local_source(&source.kind) {
                 let [path] = source.paths.as_slice() else {
                     return Err(CatalogError::InvalidCatalog(
-                        "Local images require exactly one source folder".to_owned(),
+                        "Local catalogs require exactly one source folder".to_owned(),
                     ));
                 };
                 crate::catalog_local_sources::require_disjoint_catalog_paths(self.root(), path)?;
@@ -2287,7 +2296,7 @@ impl Catalog {
         let local_rescan = actual.state == CatalogProcessingState::Completed
             && desired_state == CatalogProcessingDesiredState::Running
             && self.contract_state()?.source_config.is_some_and(|source| {
-                source.kind == crate::catalog_local_sources::LOCAL_IMAGE_SOURCE_KIND
+                crate::catalog_local_sources::is_read_only_local_source(&source.kind)
             });
         if !(valid || local_rescan) {
             return Err(CatalogError::Conflict(

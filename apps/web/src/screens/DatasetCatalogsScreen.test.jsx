@@ -962,6 +962,75 @@ describe("DatasetCatalogsScreen", () => {
     expect(button("Rescan source folder")).toBeTruthy();
   });
 
+  it("shows source-bounded video previews, exact frame trims, splits, and shared keyboard review", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    let record = {
+      id: "shot-1",
+      thumbnailPath: "thumbnails/local-videos/preview.jpg",
+      metadata: {
+        localSource: { relativePath: "nested/source.mp4" },
+        acquisition: { availability: "available", contentHash: "shot-hash" },
+        videoShot: {
+          startFrame: 3, endFrame: 12, frameCount: 20, startUs: 375000,
+          endUs: 1500000, durationUs: 2500000,
+        },
+      },
+    };
+    const originalFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/curation/query")) return response({ items: [record], reviews: [], totalCount: 1 });
+      if (path.endsWith("/video-shots")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        record = {
+          ...record,
+          metadata: {
+            ...record.metadata,
+            acquisition: { availability: "available", contentHash: "edited-shot-hash" },
+            videoShot: { ...record.metadata.videoShot, endFrame: 8, endUs: 1000000 },
+          },
+        };
+        return response({ item: record });
+      }
+      return originalFetch(url, options);
+    });
+    await remountWithFakeTimers();
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    const tile = container.querySelector(".catalog-thumbnail-card");
+    expect(tile.textContent).toContain("0:00.375–0:01.500");
+    await act(async () => tile.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
+    expect(requests.find((entry) => entry.path.endsWith("/shot-1/review")).body)
+      .toMatchObject({ decision: "include", expectedContentHash: "shot-hash" });
+    await act(async () => tile.click());
+    const video = container.querySelector("video");
+    expect(new URL(video.src).pathname).toBe("/api/v1/catalogs/cat-1/records/shot-1/video");
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
+    expect(video.currentTime).toBe(0.375);
+    expect(button("Split at playhead").disabled).toBe(false);
+    await act(async () => {
+      video.currentTime = 0.625;
+      button("Split at playhead").click();
+    });
+    expect(requests.find((entry) => entry.path.endsWith("/video-shots")).body).toEqual({
+      recordId: "shot-1", expectedContentHash: "shot-hash", operation: "split", atUs: 625000,
+    });
+    const editedVideo = container.querySelector("video");
+    await act(async () => editedVideo.dispatchEvent(new Event("loadedmetadata")));
+    await act(async () => {
+      editedVideo.currentTime = 0.75;
+      button("Use playhead for end").click();
+    });
+    await act(async () => button("Apply trim").click());
+    expect(requests.filter((entry) => entry.path.endsWith("/video-shots")).at(-1).body).toEqual({
+      recordId: "shot-1", expectedContentHash: "edited-shot-hash", operation: "trim",
+      start: { frame: 3 }, end: { atUs: 750000 },
+    });
+  });
+
   it("creates and attaches catalogs from typed absolute browser-safe paths", async () => {
     const set = (input, value) => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, value);
