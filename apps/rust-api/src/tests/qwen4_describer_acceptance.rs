@@ -484,6 +484,225 @@ async fn execute(
     Ok(done)
 }
 
+/// SW-7456: one controlled sequence, one actual catalog caption job, and one real decode.
+pub(super) async fn exercise_video_motion(
+    api: &Api,
+    state: &crate::AppState,
+    worker: &sceneworks_worker::Settings,
+    root: &Path,
+    hub: &Path,
+    receipt: &mut Value,
+) -> Result<()> {
+    use sceneworks_core::request_validation::utility_validation::{
+        MAX_VIDEO_MOTION_FRAMES, VIDEO_MOTION_DESCRIBE_PROMPT, VIDEO_MOTION_DESCRIBE_TASK,
+    };
+
+    const TIER: &str = "q4";
+    const MANUAL: &str = "This manually entered training caption must survive generation.";
+    receipt["catalogId"] = json!(MODEL_ID);
+    receipt["variant"] = json!(TIER);
+    receipt["compiledManifestSha256"] = json!(sha(
+        &serde_json::to_vec(&model_entry(MODEL_ID)?).map_err(|e| e.to_string())?
+    ));
+
+    let source = root.join("source-video");
+    std::fs::create_dir(&source).map_err(|e| e.to_string())?;
+    let clip = source.join("sequence.mp4");
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let encoded = tokio::process::Command::new(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-filter_complex_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x181b23:s=320x192:r=12:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xf22331:s=64x64:r=12:d=2",
+            "-filter_complex",
+            "[0:v][1:v]overlay=x='24+96*t':y=64:eval=frame:shortest=1[out]",
+            "-map",
+            "[out]",
+            "-an",
+            "-c:v",
+            "mpeg4",
+            "-g",
+            "1",
+            "-threads",
+            "1",
+            "-q:v",
+            "2",
+        ])
+        .arg(&clip)
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    require(
+        encoded.status.success(),
+        format!(
+            "clip fixture encoding: {}",
+            String::from_utf8_lossy(&encoded.stderr)
+        ),
+    )?;
+    let original = std::fs::read(&clip).map_err(|e| e.to_string())?;
+    let (status, catalog) = send(
+        api,
+        "POST",
+        "/api/v1/catalogs",
+        json!({
+            "name":"Motion caption acceptance",
+            "path": state.settings.data_dir.join("motion-catalog"),
+            "sourceConfig":{"kind":"local_videos", "paths":[source], "options":{}},
+        }),
+    )
+    .await?;
+    require(status == 201, format!("catalog create: {status} {catalog}"))?;
+    let catalog_id = field(&catalog, "id")?;
+    tokio::time::timeout(
+        Duration::from_secs(120),
+        state.catalog_scan_supervisor.wait_for_idle(),
+    )
+    .await
+    .map_err(|_| "local video catalog scan timed out")?;
+    let catalog_route = format!("/api/v1/catalogs/{catalog_id}");
+    let page = api
+        .json(
+            "POST",
+            &format!("{catalog_route}/curation/query"),
+            json!({"limit":10}),
+        )
+        .await?;
+    let records = page["items"]
+        .as_array()
+        .ok_or("catalog query has no records")?;
+    require(
+        records.len() == 1,
+        format!("fixture must be one shot: {page}"),
+    )?;
+    let record = &records[0];
+    let record_id = field(record, "id")?;
+    let content_hash = field(&record["metadata"]["acquisition"], "contentHash")?;
+    let route = format!("{catalog_route}/records/{record_id}/video-caption");
+    let manual = api
+        .json(
+            "PUT",
+            &route,
+            json!({"expectedContentHash":content_hash,"text":MANUAL}),
+        )
+        .await?;
+    require(manual["manual"] == MANUAL, "manual caption was not saved")?;
+    receipt["install"] = install(api, worker, root, TIER, hub).await?;
+    save(root, "receipt.json", receipt)?;
+    let (status, job) = send(
+        api,
+        "POST",
+        &route,
+        json!({
+            "expectedContentHash":content_hash, "model":DESCRIBER.repo, "variant":TIER,
+        }),
+    )
+    .await?;
+    require(
+        status == 201,
+        format!("motion caption enqueue: {status} {job}"),
+    )?;
+    let job_id = field(&job, "id")?;
+    let stored = state
+        .jobs_store
+        .get_job(job_id)
+        .map_err(|e| e.to_string())?;
+    let payload = &stored.payload;
+    require(
+        payload.get("task") == Some(&json!(VIDEO_MOTION_DESCRIBE_TASK))
+            && payload.get("prompt") == Some(&json!(VIDEO_MOTION_DESCRIBE_PROMPT))
+            && payload.get("catalogVideoCaption")
+                == Some(&json!({
+                    "catalogId":catalog_id, "recordId":record_id, "contentHash":content_hash,
+                })),
+        "worker job does not contain the fixed caption instruction and shot identity",
+    )?;
+    let frames = payload
+        .get("imagePaths")
+        .and_then(Value::as_array)
+        .ok_or("missing ordered samples")?;
+    require(
+        (2..=MAX_VIDEO_MOTION_FRAMES).contains(&frames.len()),
+        "wrong motion sample count",
+    )?;
+    let mut red_centers = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        let path = frame.as_str().ok_or("sample has no path")?;
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+            .map_err(|e| e.to_string())?
+            .to_rgb8();
+        let (sum, count) = image
+            .enumerate_pixels()
+            .filter(|(_, _, pixel)| pixel[0] > 140 && pixel[1] < 90 && pixel[2] < 90)
+            .fold((0_u64, 0_u64), |(sum, count), (x, _, _)| {
+                (sum + u64::from(x), count + 1)
+            });
+        require(count > 0, format!("red square absent from sample {index}"))?;
+        red_centers.push(sum / count);
+        std::fs::write(root.join(format!("motion-sample-{index}.jpg")), bytes)
+            .map_err(|e| e.to_string())?;
+    }
+    require(
+        red_centers.windows(2).all(|pair| pair[0] < pair[1]),
+        format!("frames are not chronological: {red_centers:?}"),
+    )?;
+
+    let done = execute(api, worker, &job, "completed", root, "video-motion", TIER).await?;
+    let caption = field(&done["result"], "refinedPrompt")?;
+    let checkpoint = api.json("GET", &route, Value::Null).await?;
+    let persisted = api.json("GET", &route, Value::Null).await?;
+    let manual_preserved = checkpoint["manual"] == MANUAL && persisted["manual"] == MANUAL;
+    let source_unchanged = std::fs::read(&clip).map_err(|e| e.to_string())? == original;
+    // Check the controlled subject and motion, allowing natural phrasing and without claiming
+    // that this one clip establishes caption quality across video types.
+    let lower = caption.to_ascii_lowercase();
+    let words: Vec<_> = lower
+        .split(|character: char| !character.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let visible_motion = words.contains(&"red")
+        && ["square", "rectangle", "block", "box"]
+            .iter()
+            .any(|word| words.contains(word))
+        && ["mov", "shift", "slid", "travel", "glid", "travers", "cross"]
+            .iter()
+            .any(|&verb| words.iter().any(|word| word.starts_with(verb)))
+        && !words
+            .windows(3)
+            .any(|words| words == ["right", "to", "left"]);
+    receipt["motionCaption"] = json!({
+        "jobId":job_id, "backend":"cuda", "caption":caption,
+        "contentHash":content_hash, "sourceSha256":sha(&original), "sourceUnchanged":source_unchanged,
+        "redSquareSampleX":red_centers, "manualPreserved":manual_preserved,
+        "visibleMotionDescribed":visible_motion,
+    });
+    require(
+        checkpoint["generated"] == caption
+            && persisted["generated"] == caption
+            && persisted["contentHash"] == content_hash
+            && persisted["jobId"].is_null(),
+        format!("generated caption did not persist to the shot: {persisted}"),
+    )?;
+    require(
+        manual_preserved && source_unchanged,
+        "caption generation altered the manual caption or source video",
+    )?;
+    require(
+        visible_motion,
+        format!("caption did not describe the moving red square: {caption}"),
+    )
+}
+
 /// The inputs both features read: a dataset of the two fixture scenes and both as project assets.
 pub(super) struct Inputs {
     project: String,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { removeQwen4Hubs, QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, qwen4Dispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES } from './load-progress-acceptance.mjs';
+import { removeQwen4Hubs, QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, qwen4Dispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
   assert.equal(admission(env,'darwin'),'tests::load_progress_acceptance::image_mlx');
@@ -446,6 +446,23 @@ test('a Qwen4 tier install requests only its own folder and the shared block dra
   const manifest = [{id:'vision_describe_qwen4_35b_a3b', downloads:[{repo:'A/x', revision:'a'.repeat(40), variant:'q4', files:['q8/model.safetensors']}]}];
   await assert.rejects(qwen4InstallPlan('qwen4_q4', 'darwin', manifest), /lie in q4/);
   await assert.rejects(qwen4InstallPlan('sensenova_q4', 'darwin'), /Qwen4 case/);
+});
+
+test('video motion selects only its ignored CUDA test and installs the pinned q4 tier', async () => {
+  const input = {profile:'load-progress-acceptance',ref:env.LOAD_PROGRESS_SOURCE_SHA,inference_sha:env.LOAD_PROGRESS_INFERENCE_SHA,backend:'candle',moss_options_json:JSON.stringify({case:VIDEO_MOTION_CASE,build_only:false})};
+  assert.equal(dispatchOptions(input, input.ref).case, VIDEO_MOTION_CASE);
+  assert.throws(() => dispatchOptions({...input, backend:'mlx'}, input.ref), /CUDA case needs Windows/);
+  const windows = {...env, LOAD_PROGRESS_CASE:VIDEO_MOTION_CASE, LOAD_PROGRESS_OUTPUT:'D:/proof', SCENEWORKS_GPU_ID:'1', CUDA_VISIBLE_DEVICES:'1', NVIDIA_VISIBLE_DEVICES:'1', CUDA_DEVICE_ORDER:'PCI_BUS_ID'};
+  assert.equal(admission(windows, 'win32'), 'tests::load_progress_acceptance::qwen4_video_motion');
+  assert.throws(() => admission({...windows, SCENEWORKS_GPU_ID:'0'}, 'win32'), /GPU_ID=1/);
+  assert.deepEqual(qwen4Dispatch(VIDEO_MOTION_CASE, 'cuda'), qwen4Dispatch('qwen4_q4', 'cuda'));
+  assert.deepEqual(await qwen4InstallPlan(VIDEO_MOTION_CASE, 'win32'), await qwen4InstallPlan('qwen4_q4', 'win32'));
+  assert(!CUDA_CASES.includes(VIDEO_MOTION_CASE));
+  const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
+  assert.match(workflow, /options: \[[^\]]*qwen4_video_motion/);
+  assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
+  const rust = await readFile(new URL('../apps/rust-api/src/tests/load_progress_acceptance.rs',import.meta.url),'utf8');
+  assert.match(rust, /#\[ignore = "SW-7456 [^"]+"\]\s*async fn qwen4_video_motion\(\)/);
 });
 
 test('the metadata dry run resolves concrete files and proves other tiers are not requested', async () => {

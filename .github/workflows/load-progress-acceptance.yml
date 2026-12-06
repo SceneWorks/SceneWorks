@@ -48,10 +48,10 @@ on:
         required: true
         type: string
       case:
-        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; qwen4_* installs and runs one Qwen4 tier (SW-F394 AT5); cuda_all shares one build
+        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; qwen4_video_motion runs one CUDA clip caption; other qwen4 cases verify image describers; cuda_all shares one build
         required: true
         type: choice
-        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, qwen4_q4, qwen4_q8, qwen4_bf16]
+        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, qwen4_video_motion, qwen4_q4, qwen4_q8, qwen4_bf16]
       backend:
         description: Legacy MLX requires dev Mac go; SenseNova defaults to secondary, mac_go selects primary; CUDA preserves GPU1; cpu accepts only ort_cpu
         required: true
@@ -190,6 +190,13 @@ jobs:
           else
             node scripts/load-progress-acceptance.mjs
           fi
+      - name: Check FFmpeg for the catalog clip fixture
+        if: ${{ inputs.case == 'qwen4_video_motion' && inputs.backend == 'cuda' && !inputs.build_only }}
+        shell: powershell
+        run: |
+          $ffmpeg = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction Stop).Source
+          & $ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw 'Clip fixture requires the runner FFmpeg' }
       - name: Compile then execute the selected bounded CUDA jobs
         if: ${{ inputs.backend == 'cuda' }}
         shell: cmd
