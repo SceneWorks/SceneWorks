@@ -1060,6 +1060,53 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).not.toContain("20.0 GiB");
   });
 
+  it("keeps one training continuation action and preserves its form across Queue refreshes", async () => {
+    root = createRoot(container);
+    const job = {
+      id: "completed-training", type: "lora_train", status: "completed", attempts: 1,
+      payload: { dryRun: false, plan: { target: { outputKind: "lora" }, config: { steps: 500 } } },
+      result: { stepsCompleted: 500 },
+    };
+    const jobAction = vi.fn(async () => true);
+    const refresh = async (tick) => act(async () => root.render(withAppContext({
+      filteredJobs: [{ ...job, updatedAt: `2026-12-06T12:00:${String(tick).padStart(2, "0")}Z` }],
+      gpuOptions: ["auto"], projects: [], requestedGpu: "auto", projectFilter: "all",
+      visibleWorkers: [], jobAction,
+    }, <QueueScreen />)));
+    const actionButtons = () => [...container.querySelectorAll(".worker-progress-card__actions button")];
+
+    for (let tick = 0; tick < 5; tick += 1) {
+      await refresh(tick);
+      expect(container.querySelectorAll(".worker-progress-card")).toHaveLength(1);
+      expect(actionButtons().map((button) => button.textContent))
+        .toEqual(["Continue training", "Restart from step 0", "Duplicate"]);
+    }
+
+    await act(async () => actionButtons()[0].click());
+    const form = container.querySelector('[aria-label="Continue training"]');
+    const input = form.querySelector("input");
+    act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, "250");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    for (let tick = 5; tick < 10; tick += 1) {
+      await refresh(tick);
+      expect(container.querySelectorAll(".training-continue-form")).toHaveLength(1);
+      expect(container.querySelector(".training-continue-form")).toBe(form);
+      expect(input.value).toBe("250");
+      expect(actionButtons().map((button) => button.textContent))
+        .toEqual(["Start continued run", "Cancel", "Restart from step 0", "Duplicate"]);
+    }
+
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(jobAction).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: job.id, updatedAt: "2026-12-06T12:00:09Z" }),
+      "continue-training", { body: { additionalSteps: 250 } },
+    );
+    expect(actionButtons().map((button) => button.textContent))
+      .toEqual(["Continue training", "Restart from step 0", "Duplicate"]);
+  });
+
   it("keeps replay actions and refusals inside their job cards and gates unsupported history", async () => {
     root = createRoot(container);
     const supported = { id: "can-replay", type: "image_generate", status: "completed", payload: {}, exactReplay: { supported: true } };
