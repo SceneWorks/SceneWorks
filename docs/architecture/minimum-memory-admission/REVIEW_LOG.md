@@ -10,6 +10,7 @@ approve the requirements; only Michael does.
 | Draft | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-05 | First draft, written against `main` `f9dd64cb4f` after four read-only code traces (image; video and training; describers; evidence and verification). |
+| 0.3 | 2026-12-05 | Michael's round 1 correction below: the measurement counts now cover the whole capture corpus, not only the runtime store. |
 | 0.2 | 2026-12-05 | Round 0 dispositions below. Main changes: cell includes job mode, variant and decoder; a new scaling rule for optimized anchors; anchor rows carry component bytes and architecture facts; the API checks capacity before binding capture; the worker checks the live budget before the source guard; D7 now keeps ctime; D10 and D11 added; campaign recomputed. |
 
 ## Round 0: internal adversarial review of draft 0.1 (2026-12-05)
@@ -41,3 +42,9 @@ in the code before accepting them.
 | R0-19 | MINOR | Factual slips: the statement date, the matrix line count, a `base_admission.rs` citation pointing at test code, a stale doc comment in `estimates.rs:647`. | **Accepted.** Date removed (the starting session recorded it as 2026-12-06, after this baseline); line count about 236k; citation now `:559-581`; the stale comment is listed in plan §6. |
 | R0-20 | MINOR | Labels used without definition (SGA, APP-4, ADM-*, DEC-8, decision-diff, basis values, fail-closed family, anchor geometry, `TieredDescriber`). | **Accepted.** §2 defines them; §8 explains `TieredDescriber`. |
 | R0-Q1 | Question | Are the Candle H3 optimized rows measured or estimated? Their source name contains "estimated-ladder". | **Resolved: measured.** The evidence files (`docs/calibration/sw-f363-candle/*-optimized-evidence.json`) record `"execution": "executed"` and per-phase device peak measurements; "estimated-ladder" is part of the calibration identity string, not the method. |
+
+## Round 1: Michael (2026-12-05)
+
+| # | Finding | Disposition |
+|---|---|---|
+| R1-1 | "This CAN'T be true: only 7 have a fully optimized measurement. I have run countless real-weight runs across almost every model." | **Accepted; the draft was wrong.** Draft 0.2 counted only `config/memory-anchors.json`, which keeps one unbounded derivation anchor per cell, and counted only captures with all four bounded measures engaged. Re-counted over the whole corpus on `main` (all campaign branches are merged): 426 executed captures, 61 models, 293 (model, backend, tier) combinations; 84 combinations have a capture with every measure the engine implements for that model engaged, 147 were captured only in shallower compositions, 62 could not be classified. Table: [evidence/executed-captures.md](evidence/executed-captures.md). §3.3 rewritten; E1 and MMA-2 now promote the existing fully optimized captures; E9 and the campaign count only cells still missing one (about 690–790 captures, down from 770–870). |

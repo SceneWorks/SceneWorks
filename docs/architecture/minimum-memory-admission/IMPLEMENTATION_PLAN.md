@@ -1,6 +1,6 @@
 # Minimum-memory admission: implementation plan
 
-**Status:** draft 0.2, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
+**Status:** draft 0.3, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
 Michael approves a reviewed draft, this plan becomes one SW feature written with a single `create_work`
 call, every item `ready`, with the `blocked_by` edges below.
 
@@ -59,8 +59,9 @@ size: low to medium.
 
 - **Goal:** the extractor writes component bytes, architecture facts and full cell identity (mode, variant,
   decoder) into every image and video anchor row, reading the pinned artifacts' file sizes and configs at
-  extraction time. With those, the existing law derives the optimized composition from resident and staged
-  anchors (D5) with no files at runtime. LoRA and import records gain a recorded size. The matrix publishes
+  extraction time. It promotes every fully optimized capture already in the corpus (84 combinations,
+  REQUIREMENTS §3.3) to an optimized row. For the rest, the existing law derives the optimized composition
+  from resident and staged anchors (D5) with no files at runtime. LoRA and import records gain a recorded size. The matrix publishes
   minimum, basis and source per cell, plus the resident-versus-optimized difference where both exist.
 - **Acceptance:**
   - Every image and video cell with a derivable anchor reports a minimum with basis `anchor_derived` in a
@@ -250,12 +251,12 @@ left out, so the image and video count is a range.
 
 | Job kind | Optimized captures | Resident captures (cells with no anchor) | Minutes per capture (load + a few steps) |
 |---|---|---|---|
-| Image and video | ~400–450 (331 tier/backend combinations × modes, less the 7 measured) | ~150–200 | 3–10 |
+| Image and video | ~320–370 (331 tier/backend combinations × modes, less the 84 already captured fully optimized) | ~150–200 | 3–10 |
 | LLM / VLM | ~40 (about 7 models × 3 tiers × 2 backends) | ~40 | 2–5 |
 | Training | ~50 (trainable families × backends × adapter or full) | ~50 | 5–15 |
 | Audio and other | ~20 | ~20 | 3–10 |
 
-Total: about 770–870 captures. At the per-capture minutes above that is roughly 40–150 runner-hours. Spread
+Total: about 690–790 captures. At the per-capture minutes above that is roughly 35–135 runner-hours. Spread
 over the CUDA runners and the two Mac runners, that is about 2–6 days of wall time, plus weight downloads for
 the 93 combinations with no retained evidence. The runner count comes from the live inventory at dispatch,
 not from this table.

@@ -1,6 +1,6 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.2, for review. Nothing here is tracked in CodeGraph yet; items are created only after
+**Status:** draft 0.3, for review. Nothing here is tracked in CodeGraph yet; items are created only after
 Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -88,13 +88,27 @@ So a machine that can never run a model can download it in full, verify it, and 
 
 ### 3.3 The recorded numbers cannot be used without files today
 
-- **Coverage.** In `config/memory-anchors.json`: 331 image and video (model, tier, backend) combinations,
-  157 Candle and 174 MLX. 218 have a derivation anchor (37 of those carry an `underivedReason`); 113 are
-  `analyticOnly` (93 with no retained evidence). **7 have a fully optimized measurement:** six
-  `minimax_h3_image` regime rows and one `ltx_2_5` MLX bf16 row stored among the ordinary anchors. All are
-  text-to-image or text-to-video.
+- **The measurements exist.** `main` holds 426 executed real-weight captures (every JSON record under
+  `docs/calibration/` and in `docs/generated/memory-calibration-evidence.json`), covering 61 models and 293
+  (model, backend, tier) combinations; every memory-campaign branch on the remote is merged. Of those
+  combinations, **84 have a capture with every measure the engine implements for that model engaged** —
+  a fully optimized measurement — 147 were captured only in resident, staged or partly bounded
+  compositions, and 62 have no implemented-measure row in the generated matrix to classify them against.
+  The per-combination table is in [evidence/executed-captures.md](evidence/executed-captures.md).
+- **The runtime store does not hold them.** `config/memory-anchors.json` keeps one derivation anchor per
+  cell, and the image law needs that anchor to be unbounded (next bullet), so the extractor keeps the
+  resident or staged capture and leaves deeper captures in the corpus. The store has 331 image and video
+  combinations (157 Candle, 174 MLX): 218 with a derivation anchor (37 of those carry an
+  `underivedReason`) and 113 `analyticOnly` (93 with no retained evidence). Only 7 of its rows are fully
+  optimized captures: six `minimax_h3_image` regime rows and one `ltx_2_5` MLX bf16 anchor. The matrix
+  shows bounded rungs as "Anchored" because it **derives** them from the one anchor, not because they
+  were measured.
 - **Job kinds.** The store has no rows for LLM and vision-language models, training or audio; its schema
-  covers the image and video routing catalog only (`memory_anchor.rs:24-33`).
+  covers the image and video routing catalog only (`memory_anchor.rs:24-33`). Some of those models have
+  hand-entered numbers in `evidence.json` instead (for example `minMemoryGbByTier` for the describers;
+  Qwen4's are marked `measured: true` on the SW-F394 branch), and Iris training has its constant table.
+  Peak memory reported by other real-weight runs (Tier 2 A/B, acceptance and real-weights workflows) is
+  not recorded in any evidence file.
 - **The law cannot scale an optimized anchor.** The image law returns nothing for an anchor measured with
   tiled decode, chunked attention or a windowed transformer (`memory_anchor.rs:4556-4561`, MLX
   `:4680-4686`); this is deliberate, and the video law has the same guard (`:46-52`). It derives an
@@ -287,7 +301,10 @@ trainer block swap) the engine may lack an equivalent measure that would lower t
 ### E1 — One minimum per cell, recorded with the measurements, usable without files
 
 Every shipped cell has one minimum source in the anchor store (D1): its optimized anchor when measured;
-otherwise its resident or staged anchor derived into the optimized composition (D5). Every anchor row the
+otherwise its resident or staged anchor derived into the optimized composition (D5). The extractor
+promotes every fully optimized capture already in the corpus (the 84 combinations in
+[evidence/executed-captures.md](evidence/executed-captures.md)) to an optimized row, alongside the cell's
+derivation anchor, so existing measurements are used before anything is re-captured. Every anchor row the
 minimum uses carries the facts the law needs: component bytes at the row's tier, architecture facts, the
 measured composition, the anchor geometry and the cell identity. The capture and extraction tooling writes
 them; it may read model files and configs while doing so. The runtime reads none.
@@ -414,7 +431,8 @@ one byte of a file with a new modification time causes exactly one re-hash.
 
 ### E9 — Every shipped cell has a measured minimum at feature end
 
-At feature completion every shipped cell of every lane in §4 has a measured optimized anchor. Where a cell
+At feature completion every shipped cell of every lane in §4 has a measured optimized anchor. Captures
+already in the corpus count; the campaign measures only the cells still missing one. Where a cell
 has no anchor at all, the same capture run also records its resident anchor, so the cell has both anchors
 the evidence rule calls for. Captures run once, at the end, through the existing campaign workflow on the
 CUDA and Mac runners. A cell the runners cannot capture (for example gated weights the runners cannot
