@@ -2064,8 +2064,7 @@ pub(crate) struct ExternalDatasetOutput {
     dataset: CatalogDirectory,
     pub(crate) media: CatalogDirectory,
     media_subdir: &'static str,
-    datasets_path: PathBuf,
-    strict: bool,
+    workspace: PathBuf,
 }
 
 const TRAINING_DATASETS_DIRECTORY: &str = "training/datasets";
@@ -2077,15 +2076,15 @@ impl ExternalDatasetOutput {
         media_subdir: &'static str,
         protected_source: Option<&Path>,
     ) -> ProjectStoreResult<Self> {
-        let datasets_path = workspace.join(TRAINING_DATASETS_DIRECTORY);
-        let datasets = if let Some(source) = protected_source {
+        if let Some(source) = protected_source {
             validate_protected_dataset_destination(workspace, source)?;
-            let work_directory = CatalogDirectory::open(&fs::canonicalize(workspace)?)?;
-            work_directory.directory(Path::new(TRAINING_DATASETS_DIRECTORY), true)?
-        } else {
-            fs::create_dir_all(&datasets_path)?;
-            CatalogDirectory::open(&fs::canonicalize(&datasets_path)?)?
-        };
+        }
+        // Catalog output always uses the opened workspace to descend through
+        // training/datasets. The presence of a selected local source adds a
+        // disjointness check, but does not determine path confinement.
+        let workspace = fs::canonicalize(workspace)?;
+        let work_directory = CatalogDirectory::open(&workspace)?;
+        let datasets = work_directory.directory(Path::new(TRAINING_DATASETS_DIRECTORY), true)?;
         let dataset = datasets.create_new_directory(dataset_id)?;
         let media = dataset
             .create_new_directory(media_subdir)
@@ -2097,24 +2096,24 @@ impl ExternalDatasetOutput {
             dataset,
             media,
             media_subdir,
-            datasets_path,
-            strict: protected_source.is_some(),
+            workspace,
         })
     }
 
     pub(crate) fn publish(
         &self,
-        workspace: &Path,
+        registered_workspace: &Path,
         dataset: &TrainingDataset,
     ) -> ProjectStoreResult<()> {
+        if fs::canonicalize(registered_workspace).ok().as_deref() != Some(&self.workspace) {
+            return Err(ProjectStoreError::Conflict(
+                "The workspace location changed while copying the dataset.".to_owned(),
+            ));
+        }
         self.dataset
             .write_new(DATASET_MANIFEST_NAME, &serde_json::to_vec_pretty(dataset)?)?;
-        let current = if self.strict {
-            let root = CatalogDirectory::open(&fs::canonicalize(workspace)?)?;
-            root.directory(Path::new(TRAINING_DATASETS_DIRECTORY), false)?
-        } else {
-            CatalogDirectory::open(&fs::canonicalize(&self.datasets_path)?)?
-        };
+        let root = CatalogDirectory::open(&self.workspace)?;
+        let current = root.directory(Path::new(TRAINING_DATASETS_DIRECTORY), false)?;
         let current_dataset = current.directory(Path::new(&dataset.id), false)?;
         let current_media = current_dataset.directory(Path::new(self.media_subdir), false)?;
         if !self.datasets.same_directory(&current)?
@@ -2126,9 +2125,9 @@ impl ExternalDatasetOutput {
             ));
         }
         index_dataset(
-            workspace,
+            &self.workspace,
             dataset,
-            &dataset_manifest_path(workspace, &dataset.id),
+            &dataset_manifest_path(&self.workspace, &dataset.id),
         )
     }
 
@@ -2153,12 +2152,19 @@ impl ExternalDatasetOutput {
     }
 }
 
+pub fn protected_dataset_write_paths(workspace: &Path) -> [PathBuf; 2] {
+    [
+        workspace.join("project.db"),
+        workspace.join(TRAINING_DATASETS_DIRECTORY),
+    ]
+}
+
 pub fn validate_protected_dataset_destination(
     workspace: &Path,
     source: &Path,
 ) -> ProjectStoreResult<()> {
-    for relative in [TRAINING_DATASETS_DIRECTORY, "project.db"] {
-        require_disjoint_catalog_paths(&workspace.join(relative), source).map_err(|_| {
+    for path in protected_dataset_write_paths(workspace) {
+        require_disjoint_catalog_paths(&path, source).map_err(|_| {
             ProjectStoreError::BadRequest(
                 "Choose a workspace whose training files and database are outside the read-only catalog source."
                     .to_owned(),
@@ -3263,6 +3269,39 @@ mod tests {
         let store = TrainingDatasetStore::new(project_path.to_path_buf());
         store.save_dataset(&dataset).expect("save dataset");
         store
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_catalog_output_refuses_a_workspace_alias_changed_before_publication() {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("original");
+        let redirected = scratch.path().join("redirected");
+        let alias = scratch.path().join("workspace");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&redirected).unwrap();
+        std::os::unix::fs::symlink(&original, &alias).unwrap();
+        let output = ExternalDatasetOutput::create(&alias, "ds_test", "images", None).unwrap();
+        output
+            .media
+            .write_new("item_1.png", b"staged image")
+            .unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dataset = saved_dataset(fixture.path())
+            .get_dataset("proj", "ds_test")
+            .unwrap();
+        fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&redirected, &alias).unwrap();
+
+        assert!(matches!(
+            output.publish(&alias, &dataset),
+            Err(ProjectStoreError::Conflict(_))
+        ));
+        output.cleanup(&dataset.id);
+
+        assert!(!dataset_root(&original, &dataset.id).exists());
+        assert!(!original.join("project.db").exists());
+        assert!(fs::read_dir(&redirected).unwrap().next().is_none());
     }
 
     #[test]

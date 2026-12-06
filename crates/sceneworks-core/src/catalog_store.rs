@@ -791,46 +791,60 @@ impl Catalog {
     pub fn probe_source_config(root: &Path) -> CatalogResult<Option<CatalogSourceConfig>> {
         let root = canonical_catalog_root(root)?;
         let database_path = root.join(CATALOG_DATABASE_FILE);
-        let metadata = fs::symlink_metadata(&database_path)?;
-        if !metadata.is_file() || crate::safe_path::is_link_or_reparse_point(&metadata) {
+        check_catalog_database_file(&database_path)?;
+        verify_catalog_wal_inactive(&root)?;
+        let connection = open_catalog_source_reader(&database_path, true)?;
+        let payload = query_catalog_source_payload(&connection, &database_path)?;
+        verify_catalog_wal_inactive(&root)?;
+        parse_contract_payload(&database_path, SOURCE_CONFIG_METADATA_KEY, payload)
+    }
+
+    /// Read the verified identity's source configuration without catalog migrations.
+    /// An already attached catalog can have an active WAL, so use a SQLite read-only
+    /// connection to see the live metadata rather than ignoring the WAL.
+    pub fn read_attached_source_config(
+        root: &Path,
+        expected_id: &str,
+    ) -> CatalogResult<Option<CatalogSourceConfig>> {
+        let root = canonical_catalog_root(root)?;
+        let descriptor = read_manifest(&root)?;
+        if descriptor.id != expected_id {
             return Err(CatalogError::InvalidCatalog(
-                "Catalog database must be a regular file".to_owned(),
+                "Attached catalog identity does not match its registry entry".to_owned(),
             ));
         }
-        let verify_no_wal =
-            || match fs::symlink_metadata(root.join(format!("{CATALOG_DATABASE_FILE}-wal"))) {
-                Ok(metadata)
-                    if metadata.is_file()
-                        && metadata.len() == 0
-                        && !crate::safe_path::is_link_or_reparse_point(&metadata) =>
-                {
-                    Ok(())
+        if descriptor.schema_version > CATALOG_SCHEMA_VERSION {
+            return Err(CatalogError::Incompatible {
+                found: descriptor.schema_version,
+                supported: CATALOG_SCHEMA_VERSION,
+            });
+        }
+        let database_path = root.join(CATALOG_DATABASE_FILE);
+        check_catalog_database_file(&database_path)?;
+        let immutable = match verify_catalog_wal_inactive(&root) {
+            Ok(()) => true,
+            Err(CatalogError::Conflict(_)) => {
+                // Give SQLite only the existing sidecars. A dormant database
+                // can be read immutably without creating WAL or SHM files.
+                for suffix in ["wal", "shm"] {
+                    check_catalog_database_file(
+                        &root.join(format!("{CATALOG_DATABASE_FILE}-{suffix}")),
+                    )?;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(CatalogError::Io(error)),
-                Ok(_) => Err(CatalogError::Conflict(
-                    "Close other processes using this catalog before attaching it".to_owned(),
-                )),
-            };
-        verify_no_wal()?;
-        let mut uri = url::Url::from_file_path(&database_path).map_err(|()| {
-            CatalogError::InvalidCatalog("Invalid catalog database path".to_owned())
-        })?;
-        uri.query_pairs_mut().append_pair("immutable", "1");
-        let connection = Connection::open_with_flags(
-            uri.as_str(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .map_err(|error| map_sqlite_error(&database_path, error))?;
-        let payload = connection
-            .query_row(
-                "select value from catalog_metadata where key = ?1",
-                [SOURCE_CONFIG_METADATA_KEY],
-                |row| row.get(0),
-            )
-            .optional()
+                false
+            }
+            Err(error) => return Err(error),
+        };
+        let connection = open_catalog_source_reader(&database_path, immutable)?;
+        let snapshot = connection
+            .unchecked_transaction()
             .map_err(|error| map_sqlite_error(&database_path, error))?;
-        verify_no_wal()?;
+        validate_catalog_application_id(&snapshot, &database_path)?;
+        validate_database_metadata(&snapshot, &database_path, &descriptor)?;
+        let payload = query_catalog_source_payload(&snapshot, &database_path)?;
+        if immutable {
+            verify_catalog_wal_inactive(&root)?;
+        }
         parse_contract_payload(&database_path, SOURCE_CONFIG_METADATA_KEY, payload)
     }
 
@@ -854,15 +868,7 @@ impl Catalog {
         let connection = Connection::open(&database_path)
             .map_err(|error| map_sqlite_error(&database_path, error))?;
         configure_connection(&connection, &database_path)?;
-        let application_id: i32 = connection
-            .pragma_query_value(None, "application_id", |row| row.get(0))
-            .map_err(|error| map_sqlite_error(&database_path, error))?;
-        if application_id != CATALOG_APPLICATION_ID {
-            return Err(CatalogError::Corrupt {
-                path: database_path,
-                detail: "database does not have the SceneWorks catalog application id".to_owned(),
-            });
-        }
+        validate_catalog_application_id(&connection, &database_path)?;
         migrate(&connection, &database_path)?;
         validate_schema(&connection, &database_path)?;
         backfill_curation_projection(&connection, &database_path)?;
@@ -2744,6 +2750,77 @@ fn prepare_new_root(root: &Path) -> CatalogResult<()> {
         fs::create_dir_all(root)?;
     }
     Ok(())
+}
+
+fn check_catalog_database_file(database_path: &Path) -> CatalogResult<()> {
+    let metadata = fs::symlink_metadata(database_path)?;
+    if !metadata.is_file() || crate::safe_path::is_link_or_reparse_point(&metadata) {
+        return Err(CatalogError::InvalidCatalog(
+            "Catalog database must be a regular file".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn verify_catalog_wal_inactive(root: &Path) -> CatalogResult<()> {
+    match fs::symlink_metadata(root.join(format!("{CATALOG_DATABASE_FILE}-wal"))) {
+        Ok(metadata)
+            if metadata.is_file()
+                && metadata.len() == 0
+                && !crate::safe_path::is_link_or_reparse_point(&metadata) =>
+        {
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CatalogError::Io(error)),
+        Ok(_) => Err(CatalogError::Conflict(
+            "Close other processes using this catalog before attaching it".to_owned(),
+        )),
+    }
+}
+
+fn open_catalog_source_reader(database_path: &Path, immutable: bool) -> CatalogResult<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let connection = if immutable {
+        let mut uri = url::Url::from_file_path(database_path).map_err(|()| {
+            CatalogError::InvalidCatalog("Invalid catalog database path".to_owned())
+        })?;
+        uri.query_pairs_mut().append_pair("immutable", "1");
+        Connection::open_with_flags(uri.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)
+    } else {
+        Connection::open_with_flags(database_path, flags)
+    };
+    connection.map_err(|error| map_sqlite_error(database_path, error))
+}
+
+fn validate_catalog_application_id(
+    connection: &Connection,
+    database_path: &Path,
+) -> CatalogResult<()> {
+    let application_id: i32 = connection
+        .pragma_query_value(None, "application_id", |row| row.get(0))
+        .map_err(|error| map_sqlite_error(database_path, error))?;
+    if application_id != CATALOG_APPLICATION_ID {
+        return Err(CatalogError::Corrupt {
+            path: database_path.to_path_buf(),
+            detail: "database does not have the SceneWorks catalog application id".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn query_catalog_source_payload(
+    connection: &Connection,
+    database_path: &Path,
+) -> CatalogResult<Option<String>> {
+    connection
+        .query_row(
+            "select value from catalog_metadata where key = ?1",
+            [SOURCE_CONFIG_METADATA_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| map_sqlite_error(database_path, error))
 }
 
 fn canonical_catalog_root(root: &Path) -> CatalogResult<PathBuf> {

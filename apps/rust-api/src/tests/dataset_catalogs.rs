@@ -357,7 +357,7 @@ async fn materialization_replaces_invalid_cache_deterministically_and_survives_c
     let catalog_id = catalog.descriptor().id.clone();
     drop(catalog);
 
-    let app = create_app(settings).expect("app creates");
+    let (app, state) = create_app_with_state(settings).expect("app creates");
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
         &"Catalog materialization",
@@ -384,13 +384,17 @@ async fn materialization_replaces_invalid_cache_deterministically_and_survives_c
         "includeGeneratedTags": true,
         "idempotencyKey": "materialization-retry-1"
     });
-    let (status, created) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/catalogs/{catalog_id}/materialize"),
+    let materialize_path = format!("/api/v1/catalogs/{catalog_id}/materialize");
+    assert_promotion_preserves_another_catalog_source(
+        &app,
+        &state,
+        &temporary,
+        &materialize_path,
         body.clone(),
+        ProtectedPromotionDestination::Workspace,
     )
     .await;
+    let (status, created) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["requestedCount"], 2);
     assert_eq!(created["materializedCount"], 2);
@@ -4167,6 +4171,190 @@ async fn attaching_a_catalog_moved_into_its_read_only_source_performs_no_writes(
     assert_eq!(snapshot(), before);
 }
 
+#[derive(Clone, Copy)]
+enum ProtectedPromotionDestination {
+    Workspace,
+    Datasets,
+    NestedSource,
+}
+
+async fn assert_promotion_preserves_another_catalog_source(
+    app: &axum::Router,
+    state: &crate::AppState,
+    temporary: &tempfile::TempDir,
+    promotion: &str,
+    mut request_body: Value,
+    destination: ProtectedPromotionDestination,
+) {
+    let (status, alternate) =
+        create_project_with_request(app.clone(), &"Protected destination", request).await;
+    assert_eq!(status, StatusCode::CREATED, "{alternate}");
+    let alternate_id = alternate["id"].as_str().unwrap();
+    let workspace = state.project_store.get_project(alternate_id).unwrap();
+    let workspace = std::path::Path::new(&workspace.path);
+    let datasets = workspace.join("training/datasets");
+    let source = match destination {
+        ProtectedPromotionDestination::Workspace => workspace.to_owned(),
+        ProtectedPromotionDestination::Datasets => datasets.clone(),
+        ProtectedPromotionDestination::NestedSource => datasets.join("originals"),
+    };
+    let originals = source.join("original-set");
+    std::fs::create_dir_all(&originals).unwrap();
+    let photo = originals.join("reference.png");
+    image::RgbImage::from_pixel(32, 24, image::Rgb([10_u8, 50, 80]))
+        .save(&photo)
+        .unwrap();
+    let caption = originals.join("reference.txt");
+    std::fs::write(&caption, b"Original caption").unwrap();
+    let catalog_path = temporary.path().join("protected-destination-catalog");
+    let (status, other_catalog) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({"name":"Unrelated read-only source", "path":catalog_path,
+            "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{other_catalog}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 1).await;
+    let _active_wal = if matches!(destination, ProtectedPromotionDestination::NestedSource) {
+        let id = other_catalog["id"].as_str().unwrap();
+        let catalog = CatalogRegistry::new(&state.settings.config_dir)
+            .open_attached(id)
+            .unwrap();
+        let mut contract = catalog.contract_state().unwrap();
+        contract
+            .analyzer_versions
+            .insert("fixture".into(), "active WAL".into());
+        catalog.set_contract_state(&contract).unwrap();
+        let mut wal = catalog.database_path().into_os_string();
+        wal.push("-wal");
+        assert!(std::fs::metadata(wal).unwrap().len() > 0);
+        Some(catalog)
+    } else {
+        None
+    };
+    let snapshot_root = if matches!(destination, ProtectedPromotionDestination::Workspace) {
+        workspace
+    } else {
+        &datasets
+    };
+    let snapshot = || {
+        let mut entries = BTreeMap::new();
+        let mut pending = vec![snapshot_root.to_owned()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let bytes = if entry.file_type().unwrap().is_dir() {
+                    pending.push(path.clone());
+                    None
+                } else {
+                    Some(std::fs::read(&path).unwrap())
+                };
+                entries.insert(path.strip_prefix(snapshot_root).unwrap().to_owned(), bytes);
+            }
+        }
+        entries
+    };
+    let before = snapshot();
+    assert!(before.values().any(Option::is_some));
+    request_body["projectId"] = json!(alternate_id);
+    let (status, refused) = request(app.clone(), "POST", promotion, request_body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("read-only catalog source"),
+        "{refused}"
+    );
+    assert_eq!(
+        snapshot(),
+        before,
+        "the protected entries and original file bytes must stay identical"
+    );
+    if matches!(destination, ProtectedPromotionDestination::Workspace) {
+        assert!(before.contains_key(std::path::Path::new("project.db")));
+        // Present another valid catalog database under the original manifest.
+        // Trusting only the manifest could miss this workspace's source root.
+        let donor_path = temporary.path().join("different-catalog-database");
+        let donor =
+            sceneworks_core::catalog_store::Catalog::create(&donor_path, "Different catalog")
+                .unwrap();
+        let donor_database = donor.database_path();
+        donor.close();
+        let catalog_database =
+            catalog_path.join(sceneworks_core::catalog_store::CATALOG_DATABASE_FILE);
+        let original_database = temporary.path().join("protected-catalog-backup.sqlite");
+        std::fs::rename(&catalog_database, &original_database).unwrap();
+        std::fs::copy(&donor_database, &catalog_database).unwrap();
+        let before_catalog_entries = std::fs::read_dir(&catalog_path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>();
+        let (status, swapped) = request(app.clone(), "POST", promotion, request_body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{swapped}");
+        assert!(
+            swapped["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Restore the catalog folder"),
+            "{swapped}"
+        );
+        assert_eq!(
+            snapshot(),
+            before,
+            "a swapped index must not permit any workspace write"
+        );
+        assert_eq!(
+            std::fs::read(&catalog_database).unwrap(),
+            std::fs::read(&donor_database).unwrap()
+        );
+        assert_eq!(
+            std::fs::read_dir(&catalog_path)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<std::collections::BTreeSet<_>>(),
+            before_catalog_entries,
+            "strict metadata verification must not create catalog sidecars"
+        );
+        std::fs::remove_file(&catalog_database).unwrap();
+        std::fs::rename(original_database, &catalog_database).unwrap();
+
+        // Lose the only registered metadata while keeping the protected source
+        // and attachment. An unknown source must stop publication before the
+        // project index can be opened for migration.
+        let offline = temporary.path().join("unavailable-catalog-metadata");
+        std::fs::rename(&catalog_path, &offline).unwrap();
+        let (status, missing) = request(app.clone(), "POST", promotion, request_body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{missing}");
+        assert!(
+            missing["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Restore the catalog folder"),
+            "{missing}"
+        );
+        assert_eq!(
+            snapshot(),
+            before,
+            "the project database and siblings must remain unchanged"
+        );
+        std::fs::rename(offline, catalog_path).unwrap();
+        return;
+    }
+    let (status, indexed) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{alternate_id}/training/datasets"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{indexed}");
+    assert!(indexed.as_array().unwrap().is_empty(), "{indexed}");
+}
+
 #[tokio::test]
 async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
     let temporary = tempfile::tempdir().unwrap();
@@ -4288,6 +4476,16 @@ async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{unconfirmed}");
 
     body["acknowledgeOmissions"] = json!(true);
+    assert_promotion_preserves_another_catalog_source(
+        &app,
+        &state,
+        &temporary,
+        &materialize_path,
+        body.clone(),
+        ProtectedPromotionDestination::Datasets,
+    )
+    .await;
+
     #[cfg(unix)]
     {
         let (_, alternate) =
@@ -5176,6 +5374,16 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
     let (status, refused) = request(app.clone(), "POST", &build_path, body.clone()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     body["acknowledgeUncaptioned"] = json!(true);
+    assert_promotion_preserves_another_catalog_source(
+        &app,
+        &state,
+        &temporary,
+        &build_path,
+        body.clone(),
+        ProtectedPromotionDestination::NestedSource,
+    )
+    .await;
+
     let changed = source.join("silent.mp4");
     let moved = source.join("silent.offline");
     std::fs::rename(&changed, &moved).unwrap();

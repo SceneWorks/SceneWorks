@@ -16,14 +16,15 @@ use sceneworks_core::catalog_store::{CatalogProcessingLease, CatalogRegistry};
 use sceneworks_core::project_store::ProjectStoreError;
 use sceneworks_core::training::{CaptionSource, TrainingDatasetStatus, TrainingModality};
 use sceneworks_core::training_store::{
-    validate_protected_dataset_destination, CaptionInput, ExternalTrainingDatasetItemInput,
-    TrainingDatasetCreateInput, TrainingDatasetItemInput,
+    CaptionInput, ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput,
+    TrainingDatasetItemInput,
 };
 use std::collections::BTreeMap;
 use tokio_util::io::ReaderStream;
 
 use crate::catalogs::{
-    catalog_call, materialization_response_from_dataset, CancelOnDrop, MaterializationSkip,
+    catalog_call, guard_catalog_dataset_output, lookup_catalog_materialization,
+    materialization_response_from_dataset, CancelOnDrop, MaterializationSkip,
     MaterializeCatalogResponse, MAX_MATERIALIZED_ITEMS,
 };
 use crate::{project_call, ApiError, ApiJson, AppState};
@@ -410,32 +411,13 @@ pub(crate) async fn build_video_dataset(
         &json!({"mode": "kept-local-videos", "catalogId": &catalog_id, "request": &request}),
     )?;
     let config = state.settings.config_dir.clone();
-    let attached_root = catalog_call({
-        let id = catalog_id.clone();
-        let config = config.clone();
-        move || match CatalogRegistry::new(config).get(&id) {
-            Ok(attached) => Ok(Catalog::probe_source_config(FsPath::new(&attached.path))?
-                .filter(|source| source.kind == LOCAL_VIDEO_SOURCE_KIND)
-                .and_then(|source| source.paths.into_iter().next())),
-            Err(CatalogError::NotFound(_)) => Ok(None),
-            Err(error) => Err(error),
-        }
-    })
-    .await?;
-    let (workspace, existing) = project_call(state.clone(), {
-        let id = request.project_id.clone();
-        let key = request.idempotency_key.clone();
-        move |store| {
-            let workspace = PathBuf::from(store.get_project(&id)?.path);
-            if let Some(root) = attached_root {
-                validate_protected_dataset_destination(&workspace, &root)?;
-            }
-            let existing = store.get_catalog_materialization(&id, &key)?;
-            Ok((workspace, existing))
-        }
-    })
-    .await?;
-    if let Some(existing) = existing {
+    if let Some(existing) = lookup_catalog_materialization(
+        state.clone(),
+        request.project_id.clone(),
+        request.idempotency_key.clone(),
+    )
+    .await?
+    {
         return Ok((
             StatusCode::OK,
             Json(materialization_response_from_dataset(
@@ -449,14 +431,13 @@ pub(crate) async fn build_video_dataset(
     let token = CancellationToken::new();
     let _cancel = CancelOnDrop(token.clone());
     let checked = check_preview(&state, &catalog_id, request.profile, &token).await?;
-    validate_protected_dataset_destination(&workspace, &checked.root)?;
     if checked.preview.fingerprint != request.fingerprint {
         // A concurrent retry may have published while this request was waiting.
-        let previous = project_call(state.clone(), {
-            let id = request.project_id.clone();
-            let key = request.idempotency_key.clone();
-            move |store| store.get_catalog_materialization(&id, &key)
-        })
+        let previous = lookup_catalog_materialization(
+            state.clone(),
+            request.project_id.clone(),
+            request.idempotency_key.clone(),
+        )
         .await?;
         if let Some(existing) = previous {
             return Ok((
@@ -614,7 +595,7 @@ pub(crate) async fn build_video_dataset(
     };
     let (dataset, reused) = project_call(state, move |store| {
         let (_lease, _scratch) = (checked.lease, checked.scratch);
-        let catalog = CatalogRegistry::new(config)
+        let catalog = CatalogRegistry::new(&config)
             .open_attached(&catalog_id)
             .map_err(|error| ProjectStoreError::Conflict(error.to_string()))?;
         if catalog.content_generation().ok() != Some(checked.generation) {
@@ -622,6 +603,7 @@ pub(crate) async fn build_video_dataset(
                 "The catalog changed while encoding. Refresh the preview.".to_owned(),
             ));
         }
+        let _locations = guard_catalog_dataset_output(&config, &store, &request.project_id)?;
         check_cancelled(&token)?;
         store.create_training_dataset_from_protected_source(
             &request.project_id,

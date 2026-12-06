@@ -2,8 +2,9 @@
 //! a changed image, caption or kept decision cannot silently change the dataset.
 
 use super::{
-    hex_sha256, materialization_response_from_dataset, ApiError, ApiJson, AppState, Catalog,
-    CatalogError, CatalogProcessingLease, CatalogRecord, CatalogRegistry, MaterializationSkip,
+    guard_catalog_dataset_output, hex_sha256, lookup_catalog_materialization,
+    materialization_response_from_dataset, ApiError, ApiJson, AppState, Catalog, CatalogError,
+    CatalogProcessingLease, CatalogRecord, CatalogRegistry, MaterializationSkip,
     MaterializeCatalogResponse, MAX_MATERIALIZED_IMAGE_BYTES, MAX_MATERIALIZED_ITEMS,
 };
 use axum::{
@@ -13,15 +14,16 @@ use axum::{
 };
 use sceneworks_core::catalog_image_fetch::verify_catalog_image_bytes;
 use sceneworks_core::catalog_local_sources::{
-    require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind, LOCAL_IMAGE_SOURCE_KIND,
+    canonical_source_directory, require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind,
+    LOCAL_IMAGE_SOURCE_KIND,
 };
 use sceneworks_core::hashing::sha256_bytes;
 use sceneworks_core::training::{
     iris::validate_item_captions, CaptionSource, TrainingDatasetStatus,
 };
 use sceneworks_core::training_store::{
-    validate_protected_dataset_destination, CaptionInput, ExternalTrainingDatasetItemInput,
-    TrainingDatasetCreateInput, TrainingDatasetItemInput,
+    CaptionInput, ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput,
+    TrainingDatasetItemInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -81,7 +83,7 @@ pub(crate) async fn preview_image_shortlist(
     Path(catalog_id): Path<String>,
 ) -> Result<Json<ImageShortlistPreview>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
-    let shortlist = tokio::task::spawn_blocking(move || inspect(config_dir, &catalog_id, None))
+    let shortlist = tokio::task::spawn_blocking(move || inspect(config_dir, &catalog_id, false))
         .await
         .map_err(|_| ApiError::internal("Could not inspect the image shortlist"))??;
     Ok(Json(shortlist.preview))
@@ -109,21 +111,13 @@ pub(crate) async fn materialize_image_shortlist(
         "catalogId": &catalog_id,
         "request": &request,
     }))?;
-    let attached_source = probe_attached_source(&state, &catalog_id).await?;
-    let (existing, workspace) = project_call(state.clone(), {
-        let project_id = request.project_id.clone();
-        let key = request.idempotency_key.clone();
-        move |store| {
-            let workspace = PathBuf::from(store.get_project(&project_id)?.path);
-            if let Some(source) = attached_source {
-                validate_protected_dataset_destination(&workspace, &source)?;
-            }
-            let existing = store.get_catalog_materialization(&project_id, &key)?;
-            Ok((existing, workspace))
-        }
-    })
-    .await?;
-    if let Some(dataset) = existing {
+    if let Some(dataset) = lookup_catalog_materialization(
+        state.clone(),
+        request.project_id.clone(),
+        request.idempotency_key.clone(),
+    )
+    .await?
+    {
         return Ok((
             StatusCode::OK,
             Json(materialization_response_from_dataset(
@@ -135,19 +129,18 @@ pub(crate) async fn materialize_image_shortlist(
     }
     let config_dir = state.settings.config_dir.clone();
     let source_catalog_id = catalog_id.clone();
-    let shortlist = tokio::task::spawn_blocking(move || {
-        inspect(config_dir, &source_catalog_id, Some(&workspace))
-    })
-    .await
-    .map_err(|_| ApiError::internal("Could not prepare the image shortlist"))??;
+    let inspect_config_dir = config_dir.clone();
+    let shortlist =
+        tokio::task::spawn_blocking(move || inspect(inspect_config_dir, &source_catalog_id, true))
+            .await
+            .map_err(|_| ApiError::internal("Could not prepare the image shortlist"))??;
 
     if shortlist.preview.fingerprint != request.fingerprint {
         // Another attempt may have committed between our first lookup and
         // our acquisition of the lease. Reconcile it before declining.
-        if let Some(dataset) = project_call(state, move |store| {
-            store.get_catalog_materialization(&request.project_id, &request.idempotency_key)
-        })
-        .await?
+        if let Some(dataset) =
+            lookup_catalog_materialization(state, request.project_id, request.idempotency_key)
+                .await?
         {
             return Ok((
                 StatusCode::OK,
@@ -217,6 +210,7 @@ pub(crate) async fn materialize_image_shortlist(
     let (dataset, reused) = project_call(state, move |store| {
         let _staging = shortlist.staging;
         let _lease = shortlist.lease;
+        let _locations = guard_catalog_dataset_output(&config_dir, &store, &request.project_id)?;
         store.create_training_dataset_from_protected_source(
             &request.project_id,
             create,
@@ -242,28 +236,10 @@ pub(crate) async fn materialize_image_shortlist(
     ))
 }
 
-/// Check the destination before even opening its project database. A detached
-/// catalog still permits lookup of an already-published, idempotent retry.
-async fn probe_attached_source(state: &AppState, id: &str) -> Result<Option<PathBuf>, ApiError> {
-    let config_dir = state.settings.config_dir.clone();
-    let id = id.to_owned();
-    super::catalog_call(move || {
-        let attached = match CatalogRegistry::new(config_dir).get(&id) {
-            Ok(attached) => attached,
-            Err(CatalogError::NotFound(_)) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        Ok(Catalog::probe_source_config(FsPath::new(&attached.path))?
-            .filter(|config| config.kind == LOCAL_IMAGE_SOURCE_KIND)
-            .and_then(|config| config.paths.into_iter().next()))
-    })
-    .await
-}
-
 fn inspect(
     config_dir: PathBuf,
     catalog_id: &str,
-    destination: Option<&FsPath>,
+    stage_for_materialization: bool,
 ) -> Result<InspectedImageShortlist, ApiError> {
     let catalog = CatalogRegistry::new(&config_dir).open_attached(catalog_id)?;
     let lease = CatalogProcessingLease::try_acquire(&catalog)?;
@@ -278,24 +254,17 @@ fn inspect(
         ));
     };
     require_disjoint_catalog_paths(catalog.root(), root)?;
-    let staging = destination
-        .map(|workspace| {
-            validate_protected_dataset_destination(workspace, root)?;
-            let temporary = std::env::temp_dir();
-            let staging_parent = if require_disjoint_catalog_paths(&temporary, root).is_ok() {
-                &temporary
-            } else {
-                &config_dir
-            };
-            require_disjoint_catalog_paths(staging_parent, root).map_err(|_| {
-                ApiError::bad_request(
-                    "No staging directory is outside the read-only catalog source.",
-                )
-            })?;
-            tempfile::tempdir_in(staging_parent)
-                .map_err(|_| ApiError::internal("Could not stage the image shortlist"))
+    let staging = stage_for_materialization
+        .then(|| -> Result<_, CatalogError> {
+            // Local source registration reserves the app config directory
+            // against overlapping read-only sources. Use that directory for
+            // staging instead of the process's untrusted temporary location.
+            let staging_parent = canonical_source_directory(&config_dir)?;
+            require_disjoint_catalog_paths(&staging_parent, root)?;
+            tempfile::tempdir_in(staging_parent).map_err(Into::into)
         })
-        .transpose()?;
+        .transpose()
+        .map_err(ApiError::from)?;
     let records = kept_records(&catalog)?;
     let source_root = root.clone();
     let root = CatalogDirectory::open(root);

@@ -32,10 +32,11 @@ use sceneworks_core::catalog_store::{
 };
 use sceneworks_core::contracts::{JobSnapshot, JobType};
 use sceneworks_core::jobs_store::CreateJob;
+use sceneworks_core::project_store::{ProjectStore, ProjectStoreError, ProjectStoreResult};
 use sceneworks_core::training::{CaptionSource, TrainingDataset, TrainingDatasetStatus};
 use sceneworks_core::training_store::{
-    CaptionInput, ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput,
-    TrainingDatasetItemInput,
+    protected_dataset_write_paths, CaptionInput, ExternalTrainingDatasetItemInput,
+    TrainingDatasetCreateInput, TrainingDatasetItemInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,7 +53,7 @@ pub(crate) mod local_videos;
 
 // Path overlap checks and registry mutations must observe one another. The
 // registry's existing disk lock still serializes its individual writes.
-static CATALOG_LOCATIONS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+static CATALOG_LOCATIONS: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
 
 const CATALOG_API_CONTRACT_VERSION: u32 = 1;
 const DEFAULT_QUERY_LIMIT: u32 = 50;
@@ -325,6 +326,20 @@ fn validate_catalog_source_roots(
     destination: &FsPath,
     selected_source: Option<&FsPath>,
 ) -> Result<(), CatalogError> {
+    validate_catalog_source_roots_with(registry, destination, selected_source, |attachment| {
+        match registry.open_attached(&attachment.id) {
+            Ok(catalog) => Ok(catalog.contract_state()?.source_config),
+            Err(_) => Ok(None),
+        }
+    })
+}
+
+fn validate_catalog_source_roots_with(
+    registry: &CatalogRegistry,
+    destination: &FsPath,
+    selected_source: Option<&FsPath>,
+    read_source: impl Fn(&AttachedCatalog) -> Result<Option<CatalogSourceConfig>, CatalogError>,
+) -> Result<(), CatalogError> {
     if let Some(source) = selected_source {
         require_disjoint_catalog_paths(destination, source)?;
         if let Some(config_root) = registry.registry_path().parent() {
@@ -335,18 +350,73 @@ fn validate_catalog_source_roots(
         if let Some(source) = selected_source {
             require_disjoint_catalog_paths(&attachment.path, source)?;
         }
-        if let Ok(catalog) = registry.open_attached(&attachment.id) {
-            if let Some(source) = catalog
-                .contract_state()?
-                .source_config
-                .as_ref()
-                .and_then(local_source)
-            {
-                require_disjoint_catalog_paths(destination, source)?;
-            }
+        if let Some(source) = read_source(&attachment)?.as_ref().and_then(local_source) {
+            require_disjoint_catalog_paths(destination, source)?;
         }
     }
     Ok(())
+}
+
+fn validate_catalog_output_path(
+    registry: &CatalogRegistry,
+    path: &FsPath,
+) -> ProjectStoreResult<()> {
+    validate_catalog_source_roots_with(registry, path, None, |attachment| {
+        Catalog::read_attached_source_config(&attachment.path, &attachment.id).map_err(|error| {
+            tracing::warn!(catalog_id = %attachment.id, %error, "could not verify attached catalog source");
+            CatalogError::Conflict(format!(
+                "SceneWorks could not verify the source of catalog '{}'. Restore the catalog folder or detach it, then try again.",
+                attachment.name,
+            ))
+        })
+    })
+    .map_err(|error| match error {
+        CatalogError::SourceOverlap => ProjectStoreError::BadRequest(
+            "Choose a workspace whose training files and database are outside every read-only catalog source."
+                .to_owned(),
+        ),
+        CatalogError::Conflict(detail) => ProjectStoreError::Conflict(detail),
+        other => ProjectStoreError::Io(std::io::Error::other(other)),
+    })
+}
+
+async fn lookup_catalog_materialization(
+    state: AppState,
+    project_id: String,
+    idempotency_key: String,
+) -> Result<Option<TrainingDataset>, ApiError> {
+    let config = state.settings.config_dir.clone();
+    project_call(state, move |store| {
+        let _locations = CATALOG_LOCATIONS.read();
+        let registry = CatalogRegistry::new(&config);
+        let workspace = PathBuf::from(store.get_project(&project_id)?.path);
+        let [database, media] = protected_dataset_write_paths(&workspace);
+        // Looking up a previous materialization can open or migrate the database.
+        validate_catalog_output_path(&registry, &database)?;
+        let existing = store.get_catalog_materialization(&project_id, &idempotency_key)?;
+        if existing.is_none() {
+            validate_catalog_output_path(&registry, &media)?;
+            validate_catalog_output_path(&registry, &config)?;
+        }
+        Ok(existing)
+    })
+    .await
+}
+
+fn guard_catalog_dataset_output(
+    config: &FsPath,
+    store: &ProjectStore,
+    project_id: &str,
+) -> ProjectStoreResult<parking_lot::RwLockReadGuard<'static, ()>> {
+    let locations = CATALOG_LOCATIONS.read();
+    let registry = CatalogRegistry::new(config);
+    let workspace = PathBuf::from(store.get_project(project_id)?.path);
+    for path in protected_dataset_write_paths(&workspace) {
+        validate_catalog_output_path(&registry, &path)?;
+    }
+    // Keep registration serialized with the actual commit. Preparation and
+    // encoding finish before this guard is taken, and other copies may proceed.
+    Ok(locations)
 }
 
 fn local_scan_pending() -> CatalogProcessingProgress {
@@ -387,7 +457,7 @@ pub(crate) async fn create_catalog(
     let config_dir = state.settings.config_dir.clone();
     let scheduling_config_dir = config_dir.clone();
     let (response, scan_plan) = catalog_call(move || {
-        let _locations = CATALOG_LOCATIONS.lock();
+        let _locations = CATALOG_LOCATIONS.write();
         let registry = CatalogRegistry::new(config_dir);
         let source = request
             .source_config
@@ -442,7 +512,7 @@ pub(crate) async fn attach_catalog(
     require_absolute_catalog_path(&request.path)?;
     let config_dir = state.settings.config_dir.clone();
     let response = catalog_call(move || {
-        let _locations = CATALOG_LOCATIONS.lock();
+        let _locations = CATALOG_LOCATIONS.write();
         let registry = CatalogRegistry::new(config_dir);
         validate_catalog_source_roots(&registry, &request.path, None)?;
         let source = Catalog::probe_source_config(&request.path)?;
@@ -573,11 +643,11 @@ pub(crate) async fn materialize_catalog_results(
     canonicalize_search_query(&mut request.query);
     request.name = request.name.trim().to_owned();
     let request_fingerprint = materialization_request_fingerprint(&catalog_id, &request)?;
-    if let Some(existing) = project_call(state.clone(), {
-        let project_id = request.project_id.clone();
-        let idempotency_key = request.idempotency_key.clone();
-        move |store| store.get_catalog_materialization(&project_id, &idempotency_key)
-    })
+    if let Some(existing) = lookup_catalog_materialization(
+        state.clone(),
+        request.project_id.clone(),
+        request.idempotency_key.clone(),
+    )
     .await?
     {
         return Ok((
@@ -591,7 +661,7 @@ pub(crate) async fn materialize_catalog_results(
     }
 
     let config_dir = state.settings.config_dir.clone();
-    let registry = CatalogRegistry::new(config_dir);
+    let registry = CatalogRegistry::new(&config_dir);
     let catalog = registry
         .open_attached(&catalog_id)
         .map_err(ApiError::from)?;
@@ -613,9 +683,11 @@ pub(crate) async fn materialize_catalog_results(
         "contract": &contract,
         "analyzerConfig": &analyzer_config,
     }));
-    let staging = tempfile::tempdir().map_err(|error| {
-        ApiError::internal(format!("Could not create dataset staging: {error}"))
-    })?;
+    let staging = canonical_source_directory(&config_dir)
+        .and_then(tempfile::tempdir_in)
+        .map_err(|error| {
+            ApiError::internal(format!("Could not create dataset staging: {error}"))
+        })?;
     let candidate_limit = (request.requested_count as usize)
         .saturating_mul(20)
         .max(request.requested_count as usize)
@@ -803,6 +875,7 @@ pub(crate) async fn materialize_catalog_results(
     let (dataset, reused_existing) = project_call(state, move |store| {
         run_before_project_copy_test_hook();
         let _staging_guard = staging;
+        let _locations = guard_catalog_dataset_output(&config_dir, &store, &project_id)?;
         store.create_training_dataset_from_external(
             &project_id,
             create,
@@ -1698,7 +1771,7 @@ pub(crate) async fn detach_catalog(
 ) -> Result<Json<CatalogLifecycleResponse>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
     let detached = catalog_call(move || {
-        let _locations = CATALOG_LOCATIONS.lock();
+        let _locations = CATALOG_LOCATIONS.write();
         CatalogRegistry::new(config_dir).detach(&catalog_id)
     })
     .await?;
@@ -1716,7 +1789,7 @@ pub(crate) async fn delete_catalog_on_disk(
 ) -> Result<Json<CatalogLifecycleResponse>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
     let deleted = catalog_call(move || {
-        let _locations = CATALOG_LOCATIONS.lock();
+        let _locations = CATALOG_LOCATIONS.write();
         let registry = CatalogRegistry::new(config_dir);
         let attached = registry.get(&catalog_id)?;
         validate_catalog_source_roots(&registry, &attached.path, None)?;
