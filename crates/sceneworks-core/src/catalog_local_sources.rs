@@ -344,27 +344,43 @@ fn open_child_directory(parent: &File, name: &std::ffi::OsStr, create: bool) -> 
     options.read(true).follow(false);
     let child = match options.open_dir_at(parent, name) {
         Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
-            match options.mkdir_at(parent, name) {
+            match create_child_directory(parent, name) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     options.open_dir_at(parent, name)?
                 }
-                result => result?,
+                result => return result,
             }
         }
         result => result?,
     };
+    verified_child_directory(child)
+}
+
+#[cfg(windows)]
+fn create_child_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use fs_at::os::windows::OpenOptionsExt;
+    use windows_sys::Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_OPEN_REPARSE_POINT};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_TRAVERSE,
+    };
+
+    // fs_at's mkdir_at omits FILE_READ_ATTRIBUTES from the returned handle. Request it in the
+    // exclusive creation call so metadata and enumeration use that same newly created directory.
+    let mut options = fs_at::OpenOptions::default();
+    options
+        .create_new(true)
+        .create_options(FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT)
+        .desired_access(FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES);
+    verified_child_directory(options.open_path_at(parent, name)?)
+}
+
+#[cfg(windows)]
+fn verified_child_directory(child: File) -> io::Result<File> {
     let metadata = child.metadata()?;
     if !metadata.is_dir() || is_link_or_reparse_point(&metadata) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(child)
-}
-
-#[cfg(windows)]
-fn create_child_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
-    let mut options = fs_at::OpenOptions::default();
-    options.read(true).follow(false);
-    options.mkdir_at(parent, name)
 }
 
 #[cfg(windows)]
@@ -479,6 +495,36 @@ fn opened_windows_path(file: &File) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_fresh_nested_directories_and_reopens_the_same_storage() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = CatalogDirectory::open(&temp.path().canonicalize().unwrap()).unwrap();
+        let mut cache = root
+            .directory(Path::new("thumbnails/local-videos"), true)
+            .unwrap();
+        assert!(cache.entries().unwrap().is_empty());
+        cache.write_new("thumbnail.jpg", b"owned").unwrap();
+        let existing = root
+            .directory(Path::new("thumbnails/local-videos"), false)
+            .unwrap();
+        assert!(existing.same_directory(&cache).unwrap());
+        assert_eq!(existing.read("thumbnail.jpg", 16).unwrap(), b"owned");
+
+        let output = root.create_new_directory("dataset").unwrap();
+        let mut media = output.create_new_directory("videos").unwrap();
+        assert!(media.entries().unwrap().is_empty());
+        media.write_new("clip.mp4", b"owned").unwrap();
+        assert!(output
+            .directory(Path::new("videos"), false)
+            .unwrap()
+            .same_directory(&media)
+            .unwrap());
+        assert_eq!(
+            output.create_new_directory("videos").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+    }
 
     #[test]
     fn source_read_refuses_unbounded_or_nonportable_input() {

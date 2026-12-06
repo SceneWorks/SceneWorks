@@ -42,6 +42,69 @@ pub(crate) use tower::ServiceExt;
 
 pub(crate) const PNG_32X32: &[u8] = include_bytes!("../../../desktop/icons/32x32.png");
 
+/// Author the same tiny, moving source for the normal catalog CPU test and the dedicated caption proof.
+pub(crate) async fn encode_motion_catalog_fixture(clip: &std::path::Path) -> Result<(), String> {
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let encoded = tokio::process::Command::new(&ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-filter_complex_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x181b23:s=320x192:r=12:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xf22331:s=64x64:r=12:d=2",
+            "-filter_complex",
+            "[0:v][1:v]overlay=x='24+96*t':y=64:eval=frame:shortest=1[out]",
+            "-map",
+            "[out]",
+            "-an",
+            "-c:v",
+            "mpeg4",
+            "-g",
+            "1",
+            "-threads",
+            "1",
+            "-q:v",
+            "2",
+        ])
+        .arg(clip)
+        .output()
+        .await
+        .map_err(|error| format!("Could not start fixture FFmpeg {ffmpeg}: {error}"))?;
+    if !encoded.status.success() {
+        return Err(format!(
+            "Fixture FFmpeg {ffmpeg} could not encode the clip: {}",
+            String::from_utf8_lossy(&encoded.stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// Scanner idleness ends the supervisor task even when indexing failed. Check the durable result.
+pub(crate) fn require_local_scan_success(
+    status: &Value,
+    expected_files: u64,
+) -> Result<(), String> {
+    let progress = &status["processing"];
+    if progress["state"] != "completed"
+        || progress["candidateCount"] != expected_files
+        || progress["acceptedCount"] != expected_files
+        || progress["errorCount"] != 0
+    {
+        return Err(format!(
+            "Expected {expected_files} indexed source files. Catalog scan reported {progress}."
+        ));
+    }
+    Ok(())
+}
+
 /// Persist the same immutable plan/inventory pair admission resolves in production.
 pub(crate) fn persist_checkpoint_plan_fixture(
     settings: &Settings,

@@ -141,13 +141,8 @@ async fn catalog_dataset(
         "name":"LTX-2.5 catalog training acceptance", "path":state.settings.data_dir.join("clip-catalog"),
         "sourceConfig":{"kind":"local_videos","paths":[source],"options":{}},
     })).await?;
-    tokio::time::timeout(
-        Duration::from_secs(120),
-        state.catalog_scan_supervisor.wait_for_idle(),
-    )
-    .await
-    .map_err(|_| "catalog scan did not finish")?;
     let catalog_route = format!("/api/v1/catalogs/{}", field(&catalog, "id")?);
+    require_fixture_scan(api, state, &catalog_route, root, FIXTURES.len() as u64).await?;
     let page = api
         .json(
             "POST",

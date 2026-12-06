@@ -841,6 +841,32 @@ async fn serve_acceptance_app(
     .await
 }
 
+async fn require_fixture_scan(
+    api: &Api,
+    state: &crate::AppState,
+    catalog_route: &str,
+    root: &Path,
+    expected_files: u64,
+) -> Result<()> {
+    let idle = tokio::time::timeout(
+        Duration::from_secs(120),
+        state.catalog_scan_supervisor.wait_for_idle(),
+    )
+    .await;
+    let status = api
+        .json("GET", &format!("{catalog_route}/status"), Value::Null)
+        .await?;
+    save(root, "catalog-scan.json", &status)?;
+    require(
+        idle.is_ok(),
+        format!(
+            "Local catalog scan timed out. Last status: {}",
+            status["processing"]
+        ),
+    )?;
+    require_local_scan_success(&status, expected_files)
+}
+
 #[tokio::test]
 async fn acceptance_listener_allows_a_real_loopback_catalog_source() {
     let scratch = tempfile::tempdir().unwrap();

@@ -25,6 +25,84 @@ async fn request(app: axum::Router, method: &str, uri: &str, body: Value) -> (St
     request_with_peer(app, method, uri, body, "127.0.0.1:50000").await
 }
 
+#[tokio::test]
+async fn real_loopback_catalog_scan_indexes_the_authored_motion_clip() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("source-video");
+    std::fs::create_dir(&source).unwrap();
+    let clip = source.join("sequence.mp4");
+    encode_motion_catalog_fixture(&clip).await.unwrap();
+    let original = std::fs::read(&clip).unwrap();
+    let (app, state) = create_app_with_state(test_settings(&temporary)).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let created = client
+        .post(format!("{origin}/api/v1/catalogs"))
+        .json(&json!({
+            "name":"Motion caption fixture", "path":temporary.path().join("catalog"),
+            "sourceConfig":{"kind":"local_videos", "paths":[source], "options":{}},
+        }))
+        .send()
+        .await
+        .unwrap();
+    let create_status = created.status();
+    let catalog = created.json::<Value>().await.unwrap();
+    assert_eq!(create_status, StatusCode::CREATED, "{catalog}");
+    let catalog_route = format!(
+        "{origin}/api/v1/catalogs/{}",
+        catalog["id"].as_str().unwrap()
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 1).await;
+    let status = client
+        .get(format!("{catalog_route}/status"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    require_local_scan_success(&status, 1).unwrap();
+    let page = client
+        .post(format!("{catalog_route}/curation/query"))
+        .json(&json!({"limit":10}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let records = page["items"].as_array().unwrap();
+    assert_eq!(records.len(), 1, "{page}");
+    let metadata = &records[0]["metadata"];
+    assert_eq!(metadata["acquisition"]["availability"], "available");
+    assert_eq!(metadata["localSource"]["relativePath"], "sequence.mp4");
+    assert_eq!(metadata["videoShot"]["startFrame"], 0);
+    assert_eq!(metadata["videoShot"]["endFrame"], 24);
+    assert_eq!(metadata["videoShot"]["endUs"], 2_000_000);
+    assert_eq!(std::fs::read(clip).unwrap(), original);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
 fn catalog_scan_hook_test_lock() -> &'static TestSerializationLock {
     static LOCK: OnceLock<TestSerializationLock> = OnceLock::new();
     LOCK.get_or_init(|| {

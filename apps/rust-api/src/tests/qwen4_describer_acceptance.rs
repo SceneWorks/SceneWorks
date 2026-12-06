@@ -508,47 +508,7 @@ pub(super) async fn exercise_video_motion(
     let source = root.join("source-video");
     std::fs::create_dir(&source).map_err(|e| e.to_string())?;
     let clip = source.join("sequence.mp4");
-    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
-    let encoded = tokio::process::Command::new(ffmpeg)
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-filter_complex_threads",
-            "1",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=0x181b23:s=320x192:r=12:d=2",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=0xf22331:s=64x64:r=12:d=2",
-            "-filter_complex",
-            "[0:v][1:v]overlay=x='24+96*t':y=64:eval=frame:shortest=1[out]",
-            "-map",
-            "[out]",
-            "-an",
-            "-c:v",
-            "mpeg4",
-            "-g",
-            "1",
-            "-threads",
-            "1",
-            "-q:v",
-            "2",
-        ])
-        .arg(&clip)
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
-    require(
-        encoded.status.success(),
-        format!(
-            "clip fixture encoding: {}",
-            String::from_utf8_lossy(&encoded.stderr)
-        ),
-    )?;
+    encode_motion_catalog_fixture(&clip).await?;
     let original = std::fs::read(&clip).map_err(|e| e.to_string())?;
     let (status, catalog) = send(
         api,
@@ -563,13 +523,8 @@ pub(super) async fn exercise_video_motion(
     .await?;
     require(status == 201, format!("catalog create: {status} {catalog}"))?;
     let catalog_id = field(&catalog, "id")?;
-    tokio::time::timeout(
-        Duration::from_secs(120),
-        state.catalog_scan_supervisor.wait_for_idle(),
-    )
-    .await
-    .map_err(|_| "local video catalog scan timed out")?;
     let catalog_route = format!("/api/v1/catalogs/{catalog_id}");
+    require_fixture_scan(api, state, &catalog_route, root, 1).await?;
     let page = api
         .json(
             "POST",
@@ -585,6 +540,12 @@ pub(super) async fn exercise_video_motion(
         format!("fixture must be one shot: {page}"),
     )?;
     let record = &records[0];
+    require(
+        record["metadata"]["acquisition"]["availability"] == "available"
+            && record["metadata"]["localSource"]["relativePath"] == "sequence.mp4"
+            && record["metadata"]["videoShot"]["endFrame"] == 24,
+        format!("the catalog did not index the authored 24-frame clip: {record}"),
+    )?;
     let record_id = field(record, "id")?;
     let content_hash = field(&record["metadata"]["acquisition"], "contentHash")?;
     let route = format!("{catalog_route}/records/{record_id}/video-caption");
