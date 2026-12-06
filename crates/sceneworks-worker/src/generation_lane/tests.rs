@@ -4101,3 +4101,264 @@ async fn sw7066_pat3_new_model_in_existing_class_plans_resolves_and_executes_wit
         "{bad_err}"
     );
 }
+
+#[tokio::test]
+async fn single_shot_supervision_adapter_covers_success_error_cancel_panic_and_poison() {
+    use super::consumer::{supervise_single_shot_task_with_hooks, SingleShotSupervisionConfig};
+
+    let fast_policy = WatchdogPolicy {
+        heartbeat_interval: Duration::from_millis(10),
+        progress_tick_interval: None,
+        cancel_poll_min_interval: Duration::ZERO,
+        stall_timeout: None,
+        load_stall_timeout: None,
+        stall_grace: None,
+    };
+
+    // 1. Success path returns the typed value without firing cancel hooks.
+    {
+        let mut control = FakeStreamControl::new();
+        let recovery = MlxWorkerRecovery::new();
+        let detected = Arc::new(AtomicUsize::new(0));
+        let canceled = Arc::new(AtomicUsize::new(0));
+        let d = detected.clone();
+        let c = canceled.clone();
+        let task =
+            tokio::spawn(async move { Ok::<_, WorkerError>(("mask-bytes".to_owned(), 64u32)) });
+        let config = SingleShotSupervisionConfig::new(
+            "test single-shot",
+            "Test task canceled.",
+            "test task produced no value",
+            fast_policy,
+        );
+        let value = supervise_single_shot_task_with_hooks(
+            config,
+            task,
+            &mut control,
+            &recovery,
+            move || {
+                let d = d.clone();
+                async move {
+                    d.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            move |_msg| {
+                let c = c.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect("single-shot success");
+        assert_eq!(value, ("mask-bytes".to_owned(), 64));
+        assert_eq!(detected.load(Ordering::SeqCst), 0);
+        assert_eq!(canceled.load(Ordering::SeqCst), 0);
+    }
+
+    // 2. Task error propagates directly.
+    {
+        let mut control = FakeStreamControl::new();
+        let recovery = MlxWorkerRecovery::new();
+        let task = tokio::spawn(async move {
+            Err::<u32, WorkerError>(WorkerError::Engine("synthetic single-shot boom".into()))
+        });
+        let config = SingleShotSupervisionConfig::new(
+            "test single-shot",
+            "Test task canceled.",
+            "test task produced no value",
+            fast_policy,
+        );
+        let err = supervise_single_shot_task_with_hooks(
+            config,
+            task,
+            &mut control,
+            &recovery,
+            || async {},
+            |_msg| async { Ok(()) },
+        )
+        .await
+        .expect_err("task error must propagate");
+        assert!(
+            matches!(err, WorkerError::Engine(ref msg) if msg == "synthetic single-shot boom"),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    // 3. Cooperative cancel trips the caller's CancelFlag, invokes on_cancel_detected and
+    //    on_canceled, and returns WorkerError::Canceled with the configured cancel_message.
+    {
+        let mut control = FakeStreamControl::new();
+        let cancel_req = control.cancel_requested.clone();
+        let recovery = MlxWorkerRecovery::new();
+        let cancel = CancelFlag::new();
+        let task_cancel = cancel.clone();
+        let detected = Arc::new(AtomicUsize::new(0));
+        let canceled_msgs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let d = detected.clone();
+        let cm = canceled_msgs.clone();
+        let task = tokio::spawn(async move {
+            cancel_req.store(true, Ordering::SeqCst);
+            while !task_cancel.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, WorkerError>(99u32)
+        });
+        let config = SingleShotSupervisionConfig::new(
+            "test cooperative task",
+            "Cooperative single-shot canceled.",
+            "no output",
+            fast_policy,
+        )
+        .with_cancel(cancel.clone());
+        let err = supervise_single_shot_task_with_hooks(
+            config,
+            task,
+            &mut control,
+            &recovery,
+            move || {
+                let d = d.clone();
+                async move {
+                    d.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            move |msg| {
+                let cm = cm.clone();
+                async move {
+                    cm.lock().unwrap().push(msg);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect_err("cooperative cancel must return Canceled");
+        assert!(cancel.is_cancelled());
+        assert_eq!(detected.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            canceled_msgs.lock().unwrap().as_slice(),
+            &["Cooperative single-shot canceled."]
+        );
+        assert!(
+            matches!(err, WorkerError::Canceled(ref msg) if msg == "Cooperative single-shot canceled."),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    // 4. Non-cooperative cancel (cancel: None) discards the late task result and calls on_canceled.
+    {
+        let mut control = FakeStreamControl::new();
+        control.cancel_requested.store(true, Ordering::SeqCst);
+        let recovery = MlxWorkerRecovery::new();
+        let canceled = Arc::new(AtomicUsize::new(0));
+        let c = canceled.clone();
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(35)).await;
+            Ok::<_, WorkerError>(123u32)
+        });
+        let config = SingleShotSupervisionConfig::new(
+            "non-cooperative task",
+            "Non-cooperative task canceled.",
+            "no output",
+            fast_policy,
+        );
+        let err = supervise_single_shot_task_with_hooks(
+            config,
+            task,
+            &mut control,
+            &recovery,
+            || async {},
+            move |_msg| {
+                let c = c.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect_err("non-cooperative cancel must discard result and return Canceled");
+        assert_eq!(canceled.load(Ordering::SeqCst), 1);
+        assert!(
+            matches!(err, WorkerError::Canceled(ref msg) if msg == "Non-cooperative task canceled."),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    // 5. Task panic maps through task_join_error with the configured task_label.
+    {
+        let mut control = FakeStreamControl::new();
+        let recovery = MlxWorkerRecovery::new();
+        let task: tokio::task::JoinHandle<WorkerResult<u32>> =
+            tokio::spawn(async move { panic!("single-shot panic fixture") });
+        let config = SingleShotSupervisionConfig::new(
+            "labelled panic task",
+            "Canceled.",
+            "no output",
+            fast_policy,
+        );
+        let err = supervise_single_shot_task_with_hooks(
+            config,
+            task,
+            &mut control,
+            &recovery,
+            || async {},
+            |_msg| async { Ok(()) },
+        )
+        .await
+        .expect_err("panic must surface as task join error");
+        assert!(
+            err.to_string().contains("labelled panic task"),
+            "error should include task_label: {err}"
+        );
+    }
+
+    // 6. Fatal ProcessPoisoned racing with cancel takes precedence over terminal Canceled.
+    {
+        let mut control = FakeStreamControl::new();
+        control.cancel_requested.store(true, Ordering::SeqCst);
+        let recovery = MlxWorkerRecovery::new();
+        let cancel = CancelFlag::new();
+        let task_cancel = cancel.clone();
+        let canceled = Arc::new(AtomicUsize::new(0));
+        let c = canceled.clone();
+        let task = tokio::spawn(async move {
+            while !task_cancel.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Err::<u32, WorkerError>(WorkerError::ProcessPoisoned("metal device lost".into()))
+        });
+        let config = SingleShotSupervisionConfig::new(
+            "poisoned task",
+            "Canceled.",
+            "no output",
+            fast_policy,
+        )
+        .with_cancel(cancel);
+        let err = supervise_single_shot_task_with_hooks(
+            config,
+            task,
+            &mut control,
+            &recovery,
+            || async {},
+            move |_msg| {
+                let c = c.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect_err("ProcessPoisoned must not be masked by cancel");
+        assert_eq!(
+            canceled.load(Ordering::SeqCst),
+            0,
+            "ProcessPoisoned must not emit terminal Canceled"
+        );
+        assert!(
+            matches!(err, WorkerError::ProcessPoisoned(ref detail) if detail == "metal device lost"),
+            "unexpected error: {err:?}"
+        );
+    }
+}

@@ -30,8 +30,10 @@ use std::path::PathBuf;
 #[cfg(test)]
 use gen_core::TargetSize;
 use gen_core::{CancelFlag, InputSizing, TransformRequest};
+#[cfg(all(test, native_lane))]
+use gen_core_iris::restoration;
 #[cfg(test)]
-use gen_core_iris::restoration::{self, TileGeometry};
+use gen_core_iris::restoration::TileGeometry;
 use gen_core_iris::restoration::{RestorationPlan, RestorationResources};
 use sceneworks_core::image_restoration::IrisRestoreParams;
 #[cfg(test)]

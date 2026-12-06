@@ -316,8 +316,8 @@ where
     Ok(())
 }
 
-/// Supervise the blocking depth-estimation task through `StreamSupervisor` / `consume_stream_events`
-/// (`SW-7063` / `LANE-4`).
+/// Supervise the blocking depth-estimation task through the shared `StreamSupervisor`-backed
+/// single-shot adapter (`SW-7063` / `LANE-4`).
 async fn supervise_depth_task(
     api: &ApiClient,
     settings: &Settings,
@@ -325,110 +325,19 @@ async fn supervise_depth_task(
     cancel: CancelFlag,
     task: tokio::task::JoinHandle<WorkerResult<DepthMetadata>>,
 ) -> WorkerResult<DepthMetadata> {
-    struct DepthStreamSink<'a> {
-        api: &'a ApiClient,
-        job_id: &'a str,
-    }
-
-    impl crate::generation_lane::OutputSink for DepthStreamSink<'_> {
-        fn on_progress(
-            &mut self,
-            _update: crate::generation_lane::ProgressUpdate,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn stage_output(
-            &mut self,
-            _input: crate::generation_lane::StagedOutputInput,
-        ) -> crate::generation_lane::BoxFuture<
-            '_,
-            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
-        > {
-            Box::pin(async {
-                Err(WorkerError::InvalidPayload(
-                    "depth stream sink does not stage inline outputs".to_owned(),
-                ))
-            })
-        }
-
-        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
-            Box::pin(async {})
-        }
-
-        fn on_canceled(
-            &mut self,
-            message: &str,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            let message = message.to_owned();
-            Box::pin(async move {
-                crate::progress::update_job_terminal_with_redelivery(
-                    self.api,
-                    self.job_id,
-                    progress_payload(
-                        JobStatus::Canceled,
-                        ProgressStage::Canceled,
-                        1.0,
-                        &message,
-                        None,
-                        None,
-                        None,
-                    ),
-                )
-                .await?;
-                Ok(())
-            })
-        }
-
-        fn asset_writes(&self) -> &[Value] {
-            &[]
-        }
-    }
-
-    let result_slot: std::sync::Arc<std::sync::Mutex<Option<DepthMetadata>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(None));
-    let slot_for_task = result_slot.clone();
-    let (event_tx, event_rx) =
-        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(4);
-    drop(event_tx);
-    let producer = crate::load_progress::spawn(async move {
-        let metadata = task
-            .await
-            .map_err(|error| crate::task_join_error("depth estimation task", error))??;
-        *slot_for_task
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(metadata);
-        Ok(())
-    });
     let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
         .with_cancel_poll_min_interval(std::time::Duration::ZERO);
-    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
-        1,
-        watchdog,
+    let config = crate::generation_lane::consumer::SingleShotSupervisionConfig::new(
+        "depth estimation task",
         "Depth estimation canceled.",
-    );
-    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
-    let mut sink = DepthStreamSink { api, job_id };
-    match crate::generation_lane::consumer::consume_stream_events(
-        config,
-        event_rx,
-        cancel,
-        producer,
-        &mut control,
-        &mut sink,
-        crate::mlx_worker_recovery::global(),
+        "depth estimation produced no metadata",
+        watchdog,
     )
-    .await?
-    {
-        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
-            Err(WorkerError::Canceled(message))
-        }
-        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => result_slot
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-            .ok_or_else(|| WorkerError::Engine("depth estimation produced no metadata".to_owned())),
-    }
+    .with_cancel(cancel);
+    crate::generation_lane::consumer::supervise_single_shot_task(
+        api, settings, job_id, config, task,
+    )
+    .await
 }
 
 /// Drop the resident generator (and with it any staged text encoder) and the resident restoration

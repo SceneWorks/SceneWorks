@@ -262,7 +262,7 @@ pub(super) fn ltx_available(request: &VideoRequest, settings: &Settings) -> bool
 /// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up; bumped in sc-13870
 /// and sc-18853 for dense `bf16/`). Re-exported from `sceneworks_core::text_encoder_selection` so
 /// API and worker share one owner.
-#[cfg(any(native_lane, test))]
+#[cfg(native_lane)]
 pub(super) use sceneworks_core::text_encoder_selection::{
     bundled_ltx_gemma_dir, LTX_BUNDLE_REPO, LTX_BUNDLE_REVISION,
 };
@@ -337,7 +337,7 @@ pub(super) fn ltx25_dir_is_complete(dir: &Path) -> bool {
 /// this same core predicate, so it cannot admit a snapshot the worker rejects. Used so runtime option
 /// discovery and eros provisioning never accept filename-only placeholders, path escapes, or
 /// half-downloaded snapshots.
-#[cfg(any(native_lane, test))]
+#[cfg(native_lane)]
 pub(super) fn ltx_gemma_dir_is_complete(dir: &Path) -> bool {
     sceneworks_core::safetensors::gemma_text_encoder_dir_is_complete(dir)
 }

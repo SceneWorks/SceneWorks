@@ -1056,3 +1056,222 @@ where
         progress_ticks,
     }))
 }
+
+/// Configuration for supervising a single-shot blocking or async task that returns one typed
+/// result `T` without emitting intermediate stream events (`SW-7063` / `LANE-4`).
+#[derive(Clone)]
+pub(crate) struct SingleShotSupervisionConfig {
+    /// Human-readable task label used by [`task_join_error`] if the task panics or is aborted.
+    pub(crate) task_label: String,
+    /// Terminal cancellation message posted when the user cancels or the worker shuts down.
+    pub(crate) cancel_message: String,
+    /// Error message returned if the producer reports completion without storing its typed result.
+    pub(crate) missing_output_error: String,
+    /// Heartbeat, cancel-poll, and optional stall watchdog policy.
+    pub(crate) watchdog: WatchdogPolicy,
+    /// Optional cooperative [`CancelFlag`] shared with the supervised task. When `None`, the
+    /// adapter creates an internal non-cooperative flag and discards the result if cancel fires
+    /// before completion.
+    pub(crate) cancel: Option<CancelFlag>,
+    /// Optional non-terminal progress payload sent best-effort via `update_job_cancelling` when
+    /// cancellation is first detected while waiting for the task to wind down.
+    pub(crate) cancelling_progress: Option<sceneworks_core::contracts::ProgressRequest>,
+}
+
+impl SingleShotSupervisionConfig {
+    pub(crate) fn new(
+        task_label: impl Into<String>,
+        cancel_message: impl Into<String>,
+        missing_output_error: impl Into<String>,
+        watchdog: WatchdogPolicy,
+    ) -> Self {
+        Self {
+            task_label: task_label.into(),
+            cancel_message: cancel_message.into(),
+            missing_output_error: missing_output_error.into(),
+            watchdog,
+            cancel: None,
+            cancelling_progress: None,
+        }
+    }
+
+    pub(crate) fn with_cancel(mut self, cancel: CancelFlag) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    pub(crate) fn with_cancelling_progress(
+        mut self,
+        payload: sceneworks_core::contracts::ProgressRequest,
+    ) -> Self {
+        self.cancelling_progress = Some(payload);
+        self
+    }
+}
+
+/// Shared single-shot supervision core built on [`consume_stream_events`] (`SW-7063` / `LANE-4`).
+///
+/// Serves every single-shot lane (`segment_jobs`, `depth_jobs`, `upscale_jobs`) through one
+/// no-output sink, typed result slot, and cancellation/poisoning contract while allowing unit
+/// tests to inject synthetic [`StreamControl`] and cancellation hooks without HTTP.
+pub(crate) async fn supervise_single_shot_task_with_hooks<
+    T,
+    Ctrl,
+    OnDetect,
+    OnDetectFut,
+    OnCancel,
+    OnCancelFut,
+>(
+    config: SingleShotSupervisionConfig,
+    task: tokio::task::JoinHandle<WorkerResult<T>>,
+    control: &mut Ctrl,
+    recovery: &MlxWorkerRecovery,
+    on_cancel_detected: OnDetect,
+    on_canceled: OnCancel,
+) -> WorkerResult<T>
+where
+    T: Send + 'static,
+    Ctrl: StreamControl + ?Sized,
+    OnDetect: FnMut() -> OnDetectFut + Send,
+    OnDetectFut: std::future::Future<Output = ()> + Send,
+    OnCancel: FnMut(String) -> OnCancelFut + Send,
+    OnCancelFut: std::future::Future<Output = WorkerResult<()>> + Send,
+{
+    struct SingleShotStreamSink<OnDetect, OnCancel> {
+        on_cancel_detected: OnDetect,
+        on_canceled: OnCancel,
+    }
+
+    impl<OnDetect, OnDetectFut, OnCancel, OnCancelFut> OutputSink
+        for SingleShotStreamSink<OnDetect, OnCancel>
+    where
+        OnDetect: FnMut() -> OnDetectFut + Send,
+        OnDetectFut: std::future::Future<Output = ()> + Send,
+        OnCancel: FnMut(String) -> OnCancelFut + Send,
+        OnCancelFut: std::future::Future<Output = WorkerResult<()>> + Send,
+    {
+        fn on_progress(
+            &mut self,
+            _update: ProgressUpdate,
+        ) -> super::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stage_output(
+            &mut self,
+            _input: StagedOutputInput,
+        ) -> super::BoxFuture<'_, WorkerResult<super::StagedOutputArtifact>> {
+            Box::pin(async {
+                Err(WorkerError::InvalidPayload(
+                    "single-shot stream sink does not stage inline outputs".to_owned(),
+                ))
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> super::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                (self.on_cancel_detected)().await;
+            })
+        }
+
+        fn on_canceled(&mut self, message: &str) -> super::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move { (self.on_canceled)(message).await })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            &[]
+        }
+    }
+
+    let result_slot: std::sync::Arc<std::sync::Mutex<Option<T>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = result_slot.clone();
+    let (event_tx, event_rx) = tokio::sync::mpsc::channel::<StreamEvent>(1);
+    drop(event_tx);
+    let task_label = config.task_label;
+    let producer = crate::load_progress::spawn(async move {
+        let value = task
+            .await
+            .map_err(|error| task_join_error(&task_label, error))??;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(value);
+        Ok(())
+    });
+    let cancel = config.cancel.unwrap_or_default();
+    let stream_config = StreamConsumerConfig::for_lane(1, config.watchdog, config.cancel_message);
+    let mut sink = SingleShotStreamSink {
+        on_cancel_detected,
+        on_canceled,
+    };
+    match consume_stream_events(
+        stream_config,
+        event_rx,
+        cancel,
+        producer,
+        control,
+        &mut sink,
+        recovery,
+    )
+    .await?
+    {
+        StreamConsumeOutcome::Canceled { message, .. } => Err(WorkerError::Canceled(message)),
+        StreamConsumeOutcome::Completed(_) => result_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| WorkerError::Engine(config.missing_output_error)),
+    }
+}
+
+/// Supervise a single-shot task through [`StreamSupervisor`] / [`consume_stream_events`], pumping
+/// worker heartbeats via [`crate::stream_supervision::ApiStreamControl`], posting optional
+/// cancelling progress on first cancel detection, and reporting terminal `Canceled` with
+/// idempotent redelivery after the producer joins.
+#[cfg(any(test, native_lane))]
+pub(crate) async fn supervise_single_shot_task<T>(
+    api: &crate::ApiClient,
+    settings: &crate::Settings,
+    job_id: &str,
+    config: SingleShotSupervisionConfig,
+    task: tokio::task::JoinHandle<WorkerResult<T>>,
+) -> WorkerResult<T>
+where
+    T: Send + 'static,
+{
+    let cancelling_progress = config.cancelling_progress.clone();
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
+    supervise_single_shot_task_with_hooks(
+        config,
+        task,
+        &mut control,
+        crate::mlx_worker_recovery::global(),
+        move || {
+            let payload = cancelling_progress.clone();
+            async move {
+                if let Some(payload) = payload {
+                    let _ = crate::progress::update_job_cancelling(api, job_id, payload).await;
+                }
+            }
+        },
+        move |message| async move {
+            crate::progress::update_job_terminal_with_redelivery(
+                api,
+                job_id,
+                crate::progress_payload(
+                    JobStatus::Canceled,
+                    ProgressStage::Canceled,
+                    1.0,
+                    &message,
+                    None,
+                    None,
+                    None,
+                ),
+            )
+            .await?;
+            Ok(())
+        },
+    )
+    .await
+}

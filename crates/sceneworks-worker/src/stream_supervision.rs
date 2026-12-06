@@ -214,24 +214,19 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
 }
 
 impl<C: CancelHandle, R> StreamSupervisor<C, tokio::task::JoinHandle<R>> {
-    /// Stop accepting stream events and join the producer, returning the cancel flag, optional
-    /// producer output, and `handling` result together so callers can inspect fatal producer
-    /// outcomes (such as `WorkerError::ProcessPoisoned`) before propagating a consumer error.
-    ///
-    /// On a handler error, teardown is bounded by `error_join_grace` (`CANCEL_JOIN_GRACE`) plus a
-    /// best-effort `abort()` and `error_join_abandon` (`CANCEL_JOIN_ABANDON`), matching
-    /// `CancelJoinGuard::cancel_and_join_result` so a wedged native producer cannot hang the worker
-    /// indefinitely while still capturing fatal producer results that land within the grace window.
-    pub(crate) async fn finish_stream_with_output<E>(
+    /// Join the producer with bounded teardown on handler error (`error_join_grace` plus a
+    /// best-effort `abort()` and `error_join_abandon`), matching
+    /// `CancelJoinGuard::cancel_and_join_result` so a wedged task cannot hang the worker
+    /// indefinitely while still capturing fatal producer outcomes (such as
+    /// `WorkerError::ProcessPoisoned`) that land within the grace window.
+    pub(crate) async fn finish_with_output(
         mut self,
         handling: WorkerResult<()>,
-        rx: &mut tokio::sync::mpsc::Receiver<E>,
     ) -> (
         bool,
         Option<Result<R, tokio::task::JoinError>>,
         WorkerResult<()>,
     ) {
-        rx.close();
         if handling.is_err() {
             self.request_cancel();
             let result = match self.result.take() {
@@ -256,6 +251,22 @@ impl<C: CancelHandle, R> StreamSupervisor<C, tokio::task::JoinHandle<R>> {
         };
         self.finished = true;
         (self.canceled, result, handling)
+    }
+
+    /// Stop accepting stream events and join the producer, returning the cancel flag, optional
+    /// producer output, and `handling` result together so callers can inspect fatal producer
+    /// outcomes (such as `WorkerError::ProcessPoisoned`) before propagating a consumer error.
+    pub(crate) async fn finish_stream_with_output<E>(
+        self,
+        handling: WorkerResult<()>,
+        rx: &mut tokio::sync::mpsc::Receiver<E>,
+    ) -> (
+        bool,
+        Option<Result<R, tokio::task::JoinError>>,
+        WorkerResult<()>,
+    ) {
+        rx.close();
+        self.finish_with_output(handling).await
     }
 }
 

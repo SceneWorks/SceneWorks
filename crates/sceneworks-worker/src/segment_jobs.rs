@@ -406,119 +406,26 @@ pub(crate) async fn run_image_segment_job(
 
 type SegmentMaskResult = (Vec<u8>, u32, u32);
 
-/// Supervise the single-shot blocking SAM3 segmentation task through `StreamSupervisor` /
-/// `consume_stream_events` (`SW-7063` / `LANE-4`).
+/// Supervise the single-shot blocking SAM3 segmentation task through the shared
+/// `StreamSupervisor`-backed single-shot adapter (`SW-7063` / `LANE-4`).
 async fn supervise_segment_task(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     task: tokio::task::JoinHandle<WorkerResult<SegmentMaskResult>>,
 ) -> WorkerResult<SegmentMaskResult> {
-    struct SegmentStreamSink<'a> {
-        api: &'a ApiClient,
-        job_id: &'a str,
-    }
-
-    impl crate::generation_lane::OutputSink for SegmentStreamSink<'_> {
-        fn on_progress(
-            &mut self,
-            _update: crate::generation_lane::ProgressUpdate,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn stage_output(
-            &mut self,
-            _input: crate::generation_lane::StagedOutputInput,
-        ) -> crate::generation_lane::BoxFuture<
-            '_,
-            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
-        > {
-            Box::pin(async {
-                Err(WorkerError::InvalidPayload(
-                    "segment stream sink does not stage inline outputs".to_owned(),
-                ))
-            })
-        }
-
-        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
-            Box::pin(async {})
-        }
-
-        fn on_canceled(
-            &mut self,
-            message: &str,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            let message = message.to_owned();
-            Box::pin(async move {
-                crate::progress::update_job_terminal_with_redelivery(
-                    self.api,
-                    self.job_id,
-                    progress_payload(
-                        JobStatus::Canceled,
-                        ProgressStage::Canceled,
-                        1.0,
-                        &message,
-                        None,
-                        None,
-                        None,
-                    ),
-                )
-                .await?;
-                Ok(())
-            })
-        }
-
-        fn asset_writes(&self) -> &[Value] {
-            &[]
-        }
-    }
-
-    let result_slot: std::sync::Arc<std::sync::Mutex<Option<SegmentMaskResult>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(None));
-    let slot_for_task = result_slot.clone();
-    let (event_tx, event_rx) =
-        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(4);
-    drop(event_tx);
-    let producer = crate::load_progress::spawn(async move {
-        let value = task
-            .await
-            .map_err(|error| crate::task_join_error("smart-select task", error))??;
-        *slot_for_task
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(value);
-        Ok(())
-    });
-    let cancel = gen_core::CancelFlag::new();
     let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
         .with_cancel_poll_min_interval(std::time::Duration::ZERO);
-    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
-        1,
-        watchdog,
+    let config = crate::generation_lane::consumer::SingleShotSupervisionConfig::new(
+        "smart-select task",
         "Smart-select segmentation canceled.",
+        "smart-select task produced no mask",
+        watchdog,
     );
-    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
-    let mut sink = SegmentStreamSink { api, job_id };
-    match crate::generation_lane::consumer::consume_stream_events(
-        config,
-        event_rx,
-        cancel,
-        producer,
-        &mut control,
-        &mut sink,
-        crate::mlx_worker_recovery::global(),
+    crate::generation_lane::consumer::supervise_single_shot_task(
+        api, settings, job_id, config, task,
     )
-    .await?
-    {
-        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
-            Err(WorkerError::Canceled(message))
-        }
-        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => result_slot
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-            .ok_or_else(|| WorkerError::Engine("smart-select task produced no mask".to_owned())),
-    }
+    .await
 }
 
 #[cfg(test)]

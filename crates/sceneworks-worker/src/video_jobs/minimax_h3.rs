@@ -2442,12 +2442,39 @@ pub(super) fn h3_preparation_checkpoint(cancel: &gen_core::CancelFlag) -> std::i
 
 /// CPU preparation is cooperative, not an abortable GPU operation. The blocking closure owns
 /// every source/derivative lease; even an abandoned async owner cannot release a reader's leases.
-/// Supervised via the shared [`crate::stream_supervision::StreamSupervisor`] (`SW-7062` / `LANE-4`).
+/// Supervised via the shared [`crate::stream_supervision::StreamSupervisor`] (`SW-7062` / `LANE-4`)
+/// with bounded teardown (`CANCEL_JOIN_GRACE` + `abort()` + `CANCEL_JOIN_ABANDON`) when cancel or
+/// shutdown arrives while preparation is blocked in filesystem I/O.
 #[cfg(native_lane)]
 pub(super) async fn supervise_h3_preparation<R, P, F>(
     cancel: gen_core::CancelFlag,
     task: tokio::task::JoinHandle<WorkerResult<R>>,
     poll_period: Duration,
+    poll: P,
+) -> WorkerResult<R>
+where
+    R: Send + 'static,
+    P: FnMut() -> F + Send,
+    F: std::future::Future<Output = WorkerResult<bool>> + Send,
+{
+    supervise_h3_preparation_with_deadlines(
+        cancel,
+        task,
+        poll_period,
+        crate::progress::CANCEL_JOIN_GRACE,
+        crate::progress::CANCEL_JOIN_ABANDON,
+        poll,
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+pub(super) async fn supervise_h3_preparation_with_deadlines<R, P, F>(
+    cancel: gen_core::CancelFlag,
+    task: tokio::task::JoinHandle<WorkerResult<R>>,
+    poll_period: Duration,
+    join_grace: Duration,
+    join_abandon: Duration,
     poll: P,
 ) -> WorkerResult<R>
 where
@@ -2491,7 +2518,8 @@ where
     }
 
     let mut supervisor =
-        crate::stream_supervision::StreamSupervisor::new(cancel, task, poll_period, None);
+        crate::stream_supervision::StreamSupervisor::new(cancel, task, poll_period, None)
+            .with_error_join_deadlines(join_grace, join_abandon);
     let mut control = H3PrepControl {
         poll,
         first_tick: true,
@@ -2514,8 +2542,16 @@ where
         Ok(())
     }
     .await;
-    let (_canceled, joined) = supervisor.finish(handling).await?;
-    joined.map_err(|error| task_join_error("H3 checkpoint preparation", error))?
+    let (_canceled, joined, handling) = supervisor.finish_with_output(handling).await;
+    if let Err(error) = handling {
+        if let Some(Ok(Err(fatal @ WorkerError::ProcessPoisoned(_)))) = joined {
+            return Err(fatal);
+        }
+        return Err(error);
+    }
+    joined
+        .expect("happy path awaits H3 checkpoint preparation task to completion")
+        .map_err(|error| task_join_error("H3 checkpoint preparation", error))?
 }
 
 #[cfg(native_lane)]

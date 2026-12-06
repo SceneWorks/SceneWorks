@@ -11,10 +11,12 @@ use std::path::PathBuf;
 
 #[cfg(native_lane)]
 use crate::inference_runtime as platform_runtime;
+#[cfg(any(native_lane, test))]
+use serde_json::json;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use serde_json::Map;
-#[cfg(any(native_lane, test))]
-use serde_json::{json, Value};
+#[cfg(native_lane)]
+use serde_json::Value;
 
 #[cfg(not(native_lane))]
 pub use sceneworks_core::minimax_h3_import_fixture::write_shared_configs;

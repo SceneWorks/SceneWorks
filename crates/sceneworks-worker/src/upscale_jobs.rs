@@ -579,10 +579,10 @@ pub(crate) async fn upscale_image_in_memory(
     }
 }
 
-/// Upscale keepalive driven through the shared `StreamSupervisor`-backed consumer
-/// (`SW-7062` / `LANE-4`). Preserves the intermediate `"Canceling image upscale."` acknowledgement
-/// on first cancel observation and posts terminal `Canceled` via idempotent redelivery after the
-/// producer joins.
+/// Upscale keepalive driven through the shared `StreamSupervisor`-backed single-shot adapter
+/// (`SW-7062` / `SW-7063` / `LANE-4`). Preserves the intermediate `"Canceling image upscale."`
+/// acknowledgement on first cancel observation and posts terminal `Canceled` via idempotent
+/// redelivery after the producer joins.
 async fn run_upscale_with_heartbeat<R>(
     api: &ApiClient,
     settings: &Settings,
@@ -593,121 +593,26 @@ async fn run_upscale_with_heartbeat<R>(
 where
     R: Send + 'static,
 {
-    struct UpscaleStreamSink<'a> {
-        api: &'a ApiClient,
-        job_id: &'a str,
-    }
-
-    impl crate::generation_lane::OutputSink for UpscaleStreamSink<'_> {
-        fn on_progress(
-            &mut self,
-            _update: crate::generation_lane::ProgressUpdate,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn stage_output(
-            &mut self,
-            _input: crate::generation_lane::StagedOutputInput,
-        ) -> crate::generation_lane::BoxFuture<
-            '_,
-            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
-        > {
-            Box::pin(async {
-                Err(WorkerError::InvalidPayload(
-                    "upscale stream sink does not stage inline outputs".to_owned(),
-                ))
-            })
-        }
-
-        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
-            Box::pin(async move {
-                let _ = crate::progress::update_job_cancelling(
-                    self.api,
-                    self.job_id,
-                    progress_payload(
-                        JobStatus::Running,
-                        ProgressStage::Running,
-                        0.45,
-                        "Canceling image upscale.",
-                        None,
-                        None,
-                        None,
-                    ),
-                )
-                .await;
-            })
-        }
-
-        fn on_canceled(
-            &mut self,
-            message: &str,
-        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
-            let message = message.to_owned();
-            Box::pin(async move {
-                crate::progress::update_job_terminal_with_redelivery(
-                    self.api,
-                    self.job_id,
-                    progress_payload(
-                        JobStatus::Canceled,
-                        ProgressStage::Canceled,
-                        1.0,
-                        &message,
-                        None,
-                        None,
-                        None,
-                    ),
-                )
-                .await?;
-                Ok(())
-            })
-        }
-
-        fn asset_writes(&self) -> &[Value] {
-            &[]
-        }
-    }
-
-    let result_slot: std::sync::Arc<Mutex<Option<R>>> = std::sync::Arc::new(Mutex::new(None));
-    let slot_for_task = result_slot.clone();
-    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(4);
-    let producer = crate::load_progress::spawn(async move {
-        let _keep_open = tx;
-        let value = task
-            .await
-            .map_err(|error| task_join_error("upscale task", error))??;
-        *slot_for_task
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(value);
-        Ok(())
-    });
-    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
-        1,
-        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    let config = crate::generation_lane::consumer::SingleShotSupervisionConfig::new(
+        "upscale task",
         CANCEL_MESSAGE,
-    );
-    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
-    let mut sink = UpscaleStreamSink { api, job_id };
-    match crate::generation_lane::consumer::consume_stream_events(
-        config,
-        rx,
-        cancel,
-        producer,
-        &mut control,
-        &mut sink,
-        crate::mlx_worker_recovery::global(),
+        "upscale task produced no output",
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
     )
-    .await?
-    {
-        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
-            Err(WorkerError::Canceled(message))
-        }
-        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => result_slot
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-            .ok_or_else(|| WorkerError::Engine("upscale task produced no output".to_owned())),
-    }
+    .with_cancel(cancel)
+    .with_cancelling_progress(progress_payload(
+        JobStatus::Running,
+        ProgressStage::Running,
+        0.45,
+        "Canceling image upscale.",
+        None,
+        None,
+        None,
+    ));
+    crate::generation_lane::consumer::supervise_single_shot_task(
+        api, settings, job_id, config, task,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------

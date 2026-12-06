@@ -4250,7 +4250,7 @@ fn sw7063_audio_and_lane_hooks_supervision_resolver_and_staging_wiring() {
         (
             "crates/sceneworks-worker/src/depth_jobs.rs",
             &[
-                "consume_stream_events",
+                "supervise_single_shot_task",
                 "AttemptOutputStager",
                 "commit_staged_lane_hooks_result",
             ][..],
@@ -4258,9 +4258,17 @@ fn sw7063_audio_and_lane_hooks_supervision_resolver_and_staging_wiring() {
         (
             "crates/sceneworks-worker/src/segment_jobs.rs",
             &[
-                "consume_stream_events",
+                "supervise_single_shot_task",
                 "AttemptOutputStager",
                 "commit_staged_lane_hooks_result",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            &[
+                "supervise_single_shot_task",
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
             ][..],
         ),
         (

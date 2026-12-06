@@ -38,6 +38,8 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::{json, Map};
 
+#[cfg(all(test, native_lane))]
+pub(crate) use sceneworks_core::iris_task_training::TEST_TRAINING_RESOURCES;
 pub(crate) use sceneworks_core::iris_task_training::{
     catalog_id_for, installed_generation_text_encoder, restore_init_is_parent,
     restore_training_resources,
@@ -52,9 +54,7 @@ pub(crate) use sceneworks_core::iris_task_training::{
     iris_depth_parent_export_dir, shape_task_config_resolved,
 };
 #[cfg(test)]
-pub(crate) use sceneworks_core::iris_task_training::{
-    shape_task_config, sw_config_to_engine, TEST_TRAINING_RESOURCES,
-};
+pub(crate) use sceneworks_core::iris_task_training::{shape_task_config, sw_config_to_engine};
 #[cfg(any(native_lane, test))]
 pub(crate) use sceneworks_core::iris_task_training::{task_item, trained_task_export_dir};
 
