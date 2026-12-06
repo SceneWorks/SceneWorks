@@ -367,7 +367,7 @@ jobs:
       - name: Materialize and verify disjoint corpus
         if: ${{ inputs.analysis_profile != 'regional' }}
         run: |
-          python -m pip install Pillow==11.3.0
+          python -m pip install Pillow==13.0.0
           args=()
           case "$ANALYSIS_PROFILE" in
             pilot) ;;
@@ -407,7 +407,7 @@ jobs:
           /usr/bin/python3.12 -m venv --copies "$RUNNER_TEMP/regional"
           regional="$RUNNER_TEMP/regional/bin/python"
           "$regional" -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchvision==0.26.0
-          "$regional" -m pip install segmentation-models-pytorch==0.5.0 timm==1.0.26 Pillow==12.2.0 numpy==2.4.3 pyarrow==23.0.1
+          "$regional" -m pip install segmentation-models-pytorch==0.5.0 timm==1.0.26 Pillow==13.0.0 numpy==2.4.3 pyarrow==23.0.1
           "$regional" scripts/image_analysis/regional_prepare.py "$ANALYSIS_WORK"
           cp "$ANALYSIS_WORK/regional/cases.json" "$ANALYSIS_OUTPUT/regional-cases.json"
       - name: Restore measured global scores for the identical regional cohort
@@ -667,7 +667,7 @@ jobs:
             [[ "$(/usr/sbin/sysctl -n machdep.cpu.brand_string)" == "Apple M1"* ]]
           fi
           python -c 'import os, platform; assert platform.machine() == os.environ["EXPECTED_MACHINE"]'
-          python -m pip install --only-binary=:all: onnxruntime==1.26.0 onnx==1.19.1 numpy==1.26.4 Pillow==11.3.0
+          python -m pip install --only-binary=:all: onnxruntime==1.26.0 onnx==1.19.1 numpy==1.26.4 Pillow==13.0.0
           python -m unittest discover -s scripts/image_analysis -p test_cpu_precision.py
           cd scripts/image_analysis
           python - <<'PYTHON'
@@ -743,7 +743,7 @@ jobs:
         run: |
           /usr/bin/python3.12 -m venv "$RUNNER_TEMP/fixture-env"
           echo "$RUNNER_TEMP/fixture-env/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/fixture-env/bin/pip" install Pillow==11.3.0
+          "$RUNNER_TEMP/fixture-env/bin/pip" install Pillow==13.0.0
           "$RUNNER_TEMP/fixture-env/bin/python" scripts/image_analysis/fixtures.py preflight "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
       - name: Produce exact product and native CPU references
         if: ${{ !inputs.build_only }}

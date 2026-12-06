@@ -203,11 +203,11 @@
       },
       {
         "name": "pillow",
-        "version": "11.3.0",
-        "filename": "pillow-11.3.0-cp312-cp312-macosx_11_0_arm64.whl",
-        "url": "https://files.pythonhosted.org/packages/2c/32/7e2ac19b5713657384cec55f89065fb306b06af008cfd87e572035b27119/pillow-11.3.0-cp312-cp312-macosx_11_0_arm64.whl",
-        "size": 4686296,
-        "sha256": "921bd305b10e82b4d1f5e802b6850677f965d8394203d182f078873851dada69"
+        "version": "13.0.0",
+        "filename": "pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl",
+        "url": "https://files.pythonhosted.org/packages/39/4b/f2ed53d83aa44ac19599ac0a54897f867fafb95f406980d1e24083f8cbe3/pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl",
+        "size": 4852329,
+        "sha256": "fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52"
       },
       {
         "name": "matplotlib",
@@ -476,7 +476,16 @@
       "sourceSha": "2483e4501781215e2560ea140cf6d1d1d3f10f4a",
       "inferenceSha": "6eb1abea589c5b492f75444448792d100ae67fd0",
       "packageCount": 38,
-      "wheelBytes": 205845717,
+      "packageOverrides": [
+        {
+          "name": "pillow",
+          "previousVersion": "11.3.0",
+          "version": "13.0.0",
+          "metadataUrl": "https://pypi.org/pypi/Pillow/13.0.0/json",
+          "reason": "Security upgrade; run and report hashes describe the baseline resolution before this override."
+        }
+      ],
+      "wheelBytes": 206011750,
       "environment": {
         "implementation_name": "cpython",
         "implementation_version": "3.12.13",
