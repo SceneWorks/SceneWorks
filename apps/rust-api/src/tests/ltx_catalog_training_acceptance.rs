@@ -251,7 +251,7 @@ async fn training_request(api: &Api, dataset: &Value) -> Result<Value> {
     config["advanced"]["numFrames"] = json!(9);
     config["advanced"]["ltxWorkflow"] = json!(WORKFLOW);
     config["advanced"]["mixedPrecision"] = json!("f32");
-    config["advanced"]["gradientCheckpointing"] = json!(true);
+    config["advanced"]["gradientCheckpointing"] = json!(false);
     config["advanced"]["samplePrompts"] = json!([]);
     Ok(
         json!({"targetId":TARGET,"datasetId":dataset["id"],"datasetVersion":dataset["version"],

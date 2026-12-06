@@ -2188,6 +2188,7 @@ fn ltx_lora_target(
     }));
     if is_ltx_2_5 {
         advanced.insert("ltxWorkflow".to_owned(), json!("t2v_lora"));
+        advanced.insert("gradientCheckpointing".to_owned(), json!(false));
         advanced.insert(
             "ltxVideo".to_owned(),
             json!({ "isGenerated": true, "conditions": [] }),
@@ -2228,6 +2229,7 @@ fn ltx_lora_target(
         }));
     if is_ltx_2_5 {
         limits.insert("preparedBundleSchema".to_owned(), json!("ltx-prepared-v1"));
+        limits.insert("gradientCheckpointingLanes".to_owned(), json!(["mlx"]));
         limits.insert(
             "ltxWorkflows".to_owned(),
             json!([

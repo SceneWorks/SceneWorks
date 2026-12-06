@@ -27,6 +27,7 @@ pub(crate) struct FfmpegContext<'a> {
     /// caller that settles its own cancel (the RefMod batch records its items and releases its
     /// extractor first, SW-6061) turns it off and gets `WorkerError::Canceled` back.
     settle_cancel: bool,
+    local_cancel: Option<&'a gen_core::CancelFlag>,
 }
 
 impl<'a> FfmpegContext<'a> {
@@ -45,6 +46,16 @@ impl<'a> FfmpegContext<'a> {
             job_id,
             cancel_message,
             settle_cancel: true,
+            local_cancel: None,
+        }
+    }
+
+    /// Watch the caller's local cancellation independently of API network activity.
+    #[cfg(any(native_lane, all(test, unix)))]
+    pub(crate) fn with_local_cancel(self, cancel: &'a gen_core::CancelFlag) -> Self {
+        Self {
+            local_cancel: Some(cancel),
+            ..self
         }
     }
 
@@ -217,6 +228,7 @@ where
         job_id: &job.id,
         cancel_message: ffmpeg_cancel_message,
         settle_cancel: true,
+        local_cancel: None,
     };
     // sc-19549: seek to a frame that actually EXISTS. `timestamp` is a playhead, which can sit past
     // the end of the source (a still has one frame at t=0; a timeline item can outlive its clip),
@@ -1161,6 +1173,7 @@ where
             job_id: &job.id,
             cancel_message: "Person tracking canceled by user.",
             settle_cancel: true,
+            local_cancel: None,
         },
     )
     .await?;
@@ -2111,6 +2124,7 @@ pub(crate) async fn run_timeline_export_job(
             job_id: &job.id,
             cancel_message: "Timeline export canceled by user.",
             settle_cancel: true,
+            local_cancel: None,
         },
         store: &store,
         request,
@@ -4183,23 +4197,39 @@ where
         let Some(context) = context else {
             return std::future::pending::<WorkerError>().await;
         };
-        let mut interval = tokio::time::interval(progress_report_interval(context.settings));
-        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
-            interval.tick().await;
-            if let Err(error) = heartbeat(
-                context.api,
-                context.settings,
-                WorkerStatus::Busy,
-                Some(context.job_id),
-            )
-            .await
-            {
-                return error;
+        let remote = async {
+            let mut interval = tokio::time::interval(progress_report_interval(context.settings));
+            interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                if let Err(error) = heartbeat(
+                    context.api,
+                    context.settings,
+                    WorkerStatus::Busy,
+                    Some(context.job_id),
+                )
+                .await
+                {
+                    return error;
+                }
+                if cancel_requested_peek(context.api, context.job_id).await {
+                    return WorkerError::Canceled(context.cancel_message.to_owned());
+                }
             }
-            if cancel_requested_peek(context.api, context.job_id).await {
-                return WorkerError::Canceled(context.cancel_message.to_owned());
+        };
+        let Some(cancel) = context.local_cancel else {
+            return remote.await;
+        };
+        let local = async {
+            while !cancel.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
+            WorkerError::Canceled(context.cancel_message.to_owned())
+        };
+        tokio::select! {
+            biased;
+            error = local => error,
+            error = remote => error,
         }
     };
     let output = sceneworks_core::media_process::run_command_with_stderr(
@@ -4273,6 +4303,69 @@ fn worker_error_with_cleanup(error: WorkerError, cleanup: Option<String>) -> Wor
 #[cfg(test)]
 mod ffmpeg_cleanup_error_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_cancel_reaps_the_child_while_the_worker_api_is_unresponsive() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.api_url = format!("http://{}", listener.local_addr().unwrap());
+        // Holding an unanswered connection allows the API heartbeat to remain pending.
+        let server = tokio::spawn(async move {
+            let _socket = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let api = ApiClient::new(&settings);
+        let stopped = gen_core::CancelFlag::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let pid_file = scratch.path().join("child.pid");
+        let context = FfmpegContext::new(&api, &settings, "test-clip", "Clip stopped.")
+            .leaving_cancel_to_caller()
+            .with_local_cancel(&stopped);
+        let child = run_ffmpeg(
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                r#"printf '%s' "$$" > "$1"; exec sleep 60"#.into(),
+                "fixture".into(),
+                pid_file.display().to_string(),
+            ],
+            Some(context),
+        );
+        let stop = async {
+            let pid = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(pid) = std::fs::read_to_string(&pid_file)
+                        .ok()
+                        .filter(|pid| pid.parse::<u32>().is_ok())
+                    {
+                        break pid;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            stopped.cancel();
+            pid.unwrap()
+        };
+        let (result, pid) =
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(child, stop) })
+                .await
+                .unwrap();
+        server.abort();
+        assert!(
+            matches!(result, Err(WorkerError::Canceled(message)) if message == "Clip stopped.")
+        );
+        let status = std::process::Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .output()
+            .unwrap()
+            .status;
+        assert!(
+            !status.success(),
+            "the child must be reaped before returning cancellation"
+        );
+    }
 
     #[test]
     fn cleanup_detail_preserves_primary_timeout_and_cancel_classification() {
@@ -5081,6 +5174,7 @@ mod person_track_e2e_tests {
                 job_id: "render-track-frames-verify",
                 cancel_message: "",
                 settle_cancel: true,
+                local_cancel: None,
             },
         )
         .await
@@ -5180,6 +5274,7 @@ mod person_track_e2e_tests {
                 job_id: "render-track-frames-ungated",
                 cancel_message: "",
                 settle_cancel: true,
+                local_cancel: None,
             },
         )
         .await
@@ -5433,6 +5528,7 @@ mod person_track_e2e_tests {
                     job_id: "render-track-frames-fallback",
                     cancel_message: "",
                     settle_cancel: true,
+            local_cancel: None,
                 },
             )
             .await
@@ -5457,6 +5553,7 @@ mod person_track_e2e_tests {
                     job_id: "render-track-frames-fallback-ref",
                     cancel_message: "",
                     settle_cancel: true,
+            local_cancel: None,
                 },
             )
             .await
@@ -6895,6 +6992,7 @@ mod timeline_audio_mix_tests {
             job_id: "picture-cancel",
             cancel_message: "cancel before picture decode",
             settle_cancel: true,
+            local_cancel: None,
         };
         let result = mux_audio(
             "must-not-start-canceled-picture-probe",

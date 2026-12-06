@@ -724,12 +724,14 @@ pub(super) fn install_state_for(
         // because that rendered a false "Cached files are incomplete" warning + Fix button on a
         // perfectly good install. Single-variant models keep the default-tier contract below.
         let mut tier_dependencies_missing = false;
+        let mut soft_co_requisite_update = false;
         let mut loop_snapshot_path = None;
         let (mut cache_installed, mut cache_incomplete, mut missing_required_files) =
             if model_has_variant_matrix(model) {
                 let variants = model_variant_states(model, data_dir);
                 tier_dependencies_missing =
                     variants.iter().any(|variant| variant.dependencies_missing);
+                soft_co_requisite_update = variants.iter().any(|variant| variant.update_available);
                 let any_installed = variants.iter().any(|variant| variant.installed);
                 // A TORN tier — some of its files present but not all — is a genuine repair candidate:
                 // it will fail to load, and re-downloading that tier fixes it. A never-fetched tier is
@@ -918,7 +920,6 @@ pub(super) fn install_state_for(
         // co-requisite surfaces as a repairable partial install (cache_incomplete → repairAvailable),
         // whose repair re-runs the download job that now fetches the co-requisite too.
         let mut hard_co_requisites_installed = true;
-        let mut soft_co_requisite_update = false;
         let mut co_requisite_incomplete = false;
         // Tier-scoped co-requisites (sc-14980) are gated like the tiers themselves: this state is a
         // model-level AGGREGATE that counts a quant-matrix model installed when ANY tier is fully
@@ -1437,6 +1438,8 @@ pub(super) struct ModelVariantState {
     pub(super) variant: String,
     /// Whether this specific tier's files are present in the HF cache.
     pub(super) installed: bool,
+    /// An optional companion is missing from this installed tier.
+    pub(super) update_available: bool,
     /// Resolved install path for this tier (the shared repo cache root; tiers live as `files`-
     /// filtered subdirs within it). `None` when the repo has never been fetched.
     pub(super) installed_path: Option<String>,
@@ -1951,6 +1954,17 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                 installed = false;
                 cache_incomplete = false;
             }
+            let tier = entry.get("variant").and_then(Value::as_str);
+            let update_available = installed && tier.is_some_and(|tier| {
+                let soft = model_co_requisite_downloads_for_variant_all_options(model, Some(tier))
+                    .into_iter()
+                    .filter(|row| co_requisite_variant(row).as_deref() == Some(tier))
+                    .filter(|row| row["required"] == "soft")
+                    .collect();
+                co_requisite_rows_gating_install(soft, |row| model_co_requisite_presence(model, data_dir, row))
+                    .iter()
+                    .any(|row| !model_co_requisite_cache_health(model, data_dir, row).is_some_and(|health| health.installed))
+            });
             ModelVariantState {
                 variant: entry
                     .get("variant")
@@ -1959,6 +1973,7 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                     .filter(|value| !value.is_empty())
                     .unwrap_or_else(|| "default".to_owned()),
                 installed,
+                update_available,
                 installed_path: if derivation_pending.is_some() {
                     derived_path
                 } else {
@@ -2089,6 +2104,9 @@ pub(super) fn apply_variant_fields(object: &mut JsonObject, data_dir: &FsPath) {
                     .unwrap_or(Value::Null),
                 "footprint": variant.footprint,
             });
+            if variant.update_available {
+                row["updateAvailable"] = Value::Bool(true);
+            }
             // Emitted only on a locally derived tier, so every other model's variant rows keep
             // their existing shape.
             if let (Some(pending), Some(row)) = (variant.derivation_pending, row.as_object_mut()) {

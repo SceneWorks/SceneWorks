@@ -58,7 +58,7 @@ on:
         type: choice
         options: [cuda, mlx, cpu]
       hf_hub_cache:
-        description: Absolute HF hub for GPU cases; missing published SenseNova q4/q8 files are provisioned on execution
+        description: Absolute HF hub for GPU cases; execution provisions missing published SenseNova q4/q8 and LTX catalog training files
         required: false
         type: string
       build_only:
@@ -184,7 +184,13 @@ jobs:
       - name: Check FFmpeg for the macOS catalog clip fixture
         if: ${{ inputs.case == 'ltx25_catalog_training' && inputs.backend == 'mlx' && !inputs.build_only }}
         shell: bash
-        run: ffmpeg -version
+        run: |
+          ffmpeg=/Applications/SceneWorks.app/Contents/Resources/ffmpeg/ffmpeg
+          if [ ! -x "$ffmpeg" ]; then ffmpeg=$(command -v ffmpeg || true); fi
+          if [ ! -x "$ffmpeg" ]; then ffmpeg=/opt/homebrew/bin/ffmpeg; fi
+          test -x "$ffmpeg"
+          "$ffmpeg" -version
+          dirname "$ffmpeg" >> "$GITHUB_PATH"
       - name: Compile then execute the one selected MLX case
         if: ${{ inputs.backend == 'mlx' }}
         shell: bash

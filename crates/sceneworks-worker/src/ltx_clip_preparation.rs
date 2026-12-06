@@ -126,8 +126,9 @@ pub(crate) async fn prepare(
                 &|| cancel.is_cancelled(),
                 CANCELED,
             )?;
-            let context =
-                FfmpegContext::new(&api, &settings, &job_id, CANCELED).leaving_cancel_to_caller();
+            let context = FfmpegContext::new(&api, &settings, &job_id, CANCELED)
+                .leaving_cancel_to_caller()
+                .with_local_cancel(&cancel);
             let (rgb24, audio_track) =
                 runtime.block_on(decode(&input, scratch.path(), geometry, context))?;
             check_canceled()?;
@@ -158,6 +159,8 @@ pub(crate) async fn prepare(
             let bundle = if let Some(cached) = cached {
                 cached
             } else {
+                runtime.block_on(admit_encoder(&settings, geometry))?;
+                check_canceled()?;
                 let staged = scratch.path().join("bundle.safetensors");
                 let actual = encoder
                     .prepare(&input, &staged, &cancel)
@@ -217,6 +220,68 @@ pub(crate) async fn prepare(
         task,
     )
     .await
+}
+
+/// Conservative admission estimate for a full F32 encode, before allocating a tensor. The
+/// normalization can overlap packed U8 and two RGB F32 buffers. The encoder patches by 4 in
+/// each spatial axis and its highest resolution 128-channel residual blocks keep several
+/// activations live. The fixed allowance covers model weights, codec scratch and runtime caches.
+fn encoder_working_bytes(geometry: native::Ltx25ClipGeometry) -> WorkerResult<u64> {
+    let rgb = geometry.raw_video_bytes().map_err(invalid)? as u64;
+    let first_layer = (rgb / 3 / (4 * 4)) * 128 * 4;
+    Ok(rgb
+        .saturating_mul(1 + 2 * 4)
+        .saturating_add(first_layer.saturating_mul(10))
+        .saturating_add(4 * 1024 * 1024 * 1024))
+}
+
+async fn admit_encoder(
+    settings: &Settings,
+    geometry: native::Ltx25ClipGeometry,
+) -> WorkerResult<()> {
+    use crate::admission::budget;
+    #[cfg(target_os = "macos")]
+    let available = budget::probe_mlx_working_set_components(0)
+        .map_err(invalid)?
+        .effective_bytes()
+        .min(
+            budget::probe_macos_available_unified_bytes()
+                .await
+                .ok_or_else(|| {
+                    invalid("Could not measure available memory for LTX-2.5 clip preparation.")
+                })?,
+        );
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let available = {
+        let vram = budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
+            .await
+            .map_err(invalid)?;
+        let free = vram.free_gb - crate::fit_gate::dedicated_vram_reserve().gb;
+        (free.max(0.0) * 1024f64.powi(3)) as u64
+    };
+    let effective = if settings.gpu_memory_limit_bytes == 0 {
+        available
+    } else {
+        available.min(settings.gpu_memory_limit_bytes)
+    };
+    let estimated = encoder_working_bytes(geometry)?;
+    tracing::info!(
+        gpu = %settings.gpu_id,
+        width = geometry.width,
+        height = geometry.height,
+        frames = geometry.frames,
+        estimated_bytes = estimated,
+        available_bytes = effective,
+        "LTX-2.5 clip encoder memory admission"
+    );
+    if estimated > effective {
+        use sceneworks_core::display_util::format_bytes;
+        return Err(invalid(format!(
+            "LTX-2.5 clip preparation estimates {} device memory for {}×{}×{} and has {} available. Build a smaller clip or use a worker with more available memory.",
+            format_bytes(estimated), geometry.width, geometry.height, geometry.frames, format_bytes(effective)
+        )));
+    }
+    Ok(())
 }
 
 fn native_error(context: &str, error: gen_core::Error) -> WorkerError {
@@ -312,4 +377,28 @@ async fn decode(
         ));
     }
     Ok((fs::read(rgb)?, pcm))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoder_admission_accounts_for_the_full_frame_window() {
+        let small = native::Ltx25ClipGeometry {
+            width: 512,
+            height: 512,
+            frames: 9,
+            fps_numerator: 24,
+            fps_denominator: 1,
+        };
+        let large = native::Ltx25ClipGeometry {
+            width: 2048,
+            height: 2048,
+            frames: 513,
+            ..small
+        };
+        assert!(encoder_working_bytes(small).unwrap() < 8 * 1024 * 1024 * 1024);
+        assert!(encoder_working_bytes(large).unwrap() > 24 * 1024 * 1024 * 1024);
+    }
 }

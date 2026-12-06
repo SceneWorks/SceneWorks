@@ -1,4 +1,4 @@
-"""Fill only absent files in the exact manifest-selected public SenseNova snapshot."""
+"""Fill only absent files in exact manifest-selected public model snapshots."""
 import hashlib
 import json
 import os
@@ -18,11 +18,22 @@ def provision(plan, cache, api, download):
     for name in names:
         if not all(re.fullmatch(r"[\w.-]+", part) and part not in (".", "..") for part in name.split("/")):
             raise ValueError(f"invalid enumerated file {name}")
+    cache_root = cache.resolve()
+    repo_dir = cache / ("models--" + repo.replace("/", "--"))
+    snapshot = repo_dir / "snapshots" / revision
+    if repo_dir.resolve() != cache_root / repo_dir.name:
+        raise ValueError("repository cache resolves outside its destination")
+    locks = cache / ".locks" / repo_dir.name
+    if not locks.resolve().is_relative_to(cache_root):
+        raise ValueError("repository locks resolve outside their destination")
+    for name in names:
+        target = snapshot / name
+        if not target.resolve().is_relative_to(repo_dir.resolve()):
+            raise ValueError(f"artifact cache resolves outside its repository: {name}")
     info = api.model_info(repo, revision=revision, files_metadata=True, token=False)
     if info.sha != revision:
         raise ValueError("publisher revision differs from manifest")
     published = {entry.rfilename: entry for entry in info.siblings}
-    snapshot = cache / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
     missing_bytes = 0
     for name in names:
         entry = published[name]

@@ -1468,6 +1468,12 @@ fn validate_training_target_config_resolved(
     if descriptor.backend != "candle" {
         return Ok(engine_id);
     }
+    if plan.target.base_model == "ltx_2_5" && common.gradient_checkpointing {
+        return Err(WorkerError::InvalidPayload(
+            "Candle LTX-2.5 audio/video training does not support gradient checkpointing."
+                .to_owned(),
+        ));
+    }
     let kernel = plan.target.kernel.as_str();
     if !matches!(
         kernel,
@@ -2904,7 +2910,7 @@ fn candle_requires_gradient_checkpointing(plan: &TrainingPlan) -> bool {
         "krea_control" => true,
         // LTX-2.3 is a 22B DiT. Its candle trainer supports packed-q4 bases, but a dense backward
         // still materializes frozen-weight gradients unless checkpointing is forced.
-        "ltx_mlx_lora" => true,
+        "ltx_mlx_lora" => plan.target.base_model == "ltx_2_3",
         "wan_moe_lora" => matches!(
             plan.target.base_model.as_str(),
             "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
@@ -8515,9 +8521,30 @@ mod tests {
             "LTX-2.3 22B forces gradient checkpointing on candle"
         );
         assert!(
-            finalized_checkpointing("ltx_mlx_lora", "ltx_2_5"),
-            "LTX-2.5 22B forces gradient checkpointing on candle"
+            !finalized_checkpointing("ltx_mlx_lora", "ltx_2_5"),
+            "LTX-2.5 audio/video QLoRA must keep whole-block checkpointing off"
         );
+        let mut ltx25_plan = parse(plan_json(
+            dir.path(),
+            "ltx_mlx_lora",
+            "ltx_2_5",
+            "lora",
+            &[&image],
+        ));
+        ltx25_plan.config = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.id == "ltx_2_5_video_lora")
+            .unwrap()
+            .defaults;
+        validate_training_target_config(&ltx25_plan).expect("LTX-2.5 defaults admit on Candle");
+        ltx25_plan
+            .config
+            .advanced
+            .insert("gradientCheckpointing".to_owned(), json!(true));
+        assert!(matches!(validate_training_target_config(&ltx25_plan),
+            Err(WorkerError::InvalidPayload(message)) if message.contains("does not support gradient checkpointing")
+        ));
         let ltx_plan = parse(plan_json(
             dir.path(),
             "ltx_mlx_lora",

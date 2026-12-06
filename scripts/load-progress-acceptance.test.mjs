@@ -4,7 +4,7 @@ import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from
 import path from 'node:path';
 import os from 'node:os';
 import { removeQwen4Hubs, QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
-import { LTX_CATALOG_CASE, ltxCatalogAssetPlan } from './load-progress-acceptance.mjs';
+import { LTX_CATALOG_CASE, ltxCatalogAssetPlan, ltxProvisionPlans, authorizedLtxHub } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
   assert.equal(admission(env,'darwin'),'tests::load_progress_acceptance::image_mlx');
@@ -500,6 +500,28 @@ test('LTX asset preflight selects the platform q4 base and exact audio encoder o
   assert.equal((await resolveInstallFiles(plan,metadata(audio.expectedSha256))).install[1].resolvedBytes, audio.expectedSizeBytes);
   await assert.rejects(resolveInstallFiles(plan,metadata('d'.repeat(64))), /audio encoder digest differs/);
   await assert.rejects(ltxCatalogAssetPlan('win32',[{id:'ltx_2_5',downloads:[win]}]), /audio encoder required/);
+});
+
+test('LTX provisions only missing files grouped by their exact public pins', async () => {
+  const plan = await ltxCatalogAssetPlan('win32');
+  const [primary, audio] = plan.install;
+  const missing = [{...primary, file:'dev/q4/vae_encoder.safetensors'},
+    {...audio, file:audio.files[0]}, {...primary, file:'distilled/q4/config.json'}];
+  assert.deepEqual(ltxProvisionPlans({missing, files:[...missing, {...primary, file:'dev/q4/config.json'}]}), [
+    {repo:primary.repo, revision:primary.revision, files:['dev/q4/vae_encoder.safetensors','distilled/q4/config.json']},
+    {repo:audio.repo, revision:audio.revision, files:[audio.files[0]]},
+  ]);
+  assert.deepEqual(ltxProvisionPlans({missing:[]}), []);
+  assert.throws(() => ltxProvisionPlans({missing:[{...missing[0], repo:'other/unfrozen'}]}), /pinned published/);
+  const temporary = await mkdtemp(path.join(os.tmpdir(), 'ltx-provision-'));
+  try {
+    const [checkout, output, hub] = ['checkout', 'output', 'hub'].map(name => path.join(temporary, name));
+    for (const directory of [checkout, output, hub]) await mkdir(directory);
+    assert.equal(await authorizedLtxHub(hub, output, checkout), await realpath(hub));
+    await assert.rejects(authorizedLtxHub(checkout, output, checkout), /external Hugging Face cache/);
+    await assert.rejects(authorizedLtxHub(temporary, output, checkout), /external Hugging Face cache/);
+    await assert.rejects(authorizedLtxHub(output, output, checkout), /external Hugging Face cache/);
+  } finally { await rm(temporary, {recursive:true, force:true}); }
 });
 
 test('the metadata dry run resolves concrete files and proves other tiers are not requested', async () => {

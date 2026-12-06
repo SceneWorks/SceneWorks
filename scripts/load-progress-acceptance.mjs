@@ -236,9 +236,18 @@ export async function ltxCatalogAssetPlan(platform = process.platform, manifest 
   return {model,tier,os,install,excluded:[]};
 }
 
-async function ltxCatalogCache(hub, plan) {
+export async function authorizedLtxHub(hub, output, checkout = root) {
   assert(hub && path.isAbsolute(hub), 'explicit absolute HF_HUB_CACHE required');
-  const pinned = await resolveInstallFiles(plan);
+  const resolved = await realpath(hub);
+  const outside = (parent, candidate) => path.isAbsolute(path.relative(parent, candidate)) || outsideCheckout(parent, candidate);
+  const overlaps = (a, b) => !outside(a, b) || !outside(b, a);
+  assert((await stat(resolved)).isDirectory() && resolved !== path.parse(resolved).root &&
+    !overlaps(await realpath(checkout), resolved) && !overlaps(await realpath(output), resolved),
+    'LTX model provisioning needs an existing external Hugging Face cache directory');
+  return resolved;
+}
+
+async function ltxCatalogCache(hub, pinned) {
   const files = [];
   for (const row of pinned.install) {
     for (const {path:file,size:expectedBytes} of row.resolvedFiles) {
@@ -310,24 +319,45 @@ export function needsPublicProvision(caseName, cache, {buildOnly, checkOnly}) {
   return !buildOnly && !checkOnly && ['sensenova_q4','sensenova_q8'].includes(caseName) && cache.missing.some(row => row.repo !== senseNovaRepo);
 }
 
-async function provisionQuant(cache, evidence, env) {
-  const plan = path.join(evidence, 'provision-plan.json');
-  // The official companion is gated and must already be installed. This public-only preparer
-  // continues to provision just the selected quantized target through its existing downloader.
-  const files = cache.files.filter(row => row.repo !== senseNovaRepo);
-  const {repo, revision} = files[0];
-  assert(files.every(row => row.repo === repo && row.revision === revision));
-  await writeFile(plan, JSON.stringify({repo, revision, files:files.map(row => row.file)}));
+export function ltxProvisionPlans(cache) {
+  const groups = new Map();
+  for (const row of cache.missing) {
+    assert(/^SceneWorks\/ltx-2\.5-(mlx|candle)$/.test(row.repo) && /^[a-f0-9]{40}$/.test(row.revision),
+      'LTX provisioning accepts only pinned published SceneWorks model snapshots');
+    const key = `${row.repo}@${row.revision}`;
+    if (!groups.has(key)) groups.set(key, {repo:row.repo, revision:row.revision, files:[]});
+    groups.get(key).files.push(row.file);
+  }
+  return [...groups.values()];
+}
+
+async function provisionPublicSnapshots(plans, evidence, env) {
   assert(env.RUNNER_TEMP && path.isAbsolute(env.RUNNER_TEMP), 'job-local runner temp required for provisioning');
-  const venv = await mkdtemp(path.join(env.RUNNER_TEMP, 'sensenova-provision-'));
+  const venv = await mkdtemp(path.join(env.RUNNER_TEMP, 'public-model-provision-'));
   const windows = process.platform === 'win32';
   const python = path.join(venv, windows ? 'Scripts/python.exe' : 'bin/python');
   const opts = {cwd:root, env:{...env, HF_HUB_OFFLINE:'0', HF_HUB_DISABLE_IMPLICIT_TOKEN:'1',
     HF_HUB_DISABLE_TELEMETRY:'1', HF_HUB_DISABLE_PROGRESS_BARS:'1'}, windowsHide:true};
-  await execFile(windows ? 'python' : 'python3', ['-m','venv',venv], opts);
+  const homebrewPython = '/opt/homebrew/bin/python3';
+  const systemPython = windows ? 'python' :
+    ((await stat(homebrewPython).catch(() => null))?.isFile() ? homebrewPython : 'python3');
+  await execFile(systemPython, ['-m','venv',venv], opts);
   await execFile(python, ['-m','pip','install','--disable-pip-version-check','--no-input','-r','.github/requirements-hf.txt'], opts);
-  await execFile(python, ['-I','-B','scripts/ci/sensenova_product_provision.py',plan,
-    path.join(evidence,'provision-receipt.json')], opts);
+  for (const [index, selection] of plans.entries()) {
+    const suffix = plans.length > 1 ? `-${index + 1}` : '';
+    const plan = path.join(evidence, `provision-plan${suffix}.json`);
+    await writeFile(plan, JSON.stringify(selection));
+    await execFile(python, ['-I','-B','scripts/ci/sensenova_product_provision.py',plan,
+      path.join(evidence,`provision-receipt${suffix}.json`)], opts);
+  }
+}
+
+async function provisionQuant(cache, evidence, env) {
+  // The gated official companion must already be installed.
+  const files = cache.files.filter(row => row.repo !== senseNovaRepo);
+  const {repo, revision} = files[0];
+  assert(files.every(row => row.repo === repo && row.revision === revision));
+  await provisionPublicSnapshots([{repo, revision, files:files.map(row => row.file)}], evidence, env);
 }
 
 export function childEnvironment(env, state, evidence, platform = process.platform) {
@@ -417,9 +447,20 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !qwen4 && !ltx) { receipt.status='checked-no-model-execution'; return receipt; }
     if (ltx) {
       receipt.assetPlan = await ltxCatalogAssetPlan();
-      if (!buildOnly) receipt.cache = await ltxCatalogCache(env.HF_HUB_CACHE, receipt.assetPlan);
-      await persist();
-      assert.equal(receipt.cache?.missing.length ?? 0, 0, 'provision the pinned LTX training assets before acceptance; see controller.json');
+      if (!buildOnly) {
+        const hub = await authorizedLtxHub(env.HF_HUB_CACHE, output);
+        childEnv.HF_HUB_CACHE = hub;
+        const pinned = await resolveInstallFiles(receipt.assetPlan);
+        receipt.cache = await ltxCatalogCache(hub, pinned);
+        const plans = ltxProvisionPlans(receipt.cache);
+        await persist();
+        if (!checkOnly && plans.length) {
+          await provisionPublicSnapshots(plans, evidence, childEnv);
+          receipt.cache = await ltxCatalogCache(hub, pinned);
+          await persist();
+        }
+        assert.equal(receipt.cache.missing.length, 0, 'the pinned LTX training assets must be present; see controller.json');
+      }
     } else if (qwen4) {
       // The run installs the tier itself into an empty hub under the output (disk checked after the build).
       receipt.installPlan = await qwen4InstallPlan(env.LOAD_PROGRESS_CASE);

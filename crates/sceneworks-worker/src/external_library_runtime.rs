@@ -1831,7 +1831,14 @@ fn prepare_portable_snapshot(
                 )?)
             });
             let snapshot = if let PortableSourceIdentity::Revision { identity } = &member.source {
-                let snapshot = discover_frozen_member_snapshot(settings, identity, &member.files)?;
+                let snapshot = discover_frozen_member_snapshot(settings, identity, &member.files)
+                    .map_err(|error| {
+                        if member.component_id.as_deref() == Some(sceneworks_core::training::ltx_clip::AUDIO_ENCODER_COMPONENT) {
+                            invalid_binding(format!("Update LTX-2.5 Q4 in Models to install the clip audio encoder. {error}"))
+                        } else {
+                            error
+                        }
+                    })?;
                 let is_selected_aux = member
                     .component_id
                     .as_ref()
