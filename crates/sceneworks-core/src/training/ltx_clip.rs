@@ -222,7 +222,7 @@ mod tests {
                 {"id":"first", "path":"videos/first.mp4", "caption":{"text":"a rotating box","source":"manual","triggerWords":["sks"]},
                  "displayName":"First", "width":512,"height":512,"addedAt":"now","contentHash":hash,
                  "videoSource":{"catalogId":"catalog","recordId":"first","hasAudio":true,"profile":profile,"selectedRange":{"frameCount":17}}},
-                {"id":"second", "path":"videos/second.mp4", "caption":{"text":"manual bundle","source":"manual"},
+                {"id":"second", "path":"videos/second.mp4", "caption":{"text":"manual bundle","source":"manual","triggerWords":[]},
                  "displayName":"Second", "addedAt":"now","ltxPreparedBundlePath":"prepared/second.safetensors"}
             ]
         })).unwrap();
