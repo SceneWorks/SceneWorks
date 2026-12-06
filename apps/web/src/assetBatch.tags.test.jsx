@@ -191,12 +191,18 @@ describe("bulk asset tags and Character asset search", () => {
 
   it("discards only selected character search results", async () => {
     const assets = fixture("Character assets");
-    const discard = vi.spyOn(assetsApi, "item").mockResolvedValue({});
+    const requests = vi.spyOn(assetsApi, "item").mockImplementation(async (_projectId, id, _token, options) => (
+      options?.method === "DELETE"
+        ? { id, status: "trashed" }
+        : { ...assets.find((asset) => asset.id === id), status: { trashed: true } }
+    ));
     await act(async () => root.render(<Host initialAssets={assets} />));
     await input(search(), "night");
     await selectResults();
     await click([...container.querySelectorAll(".batch-selection-bar button")].find((item) => item.textContent === "Discard"));
-    expect(discard.mock.calls.map((call) => call[1])).toEqual(["a1", "a2"]);
+    expect(requests.mock.calls.filter((call) => call[3]?.method === "DELETE").map((call) => call[1])).toEqual(["a1", "a2"]);
+    expect(requests.mock.calls.filter((call) => !call[3]?.method).map((call) => call[1])).toEqual(["a1", "a2"]);
+    expect(container.querySelectorAll('input[aria-label^="Select "]')).toHaveLength(0);
     expect(container.querySelector(".batch-selection-bar")).toBeNull();
   });
 
