@@ -378,7 +378,9 @@ pub(crate) enum ImageRoute {
 
 /// Distinguish a missing installed control base from a model with no pose lane. A shipped
 /// text-to-image route is wired when the native strict-control table registers its provider's
-/// control engine; `z_image_edit` shares the Turbo provider but is edit-only, so it is excluded.
+/// `{route.id}_control` engine; `z_image_edit` shares the Turbo provider but is edit-only, and
+/// generic SDXL ControlNet registers under `"sdxl"` (not `"sdxl_control"`), so Candle's separate
+/// `"sdxl_control"` registry descriptor must not pull the 5 SDXL ids into the strict-control set.
 #[cfg(native_lane)]
 fn wired_pose_family(model: &str, backend: &str) -> bool {
     sceneworks_core::registry::builtin_model_spec(model).is_some_and(|spec| {
@@ -387,12 +389,10 @@ fn wired_pose_family(model: &str, backend: &str) -> bool {
             .get("capabilities")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|caps| caps.iter().any(|cap| cap == "text_to_image"))
-            && (spec.routes.get(backend).is_some_and(|route| {
+            && spec.routes.get(backend).is_some_and(|route| {
                 super::strict_control::strict_control_engine(&format!("{}_control", route.id))
                     .is_some()
-            }) || crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime(
-            )
-            .has_dedicated_control_route(model, backend, Some(spec)))
+            })
     })
 }
 

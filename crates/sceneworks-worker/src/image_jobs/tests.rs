@@ -917,7 +917,6 @@ use crate::Settings;
 use crate::Sha256;
 use crate::Value;
 use crate::WorkerError;
-#[cfg(native_lane)]
 use crate::WorkerResult;
 use crate::INSTALL_MARKER;
 #[cfg(native_lane)]

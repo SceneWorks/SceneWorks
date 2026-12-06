@@ -1641,3 +1641,147 @@ async fn m11_s7_redelivery_rejects_omitted_key_omitted_result_mutated_paths_and_
     assert_eq!(s_extra_receipt, StatusCode::CONFLICT, "{b_extra_receipt}");
     assert_eq!(b_extra_receipt["code"], "conflicting_finalization");
 }
+
+/// Codex Round 2 P1 Security (`#discussion_r4814866562`):
+/// Attempt staging promotion must enforce a strict generated-output target allowlist so a buggy or
+/// compromised worker cannot overwrite `project.db`, `project.json`, or `generation-sets/...` via
+/// `mediaPath` or `stagedCompanions[].targetPath`, and a bad companion must never partially promote
+/// a valid primary asset.
+#[tokio::test]
+async fn m11_security_staged_promotion_rejects_project_metadata_targets_and_leaves_db_untouched() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) =
+        create_test_project(app.clone(), "Security Target Project").await;
+    let project_db_path = project_path.join("project.db");
+    let project_json_path = project_path.join("project.json");
+    let original_db = std::fs::read(&project_db_path).expect("project.db exists");
+    let original_json = std::fs::read(&project_json_path).expect("project.json exists");
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let caps = &[
+        "image_generate",
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+    let claim = register_and_claim(&app, &state, "worker-sec-target", caps, &job_id).await;
+
+    let (staged_good, good_sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-sec-target",
+        "assets/images/gs_sec/img_0.png",
+        &minimal_png_bytes(55),
+    );
+    let (staged_evil, evil_sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-sec-target",
+        "assets/images/gs_sec/payload.png",
+        b"NOT-A-VALID-SQLITE-HEADER-OVERWRITE",
+    );
+
+    // 1. Malicious `mediaPath: "project.db"` is rejected with 400 Bad Request before SQLite commit.
+    let evil_media_receipt =
+        unavailable_receipt_for(vec![(0, vec!["asset_evil".into()], vec![evil_sha.clone()])]);
+    let (s_db, b_db) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-sec-target",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-sec-db",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": evil_media_receipt,
+            "result": {
+                "assetWrites": [image_asset_write("asset_evil", 0, "project.db", &staged_evil)],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_db, StatusCode::BAD_REQUEST, "{b_db}");
+    assert_eq!(std::fs::read(&project_db_path).unwrap(), original_db);
+    assert_eq!(count_public_files(&project_path), 0);
+
+    // 2. Malicious `mediaPath: "project.json"` is also rejected with 400 Bad Request.
+    let (s_json, b_json) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-sec-target",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-sec-json",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": evil_media_receipt,
+            "result": {
+                "assetWrites": [image_asset_write("asset_evil", 0, "project.json", &staged_evil)],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_json, StatusCode::BAD_REQUEST, "{b_json}");
+    assert_eq!(std::fs::read(&project_json_path).unwrap(), original_json);
+    assert_eq!(count_public_files(&project_path), 0);
+
+    // 3. Valid primary paired with malicious `stagedCompanions[].targetPath: "project.db"` is
+    // rejected with 400 Bad Request, leaving BOTH `project.db` AND public `assets/` untouched.
+    let mut good_with_evil_companion = image_asset_write(
+        "asset_good",
+        0,
+        "assets/images/gs_sec/img_0.png",
+        &staged_good,
+    );
+    good_with_evil_companion[STAGED_COMPANIONS_KEY] = json!([StagedCompanionFile {
+        staged_path: staged_evil.clone(),
+        target_path: "project.db".to_owned(),
+    }]);
+    let good_receipt =
+        unavailable_receipt_for(vec![(0, vec!["asset_good".into()], vec![good_sha])]);
+    let (s_comp, b_comp) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-sec-target",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-sec-comp",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": good_receipt,
+            "result": {
+                "assetWrites": [good_with_evil_companion],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_comp, StatusCode::BAD_REQUEST, "{b_comp}");
+    assert_eq!(std::fs::read(&project_db_path).unwrap(), original_db);
+    assert_eq!(std::fs::read(&project_json_path).unwrap(), original_json);
+    assert_eq!(
+        count_public_files(&project_path),
+        0,
+        "valid primary must not be partially promoted when companion targetPath is rejected"
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+}

@@ -41,6 +41,25 @@ pub const ATTEMPT_TOKEN_KEY: &str = "attemptToken";
 /// Wire key for the idempotent terminal finalization key on `ProgressRequest.extra`.
 pub const FINALIZATION_KEY_KEY: &str = "finalizationKey";
 
+/// Subdirectories under `assets/` where generated job outputs and their companion files may be
+/// promoted from attempt staging. Project metadata (`project.db`, `project.json`),
+/// `generation-sets/`, `assets/uploads/`, `.staging/`, dotfiles, and API-owned `*.sceneworks.*`
+/// durable sidecars are intentionally excluded.
+pub const ALLOWED_GENERATED_OUTPUT_ASSET_DIRS: &[&str] = &[
+    "images",
+    "tensors",
+    "documents",
+    "videos",
+    "audios",
+    "audio",
+    "depth",
+    "frames",
+    "renders",
+    "poses",
+    "keypoints",
+    "masks",
+];
+
 /// Server-minted attempt identity and private capability returned to the claiming worker on EVERY
 /// `claim_next_job_*` independent of dynamic-source key authentication.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +150,38 @@ pub fn attempt_staging_dir_rel(
     Ok(format!("{ATTEMPT_STAGING_DIR_REL}/{job_id}/{attempt_id}"))
 }
 
+/// Verify that `target_rel` is a portable project-relative path inside an allowed generated-output
+/// directory (`assets/<subdir>/...`) and never targets project metadata (`project.db`,
+/// `project.json`, `generation-sets/...`), `.staging/...`, hidden/dot segments, or API-owned
+/// `*.sceneworks.*` durable sidecars.
+pub fn validate_generated_output_target_rel(target_rel: &str) -> Result<(), AttemptStagingError> {
+    portable_relative_path_parts(target_rel)
+        .map_err(|reason| AttemptStagingError::InvalidPath(format!("{target_rel}: {reason}")))?;
+    let parts: Vec<&str> = target_rel.split('/').collect();
+    if parts.len() < 3
+        || parts[0] != "assets"
+        || !ALLOWED_GENERATED_OUTPUT_ASSET_DIRS.contains(&parts[1])
+    {
+        return Err(AttemptStagingError::InvalidPath(format!(
+            "target path must reside under an allowed assets/<kind>/... generated-output directory: {target_rel}"
+        )));
+    }
+    if parts.iter().any(|part| part.starts_with('.')) {
+        return Err(AttemptStagingError::InvalidPath(format!(
+            "target path must not contain hidden or dot-prefixed segments: {target_rel}"
+        )));
+    }
+    if parts
+        .last()
+        .is_some_and(|name| name.to_ascii_lowercase().contains(".sceneworks."))
+    {
+        return Err(AttemptStagingError::InvalidPath(format!(
+            "target path must not overwrite API-owned durable sidecars: {target_rel}"
+        )));
+    }
+    Ok(())
+}
+
 /// Compute the attempt-private relative path for `target_rel`:
 /// `.staging/attempts/<job_id>/<attempt_id>/<target_rel>`.
 pub fn staged_relative_path(
@@ -139,13 +190,7 @@ pub fn staged_relative_path(
     target_rel: &str,
 ) -> Result<String, AttemptStagingError> {
     let prefix = attempt_staging_dir_rel(job_id, attempt_id)?;
-    portable_relative_path_parts(target_rel)
-        .map_err(|reason| AttemptStagingError::InvalidPath(format!("{target_rel}: {reason}")))?;
-    if target_rel == ".staging" || target_rel.starts_with(".staging/") {
-        return Err(AttemptStagingError::InvalidPath(format!(
-            "target path must not live under .staging: {target_rel}"
-        )));
-    }
+    validate_generated_output_target_rel(target_rel)?;
     Ok(format!("{prefix}/{target_rel}"))
 }
 
@@ -208,6 +253,15 @@ pub fn validate_asset_writes_staging(
                 AttemptStagingError::InvalidPath("stagedMediaPath must be a string".to_owned())
             })?;
             let attempt = validate_staged_relative_path(staged_rel, job_id, expected_attempt_id)?;
+            let target_rel = fact
+                .get("mediaPath")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    AttemptStagingError::InvalidPath(
+                        "staged assetWrite missing mediaPath".to_owned(),
+                    )
+                })?;
+            validate_generated_output_target_rel(target_rel)?;
             if let Some(prev) = &resolved_attempt {
                 if prev != &attempt {
                     return Err(AttemptStagingError::InvalidPath(format!(
@@ -229,20 +283,7 @@ pub fn validate_asset_writes_staging(
                     job_id,
                     expected_attempt_id,
                 )?;
-                portable_relative_path_parts(&companion.target_path).map_err(|reason| {
-                    AttemptStagingError::InvalidPath(format!(
-                        "companion targetPath '{}': {reason}",
-                        companion.target_path
-                    ))
-                })?;
-                if companion.target_path == ".staging"
-                    || companion.target_path.starts_with(".staging/")
-                {
-                    return Err(AttemptStagingError::InvalidPath(format!(
-                        "companion targetPath must not live under .staging: {}",
-                        companion.target_path
-                    )));
-                }
+                validate_generated_output_target_rel(&companion.target_path)?;
                 if let Some(prev) = &resolved_attempt {
                     if prev != &attempt {
                         return Err(AttemptStagingError::InvalidPath(format!(
@@ -300,13 +341,7 @@ pub fn promote_staged_file(
     target_rel: &str,
 ) -> Result<(bool, String), AttemptStagingError> {
     let attempt_id = validate_staged_relative_path(staged_rel, job_id, expected_attempt_id)?;
-    portable_relative_path_parts(target_rel)
-        .map_err(|reason| AttemptStagingError::InvalidPath(format!("{target_rel}: {reason}")))?;
-    if target_rel == ".staging" || target_rel.starts_with(".staging/") {
-        return Err(AttemptStagingError::InvalidPath(format!(
-            "target path must not live under .staging: {target_rel}"
-        )));
-    }
+    validate_generated_output_target_rel(target_rel)?;
     let staged_abs = confine_under(project_path, staged_rel, Confinement::SymlinkSafe)?;
     let target_abs = confine_under(project_path, target_rel, Confinement::SymlinkSafe)?;
 
@@ -354,28 +389,23 @@ pub fn promote_asset_write_staged_files(
     expected_attempt_id: Option<&str>,
     fact: &mut Value,
 ) -> Result<Option<String>, AttemptStagingError> {
-    let mut promoted_attempt: Option<String> = None;
+    let mut planned_promotions: Vec<(String, String)> = Vec::new();
+    let mut resolved_attempt: Option<String> = None;
 
-    let staged_media_rel = fact
-        .get(STAGED_MEDIA_PATH_KEY)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    if let Some(staged_rel) = staged_media_rel {
+    if let Some(staged_val) = fact.get(STAGED_MEDIA_PATH_KEY) {
+        let staged_rel = staged_val.as_str().ok_or_else(|| {
+            AttemptStagingError::InvalidPath("stagedMediaPath must be a string".to_owned())
+        })?;
         let target_rel = fact
             .get("mediaPath")
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 AttemptStagingError::InvalidPath("staged assetWrite missing mediaPath".to_owned())
-            })?
-            .to_owned();
-        let (_, attempt_id) = promote_staged_file(
-            project_path,
-            job_id,
-            expected_attempt_id,
-            &staged_rel,
-            &target_rel,
-        )?;
-        promoted_attempt = Some(attempt_id);
+            })?;
+        let attempt_id = validate_staged_relative_path(staged_rel, job_id, expected_attempt_id)?;
+        validate_generated_output_target_rel(target_rel)?;
+        resolved_attempt = Some(attempt_id);
+        planned_promotions.push((staged_rel.to_owned(), target_rel.to_owned()));
     }
 
     let companions: Vec<StagedCompanionFile> = match fact.get(STAGED_COMPANIONS_KEY) {
@@ -385,12 +415,34 @@ pub fn promote_asset_write_staged_files(
         None => Vec::new(),
     };
     for companion in &companions {
+        let attempt_id = validate_staged_relative_path(
+            &companion.staged_path,
+            job_id,
+            resolved_attempt.as_deref().or(expected_attempt_id),
+        )?;
+        validate_generated_output_target_rel(&companion.target_path)?;
+        if let Some(prev) = &resolved_attempt {
+            if prev != &attempt_id {
+                return Err(AttemptStagingError::InvalidPath(format!(
+                    "mixed attempt ids in stagedCompanions: '{prev}' vs '{attempt_id}'"
+                )));
+            }
+        } else {
+            resolved_attempt = Some(attempt_id);
+        }
+        planned_promotions.push((companion.staged_path.clone(), companion.target_path.clone()));
+    }
+
+    // All staged sources and generated-output targets have been validated above; only now begin
+    // moving files so an invalid companion target can never partially promote the primary file.
+    let mut promoted_attempt: Option<String> = None;
+    for (staged_rel, target_rel) in &planned_promotions {
         let (_, attempt_id) = promote_staged_file(
             project_path,
             job_id,
             promoted_attempt.as_deref().or(expected_attempt_id),
-            &companion.staged_path,
-            &companion.target_path,
+            staged_rel,
+            target_rel,
         )?;
         if promoted_attempt.is_none() {
             promoted_attempt = Some(attempt_id);
@@ -833,5 +885,140 @@ mod tests {
             assert!(external_victim.is_file());
             assert!(internal_victim.is_file());
         }
+    }
+
+    #[test]
+    fn promotion_rejects_project_metadata_and_non_output_targets_without_partial_moves() {
+        for allowed in [
+            "assets/images/gs/out.png",
+            "assets/images/gs/asset_1/vector.svg",
+            "assets/images/gs/asset_1/preview.png",
+            "assets/tensors/gs/0000.npy",
+            "assets/tensors/gs/0000.sceneworks-workflow.json",
+            "assets/documents/doc_1.json",
+            "assets/videos/gs/clip.mp4",
+            "assets/audios/gs/take.wav",
+            "assets/audio/gs/take.wav",
+            "assets/depth/gs/map.npy",
+            "assets/depth/gs/map.preview.png",
+            "assets/frames/frame_001.png",
+            "assets/renders/render_001.mp4",
+            "assets/poses/pose_001.json",
+            "assets/keypoints/kps_001.json",
+            "assets/masks/track_1/m0.png",
+        ] {
+            validate_generated_output_target_rel(allowed)
+                .unwrap_or_else(|err| panic!("expected allowed target '{allowed}', got {err}"));
+        }
+
+        for rejected in [
+            "project.db",
+            "project.json",
+            "generation-sets/gs_1.json",
+            "assets/uploads/user.png",
+            "assets/root.png",
+            "assets/images/.hidden.png",
+            "assets/images/gs/out.sceneworks.json",
+            ".staging/attempts/job_1/att_1/assets/images/gs/out.png",
+            "../escape.png",
+        ] {
+            assert!(
+                validate_generated_output_target_rel(rejected).is_err(),
+                "target '{rejected}' must be rejected"
+            );
+            assert!(
+                staged_relative_path("job_1", "att_1", rejected).is_err(),
+                "staged_relative_path must reject '{rejected}'"
+            );
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let original_db = b"original-sqlite-bytes";
+        let original_json = b"{\"id\":\"proj_1\"}";
+        fs::write(project.join("project.db"), original_db).unwrap();
+        fs::write(project.join("project.json"), original_json).unwrap();
+
+        let staged_primary =
+            staged_relative_path("job_1", "att_1", "assets/images/gs/good.png").unwrap();
+        let staged_primary_abs = project.join(&staged_primary);
+        fs::create_dir_all(staged_primary_abs.parent().unwrap()).unwrap();
+        fs::write(&staged_primary_abs, b"good-png").unwrap();
+
+        let staged_evil =
+            staged_relative_path("job_1", "att_1", "assets/images/gs/evil.bin").unwrap();
+        let staged_evil_abs = project.join(&staged_evil);
+        fs::write(&staged_evil_abs, b"attacker-overwrite").unwrap();
+
+        // Direct promote_staged_file refuses project.db and project.json.
+        assert!(
+            promote_staged_file(project, "job_1", Some("att_1"), &staged_evil, "project.db")
+                .is_err()
+        );
+        assert!(promote_staged_file(
+            project,
+            "job_1",
+            Some("att_1"),
+            &staged_evil,
+            "project.json"
+        )
+        .is_err());
+        assert_eq!(fs::read(project.join("project.db")).unwrap(), original_db);
+        assert_eq!(
+            fs::read(project.join("project.json")).unwrap(),
+            original_json
+        );
+
+        // mediaPath targeting project.db is rejected by both validate_asset_writes_staging and promote_asset_write_staged_files.
+        let mut evil_media_fact = json!({
+            "assetId": "asset_evil",
+            "mediaPath": "project.db",
+            STAGED_MEDIA_PATH_KEY: staged_evil,
+        });
+        assert!(
+            validate_asset_writes_staging(&[evil_media_fact.clone()], "job_1", Some("att_1"))
+                .is_err()
+        );
+        assert!(promote_asset_write_staged_files(
+            project,
+            "job_1",
+            Some("att_1"),
+            &mut evil_media_fact
+        )
+        .is_err());
+        assert_eq!(fs::read(project.join("project.db")).unwrap(), original_db);
+
+        // Valid primary paired with malicious companion targetPath: NEITHER project.db NOR primary is promoted!
+        let mut evil_companion_fact = json!({
+            "assetId": "asset_good",
+            "mediaPath": "assets/images/gs/good.png",
+            STAGED_MEDIA_PATH_KEY: staged_primary,
+            STAGED_COMPANIONS_KEY: [{
+                "stagedPath": staged_evil,
+                "targetPath": "project.db",
+            }],
+        });
+        assert!(validate_asset_writes_staging(
+            &[evil_companion_fact.clone()],
+            "job_1",
+            Some("att_1")
+        )
+        .is_err());
+        assert!(promote_asset_write_staged_files(
+            project,
+            "job_1",
+            Some("att_1"),
+            &mut evil_companion_fact
+        )
+        .is_err());
+        assert_eq!(fs::read(project.join("project.db")).unwrap(), original_db);
+        assert!(
+            !project.join("assets/images/gs/good.png").exists(),
+            "bad companion target must abort before promoting primary file"
+        );
+        assert!(
+            staged_primary_abs.is_file(),
+            "primary staged file must remain untouched when companion validation fails"
+        );
     }
 }

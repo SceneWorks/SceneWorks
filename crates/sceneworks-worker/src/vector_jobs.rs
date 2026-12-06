@@ -1303,15 +1303,10 @@ impl crate::generation_lane::AttemptPublisher for VectorAttemptPublisher<'_> {
                     Ok(())
                 }
                 Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
-                    if let Some(stager) = &self.stager {
-                        let _ = stager
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner())
-                            .cleanup();
-                    }
-                    let _ = crate::progress::update_job_terminal_with_redelivery(
+                    crate::generation_lane::staging::finalize_cancel_barrier_conflict(
                         self.api,
                         self.job_id,
+                        self.stager.as_ref(),
                         progress_payload(
                             JobStatus::Canceled,
                             ProgressStage::Canceled,

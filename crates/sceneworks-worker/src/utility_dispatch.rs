@@ -873,10 +873,46 @@ async fn handle_job_failure_with(
     }
     match error {
         WorkerError::Canceled(_) => {}
+        error if crate::generation_lane::staging::is_cancel_requested_conflict(&error) => {
+            // Codex Round 2 P1 (`#discussion_r4814866566`): when a standalone handler finishes
+            // work just as user cancellation arrives, the store rejects `Completed` with 409
+            // `attempt_superseded` (`cancel_requested`) while leaving the job `running`. Clean
+            // any owned staging and post terminal `Canceled` with active attempt credentials so
+            // the job transitions cleanly to `canceled` instead of flipping to `interrupted` on
+            // the subsequent `Idle` heartbeat.
+            let stager = crate::progress::current_attempt_stager();
+            crate::generation_lane::staging::finalize_cancel_barrier_conflict(
+                api,
+                &job.id,
+                stager.as_ref(),
+                progress_payload(
+                    JobStatus::Canceled,
+                    ProgressStage::Canceled,
+                    1.0,
+                    "Job canceled by user.",
+                    None,
+                    None,
+                    None,
+                ),
+            )
+            .await;
+            tracing::info!(
+                event = "attempt_canceled_on_cancel_barrier",
+                jobId = %job.id,
+                error = %error,
+                "worker finalized job as Canceled after 409 cancel_requested barrier"
+            );
+        }
         error if crate::generation_lane::staging::is_attempt_conflict(&error) => {
-            // SW-7059 (APP-5 / §4.4): a 409 conflict means this attempt was superseded,
-            // canceled, or rejected by an immutable terminal state. Never overwrite with
-            // `fail_job(Failed)`; staging cleanup already ran in `on_abort`.
+            // SW-7059 (APP-5 / §4.4): a non-cancel 409 conflict means this attempt was
+            // superseded by another owner/attempt or rejected by an immutable terminal state.
+            // Never overwrite with `fail_job(Failed)` or `Canceled`; clean any owned staging.
+            if let Some(stager) = crate::progress::current_attempt_stager() {
+                let _ = stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cleanup();
+            }
             tracing::warn!(
                 event = "attempt_abandoned_on_conflict",
                 jobId = %job.id,
@@ -1367,4 +1403,328 @@ async fn exact_replay_attempt_conflict_does_not_post_failed_or_poison_recovery()
         recovery.can_claim(),
         "409 attempt conflict must not poison MLX recovery"
     );
+}
+
+/// Codex Round 2 P1 (`#discussion_r4814866566`): when a standalone handler (e.g. `image_upscale`)
+/// finishes work right as user cancellation arrives, the store rejects `Completed` with 409
+/// `attempt_superseded` (`cancel_requested`) while leaving the job `running`.
+/// `handle_job_failure_with` must distinguish that cancel-barrier conflict from genuine attempt
+/// supersession, clean any active staging, and post `JobStatus::Canceled` with active attempt
+/// credentials (even under `EXACT_REPLAY_EXPECTED`) so the job transitions cleanly to `canceled`
+/// and does NOT flip to `interrupted` on the subsequent `Idle` heartbeat.
+#[cfg(test)]
+#[tokio::test]
+async fn cancel_barrier_409_finalizes_standalone_job_canceled_and_survives_idle_heartbeat() {
+    use axum::{
+        extract::{Path, State},
+        http::StatusCode,
+        response::IntoResponse,
+        routing::post,
+        Json, Router,
+    };
+    use sceneworks_core::attempt_staging::{
+        ATTEMPT_ID_KEY, ATTEMPT_TOKEN_KEY, FINALIZATION_KEY_KEY,
+    };
+    use sceneworks_core::contracts::WorkerCapability;
+    use sceneworks_core::jobs_store::{
+        AttemptProgressBinding, CreateJob, JobsStore, JobsStoreError, ProgressUpdate,
+        RegisterWorker, WorkerHeartbeat,
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone)]
+    struct StoreApiState {
+        store: Arc<JobsStore>,
+        posts: Arc<Mutex<Vec<(StatusCode, Value)>>>,
+    }
+
+    async fn progress_handler(
+        State(state): State<StoreApiState>,
+        Path(job_id): Path<String>,
+        Json(body): Json<Value>,
+    ) -> impl IntoResponse {
+        let parsed: ProgressRequest =
+            serde_json::from_value(body.clone()).expect("valid progress request");
+        let binding = AttemptProgressBinding {
+            attempt_id: parsed.extra.get(ATTEMPT_ID_KEY).and_then(Value::as_str),
+            attempt_token: parsed.extra.get(ATTEMPT_TOKEN_KEY).and_then(Value::as_str),
+            finalization_key: parsed
+                .extra
+                .get(FINALIZATION_KEY_KEY)
+                .and_then(Value::as_str),
+        };
+        let update = ProgressUpdate {
+            status: parsed.status,
+            stage: parsed.stage,
+            progress: parsed.progress.as_f64().unwrap_or(0.0),
+            message: parsed.message,
+            error: parsed.error,
+            result: parsed.result,
+            eta_seconds: parsed.eta_seconds.as_ref().and_then(|n| n.as_f64()),
+            peak_gpu_memory_pct: parsed.peak_gpu_memory_pct.as_ref().and_then(|n| n.as_f64()),
+            peak_gpu_load_pct: parsed.peak_gpu_load_pct.as_ref().and_then(|n| n.as_f64()),
+            backend: parsed.backend,
+            worker_id: parsed.worker_id,
+        };
+        let (status, response_body) = match state.store.update_job_progress_with_attempt(
+            &job_id,
+            update,
+            Some(&binding),
+            None,
+            None,
+        ) {
+            Ok(outcome) => (
+                StatusCode::OK,
+                serde_json::to_value(&outcome.job).expect("serializable job"),
+            ),
+            Err(JobsStoreError::AttemptSuperseded {
+                job_id,
+                attempt_id,
+                reason,
+            }) => (
+                StatusCode::CONFLICT,
+                json!({
+                    "detail": format!(
+                        "Progress rejected: attempt for job {job_id} was superseded ({reason})."
+                    ),
+                    "code": "attempt_superseded",
+                    "context": {
+                        "jobId": job_id,
+                        "attemptId": attempt_id,
+                        "reason": reason,
+                    }
+                }),
+            ),
+            Err(JobsStoreError::TerminalJobImmutable { job_id, status }) => (
+                StatusCode::CONFLICT,
+                json!({
+                    "detail": format!(
+                        "Job {job_id} is already {status}; terminal jobs cannot be updated."
+                    ),
+                }),
+            ),
+            Err(other) => (StatusCode::CONFLICT, json!({ "detail": other.to_string() })),
+        };
+        state.posts.lock().unwrap().push((status, body));
+        (status, Json(response_body))
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let project_dir = temp.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let store = Arc::new(JobsStore::new(temp.path().join("jobs.sqlite")));
+    store.initialize().unwrap();
+    store
+        .register_worker(RegisterWorker {
+            worker_id: "worker-standalone".into(),
+            gpu_id: "mlx".into(),
+            gpu_name: None,
+            capabilities: vec![WorkerCapability::FrameExtract, WorkerCapability::Gpu],
+            loaded_models: vec![],
+            utilization: None,
+        })
+        .unwrap();
+
+    let created = store
+        .create_job(CreateJob {
+            job_type: JobType::FrameExtract,
+            project_id: Some("proj_up".into()),
+            project_name: None,
+            payload: json!({ "sourceAssetId": "asset_1", "timestampSeconds": 1.0 })
+                .as_object()
+                .unwrap()
+                .clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+        })
+        .unwrap();
+    let claimed = store
+        .claim_next_job("worker-standalone")
+        .unwrap()
+        .expect("worker claims standalone utility job");
+    assert_eq!(claimed.id, created.id);
+    let claim = store
+        .active_attempt_claim(&claimed.id, "worker-standalone")
+        .unwrap()
+        .expect("claimed job has server-minted attempt credentials");
+
+    // User cancellation arrives right before the standalone handler posts Completed.
+    let after_cancel_req = store.cancel_job(&claimed.id).unwrap();
+    assert_eq!(after_cancel_req.status, JobStatus::Preparing);
+    assert!(after_cancel_req.cancel_requested);
+
+    let api_state = StoreApiState {
+        store: store.clone(),
+        posts: Arc::new(Mutex::new(Vec::new())),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new()
+        .route("/api/v1/jobs/:job_id/progress", post(progress_handler))
+        .with_state(api_state.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut settings = crate::tests::test_settings(format!("http://{addr}"), None);
+    settings.api_url = format!("http://{addr}");
+    settings.worker_id = "worker-standalone".into();
+    settings.gpu_id = "mlx".into();
+    let api = ApiClient::new(&settings);
+    let recovery = mlx_worker_recovery::MlxWorkerRecovery::new();
+    let shutdown = gen_core::CancelFlag::new();
+
+    let attempt_ctx = crate::generation_lane::staging::AttemptContext::from_claim(
+        Some(claim.attempt_id.clone()),
+        Some(claim.attempt_token.clone()),
+    );
+    let mut raw_stager = crate::generation_lane::staging::AttemptOutputStager::new(
+        project_dir.clone(),
+        claimed.id.clone(),
+        attempt_ctx.attempt_id.clone(),
+        settings.worker_id.clone(),
+        attempt_ctx.finalization_key.clone(),
+    );
+    raw_stager
+        .stage_bytes(0, "up_0", "assets/images/gs/up_0.png", b"upscaled-png")
+        .unwrap();
+    let staged_attempt_dir = raw_stager.attempt_dir().unwrap();
+    assert!(staged_attempt_dir.is_dir());
+    let stager = crate::generation_lane::staging::shared_stager(raw_stager);
+
+    let expected_replay: sceneworks_core::execution_receipt::TrustedExecutionReceipt =
+        serde_json::from_value(json!({
+            "version": 1, "jobId": claimed.id, "jobType": "frame_extract",
+            "workerId": "worker-standalone", "attemptId": claim.attempt_id, "acceptedBackend": "mlx",
+            "acceptedDevice": "mlx", "acceptedSourceRoute": null, "inferenceRevision": "rev",
+            "acceptedBindingSha256": "binding", "acceptedResultSha256": "result",
+            "execution": {}, "outputs": []
+        }))
+        .unwrap();
+
+    crate::progress::with_active_attempt(
+        Some(attempt_ctx.clone()),
+        crate::progress::with_active_attempt_stager(
+            Some(stager.clone()),
+            crate::progress::with_exact_replay_expected(Some(expected_replay), async {
+                let completed_err = update_job(
+                    &api,
+                    &claimed.id,
+                    progress_payload(
+                        JobStatus::Completed,
+                        ProgressStage::Completed,
+                        1.0,
+                        "Upscale complete.",
+                        None,
+                        None,
+                        None,
+                    ),
+                )
+                .await
+                .expect_err("cancel_requested must reject Completed with 409");
+                assert!(
+                    crate::generation_lane::staging::is_cancel_requested_conflict(&completed_err),
+                    "expected cancel_requested conflict, got {completed_err:?}"
+                );
+                // Job is still active/non-terminal before handle_job_failure_with runs.
+                assert_eq!(
+                    store.get_job(&claimed.id).unwrap().status,
+                    JobStatus::Preparing
+                );
+
+                handle_job_failure_with(
+                    &recovery,
+                    &api,
+                    &settings,
+                    &claimed,
+                    &shutdown,
+                    "Image upscale failed.",
+                    completed_err,
+                )
+                .await;
+            }),
+        ),
+    )
+    .await;
+
+    // 1. Job is now cleanly terminal Canceled in SQLite (NOT Failed, NOT replayUnavailable).
+    let finalized = store.get_job(&claimed.id).unwrap();
+    assert_eq!(finalized.status, JobStatus::Canceled);
+    assert_eq!(finalized.stage, ProgressStage::Canceled);
+    assert!(finalized.result.get("replayUnavailable").is_none());
+    assert!(
+        !staged_attempt_dir.exists(),
+        "owned staging must be cleaned up on cancel-barrier conflict"
+    );
+    assert!(
+        recovery.can_claim(),
+        "cancel-barrier conflict must not poison MLX recovery"
+    );
+
+    // 2. Subsequent Idle worker heartbeat keeps the job Canceled (NEVER flips to Interrupted).
+    let hb = store
+        .heartbeat_worker(WorkerHeartbeat {
+            worker_id: "worker-standalone".into(),
+            status: WorkerStatus::Idle,
+            current_job_id: None,
+            loaded_models: vec![],
+            utilization: None,
+            status_reason: None,
+        })
+        .unwrap();
+    assert!(
+        hb.interrupted_job.is_none(),
+        "idle heartbeat must not interrupt an already-canceled job: {:?}",
+        hb.interrupted_job
+    );
+    assert_eq!(
+        store.get_job(&claimed.id).unwrap().status,
+        JobStatus::Canceled
+    );
+
+    // 3. Negative control: genuinely superseded attempt (409 attempt_superseded with
+    // attempt_id_mismatch) or immutable terminal 409 stays a strict no-op (zero POSTs).
+    let posts_before_noop = api_state.posts.lock().unwrap().len();
+    assert_eq!(
+        posts_before_noop, 2,
+        "expected exactly Completed (409) + Canceled (200) POSTs"
+    );
+    for non_cancel_conflict in [
+        WorkerError::Api {
+            status: reqwest::StatusCode::CONFLICT,
+            code: Some("attempt_superseded".into()),
+            detail: format!(
+                "Progress rejected: attempt for job {} was superseded (attempt_id_mismatch).",
+                claimed.id
+            ),
+        },
+        WorkerError::Api {
+            status: reqwest::StatusCode::CONFLICT,
+            code: None,
+            detail: format!(
+                "Job {} is already completed; terminal jobs cannot be updated.",
+                claimed.id
+            ),
+        },
+    ] {
+        handle_job_failure_with(
+            &recovery,
+            &api,
+            &settings,
+            &claimed,
+            &shutdown,
+            "Image upscale failed.",
+            non_cancel_conflict,
+        )
+        .await;
+    }
+    assert_eq!(
+        api_state.posts.lock().unwrap().len(),
+        posts_before_noop,
+        "non-cancel 409 conflicts must remain strict no-ops"
+    );
+    assert!(recovery.can_claim());
+
+    server.abort();
 }

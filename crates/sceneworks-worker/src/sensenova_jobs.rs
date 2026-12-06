@@ -1303,13 +1303,10 @@ pub(crate) async fn run_interleave_job(
             Ok(())
         }
         Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
-            let _ = attempt_stager
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .cleanup();
-            let _ = crate::progress::update_job_terminal_with_redelivery(
+            crate::generation_lane::staging::finalize_cancel_barrier_conflict(
                 api,
                 &job.id,
+                Some(&attempt_stager),
                 image_progress(
                     JobStatus::Canceled,
                     ProgressStage::Canceled,

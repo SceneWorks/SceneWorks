@@ -596,6 +596,26 @@ pub(crate) fn handle_terminal_commit_error(stager: &SharedAttemptStager, error: 
     }
 }
 
+/// Finalize an active attempt after the server rejects its terminal `Completed` POST with 409
+/// `attempt_superseded` (`cancel_requested`). Cleans any attempt-owned staging directory and
+/// posts terminal `JobStatus::Canceled` with active attempt credentials so the job transitions
+/// cleanly to `canceled` rather than remaining active and flipping to `interrupted` on the next
+/// `Idle` worker heartbeat.
+pub(crate) async fn finalize_cancel_barrier_conflict(
+    api: &ApiClient,
+    job_id: &str,
+    stager: Option<&SharedAttemptStager>,
+    payload: ProgressRequest,
+) {
+    if let Some(stager) = stager {
+        let _ = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
+    }
+    let _ = crate::progress::update_job_terminal_with_redelivery(api, job_id, payload).await;
+}
+
 /// Worker-startup orphan staging sweep (`SW-7059` / AC1).
 ///
 /// Scans project `.staging/attempts/<job_id>/<attempt_id>` directories written by THIS `worker_id`

@@ -4118,9 +4118,31 @@ pub(crate) async fn persist_reported_assets(
     let built = project_call(state.clone(), move |store| {
         let project = store.get_project(&project_id)?;
         let project_path = PathBuf::from(&project.path);
-        // SW-7059 (§4.4): promote attempt-private staged files (`stagedMediaPath` and
-        // `stagedCompanions`) into their public targets BEFORE writing generation sets,
-        // sidecars, or `project.db` index rows. Promotion is idempotent across crash recovery.
+        // SW-7059 (§4.4): validate EVERY staged source and generated-output target across the
+        // entire batch before promoting any file, then promote attempt-private staged files
+        // (`stagedMediaPath` and `stagedCompanions`) into their public targets BEFORE writing
+        // generation sets, sidecars, or `project.db` index rows. Promotion is idempotent across
+        // crash recovery.
+        sceneworks_core::attempt_staging::validate_asset_writes_staging(
+            &asset_writes,
+            &job_id_owned,
+            expected_attempt_id.as_deref(),
+        )
+        .map_err(|error| match error {
+            sceneworks_core::attempt_staging::AttemptStagingError::InvalidPath(detail) => {
+                ProjectStoreError::BadRequest(detail)
+            }
+            sceneworks_core::attempt_staging::AttemptStagingError::MissingStagedFile {
+                staged_path,
+                target_path,
+            } => ProjectStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Staged output '{staged_path}' missing and '{target_path}' not promoted"),
+            )),
+            sceneworks_core::attempt_staging::AttemptStagingError::Io(io_err) => {
+                ProjectStoreError::Io(io_err)
+            }
+        })?;
         let mut promoted_attempts = std::collections::BTreeSet::new();
         for fact in &mut asset_writes {
             if let Some(attempt_id) =

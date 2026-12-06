@@ -845,14 +845,10 @@ impl AttemptPublisher for DetailAttemptPublisher<'_> {
                     Ok(())
                 }
                 Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
-                    let _ = self
-                        .stager
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .cleanup();
-                    let _ = crate::progress::update_job_terminal_with_redelivery(
+                    crate::generation_lane::staging::finalize_cancel_barrier_conflict(
                         self.api,
                         self.job_id,
+                        Some(&self.stager),
                         image_progress(
                             JobStatus::Canceled,
                             ProgressStage::Canceled,

@@ -598,14 +598,10 @@ impl AttemptPublisher for AttemptImageAttemptPublisher<'_> {
                     Ok(())
                 }
                 Err(err) if is_cancel_requested_conflict(&err) => {
-                    let _ = self
-                        .stager
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .cleanup();
-                    let _ = crate::progress::update_job_terminal_with_redelivery(
+                    super::staging::finalize_cancel_barrier_conflict(
                         self.api,
                         &self.job.id,
+                        Some(&self.stager),
                         image_progress(
                             JobStatus::Canceled,
                             ProgressStage::Canceled,
