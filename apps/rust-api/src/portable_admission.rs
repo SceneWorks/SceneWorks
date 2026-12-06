@@ -5756,10 +5756,10 @@ mod tests {
             "job creation (on a blocking task) reads no bytes either"
         );
 
-        // Same size and the same mtime, different bytes: the ctime/inode move, so the file is
-        // hashed again and refused with the existing message (the NTFS change time on Windows).
+        // Same size with a new modification time and different bytes: re-hashed and refused with
+        // the existing message (D7 drops ctime from VerifiedSourceCache).
         std::fs::write(&path, b"changed").unwrap();
-        settle_mtime(&path, settled);
+        settle_mtime(&path, settled + std::time::Duration::from_secs(2));
         let before = reads(&path);
         let error = capture_receipted(&state, &pinned).expect_err("substitution is refused");
         assert!(
@@ -5823,10 +5823,9 @@ mod tests {
             Some(pinned.clone())
         );
         assert_eq!(reads(&path), start, "the first job reads no bytes");
-        // Modified after the download (same size, mtime restored): ctime on Unix, the NTFS change
-        // time on Windows, moves, so it is hashed again and refused.
+        // Modified after the download (new modification time): re-hashed and refused.
         std::fs::write(&path, b"changed").unwrap();
-        settle_mtime(&path, settled);
+        settle_mtime(&path, settled + std::time::Duration::from_secs(2));
         let error = capture_receipted(&state, &pinned).expect_err("modified install is refused");
         assert!(error.detail.contains("files differ from the pinned source"));
         assert_eq!(reads(&path), start + 1);
@@ -5852,7 +5851,7 @@ mod tests {
         );
         assert_eq!(reads(&weights), start + 1, "no bytes are read again");
         std::fs::write(&weights, b"WEIGHTS").unwrap();
-        settle_mtime(&weights, settled);
+        settle_mtime(&weights, settled + std::time::Duration::from_secs(2));
         let changed = capture_local_source_files(&cache, &model, &roots).unwrap();
         assert_eq!(reads(&weights), start + 2);
         assert_ne!(changed, first, "the substituted bytes get their own digest");

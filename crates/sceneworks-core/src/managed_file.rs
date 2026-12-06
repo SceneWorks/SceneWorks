@@ -263,20 +263,21 @@ mod tests {
             .unwrap();
         let store = VerifiedSourceCache::new(tmp.path().join("verified"));
         std::fs::write(&path, b"good").unwrap();
-        let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
-        let settle = || {
+        let settle = |ago_secs: u64| {
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(&path)
                 .unwrap()
-                .set_modified(settled)
+                .set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_secs(ago_secs),
+                )
                 .unwrap();
         };
-        settle();
+        settle(20);
         assert_eq!(pin.verify(&store, &path), Ok(SourceVerification::Hashed));
         assert_eq!(pin.verify(&store, &path), Ok(SourceVerification::Reused));
         std::fs::write(&path, b"evil").unwrap();
-        settle();
+        settle(5);
         assert!(pin.verify(&store, &path).unwrap_err().contains("SHA256"));
     }
     #[test]
