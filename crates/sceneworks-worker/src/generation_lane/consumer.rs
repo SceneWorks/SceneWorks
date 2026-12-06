@@ -145,6 +145,11 @@ pub(crate) struct StreamConsumerConfig {
     pub(crate) cancel_message: String,
     pub(crate) progress_style: ProgressStyle,
     pub(crate) stall_meta: Option<StallWatchdogMeta>,
+    /// When `true` (e.g. YuE2 where the engine atomically publishes a run directory before returning
+    /// `Ok`), a late cancel observed after the producer has already completed `Ok(())` keeps the
+    /// completed outcome instead of discarding finished published work (matches legacy
+    /// `run_blocking_with_heartbeat_keeping_ok`).
+    pub(crate) keep_ok_on_late_cancel: bool,
 }
 
 impl StreamConsumerConfig {
@@ -163,7 +168,13 @@ impl StreamConsumerConfig {
             cancel_message: cancel_message.into(),
             progress_style: ProgressStyle::Image,
             stall_meta: None,
+            keep_ok_on_late_cancel: false,
         }
+    }
+
+    pub(crate) fn with_keep_ok_on_late_cancel(mut self, keep_ok: bool) -> Self {
+        self.keep_ok_on_late_cancel = keep_ok;
+        self
     }
 
     pub(crate) fn for_video(
@@ -181,6 +192,7 @@ impl StreamConsumerConfig {
             cancel_message: cancel_message.into(),
             progress_style: ProgressStyle::Video,
             stall_meta,
+            keep_ok_on_late_cancel: false,
         }
     }
 
@@ -198,6 +210,7 @@ impl StreamConsumerConfig {
             cancel_message: cancel_message.into(),
             progress_style: ProgressStyle::Interleave,
             stall_meta: None,
+            keep_ok_on_late_cancel: false,
         }
     }
 
@@ -223,6 +236,7 @@ impl StreamConsumerConfig {
             cancel_message: "Image generation canceled by user.".to_owned(),
             progress_style: ProgressStyle::Image,
             stall_meta: None,
+            keep_ok_on_late_cancel: false,
         }
     }
 }
@@ -981,7 +995,7 @@ where
         return Err(task_result.unwrap_err());
     }
 
-    if canceled {
+    if canceled && !(config.keep_ok_on_late_cancel && task_result.is_ok()) {
         sink.on_canceled(&config.cancel_message).await?;
         return Ok(StreamConsumeOutcome::Canceled {
             message: config.cancel_message,

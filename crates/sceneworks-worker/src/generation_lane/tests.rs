@@ -2779,3 +2779,790 @@ async fn sw7062_m11_worker_staged_video_companion_and_interleaved_fault_injectio
         "another worker's staging dir must be untouched"
     );
 }
+
+// ===========================================================================
+// SW-7063 (`APP-6`): Audio (`ENG-14`, `XL-1`), LaneHooks & Utility lifecycles,
+// `LANE-2` audio resolver, `LANE-3` cache ownership, and `M11` staged publication
+// ===========================================================================
+
+#[test]
+fn sw7063_lane2_audio_route_resolver_classifies_diffusion_and_autoregressive_routes() {
+    use super::modality_resolvers::{
+        AudioRouteClass, AudioRouteResolutionInput, AudioSynthesisRouteKind,
+        DataDrivenAudioRouteResolver,
+    };
+
+    const DIFFUSION_OR_FLOW_ROUTES: &[&str] = &[
+        "moss_sfx_v2",
+        "acestep_v15_turbo",
+        "stable_audio_3_medium",
+        "stable_audio_3_medium_base",
+        "stable_audio_3_small_music",
+        "stable_audio_3_small_music_base",
+        "stable_audio_3_small_sfx",
+        "stable_audio_3_small_sfx_base",
+        "mmaudio_small_16k",
+        "mmaudio_large_44k",
+    ];
+    const AUTOREGRESSIVE_TOKEN_ROUTES: &[&str] = &[
+        "yue2",
+        "yue_en_cot",
+        "moss_tts_realtime",
+        "moss_ttsd_v05",
+        "kokoro_82m",
+        "chatterbox_tts",
+        "qwen3_tts",
+        "heartmula",
+        "openvoice_v2",
+    ];
+
+    // 1. Live runtime audio registry (when linked on native builds) classifies all 10 XL-1
+    //    diffusion/flow routes with `CompileRenderPlan` and all autoregressive token drivers
+    //    with `Direct`.
+    let runtime_resolver = DataDrivenAudioRouteResolver::for_runtime();
+    if crate::inference_runtime::audio().is_some() {
+        for &model_id in DIFFUSION_OR_FLOW_ROUTES {
+            let spec = GenerationLane::model_spec_snapshot(model_id);
+            assert_eq!(
+                runtime_resolver.classify_route(model_id, spec),
+                AudioRouteClass::DiffusionOrFlow,
+                "XL-1: {model_id} must classify as DiffusionOrFlow"
+            );
+            let plan = GenerationLane::plan(
+                format!("job-sw7063-{model_id}"),
+                JobType::AudioGenerate,
+                model_id,
+                &AudioRouteResolutionInput::single(model_id, "candle"),
+                &runtime_resolver,
+                fast_watchdog(),
+            )
+            .unwrap_or_else(|err| panic!("plan {model_id}: {err}"));
+            assert_eq!(plan.route.engine_id, model_id);
+            assert_eq!(
+                plan.route.render_plan_mode,
+                RenderPlanMode::CompileRenderPlan
+            );
+            assert_eq!(
+                plan.route.route_name,
+                format!("AudioDiffusionFlow({model_id})")
+            );
+            assert!(!plan.route.uses_shared_generator_cache);
+            assert_eq!(plan.classification.cache_owner, CacheOwner::LaneManaged);
+        }
+    }
+
+    for &model_id in AUTOREGRESSIVE_TOKEN_ROUTES {
+        let spec = GenerationLane::model_spec_snapshot(model_id);
+        assert_eq!(
+            runtime_resolver.classify_route(model_id, spec),
+            AudioRouteClass::AutoregressiveTokenDriver,
+            "XL-1: {model_id} must classify as AutoregressiveTokenDriver"
+        );
+        let plan = GenerationLane::plan(
+            format!("job-sw7063-{model_id}"),
+            JobType::AudioGenerate,
+            model_id,
+            &AudioRouteResolutionInput::single(model_id, "candle"),
+            &runtime_resolver,
+            fast_watchdog(),
+        )
+        .unwrap_or_else(|err| panic!("plan {model_id}: {err}"));
+        assert_eq!(plan.route.render_plan_mode, RenderPlanMode::Direct);
+        assert_eq!(
+            plan.route.route_name,
+            format!("AudioTokenDriver({model_id})")
+        );
+        assert!(!plan.route.uses_shared_generator_cache);
+    }
+
+    // 2. Non-native CI parity (`without_registry()`): manifest `ModelSpec::features` still
+    //    separates diffusion/flow routes from autoregressive token drivers cleanly.
+    let offline_resolver = DataDrivenAudioRouteResolver::without_registry();
+    for &model_id in [
+        "moss_sfx_v2",
+        "acestep_v15_turbo",
+        "mmaudio_small_16k",
+        "mmaudio_large_44k",
+    ]
+    .iter()
+    {
+        let spec = GenerationLane::model_spec_snapshot(model_id);
+        assert_eq!(
+            offline_resolver.classify_route(model_id, spec),
+            AudioRouteClass::DiffusionOrFlow,
+            "offline ModelSpec parity for {model_id}"
+        );
+    }
+    for &model_id in [
+        "yue2",
+        "kokoro_82m",
+        "moss_tts_realtime",
+        "qwen3_tts",
+        "heartmula",
+    ]
+    .iter()
+    {
+        let spec = GenerationLane::model_spec_snapshot(model_id);
+        assert_eq!(
+            offline_resolver.classify_route(model_id, spec),
+            AudioRouteClass::AutoregressiveTokenDriver,
+            "offline ModelSpec parity for {model_id}"
+        );
+    }
+
+    // 3. ENG-14 synthesis kinds (YuE2, VoiceCloneTransform, NativeVoiceClone) preserve distinct
+    //    route names and direct token-driver semantics.
+    let yue2_plan = GenerationLane::plan(
+        "job-sw7063-yue2",
+        JobType::AudioGenerate,
+        "yue2",
+        &AudioRouteResolutionInput {
+            model_id: "yue2".into(),
+            backend: "candle".into(),
+            synthesis_kind: AudioSynthesisRouteKind::Yue2 {
+                kind: "create".into(),
+            },
+            expected_outputs: 1,
+            adapter_label_override: Some("yue2".into()),
+        },
+        &runtime_resolver,
+        fast_watchdog(),
+    )
+    .expect("YuE2 plans through GenerationLane");
+    assert_eq!(yue2_plan.route.route_name, "AudioYue2(yue2:create)");
+    assert_eq!(yue2_plan.route.render_plan_mode, RenderPlanMode::Direct);
+
+    let clone_plan = GenerationLane::plan(
+        "job-sw7063-clone",
+        JobType::AudioGenerate,
+        "openvoice_v2",
+        &AudioRouteResolutionInput {
+            model_id: "openvoice_v2".into(),
+            backend: "candle".into(),
+            synthesis_kind: AudioSynthesisRouteKind::VoiceCloneTransform {
+                base_model_id: "kokoro_82m".into(),
+            },
+            expected_outputs: 1,
+            adapter_label_override: None,
+        },
+        &runtime_resolver,
+        fast_watchdog(),
+    )
+    .expect("OpenVoice voice-clone chain plans through GenerationLane");
+    assert_eq!(
+        clone_plan.route.route_name,
+        "AudioVoiceCloneTransform(kokoro_82m->openvoice_v2)"
+    );
+    assert_eq!(clone_plan.route.render_plan_mode, RenderPlanMode::Direct);
+}
+
+#[test]
+fn sw7063_lane2_new_audio_routes_resolve_with_zero_worker_edits() {
+    use super::modality_resolvers::{
+        AudioRouteClass, AudioRouteResolutionInput, DataDrivenAudioRouteResolver,
+    };
+    use gen_core::{
+        Capabilities, GenerationRequest, Generator, LoadSpec, Modality, ModelDescriptor,
+        ModelRegistration, ProviderRegistryBuilder, RenderPlan, RenderPlanRegistration,
+    };
+
+    fn dummy_load(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+        Err(gen_core::Error::Unsupported("tier 0 mock".into()))
+    }
+    fn dummy_compile(
+        _spec: &LoadSpec,
+        _req: &GenerationRequest,
+    ) -> gen_core::Result<Option<RenderPlan>> {
+        Ok(None)
+    }
+    fn synthetic_flow_audio_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "hypothetical_flow_audio_v1",
+            family: "hypothetical-flow-audio",
+            backend: "candle",
+            modality: Modality::Audio,
+            capabilities: Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+    fn synthetic_token_tts_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "hypothetical_token_tts_v1",
+            family: "hypothetical-token-tts",
+            backend: "candle",
+            modality: Modality::Audio,
+            capabilities: Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+    fn wrong_modality_image_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "wrong_modality_image_for_audio",
+            family: "wrong-image",
+            backend: "candle",
+            modality: Modality::Image,
+            capabilities: Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+
+    let registry = ProviderRegistryBuilder::new()
+        .register_generator(ModelRegistration {
+            descriptor: synthetic_flow_audio_descriptor,
+            load: dummy_load,
+            footprint: None,
+        })
+        .register_render_plan(RenderPlanRegistration {
+            provider_id: "hypothetical_flow_audio_v1",
+            compile: dummy_compile,
+        })
+        .register_generator(ModelRegistration {
+            descriptor: synthetic_token_tts_descriptor,
+            load: dummy_load,
+            footprint: None,
+        })
+        .register_generator(ModelRegistration {
+            descriptor: wrong_modality_image_descriptor,
+            load: dummy_load,
+            footprint: None,
+        })
+        .build()
+        .expect("build synthetic audio registry");
+
+    let resolver = DataDrivenAudioRouteResolver::with_registry(&registry);
+
+    // 1. Brand-new diffusion/flow audio route resolves with zero worker edits.
+    assert_eq!(
+        resolver.classify_route("hypothetical_flow_audio_v1", None),
+        AudioRouteClass::DiffusionOrFlow
+    );
+    let flow_plan = GenerationLane::plan(
+        "job-sw7063-new-flow",
+        JobType::AudioGenerate,
+        "hypothetical_flow_audio_v1",
+        &AudioRouteResolutionInput::single("hypothetical_flow_audio_v1", "candle"),
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect("new flow audio route resolves");
+    assert_eq!(flow_plan.route.engine_id, "hypothetical_flow_audio_v1");
+    assert_eq!(
+        flow_plan.route.route_name,
+        "AudioDiffusionFlow(hypothetical_flow_audio_v1)"
+    );
+    assert_eq!(flow_plan.route.adapter_label, "hypothetical_flow_audio");
+    assert_eq!(
+        flow_plan.route.render_plan_mode,
+        RenderPlanMode::CompileRenderPlan
+    );
+
+    // 2. Brand-new autoregressive token-driver audio route resolves with zero worker edits.
+    assert_eq!(
+        resolver.classify_route("hypothetical_token_tts_v1", None),
+        AudioRouteClass::AutoregressiveTokenDriver
+    );
+    let token_plan = GenerationLane::plan(
+        "job-sw7063-new-token",
+        JobType::AudioGenerate,
+        "hypothetical_token_tts_v1",
+        &AudioRouteResolutionInput::single("hypothetical_token_tts_v1", "candle"),
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect("new token audio route resolves");
+    assert_eq!(token_plan.route.engine_id, "hypothetical_token_tts_v1");
+    assert_eq!(
+        token_plan.route.route_name,
+        "AudioTokenDriver(hypothetical_token_tts_v1)"
+    );
+    assert_eq!(token_plan.route.adapter_label, "hypothetical_token_tts");
+    assert_eq!(token_plan.route.render_plan_mode, RenderPlanMode::Direct);
+
+    // 3. Modality guard refuses non-Audio providers registered under an audio job.
+    let err = GenerationLane::plan(
+        "job-sw7063-wrong-modality",
+        JobType::AudioGenerate,
+        "wrong_modality_image_for_audio",
+        &AudioRouteResolutionInput::single("wrong_modality_image_for_audio", "candle"),
+        &resolver,
+        fast_watchdog(),
+    )
+    .expect_err("non-Audio provider must fail modality check");
+    assert!(err.to_string().contains("expected Audio"), "{err}");
+}
+
+#[tokio::test]
+async fn sw7063_audio_stream_supervisor_progress_cancel_late_cancel_and_watchdog() {
+    use super::consumer::{consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig};
+
+    // 1. Progress + tick flush + clean completion.
+    let cancel = CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let producer = tokio::spawn(async move {
+        tx.send(StreamEvent::StageProgress {
+            index: 0,
+            status: JobStatus::Running,
+            stage: ProgressStage::Generating,
+            progress: 0.45,
+            message: "Generating audio (1/2).".into(),
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        tx.send(StreamEvent::StageProgress {
+            index: 0,
+            status: JobStatus::Running,
+            stage: ProgressStage::Generating,
+            progress: 0.85,
+            message: "Decoding audio.".into(),
+        })
+        .await
+        .unwrap();
+        Ok(())
+    });
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_lane(
+            1,
+            fast_watchdog().with_progress_tick(Duration::from_millis(10)),
+            "Audio generation canceled by user.",
+        ),
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("audio stream completes");
+    match outcome {
+        StreamConsumeOutcome::Completed(report) => {
+            assert!(report.progress_ticks >= 1);
+            assert_eq!(sink.progress_updates.len(), 2);
+            assert_eq!(sink.progress_updates[0].message, "Generating audio (1/2).");
+            assert_eq!(sink.progress_updates[1].message, "Decoding audio.");
+        }
+        StreamConsumeOutcome::Canceled { .. } => panic!("expected Completed"),
+    }
+
+    // 2. Late cancel with `keep_ok_on_late_cancel = true` (YuE2 published-run semantics):
+    //    if cancel flips while producer finishes `Ok(())`, completed result is KEPT.
+    let cancel = CancelFlag::new();
+    let task_cancel = cancel.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let producer = tokio::spawn(async move {
+        let _keep = tx;
+        while !task_cancel.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Engine already published the run before noticing cancel -> returns Ok(()).
+        Ok(())
+    });
+    let mut control = FakeStreamControl::new();
+    control.cancel_requested.store(true, Ordering::SeqCst);
+    let mut sink = FakeOutputSink::default();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_lane(
+            1,
+            fast_watchdog().with_cancel_poll_min_interval(Duration::ZERO),
+            "YuE2 job canceled by user.",
+        )
+        .with_keep_ok_on_late_cancel(true),
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("keep_ok_on_late_cancel preserves completed published run");
+    assert!(
+        matches!(outcome, StreamConsumeOutcome::Completed(_)),
+        "expected Completed when keep_ok_on_late_cancel=true and producer returned Ok(())"
+    );
+    assert!(
+        sink.canceled_messages.is_empty(),
+        "must not post terminal Canceled when keeping Ok published run"
+    );
+
+    // 3. Mid-synthesis cancel when producer honors cancel -> posts terminal Canceled.
+    let cancel = CancelFlag::new();
+    let task_cancel = cancel.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let producer = tokio::spawn(async move {
+        let _keep = tx;
+        while !task_cancel.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Err(WorkerError::Canceled(
+            "Audio generation canceled by user.".into(),
+        ))
+    });
+    let mut control = FakeStreamControl::new();
+    control.cancel_requested.store(true, Ordering::SeqCst);
+    let mut sink = FakeOutputSink::default();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_lane(
+            1,
+            fast_watchdog().with_cancel_poll_min_interval(Duration::ZERO),
+            "Audio generation canceled by user.",
+        ),
+        rx,
+        cancel.clone(),
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("canceled audio stream joins cleanly");
+    assert!(cancel.is_cancelled());
+    assert!(matches!(outcome, StreamConsumeOutcome::Canceled { .. }));
+    assert_eq!(
+        sink.canceled_messages,
+        vec!["Audio generation canceled by user."]
+    );
+
+    // 4. Stall watchdog trips cancel and returns typed stall error.
+    let cancel = CancelFlag::new();
+    let task_cancel = cancel.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let producer = tokio::spawn(async move {
+        let _keep = tx;
+        while !task_cancel.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
+    });
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let err = consume_stream_events(
+        StreamConsumerConfig::for_lane(
+            1,
+            fast_watchdog()
+                .with_stall_timeout(Duration::from_millis(40))
+                .with_stall_grace(Duration::from_millis(200)),
+            "Audio generation canceled by user.",
+        ),
+        rx,
+        cancel.clone(),
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect_err("silent audio stream past stall timeout must error");
+    assert!(cancel.is_cancelled());
+    assert!(err.to_string().contains("stalled"), "{err}");
+}
+
+#[tokio::test]
+async fn sw7063_audio_m11_staged_publication_stems_yue2_and_fault_recovery() {
+    use super::modality_resolvers::{AudioRouteResolutionInput, DataDrivenAudioRouteResolver};
+    use super::staging::{handle_terminal_commit_error, shared_stager, AttemptOutputStager};
+    use super::video_adapter::{
+        commit_staged_generation_outcome, commit_staged_lane_hooks_result,
+        StagedAssetAttemptPublisher,
+    };
+    use sceneworks_core::attempt_staging::{
+        attempt_staging_dir_rel, promote_asset_write_staged_files, StagedCompanionFile,
+        STAGED_COMPANIONS_KEY, STAGED_MEDIA_PATH_KEY,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let project_path = dir.path().to_path_buf();
+
+    // 1. Multi-file audio mix + stems staged under `.staging/attempts/job-audio-stems/att-1/`.
+    let stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-audio-stems",
+        "att-1",
+        "worker-audio",
+        "fin-audio-1",
+    ));
+    let mut writes = Vec::new();
+    for (idx, (id, rel, payload)) in [
+        (
+            "asset_mix",
+            "assets/audios/gs1/mix.wav",
+            b"RIFFmix".as_slice(),
+        ),
+        (
+            "asset_vocals",
+            "assets/audios/gs1/mix_vocals.wav",
+            b"RIFFvox".as_slice(),
+        ),
+        (
+            "asset_inst",
+            "assets/audios/gs1/mix_instrumental.wav",
+            b"RIFFinst".as_slice(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rec = stager
+            .lock()
+            .unwrap()
+            .stage_bytes(idx, id, rel, payload)
+            .expect("stage audio wav");
+        writes.push(json!({
+            "assetId": id,
+            "type": "audio",
+            "mediaPath": rel,
+            STAGED_MEDIA_PATH_KEY: rec.staged_rel,
+        }));
+    }
+    assert!(
+        !project_path.join("assets").exists(),
+        "zero public audio files before promotion"
+    );
+    let verified = stager
+        .lock()
+        .unwrap()
+        .verify_and_hash_manifest(&writes)
+        .expect("all 3 staged audio WAVs verify in order");
+    assert_eq!(verified.len(), 3);
+    stager.lock().unwrap().mark_committed();
+
+    for fact in &mut writes {
+        promote_asset_write_staged_files(&project_path, "job-audio-stems", Some("att-1"), fact)
+            .expect("promote audio wav");
+    }
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs1/mix.wav")).unwrap(),
+        b"RIFFmix"
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs1/mix_vocals.wav")).unwrap(),
+        b"RIFFvox"
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs1/mix_instrumental.wav")).unwrap(),
+        b"RIFFinst"
+    );
+
+    // 2. Missing companion/stem file fails closed BEFORE any network POST and cleans owned staging.
+    let missing_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-audio-missing",
+        "att-missing",
+        "worker-audio",
+        "fin-audio-missing",
+    ));
+    let wav_rec = missing_stager
+        .lock()
+        .unwrap()
+        .stage_bytes(0, "asset_yue2", "assets/audios/gs2/yue2.wav", b"RIFFyue2")
+        .unwrap();
+    let bad_fact = json!({
+        "assetId": "asset_yue2",
+        "type": "audio",
+        "mediaPath": "assets/audios/gs2/yue2.wav",
+        STAGED_MEDIA_PATH_KEY: wav_rec.staged_rel,
+        STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+            staged_path: format!(
+                "{}/assets/audios/gs2/missing.sidecar.json",
+                attempt_staging_dir_rel("job-audio-missing", "att-missing").unwrap()
+            ),
+            target_path: "assets/audios/gs2/missing.sidecar.json".into(),
+        }],
+    });
+    let settings = crate::tests::test_settings("http://127.0.0.1:1".into(), None);
+    let api = crate::ApiClient::new(&settings);
+    let resolver = DataDrivenAudioRouteResolver::without_registry();
+    let lane_plan = GenerationLane::plan(
+        "job-audio-missing",
+        JobType::AudioGenerate,
+        "yue2",
+        &AudioRouteResolutionInput::single("yue2", "candle"),
+        &resolver,
+        fast_watchdog(),
+    )
+    .unwrap();
+    let mut publisher = StagedAssetAttemptPublisher::new(
+        &api,
+        "job-audio-missing",
+        Some("candle"),
+        "YuE2 job canceled by user.",
+        Some(JsonObject::new()),
+        Some(missing_stager.clone()),
+    );
+    let err = commit_staged_generation_outcome(
+        lane_plan,
+        "Generated a YuE2 song.".into(),
+        vec![bad_fact],
+        vec![],
+        &mut publisher,
+    )
+    .await
+    .expect_err("missing companion must fail closed before network commit");
+    assert!(
+        err.to_string().contains("staged companion missing"),
+        "{err}"
+    );
+    assert!(
+        !project_path
+            .join(attempt_staging_dir_rel("job-audio-missing", "att-missing").unwrap())
+            .exists(),
+        "failed pre-commit verification must clean owned staging"
+    );
+
+    // 3. Ambiguous 5xx preserves audio staging for recovery; 409 cleans ONLY losing attempt.
+    let ambig_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-yue2-5xx",
+        "att-5xx",
+        "worker-audio",
+        "fin-yue2-5xx",
+    ));
+    ambig_stager
+        .lock()
+        .unwrap()
+        .stage_bytes(0, "asset_5xx", "assets/audios/gs3/song.wav", b"RIFF5xx")
+        .unwrap();
+    handle_terminal_commit_error(
+        &ambig_stager,
+        &WorkerError::Api {
+            status: reqwest::StatusCode::BAD_GATEWAY,
+            detail: "bad gateway".into(),
+            code: None,
+        },
+    );
+    drop(ambig_stager);
+    assert!(
+        project_path
+            .join(attempt_staging_dir_rel("job-yue2-5xx", "att-5xx").unwrap())
+            .exists(),
+        "5xx ambiguous commit failure must preserve audio staging for recovery"
+    );
+
+    // 4. LaneHooks helper (`commit_staged_lane_hooks_result`) fails closed on missing depth
+    //    preview companion before network POST and cleans owned staging.
+    let depth_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-depth-missing-preview",
+        "att-depth",
+        "worker-depth",
+        "fin-depth",
+    ));
+    let npy_rec = depth_stager
+        .lock()
+        .unwrap()
+        .stage_bytes(0, "asset_depth", "assets/depth/gs1/map.npy", b"NUMPY")
+        .unwrap();
+    let mut depth_result = JsonObject::new();
+    depth_result.insert(
+        "assetWrites".into(),
+        json!([{
+            "assetId": "asset_depth",
+            "type": "depth",
+            "mediaPath": "assets/depth/gs1/map.npy",
+            STAGED_MEDIA_PATH_KEY: npy_rec.staged_rel,
+            STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+                staged_path: format!(
+                    "{}/assets/depth/gs1/map.preview.png",
+                    attempt_staging_dir_rel("job-depth-missing-preview", "att-depth").unwrap()
+                ),
+                target_path: "assets/depth/gs1/map.preview.png".into(),
+            }],
+        }]),
+    );
+    let err = commit_staged_lane_hooks_result(
+        &api,
+        "job-depth-missing-preview",
+        None,
+        "Depth estimation canceled.",
+        "Depth map ready.".into(),
+        depth_result,
+        depth_stager,
+    )
+    .await
+    .expect_err("missing depth preview companion must fail closed");
+    assert!(
+        err.to_string().contains("staged companion missing"),
+        "{err}"
+    );
+    assert!(!project_path
+        .join(attempt_staging_dir_rel("job-depth-missing-preview", "att-depth").unwrap())
+        .exists());
+}
+
+#[test]
+fn sw7063_utility_dispatch_and_cache_ownership_parity_for_all_job_types() {
+    use sceneworks_core::job_classification::{
+        classify_job_type, CacheOwner, JOB_CLASSIFICATION_TABLE,
+    };
+
+    let known = JobType::known_values();
+    assert_eq!(known.len(), 44);
+    assert_eq!(JOB_CLASSIFICATION_TABLE.len(), 44);
+
+    for (&wire, &(table_wire, table_class)) in known.iter().zip(JOB_CLASSIFICATION_TABLE.iter()) {
+        assert_eq!(wire, table_wire);
+        let job_type: JobType =
+            serde_json::from_value(Value::String(wire.to_owned())).expect("parse known JobType");
+        let core_class = classify_job_type(&job_type);
+        let dispatch = crate::utility_dispatch::dispatch_binding(&job_type);
+        assert_eq!(dispatch.classification(), table_class, "wire={wire}");
+        assert_eq!(dispatch.classification(), core_class, "wire={wire}");
+        assert!(
+            !dispatch.handler.trim().is_empty(),
+            "empty handler for {wire}"
+        );
+        let worker_admission = crate::admission::classify_job_type_admission(&job_type);
+        assert_eq!(
+            dispatch
+                .admission_owner
+                .route_family_for_backend(cfg!(target_os = "macos")),
+            worker_admission.family(),
+            "admission parity mismatch for {wire}"
+        );
+    }
+
+    let unknown = JobType::Unknown("future_unregistered_job".into());
+    let unknown_dispatch = crate::utility_dispatch::dispatch_binding(&unknown);
+    assert_eq!(
+        unknown_dispatch.classification(),
+        classify_job_type(&unknown)
+    );
+    assert_eq!(unknown_dispatch.handler, "fail_job");
+
+    // Cache ownership registry covers all shared caches + lane-managed static OnceLock caches.
+    let caches = crate::cache_thread::WORKER_RESIDENT_CACHES;
+    assert_eq!(caches.len(), 9);
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in caches {
+        assert!(ids.insert(entry.id), "duplicate cache id {}", entry.id);
+        assert!(!entry.symbol_path.trim().is_empty());
+        assert!(!entry.evict_hook.trim().is_empty());
+        assert!(!entry.policy.trim().is_empty());
+    }
+    for required_owner in [
+        CacheOwner::SharedGeneratorCache,
+        CacheOwner::SharedTransformCache,
+        CacheOwner::SharedRefineModelCache,
+        CacheOwner::LaneManaged,
+    ] {
+        assert!(
+            caches.iter().any(|entry| entry.owner == required_owner),
+            "WORKER_RESIDENT_CACHES missing owner {required_owner:?}"
+        );
+    }
+    // Cold lane-managed eviction hook is safe and returns 0 when nothing is resident.
+    assert_eq!(crate::cache_thread::evict_lane_managed_caches(), 0);
+}

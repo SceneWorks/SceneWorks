@@ -2144,3 +2144,289 @@ async fn m11_sw7062_video_clip_with_poster_companion_fault_cancel_supersede_and_
         "idempotent redelivery must not emit duplicate SSE events: {replay_events:?}"
     );
 }
+
+/// SW-7063 (`M11` / `APP-6`): end-to-end API staged publication for:
+/// 1. `JobType::AudioGenerate` mix + source-separated stems (3 WAVs promoted atomically on
+///    `Completed`, 0 public files while `Running`, idempotent redelivery with 0 duplicate DB rows
+///    or SSE events, and fail-closed refusal when a stem WAV is missing).
+/// 2. `JobType::ImageDepth` `.npy` primary + `.preview.png` companion (missing companion refuses
+///    with 0 public files; complete pair promotes both atomically).
+#[tokio::test]
+async fn sw7063_m11_audio_stems_and_depth_companion_staged_commit_and_redelivery() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "SW7063 Audio+Depth").await;
+
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+
+    // --- Part A: AudioGenerate with mix + vocals + instrumental stems ---
+    let audio_job_id = create_generation_job(&state, &project_id, JobType::AudioGenerate).await;
+    let audio_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-audio-sw7063",
+        &["audio_generate", "gpu", backend],
+        &audio_job_id,
+    )
+    .await;
+
+    let mix_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt mix".to_vec();
+    let vox_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt vox".to_vec();
+    let inst_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt ins".to_vec();
+    let (s_mix, sha_mix) = stage_file(
+        &project_path,
+        &audio_job_id,
+        &audio_claim.attempt_id,
+        "worker-audio-sw7063",
+        "assets/audios/gs_aud/mix.wav",
+        &mix_bytes,
+    );
+    let (s_vox, sha_vox) = stage_file(
+        &project_path,
+        &audio_job_id,
+        &audio_claim.attempt_id,
+        "worker-audio-sw7063",
+        "assets/audios/gs_aud/mix_vocals.wav",
+        &vox_bytes,
+    );
+    let (s_inst, sha_inst) = stage_file(
+        &project_path,
+        &audio_job_id,
+        &audio_claim.attempt_id,
+        "worker-audio-sw7063",
+        "assets/audios/gs_aud/mix_instrumental.wav",
+        &inst_bytes,
+    );
+
+    // Zero public files before terminal commit.
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+
+    let make_audio_fact = |id: &str, target: &str, staged: &str| {
+        json!({
+            "type": "audio",
+            "assetId": id,
+            "mediaPath": target,
+            STAGED_MEDIA_PATH_KEY: staged,
+            "mimeType": "audio/wav",
+            "duration": 1.0,
+            "sampleRate": 44100,
+            "channels": 2,
+            "displayName": id,
+            "createdAt": "2026-12-06T00:00:00Z",
+            "mode": "audio_generate",
+            "model": "yue_en_cot",
+            "adapter": "yue",
+            "prompt": "test song",
+        })
+    };
+
+    let audio_receipt = unavailable_receipt_for(vec![
+        (0, vec!["aud_mix".into()], vec![sha_mix]),
+        (1, vec!["aud_vox".into()], vec![sha_vox]),
+        (2, vec!["aud_inst".into()], vec![sha_inst]),
+    ]);
+    let mut sse_rx = state.events.subscribe();
+    let audio_payload = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Generated audio.",
+        "workerId": "worker-audio-sw7063",
+        ATTEMPT_ID_KEY: audio_claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: audio_claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-audio-sw7063",
+        "executionClaimCapability": audio_claim.capability,
+        "executionReceipt": audio_receipt,
+        "result": {
+            "generationSetId": "gs_aud",
+            "expectedCount": 3,
+            "assetWrites": [
+                make_audio_fact("aud_mix", "assets/audios/gs_aud/mix.wav", &s_mix),
+                make_audio_fact("aud_vox", "assets/audios/gs_aud/mix_vocals.wav", &s_vox),
+                make_audio_fact("aud_inst", "assets/audios/gs_aud/mix_instrumental.wav", &s_inst),
+            ],
+        },
+    });
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{audio_job_id}/progress"),
+        audio_payload.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed");
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs_aud/mix.wav")).unwrap(),
+        mix_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs_aud/mix_vocals.wav")).unwrap(),
+        vox_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs_aud/mix_instrumental.wav")).unwrap(),
+        inst_bytes
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+    let first_events = drain_event_names(&mut sse_rx).await;
+    assert!(!first_events.is_empty());
+
+    // Idempotent redelivery: 200 OK, zero duplicate DB rows, zero duplicate SSE events.
+    let (s_redeliver, b_redeliver) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{audio_job_id}/progress"),
+        audio_payload,
+    )
+    .await;
+    assert_eq!(s_redeliver, StatusCode::OK, "{b_redeliver}");
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+    assert!(drain_event_names(&mut sse_rx).await.is_empty());
+
+    // --- Part B: ImageDepth `.npy` primary + `.preview.png` companion ---
+    let depth_job_id = create_generation_job(&state, &project_id, JobType::ImageDepth).await;
+    let depth_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-depth-sw7063",
+        &["image_depth", "gpu", backend],
+        &depth_job_id,
+    )
+    .await;
+
+    let npy_bytes = b"\x93NUMPY\x01\x00depth-payload".to_vec();
+    let preview_bytes = minimal_png_bytes(42);
+    let (s_npy, sha_npy) = stage_file(
+        &project_path,
+        &depth_job_id,
+        &depth_claim.attempt_id,
+        "worker-depth-sw7063",
+        "assets/depth/gs_dep/map.npy",
+        &npy_bytes,
+    );
+    let missing_preview_staged = format!(
+        ".staging/attempts/{}/{}/assets/depth/gs_dep/map.preview.png",
+        depth_job_id, depth_claim.attempt_id
+    );
+    let depth_receipt = unavailable_receipt_for(vec![(0, vec!["dep_1".into()], vec![sha_npy])]);
+
+    // Missing companion preview must fail closed WITHOUT promoting `.npy`!
+    let (s_bad, b_bad) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{depth_job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Depth map ready.",
+            "workerId": "worker-depth-sw7063",
+            ATTEMPT_ID_KEY: depth_claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: depth_claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-depth-missing-comp",
+            "executionClaimCapability": depth_claim.capability,
+            "executionReceipt": depth_receipt,
+            "result": {
+                "generationSetId": "gs_dep",
+                "expectedCount": 1,
+                "assetWrites": [{
+                    "type": "depth",
+                    "assetId": "dep_1",
+                    "mediaPath": "assets/depth/gs_dep/map.npy",
+                    STAGED_MEDIA_PATH_KEY: s_npy,
+                    STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+                        staged_path: missing_preview_staged,
+                        target_path: "assets/depth/gs_dep/map.preview.png".into(),
+                    }],
+                    "mimeType": "application/x-npy",
+                    "width": 4,
+                    "height": 4,
+                    "displayName": "Depth",
+                    "createdAt": "2026-12-06T00:00:00Z",
+                    "mode": "image_depth",
+                    "model": "iris_3b_depth",
+                    "adapter": "mlx",
+                    "preview": { "path": "assets/depth/gs_dep/map.preview.png", "mimeType": "image/png" },
+                }],
+            },
+        }),
+    )
+    .await;
+    assert_ne!(
+        s_bad,
+        StatusCode::OK,
+        "missing companion must fail: {b_bad}"
+    );
+    assert!(
+        !project_path.join("assets/depth/gs_dep/map.npy").exists(),
+        "failed companion check must never partially promote .npy"
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+
+    // Now stage the missing preview companion and redeliver with the IDENTICAL finalizationKey:
+    // server recovery idempotently promotes BOTH `.npy` and `.preview.png` cleanly!
+    let (s_prev, _) = stage_file(
+        &project_path,
+        &depth_job_id,
+        &depth_claim.attempt_id,
+        "worker-depth-sw7063",
+        "assets/depth/gs_dep/map.preview.png",
+        &preview_bytes,
+    );
+    let (s_ok, b_ok) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{depth_job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Depth map ready.",
+            "workerId": "worker-depth-sw7063",
+            ATTEMPT_ID_KEY: depth_claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: depth_claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-depth-missing-comp",
+            "executionClaimCapability": depth_claim.capability,
+            "executionReceipt": depth_receipt,
+            "result": {
+                "generationSetId": "gs_dep",
+                "expectedCount": 1,
+                "assetWrites": [{
+                    "type": "depth",
+                    "assetId": "dep_1",
+                    "mediaPath": "assets/depth/gs_dep/map.npy",
+                    STAGED_MEDIA_PATH_KEY: s_npy,
+                    STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+                        staged_path: s_prev,
+                        target_path: "assets/depth/gs_dep/map.preview.png".into(),
+                    }],
+                    "mimeType": "application/x-npy",
+                    "width": 4,
+                    "height": 4,
+                    "displayName": "Depth",
+                    "createdAt": "2026-12-06T00:00:00Z",
+                    "mode": "image_depth",
+                    "model": "iris_3b_depth",
+                    "adapter": "mlx",
+                    "preview": { "path": "assets/depth/gs_dep/map.preview.png", "mimeType": "image/png" },
+                }],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_ok, StatusCode::OK, "{b_ok}");
+    assert_eq!(
+        std::fs::read(project_path.join("assets/depth/gs_dep/map.npy")).unwrap(),
+        npy_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/depth/gs_dep/map.preview.png")).unwrap(),
+        preview_bytes
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 4);
+}

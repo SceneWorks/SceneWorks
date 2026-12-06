@@ -1,11 +1,11 @@
-//! Data-driven route resolvers for video, SenseNova (VQA/interleave), and upscale/restoration
-//! jobs (`SW-7062` / `APP-6` / `LANE-2`).
+//! Data-driven route resolvers for video, audio, SenseNova (VQA/interleave), and upscale/restoration
+//! jobs (`SW-7062`, `SW-7063` / `APP-6` / `LANE-2`).
 //!
 //! Mirrors [`super::route_resolver::DataDrivenImageRouteResolver`]: derives executable routes from
 //! the linked [`gen_core::ProviderRegistry`], compiled manifest [`ModelSpec`], and
 //! [`sceneworks_core::registry::route_bindings`] rather than bespoke per-model dispatch tables.
 //!
-//! All three resolvers are intentionally `cfg`-free (except the process-wide runtime registry
+//! All four resolvers are intentionally `cfg`-free (except the process-wide runtime registry
 //! lookup) so they compile and test identically on macOS MLX, Windows/Linux Candle, and
 //! neither-backend Linux CI.
 
@@ -433,6 +433,258 @@ impl RouteResolver<UpscaleRouteResolutionInput> for DataDrivenUpscaleRouteResolv
             expected_outputs: 1,
             render_plan_mode,
             uses_shared_generator_cache,
+        })
+    }
+}
+
+// ===========================================================================
+// Audio route resolver (`AudioGenerate`: diffusion/flow vs autoregressive token drivers, `XL-1`)
+// ===========================================================================
+
+/// Execution driver class for an audio route (`SW-7063` / `XL-1` / `ENG-14`).
+///
+/// Distinguishes diffusion/flow-matching audio routes (which participate in the pre-load
+/// `RenderPlan` contract: `moss_sfx_v2`, `acestep_v15_turbo`, the 6 `stable_audio_3_*` routes,
+/// `mmaudio_small_16k`, `mmaudio_large_44k`, plus any newly registered diffusion/flow audio route)
+/// from autoregressive token-generation / speech / voice-conversion drivers (`YuE2`, `YuE`,
+/// `Qwen3-TTS`, `HeartMuLa`, `MossTTS`, `Chatterbox`, `Kokoro`, `OpenVoice`), which retain native
+/// token-driver and `AudioSynthesis` / `AudioTransform` semantics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AudioRouteClass {
+    /// Diffusion or flow-matching audio route exposing a pre-load `RenderPlan` /
+    /// `diffusion_or_flow_denoiser` contract.
+    DiffusionOrFlow,
+    /// Autoregressive token-generation driver or speech/voice-conversion route running directly
+    /// without a diffusion `RenderPlan`.
+    AutoregressiveTokenDriver,
+}
+
+/// Synthesis orchestration shape for `JobType::AudioGenerate` (`ENG-14`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AudioSynthesisRouteKind {
+    /// Single-generator audio synthesis (Speech / SFX / Music / segmented song).
+    Single,
+    /// Single-generator native voice clone advertising `ConditioningKind::ReferenceAudio`.
+    NativeVoiceClone,
+    /// Two-call base TTS -> `AudioTransform` voice-conversion chain (e.g. Kokoro -> OpenVoice V2).
+    VoiceCloneTransform { base_model_id: String },
+    /// YuE2 symbolic song lifecycle (`create`, `plan`, `render`, `cover`, `transcribe`).
+    Yue2 { kind: String },
+}
+
+/// Input handed to [`DataDrivenAudioRouteResolver`] via [`super::GenerationLane::plan`].
+#[derive(Clone, Debug)]
+pub(crate) struct AudioRouteResolutionInput {
+    pub(crate) model_id: String,
+    pub(crate) backend: String,
+    pub(crate) synthesis_kind: AudioSynthesisRouteKind,
+    pub(crate) expected_outputs: u32,
+    pub(crate) adapter_label_override: Option<String>,
+}
+
+impl AudioRouteResolutionInput {
+    pub(crate) fn single(model_id: impl Into<String>, backend: impl Into<String>) -> Self {
+        Self {
+            model_id: model_id.into(),
+            backend: backend.into(),
+            synthesis_kind: AudioSynthesisRouteKind::Single,
+            expected_outputs: 1,
+            adapter_label_override: None,
+        }
+    }
+}
+
+/// Data-driven [`RouteResolver`] for `JobType::AudioGenerate` (`SW-7063` / `LANE-2` / `XL-1`).
+///
+/// Derives the audio engine ID, [`AudioRouteClass`], [`RenderPlanMode`], and adapter label directly
+/// from the linked audio [`ProviderRegistry`] (`crate::inference_runtime::audio()`) and compiled
+/// manifest [`ModelSpec`] — so adding a new diffusion/flow or autoregressive audio route to the
+/// registry works with zero worker routing edits.
+pub(crate) struct DataDrivenAudioRouteResolver<'r> {
+    registry: Option<&'r ProviderRegistry>,
+}
+
+impl DataDrivenAudioRouteResolver<'static> {
+    pub(crate) fn for_runtime() -> Self {
+        Self {
+            registry: crate::inference_runtime::audio(),
+        }
+    }
+}
+
+impl<'r> DataDrivenAudioRouteResolver<'r> {
+    pub(crate) fn with_registry(registry: &'r ProviderRegistry) -> Self {
+        Self {
+            registry: Some(registry),
+        }
+    }
+
+    pub(crate) fn without_registry() -> Self {
+        Self { registry: None }
+    }
+
+    fn has_audio_transform(&self, id: &str) -> bool {
+        self.registry.is_some_and(|reg| {
+            reg.audio_transforms()
+                .any(|registration| (registration.descriptor)().id == id)
+        })
+    }
+
+    /// Resolve the canonical audio engine ID from manifest [`ModelSpec::routes`] and the linked
+    /// audio [`ProviderRegistry`].
+    pub(crate) fn resolve_engine_id<'a>(
+        &self,
+        model_id: &'a str,
+        backend: &str,
+        model_spec: Option<&'a ModelSpec>,
+    ) -> &'a str {
+        if let Some(route) = model_spec.and_then(|spec| spec.routes.get(backend)) {
+            if self
+                .registry
+                .is_some_and(|reg| reg.generator_descriptor(&route.id).is_some())
+                || self.has_audio_transform(&route.id)
+            {
+                return route.id.as_str();
+            }
+        }
+        if self
+            .registry
+            .is_some_and(|reg| reg.generator_descriptor(model_id).is_some())
+            || self.has_audio_transform(model_id)
+        {
+            return model_id;
+        }
+        model_spec
+            .and_then(|spec| spec.routes.get(backend))
+            .map(|route| route.id.as_str())
+            .filter(|id| !id.is_empty())
+            .unwrap_or(model_id)
+    }
+
+    /// Classify an audio route purely from data: pre-load `RenderPlan` registration in the linked
+    /// audio registry, or compiled `ModelSpec::features["chained_denoise_passes"]` when no audio
+    /// registry is linked (`XL-1`).
+    pub(crate) fn classify_route(
+        &self,
+        engine_id: &str,
+        model_spec: Option<&ModelSpec>,
+    ) -> AudioRouteClass {
+        if self
+            .registry
+            .is_some_and(|reg| reg.render_plan_registration(engine_id).is_some())
+        {
+            return AudioRouteClass::DiffusionOrFlow;
+        }
+        if model_spec
+            .and_then(|spec| spec.features.get("chained_denoise_passes").copied())
+            .unwrap_or(false)
+        {
+            return AudioRouteClass::DiffusionOrFlow;
+        }
+        AudioRouteClass::AutoregressiveTokenDriver
+    }
+
+    pub(crate) fn derived_adapter_label(&self, engine_id: &str) -> String {
+        if let Some(desc) = self
+            .registry
+            .and_then(|reg| reg.generator_descriptor(engine_id))
+        {
+            let family = desc.family.trim().to_lowercase().replace('-', "_");
+            if !family.is_empty() {
+                return family;
+            }
+        }
+        if let Some(desc) = self.registry.and_then(|reg| {
+            reg.audio_transforms()
+                .map(|registration| (registration.descriptor)())
+                .find(|desc| desc.id == engine_id)
+        }) {
+            let family = desc.family.trim().to_lowercase().replace('-', "_");
+            if !family.is_empty() {
+                return family;
+            }
+        }
+        engine_id.to_owned()
+    }
+}
+
+impl RouteResolver<AudioRouteResolutionInput> for DataDrivenAudioRouteResolver<'_> {
+    fn resolve(
+        &self,
+        request: &AudioRouteResolutionInput,
+        model_spec: Option<&'static ModelSpec>,
+    ) -> WorkerResult<GenerationRouteTarget> {
+        let engine_id = self
+            .resolve_engine_id(&request.model_id, &request.backend, model_spec)
+            .to_owned();
+        if let Some(desc) = self
+            .registry
+            .and_then(|reg| reg.generator_descriptor(&engine_id))
+        {
+            if desc.modality != Modality::Audio {
+                return Err(WorkerError::InvalidPayload(format!(
+                    "registered provider '{engine_id}' has modality {:?}, expected Audio",
+                    desc.modality
+                )));
+            }
+        }
+
+        let route_class = match &request.synthesis_kind {
+            AudioSynthesisRouteKind::Yue2 { .. }
+            | AudioSynthesisRouteKind::VoiceCloneTransform { .. } => {
+                AudioRouteClass::AutoregressiveTokenDriver
+            }
+            AudioSynthesisRouteKind::Single | AudioSynthesisRouteKind::NativeVoiceClone => {
+                self.classify_route(&engine_id, model_spec)
+            }
+        };
+
+        let render_plan_mode = match route_class {
+            AudioRouteClass::DiffusionOrFlow => {
+                if self
+                    .registry
+                    .is_some_and(|reg| reg.render_plan_registration(&engine_id).is_some())
+                {
+                    RenderPlanMode::CompileRenderPlan
+                } else {
+                    RenderPlanMode::Direct
+                }
+            }
+            AudioRouteClass::AutoregressiveTokenDriver => RenderPlanMode::Direct,
+        };
+
+        let route_name = match &request.synthesis_kind {
+            AudioSynthesisRouteKind::Yue2 { kind } => format!("AudioYue2({engine_id}:{kind})"),
+            AudioSynthesisRouteKind::VoiceCloneTransform { base_model_id } => {
+                format!("AudioVoiceCloneTransform({base_model_id}->{engine_id})")
+            }
+            AudioSynthesisRouteKind::NativeVoiceClone => {
+                format!("AudioNativeVoiceClone({engine_id})")
+            }
+            AudioSynthesisRouteKind::Single => match route_class {
+                AudioRouteClass::DiffusionOrFlow => format!("AudioDiffusionFlow({engine_id})"),
+                AudioRouteClass::AutoregressiveTokenDriver => {
+                    format!("AudioTokenDriver({engine_id})")
+                }
+            },
+        };
+
+        let adapter_label = request
+            .adapter_label_override
+            .clone()
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| self.derived_adapter_label(&engine_id));
+
+        Ok(GenerationRouteTarget {
+            model_id: request.model_id.clone(),
+            engine_id,
+            backend: request.backend.clone(),
+            route_name,
+            adapter_label,
+            expected_outputs: request.expected_outputs.max(1),
+            render_plan_mode,
+            // Matches `CacheOwner::LaneManaged` for `JobType::AudioGenerate`.
+            uses_shared_generator_cache: false,
         })
     }
 }

@@ -185,6 +185,17 @@ impl KpsExtraction {
 #[cfg(target_os = "macos")]
 static WEIGHTS: OnceLock<Mutex<Option<(PathBuf, Weights)>>> = OnceLock::new();
 
+/// Evict the resident SCRFD weight checkpoint cache (`SW-7063` / `LANE-3`).
+#[cfg(target_os = "macos")]
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_weights() -> bool {
+    let Some(cell) = WEIGHTS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn cached_path_matches<T>(cached: Option<&(PathBuf, T)>, path: &Path) -> bool {
     cached.map(|(cached_path, _)| cached_path.as_path()) == Some(path)

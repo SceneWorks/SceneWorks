@@ -892,6 +892,131 @@ pub(crate) fn release_backend_cache_after_evict() {
 #[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn release_backend_cache_after_evict() {}
 
+/// Explicit ownership record for every resident model/session cache in `sceneworks-worker`
+/// (`SW-7063` / `LANE-3`), aligned 1-to-1 with [`sceneworks_core::job_classification::CacheOwner`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) struct WorkerCacheDescriptor {
+    pub(crate) id: &'static str,
+    pub(crate) owner: sceneworks_core::job_classification::CacheOwner,
+    pub(crate) symbol_path: &'static str,
+    pub(crate) evict_hook: &'static str,
+    pub(crate) policy: &'static str,
+}
+
+/// Complete inventory of resident model/session caches in `sceneworks-worker` (`SW-7063` / `LANE-3`).
+/// Every static `OnceLock` cache that holds loaded model weights or ONNX/MLX/Candle inference
+/// sessions MUST be registered here with an explicit [`CacheOwner`] and eviction hook.
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) const WORKER_RESIDENT_CACHES: &[WorkerCacheDescriptor] = &[
+    WorkerCacheDescriptor {
+        id: "generator_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedGeneratorCache,
+        symbol_path: "generator_cache::GENERATOR_WORKER",
+        evict_hook: "generator_cache::evict_cached_generator",
+        policy: "single-resident dedicated cache thread; idle-evicted; exact residency reported to admission",
+    },
+    WorkerCacheDescriptor {
+        id: "transform_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedTransformCache,
+        symbol_path: "transform_cache::TRANSFORM_WORKER",
+        evict_hook: "transform_cache::evict_resident_transform",
+        policy: "single-resident dedicated cache thread for image-to-image restoration transforms; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "refine_model_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedRefineModelCache,
+        symbol_path: "refine_model_cache::REFINE_WORKER",
+        evict_hook: "refine_model_cache::evict_resident_refiner",
+        policy: "single-resident dedicated cache thread with evict-before-load for text/vision LLMs; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "real_esrgan_upscalers",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "upscale_jobs::UPSCALERS",
+        evict_hook: "upscale_jobs::evict_cached_upscalers",
+        policy: "lane-managed Real-ESRGAN ONNX session cache keyed by (factor, path); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_yolo_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_jobs::DETECTOR",
+        evict_hook: "person_jobs::evict_cached_detector",
+        policy: "lane-managed YOLO11 detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "pose_dwpose_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "pose_jobs::DETECTOR",
+        evict_hook: "pose_jobs::evict_cached_detector",
+        policy: "lane-managed DWPose ONNX detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "kps_scrfd_weights",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "kps_jobs::WEIGHTS",
+        evict_hook: "kps_jobs::evict_cached_weights",
+        policy: "lane-managed parsed SCRFD checkpoint cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam2",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment::PREDICTOR",
+        evict_hook: "person_segment::evict_cached_predictor",
+        policy: "lane-managed SAM2 video predictor cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam3",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment_sam3::WEIGHTS|person_segment_sam3_candle::WEIGHTS",
+        evict_hook: "person_segment_sam3::evict_cached_weights|person_segment_sam3_candle::evict_cached_weights",
+        policy: "lane-managed parsed SAM3 checkpoint cache (MLX on macOS, Candle off-Mac); reset on poison",
+    },
+];
+
+/// Evict all initialized `CacheOwner::LaneManaged` static caches linked into this build and
+/// release backend cache pages if any resident entry was dropped (`SW-7063` / `LANE-3`).
+/// Returns the number of caches that actually held and released resident entries.
+#[allow(dead_code)] // Shared eviction hook invoked by lifecycle cleanup and tests.
+pub(crate) fn evict_lane_managed_caches() -> usize {
+    #[allow(unused_mut)]
+    let mut evicted = 0usize;
+    #[cfg(native_lane)]
+    {
+        if crate::upscale_jobs::evict_cached_upscalers() {
+            evicted += 1;
+        }
+        if crate::person_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+        if crate::pose_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if crate::kps_jobs::evict_cached_weights() {
+            evicted += 1;
+        }
+        if crate::person_segment::evict_cached_predictor() {
+            evicted += 1;
+        }
+        if crate::person_segment_sam3::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        if crate::person_segment_sam3_candle::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    if evicted > 0 {
+        release_backend_cache_after_evict();
+    }
+    evicted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

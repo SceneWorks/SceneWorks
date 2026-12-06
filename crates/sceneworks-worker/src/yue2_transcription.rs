@@ -600,16 +600,165 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         std::fs::remove_dir_all(&partial)?;
     }
     std::fs::create_dir_all(&partial)?;
+    struct TranscriptionStreamSink<'a> {
+        api: &'a super::ApiClient,
+        job_id: &'a str,
+        cancel: gen_core::CancelFlag,
+        latest_progress: std::sync::Arc<std::sync::Mutex<Option<(f64, String)>>>,
+        last_sent: Option<(f64, String)>,
+        last_post: Option<Instant>,
+    }
+
+    impl TranscriptionStreamSink<'_> {
+        async fn post_update(&mut self, update: (f64, String)) {
+            if self.cancel.is_cancelled() || self.last_sent.as_ref() == Some(&update) {
+                return;
+            }
+            let (fraction, message) = update.clone();
+            let _ = super::update_job(
+                self.api,
+                self.job_id,
+                super::yue2_jobs::yue2_progress(
+                    JobStatus::Running,
+                    ProgressStage::Generating,
+                    fraction,
+                    &message,
+                    None,
+                    "cpu",
+                ),
+            )
+            .await;
+            self.last_post = Some(Instant::now());
+            self.last_sent = Some(update);
+        }
+
+        fn take_latest(&self) -> Option<(f64, String)> {
+            self.latest_progress
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .clone()
+        }
+    }
+
+    impl crate::generation_lane::OutputSink for TranscriptionStreamSink<'_> {
+        fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                if self
+                    .last_post
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500))
+                {
+                    return Ok(());
+                }
+                if let Some(latest) = self.take_latest() {
+                    self.post_update(latest).await;
+                }
+                Ok(())
+            })
+        }
+
+        fn on_progress(
+            &mut self,
+            update: crate::generation_lane::ProgressUpdate,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                self.post_update((update.progress, update.message)).await;
+                Ok(())
+            })
+        }
+
+        fn stage_output(
+            &mut self,
+            _input: crate::generation_lane::StagedOutputInput,
+        ) -> crate::generation_lane::BoxFuture<
+            '_,
+            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+        > {
+            Box::pin(async {
+                Err(WorkerError::InvalidPayload(
+                    "YuE2 transcription sink does not stage inline outputs".to_owned(),
+                ))
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        fn on_canceled(
+            &mut self,
+            message: &str,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move {
+                crate::progress::update_job_terminal_with_redelivery(
+                    self.api,
+                    self.job_id,
+                    super::yue2_jobs::yue2_progress(
+                        JobStatus::Canceled,
+                        ProgressStage::Canceled,
+                        1.0,
+                        &message,
+                        None,
+                        "cpu",
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn on_stream_completed(
+            &mut self,
+            _effective_steps: Option<u32>,
+            _measured_checkpoint_facts: Option<
+                &sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+            >,
+            _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+        ) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                if let Some(latest) = self.take_latest() {
+                    self.post_update(latest).await;
+                }
+            })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            &[]
+        }
+    }
+
     let cancel = gen_core::CancelFlag::new();
     let task_cancel = cancel.clone();
     let spec_copy = spec.clone();
     let source_sha = source.sha256.clone();
     let partial_for_cleanup = partial.clone();
-    let (tx, mut rx) = tokio::sync::watch::channel::<Option<(f64, String)>>(None);
+    let latest_progress: std::sync::Arc<std::sync::Mutex<Option<(f64, String)>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let latest_for_task = latest_progress.clone();
+    let (event_tx, event_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(16);
     let handle = crate::load_progress::spawn_blocking(move || {
         let _lease = lease;
-        let mut progress = |fraction, message| {
-            tx.send_replace(Some((fraction, message)));
+        let last_enqueued = std::cell::Cell::new(None::<Instant>);
+        let mut progress = |fraction, message: String| {
+            *latest_for_task
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some((fraction, message.clone()));
+            let due = last_enqueued
+                .get()
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(500));
+            if due {
+                last_enqueued.set(Some(Instant::now()));
+                let _ = event_tx.try_send(
+                    crate::generation_lane::consumer::StreamEvent::StageProgress {
+                        index: 0,
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Generating,
+                        progress: fraction,
+                        message,
+                    },
+                );
+            }
         };
         let result = backend.transcribe(
             TranscriptionInput {
@@ -627,50 +776,56 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         }
         result
     });
-    let pump = {
-        let api = api.clone();
-        let job_id = job.id.clone();
-        crate::load_progress::spawn(async move {
-            let mut last = None::<Instant>;
-            while rx.changed().await.is_ok() {
-                if let Some(at) = last {
-                    let wait = std::time::Duration::from_millis(500).saturating_sub(at.elapsed());
-                    if !wait.is_zero() {
-                        tokio::time::sleep(wait).await;
-                    }
-                }
-                let latest = rx.borrow_and_update().clone();
-                if let Some((fraction, message)) = latest {
-                    let _ = super::update_job(
-                        &api,
-                        &job_id,
-                        super::yue2_jobs::yue2_progress(
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            fraction,
-                            &message,
-                            None,
-                            "cpu",
-                        ),
-                    )
-                    .await;
-                    last = Some(Instant::now());
-                }
-            }
-        })
-    };
-    let outcome = super::run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel.clone()),
+    let result_slot: std::sync::Arc<std::sync::Mutex<Option<Value>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = result_slot.clone();
+    let producer = crate::load_progress::spawn(async move {
+        let details = handle
+            .await
+            .map_err(|error| crate::task_join_error("YuE2 transcription", error))??;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(details);
+        Ok(())
+    });
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_cancel_poll_min_interval(std::time::Duration::ZERO)
+        .with_progress_tick(std::time::Duration::from_millis(500));
+    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        watchdog,
         CANCEL_MESSAGE,
-        "YuE2 transcription",
-        super::no_cancel_ack(),
-        handle,
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = TranscriptionStreamSink {
+        api,
+        job_id: &job.id,
+        cancel: cancel.clone(),
+        latest_progress,
+        last_sent: None,
+        last_post: None,
+    };
+    let outcome = match crate::generation_lane::consumer::consume_stream_events(
+        config,
+        event_rx,
+        cancel.clone(),
+        producer,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
     )
-    .await;
-    let _ = pump.await;
+    .await
+    {
+        Ok(crate::generation_lane::consumer::StreamConsumeOutcome::Canceled {
+            message, ..
+        }) => Err(WorkerError::Canceled(message)),
+        Ok(crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_)) => result_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| WorkerError::Engine("YuE2 transcription produced no output".to_owned())),
+        Err(error) => Err(error),
+    };
     if outcome.is_err() || cancel.is_cancelled() {
         let _ = std::fs::remove_dir_all(&partial_for_cleanup);
     }

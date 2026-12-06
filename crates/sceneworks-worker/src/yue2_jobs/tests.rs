@@ -964,10 +964,21 @@ async fn a_create_job_maps_every_setting_and_publishes_a_library_asset() {
     );
     assert!(fact["extra"]["yue2"].get("score").is_none());
     let media = h.project_path.join(fact["mediaPath"].as_str().unwrap());
-    assert!(media.is_file(), "the WAV is written into the project");
+    assert!(
+        !media.exists(),
+        "SW-7063 (LANE-4): public YuE2 mediaPath must not exist before API promotion"
+    );
+    let staged_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+        .as_str()
+        .expect("YuE2 audio fact carries stagedMediaPath");
+    let staged_media = h.project_path.join(staged_rel);
+    assert!(
+        staged_media.is_file(),
+        "the staged WAV is written under attempt staging"
+    );
     // E2: the licence travels inside the file as a RIFF LIST/INFO chunk after `data`, and the
     // audio still decodes. Mutation that reds this: publishing through plain `write_wav_pcm16`.
-    let bytes = std::fs::read(&media).unwrap();
+    let bytes = std::fs::read(&staged_media).unwrap();
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.contains("LIST") && text.contains("INFO") && text.contains("ICOP"));
     assert!(
@@ -979,8 +990,18 @@ async fn a_create_job_maps_every_setting_and_publishes_a_library_asset() {
         text.contains("Generated with YuE2 (weights: CC-BY-NC-4.0)"),
         "the WAV's ICOP names the policy's licence"
     );
-    let decoded = crate::audio_jobs::read_wav_pcm16(&media).expect("the tagged WAV still decodes");
+    let decoded =
+        crate::audio_jobs::read_wav_pcm16(&staged_media).expect("the tagged WAV still decodes");
     assert_eq!(decoded.sample_rate, 48_000);
+    let mut promoted = fact.clone();
+    sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+        &h.project_path,
+        &job.id,
+        None,
+        &mut promoted,
+    )
+    .expect("staged YuE2 WAV promotes cleanly");
+    assert!(media.is_file(), "the promoted WAV lands at mediaPath");
 
     // Progress: coalesced, monotone, ending on a stage message.
     let fractions: Vec<f64> = h
@@ -2467,10 +2488,10 @@ mod real_weights {
         let fact = terminal["result"]["assetWrites"][0].clone();
         assert!(fact["duration"].as_f64().unwrap() > 0.0, "{fact}");
         assert_eq!(fact["sampleRate"], 48_000);
-        assert!(h
-            .project_path
-            .join(fact["mediaPath"].as_str().unwrap())
-            .is_file());
+        let staged_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+            .as_str()
+            .expect("stagedMediaPath");
+        assert!(h.project_path.join(staged_rel).is_file());
         let steps = h
             .progress()
             .iter()

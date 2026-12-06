@@ -696,12 +696,10 @@ struct AudioPlan {
     family: String,
     /// `assets/audios/<genset>/<date>_<model>_<slug>.wav` (project-relative).
     media_rel: String,
-    /// Absolute path to the media file.
-    media_path: PathBuf,
 }
 
 impl AudioPlan {
-    fn new(request: &AudioRequest, project_path: &Path) -> Self {
+    fn new(request: &AudioRequest, _project_path: &Path) -> Self {
         let genset_id = format!("genset_{}", Uuid::new_v4().simple());
         let asset_id = fresh_asset_id();
         let created_at = now_rfc3339();
@@ -715,14 +713,12 @@ impl AudioPlan {
             &created_at[..10],
             model_slug
         );
-        let media_path = project_path.join(&media_rel);
         Self {
             genset_id,
             asset_id,
             created_at,
             family,
             media_rel,
-            media_path,
         }
     }
 }
@@ -1355,6 +1351,40 @@ async fn run_audio_generate_job_using(
         })
     };
 
+    // SW-7063 (`LANE-1` / `LANE-2` / `XL-1`): plan the audio route through the shared
+    // `GenerationLane` + `DataDrivenAudioRouteResolver`, distinguishing diffusion/flow routes from
+    // autoregressive token drivers while preserving ENG-14 `AudioSynthesis` contracts.
+    let synthesis_kind = match &synthesis {
+        AudioSynthesis::Single(_) => {
+            crate::generation_lane::modality_resolvers::AudioSynthesisRouteKind::Single
+        }
+        AudioSynthesis::NativeVoiceClone(_) => {
+            crate::generation_lane::modality_resolvers::AudioSynthesisRouteKind::NativeVoiceClone
+        }
+        AudioSynthesis::VoiceClone(_) => {
+            crate::generation_lane::modality_resolvers::AudioSynthesisRouteKind::VoiceCloneTransform {
+                base_model_id: request.base_model.clone(),
+            }
+        }
+    };
+    let audio_resolver =
+        crate::generation_lane::modality_resolvers::DataDrivenAudioRouteResolver::for_runtime();
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &request.model,
+        &crate::generation_lane::modality_resolvers::AudioRouteResolutionInput {
+            model_id: request.model.clone(),
+            backend: backend.to_owned(),
+            synthesis_kind,
+            expected_outputs: 1,
+            adapter_label_override: None,
+        },
+        &audio_resolver,
+        crate::generation_lane::WatchdogPolicy::for_settings(settings)
+            .with_cancel_poll_min_interval(Duration::ZERO),
+    )?;
+
     update_job(
         api,
         &job.id,
@@ -1471,8 +1501,24 @@ async fn run_audio_generate_job_using(
             )));
         }
     }
+
+    // SW-7063 (`LANE-4` / `M11`): stage mix + every stem WAV privately under
+    // `<project>/.staging/attempts/<job_id>/<attempt_id>/assets/audios/...` so zero public files
+    // appear before atomic terminal commit. Dropping an uncommitted stager removes ONLY this
+    // attempt's staging directory on any write error or cancel.
+    let stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let (mix_staged_rel, mix_staged_abs) = stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&plan.media_rel)?;
     let mut writes = vec![(
-        plan.media_path.clone(),
+        mix_staged_abs,
         AudioTrack {
             samples: track.samples,
             sample_rate,
@@ -1480,10 +1526,16 @@ async fn run_audio_generate_job_using(
         },
     )];
     let mut stem_durations = Vec::with_capacity(stem_plans.len());
+    let mut stem_staged_rels = Vec::with_capacity(stem_plans.len());
     for (stem, stem_plan) in track.stems.into_iter().zip(&stem_plans) {
+        let (stem_staged_rel, stem_staged_abs) = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&stem_plan.media_rel)?;
         stem_durations.push(stem.samples.len() as f64 / (sample_rate as f64 * channels as f64));
+        stem_staged_rels.push(stem_staged_rel);
         writes.push((
-            stem_plan.media_path.clone(),
+            stem_staged_abs,
             AudioTrack {
                 samples: stem.samples,
                 sample_rate,
@@ -1491,11 +1543,7 @@ async fn run_audio_generate_job_using(
             },
         ));
     }
-    // The generation-set directory is created only now, at the first write — a job that fails or is
-    // canceled before this point leaves nothing behind in the project — and removed again if any
-    // write fails, so a half-written set never lingers.
-    let genset_dir = plan.media_path.parent().map(Path::to_path_buf);
-    let written = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
+    crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
         for (path, wav) in &writes {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -1505,14 +1553,7 @@ async fn run_audio_generate_job_using(
         Ok(())
     })
     .await
-    .map_err(|error| WorkerError::Io(std::io::Error::other(error)))
-    .and_then(|result| result);
-    if let Err(error) = written {
-        if let Some(dir) = genset_dir {
-            let _ = tokio::fs::remove_dir_all(dir).await;
-        }
-        return Err(error);
-    }
+    .map_err(|error| WorkerError::Io(std::io::Error::other(error)))??;
 
     let mut fact = audio_asset_fact(
         &plan,
@@ -1522,6 +1563,12 @@ async fn run_audio_generate_job_using(
         duration_secs,
         native_clone,
     );
+    if let Some(object) = fact.as_object_mut() {
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(mix_staged_rel),
+        );
+    }
     record_song_settings(&mut fact, &request, resolved_tier.as_deref());
     let mut facts = Vec::with_capacity(1 + stem_plans.len());
     if !stem_plans.is_empty() {
@@ -1536,8 +1583,17 @@ async fn run_audio_generate_job_using(
             }),
         );
     }
-    for (stem_plan, duration) in stem_plans.iter().zip(stem_durations) {
-        facts.push(stem_asset_fact(&fact, &plan, stem_plan, duration));
+    for ((stem_plan, duration), staged_rel) in
+        stem_plans.iter().zip(stem_durations).zip(stem_staged_rels)
+    {
+        let mut stem_fact = stem_asset_fact(&fact, &plan, stem_plan, duration);
+        if let Some(object) = stem_fact.as_object_mut() {
+            object.insert(
+                sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+                Value::String(staged_rel),
+            );
+        }
+        facts.push(stem_fact);
     }
     facts.insert(0, fact);
     if let Some(execution) = execution_report {
@@ -1548,24 +1604,31 @@ async fn run_audio_generate_job_using(
                 .insert("workerExecutionReport".into(), report.clone());
         }
     }
-    let mut result = audio_streaming_result(&plan, &request, facts);
+    let mut result = audio_streaming_result(&plan, &request, facts.clone());
     if !execution_stages.is_empty() {
         result.insert(
             "workerExecutionStages".into(),
             serde_json::to_value(execution_stages).map_err(WorkerError::Json)?,
         );
     }
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        audio_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Generated audio.",
-            Some(result),
-            backend,
-        ),
+        Some(backend),
+        CANCEL_MESSAGE,
+        Some(result),
+        Some(stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Generated audio.".to_owned(),
+        facts,
+        vec![crate::generation_lane::TypedGenerationOutput::Audio {
+            sample_rate,
+            channels,
+            duration_ms: (duration_secs * 1000.0).round().max(0.0) as u64,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -1577,7 +1640,6 @@ struct StemPlan {
     name: String,
     asset_id: String,
     media_rel: String,
-    media_path: PathBuf,
 }
 
 impl StemPlan {
@@ -1588,22 +1650,10 @@ impl StemPlan {
             Some(stem) => format!("{stem}_{stem_slug}.wav"),
             None => format!("{}_{stem_slug}.wav", plan.media_rel),
         };
-        let media_path = plan
-            .media_path
-            .parent()
-            .map(|parent| {
-                parent.join(
-                    Path::new(&media_rel)
-                        .file_name()
-                        .expect("stem media path has a file name"),
-                )
-            })
-            .unwrap_or_else(|| PathBuf::from(&media_rel));
         Self {
             name: name.to_owned(),
             asset_id: fresh_asset_id(),
             media_rel,
-            media_path,
         }
     }
 }
@@ -1698,15 +1748,224 @@ struct SinglePlan {
     conditioning: Option<Conditioning>,
 }
 
-/// Coalesced progress-post cadence for the synthesis pump (sc-19384 review; the sc-11189 F-016
-/// pattern `caption_jobs` / `prompt_refine_jobs` use). Engine `Progress` and streamed chunks can fire
-/// per token / per frame (MOSS-TTS, Chatterbox T3), so the synthesis thread publishes into a
-/// latest-wins `watch` channel and the pump posts at most once per interval — always including the
-/// final state — instead of one awaited `update_job` per event.
+/// Coalesced progress-post cadence for the synthesis supervisor (`SW-7063` / `LANE-4`). Engine
+/// `Progress` and streamed chunks can fire per token / per frame (MOSS-TTS, Chatterbox T3), so the
+/// synthesis thread records its latest folded update and delivers at most one event per interval
+/// into the shared `StreamSupervisor`-backed consumer (always flushing the final state on
+/// completion) instead of one awaited `update_job` per event.
 const PROGRESS_POST_INTERVAL: Duration = Duration::from_millis(250);
 
-/// One Running job update the pump may post: `(stage, fraction, message)`.
+/// One Running job update the supervisor may post: `(stage, fraction, message)`.
 type SynthesisUpdate = (ProgressStage, f64, String);
+
+/// Supervise one blocking audio synthesis task through the shared `StreamSupervisor`-backed
+/// consumer (`SW-7063` / `LANE-4`).
+///
+/// Replaces the legacy `tokio::sync::watch` coalescing pump + `run_blocking_with_heartbeat` pair:
+/// keeps worker heartbeats alive, polls API cancel & local shutdown on heartbeat ticks (tripping
+/// the shared engine `CancelFlag` mid-synthesis), coalesces per-token/per-chunk updates to at most
+/// one POST per [`PROGRESS_POST_INTERVAL`] while flushing the final state on clean exit, and posts
+/// terminal `Canceled` through `update_job_terminal_with_redelivery` after the producer joins.
+#[allow(clippy::too_many_arguments)]
+async fn supervise_audio_synthesis_task<R>(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    backend: &str,
+    cancel: CancelFlag,
+    task_label: &'static str,
+    event_rx: tokio::sync::mpsc::Receiver<crate::generation_lane::consumer::StreamEvent>,
+    latest_progress: Option<std::sync::Arc<std::sync::Mutex<Option<SynthesisUpdate>>>>,
+    task: tokio::task::JoinHandle<WorkerResult<R>>,
+) -> WorkerResult<R>
+where
+    R: Send + 'static,
+{
+    struct AudioStreamSink<'a> {
+        api: &'a ApiClient,
+        job_id: &'a str,
+        backend: &'a str,
+        cancel: CancelFlag,
+        latest_progress: Option<std::sync::Arc<std::sync::Mutex<Option<SynthesisUpdate>>>>,
+        last_sent: Option<SynthesisUpdate>,
+        last_post: Option<Instant>,
+    }
+
+    impl AudioStreamSink<'_> {
+        async fn post_update(&mut self, update: SynthesisUpdate) {
+            if self.cancel.is_cancelled() || self.last_sent.as_ref() == Some(&update) {
+                return;
+            }
+            let (stage, fraction, message) = update.clone();
+            // A 409 after a concurrent cancel is expected; `StreamSupervisor` owns terminal state.
+            let _ = update_job(
+                self.api,
+                self.job_id,
+                audio_progress(
+                    JobStatus::Running,
+                    stage,
+                    fraction,
+                    &message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await;
+            self.last_post = Some(Instant::now());
+            self.last_sent = Some(update);
+        }
+
+        fn take_latest(&self) -> Option<SynthesisUpdate> {
+            self.latest_progress.as_ref().and_then(|slot| {
+                slot.lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .clone()
+            })
+        }
+    }
+
+    impl crate::generation_lane::OutputSink for AudioStreamSink<'_> {
+        fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                if self
+                    .last_post
+                    .is_some_and(|at| at.elapsed() < PROGRESS_POST_INTERVAL)
+                {
+                    return Ok(());
+                }
+                if let Some(latest) = self.take_latest() {
+                    self.post_update(latest).await;
+                }
+                Ok(())
+            })
+        }
+
+        fn on_progress(
+            &mut self,
+            update: crate::generation_lane::ProgressUpdate,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                self.post_update((update.stage, update.progress, update.message))
+                    .await;
+                Ok(())
+            })
+        }
+
+        fn stage_output(
+            &mut self,
+            _input: crate::generation_lane::StagedOutputInput,
+        ) -> crate::generation_lane::BoxFuture<
+            '_,
+            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+        > {
+            Box::pin(async {
+                Err(WorkerError::InvalidPayload(
+                    "audio stream sink does not stage inline outputs".to_owned(),
+                ))
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        fn on_canceled(
+            &mut self,
+            message: &str,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move {
+                crate::progress::update_job_terminal_with_redelivery(
+                    self.api,
+                    self.job_id,
+                    audio_progress(
+                        JobStatus::Canceled,
+                        ProgressStage::Canceled,
+                        1.0,
+                        &message,
+                        None,
+                        self.backend,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn on_stream_completed(
+            &mut self,
+            _effective_steps: Option<u32>,
+            _measured_checkpoint_facts: Option<
+                &sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+            >,
+            _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+        ) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                if let Some(latest) = self.take_latest() {
+                    self.post_update(latest).await;
+                }
+            })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            &[]
+        }
+    }
+
+    let result_slot: std::sync::Arc<std::sync::Mutex<Option<R>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = result_slot.clone();
+    let producer = crate::load_progress::spawn(async move {
+        let value = task
+            .await
+            .map_err(|error| crate::task_join_error(task_label, error))??;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(value);
+        Ok(())
+    });
+
+    let mut watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_cancel_poll_min_interval(Duration::ZERO);
+    if latest_progress.is_some() {
+        watchdog = watchdog.with_progress_tick(PROGRESS_POST_INTERVAL);
+    }
+    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        watchdog,
+        CANCEL_MESSAGE,
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
+    let mut sink = AudioStreamSink {
+        api,
+        job_id,
+        backend,
+        cancel: cancel.clone(),
+        latest_progress,
+        last_sent: None,
+        last_post: None,
+    };
+    match crate::generation_lane::consumer::consume_stream_events(
+        config,
+        event_rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            Err(WorkerError::Canceled(message))
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => result_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| WorkerError::Engine(format!("{task_label} produced no output"))),
+    }
+}
 
 /// Folds streamed chunks (sc-13675) and engine [`Progress`] events (sc-19384) into the latest job
 /// update inside the (Generating 0.2 → Saving 0.9) band. The fraction is monotone: every event takes
@@ -1896,16 +2155,16 @@ async fn run_audio_synthesis_with_completed(
     // that was never tripped, so a user cancel is honored DURING the clip render — not only by the
     // post-synthesis `check_cancel` after the whole clip has already rendered.
     let cancel = CancelFlag::new();
-    // Incremental progress (sc-13675 streaming chunks; sc-19384 engine Progress events). A
-    // streaming-capable Generator drives `generate_streaming` and emits an `AudioChunk` per PCM block
-    // as the AR loop decodes it; any generator may report `Progress` (YuE: one `Step` per lyric
-    // segment and per stage-2 track, `Loading` per LM stage, `Decoding` before the codec/vocoder).
-    // Both fold (monotone) into the LATEST job update, published into a latest-wins `watch` channel
-    // that the concurrent async pump below posts at most once per [`PROGRESS_POST_INTERVAL`] (always
-    // including the final state), so the Audio Studio's WorkerProgressCard advances THROUGH the
-    // render without a per-token POST storm. The reassembled chunks equal the returned one-shot track
-    // (the gen-core reassembly law), so the library asset is still the full `AudioTrack`.
-    let (update_tx, mut update_rx) = tokio::sync::watch::channel::<Option<SynthesisUpdate>>(None);
+    // Incremental progress (sc-13675 streaming chunks; sc-19384 engine Progress events; SW-7063
+    // `StreamSupervisor` consumer). A streaming-capable Generator drives `generate_streaming` and
+    // emits an `AudioChunk` per PCM block as the AR loop decodes it; any generator may report
+    // `Progress`. Both fold (monotone) into `latest_progress` and emit throttled `StageProgress`
+    // events into `consume_stream_events` (at most once per `PROGRESS_POST_INTERVAL`, always
+    // flushing the final state on clean exit), replacing the legacy `watch` + `pump` task.
+    let latest_progress: std::sync::Arc<std::sync::Mutex<Option<SynthesisUpdate>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (event_tx, event_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(16);
     // Named model components (epic 13657, sc-13679): resolve every coRequisite-provisioned component
     // this model's descriptor advertises (`chatterbox_tts` → `perth` + `voice_embedding`; YuE →
     // `stage2` + `xcodec`; most audio models advertise none → an empty map, a no-op) BEFORE the
@@ -1987,6 +2246,7 @@ async fn run_audio_synthesis_with_completed(
     req.features.chained_denoise_passes = chained_denoise_passes;
     crate::image_jobs::apply_cfg_zero_star_to_features(&mut req.features, cfg_zero_star);
     let quantize = tier.and_then(|tier| tier.quantize);
+    let latest_for_task = latest_progress.clone();
     let handle = {
         crate::load_progress::spawn_blocking(move || -> WorkerResult<(gen_core::AudioTrack, gen_core::generator::ExecutionIdentity)> {
             let mut spec = components.into_iter().fold(
@@ -2002,11 +2262,29 @@ async fn run_audio_synthesis_with_completed(
                 .map_err(|error| crate::classify_engine_error("audio model load failed", error))?;
             // A typed fault classified mid-run must not let this destructor touch the device.
             let generator = crate::DeviceOwned::new(generator);
-            // Engine progress and streamed chunks fold into one latest update (sc-19384). Publishing
-            // never blocks and never fails — synthesis must not depend on the progress sink.
+            // Engine progress and streamed chunks fold into one latest update (sc-19384, SW-7063).
+            // Publishing never blocks and never fails — synthesis must not depend on the progress sink.
             let fold = std::cell::RefCell::new(SynthesisProgress::new());
+            let last_enqueued = std::cell::Cell::new(None::<Instant>);
             let publish = |update: SynthesisUpdate| {
-                update_tx.send_replace(Some(update));
+                *latest_for_task
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) = Some(update.clone());
+                let due = last_enqueued
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= PROGRESS_POST_INTERVAL);
+                if due {
+                    last_enqueued.set(Some(Instant::now()));
+                    let _ = event_tx.try_send(
+                        crate::generation_lane::consumer::StreamEvent::StageProgress {
+                            index: 0,
+                            status: JobStatus::Running,
+                            stage: update.0,
+                            progress: update.1,
+                            message: update.2,
+                        },
+                    );
+                }
             };
             let mut on_progress = |progress: Progress| {
                 crate::load_progress::generator_progress(&progress);
@@ -2061,87 +2339,19 @@ async fn run_audio_synthesis_with_completed(
             }
         })
     };
-    // Coalescing progress pump (sc-13675 / sc-19384): waits for the synthesis thread to publish a
-    // new latest update, then posts it — at most once per [`PROGRESS_POST_INTERVAL`], so a model
-    // reporting per token/frame costs a handful of POSTs per second, never one per event. When
-    // synthesis ends the sender drops (the blocking closure owns it), and the pump posts the final
-    // unposted state (if any) and exits, so draining it below is bounded by one interval + one POST.
-    // It runs ALONGSIDE `run_blocking_with_heartbeat` (which owns worker heartbeats + the cancel
-    // watcher on a DIFFERENT endpoint) and stops posting once the shared cancel flag is observed; a
-    // POST already in flight when a cancel lands gets a 409 from jobs_store (no nonterminal write
-    // after `Canceled`), which is deliberately ignored. A generator that reports nothing never
-    // publishes, so the pump exits with zero posts.
-    let pump = {
-        let api = api.clone();
-        let job_id = job.id.clone();
-        let backend = backend_label(&settings.gpu_id).to_owned();
-        let cancel = cancel.clone();
-        crate::load_progress::spawn(async move {
-            let mut last_sent: Option<SynthesisUpdate> = None;
-            let mut last_post: Option<tokio::time::Instant> = None;
-            let mut posts = 0usize;
-            loop {
-                let closed = update_rx.changed().await.is_err();
-                if cancel.is_cancelled() {
-                    break;
-                }
-                if !closed {
-                    if let Some(at) = last_post {
-                        tokio::time::sleep_until(at + PROGRESS_POST_INTERVAL).await;
-                    }
-                    if cancel.is_cancelled() {
-                        break;
-                    }
-                }
-                let latest = update_rx.borrow_and_update().clone();
-                if let Some(update) = latest {
-                    if last_sent.as_ref() != Some(&update) {
-                        let (stage, fraction, message) = update.clone();
-                        let _ = update_job(
-                            &api,
-                            &job_id,
-                            audio_progress(
-                                JobStatus::Running,
-                                stage,
-                                fraction,
-                                &message,
-                                None,
-                                &backend,
-                            ),
-                        )
-                        .await;
-                        posts += 1;
-                        last_post = Some(tokio::time::Instant::now());
-                        last_sent = Some(update);
-                    }
-                }
-                if closed {
-                    break;
-                }
-            }
-            posts
-        })
-    };
-    // The shared blocking keepalive + cancel watcher (sc-13469): pings the worker heartbeat while the
-    // synthesis runs (so a long/cold render is never swept to `interrupted`), polls the API cancel
-    // state each interval and trips the SAME `cancel` the request carries, and on completion tears the
-    // watcher down cleanly (bounded-join, no leaked task, no false-trip on normal completion). Mirrors
-    // the video path's in-loop cancel watcher.
-    let result = run_blocking_with_heartbeat(
+    let backend = backend_label(&settings.gpu_id);
+    supervise_audio_synthesis_task(
         api,
         settings,
         &job.id,
-        Some(cancel),
-        CANCEL_MESSAGE,
+        backend,
+        cancel,
         "audio synthesis",
-        no_cancel_ack(),
+        event_rx,
+        Some(latest_progress),
         handle,
     )
-    .await;
-    // Drain the pump. Synthesis has finished, so its sender is gone: the pump posts at most the one
-    // final unposted update (after at most one interval) and exits — bounded, never hangs.
-    let _ = pump.await;
-    result
+    .await
 }
 
 /// Which synthesis path a resolved audio job takes — the single-generator lane (Speech / SFX / Music)
@@ -2360,14 +2570,19 @@ async fn run_voice_clone_synthesis_using_completed(
             Ok((track, stages))
         })
     };
-    run_blocking_with_heartbeat(
+    let (event_tx, event_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(4);
+    drop(event_tx);
+    let backend = backend_label(&settings.gpu_id);
+    supervise_audio_synthesis_task(
         api,
         settings,
         &job.id,
-        Some(cancel),
-        CANCEL_MESSAGE,
+        backend,
+        cancel,
         "voice-clone synthesis",
-        no_cancel_ack(),
+        event_rx,
+        None,
         handle,
     )
     .await
@@ -2556,14 +2771,19 @@ async fn run_native_voice_clone_synthesis_using_completed(
             }
         })
     };
-    run_blocking_with_heartbeat(
+    let (event_tx, event_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(4);
+    drop(event_tx);
+    let backend = backend_label(&settings.gpu_id);
+    supervise_audio_synthesis_task(
         api,
         settings,
         &job.id,
-        Some(cancel),
-        CANCEL_MESSAGE,
+        backend,
+        cancel,
         "clone-TTS synthesis",
-        no_cancel_ack(),
+        event_rx,
+        None,
         handle,
     )
     .await
@@ -6671,10 +6891,28 @@ mod yue_job_surface_tests {
             assert_eq!(write["type"], "audio");
             assert!(ids.insert(write["assetId"].as_str().expect("id").to_owned()));
             let rel = write["mediaPath"].as_str().expect("media path");
-            let wav = staged.project_path.join(rel);
-            let decoded = read_wav_pcm16(&wav).expect("the WAV is on disk and decodes");
+            let public_wav = staged.project_path.join(rel);
+            assert!(
+                !public_wav.exists(),
+                "SW-7063 (LANE-4): public audio mediaPath must not exist before API promotion"
+            );
+            let staged_rel = write[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+                .as_str()
+                .expect("audio asset fact carries stagedMediaPath");
+            let staged_wav = staged.project_path.join(staged_rel);
+            let decoded =
+                read_wav_pcm16(&staged_wav).expect("the staged WAV is on disk and decodes");
             assert_eq!(decoded.sample_rate, 44_100);
             assert_eq!(decoded.samples.len(), 4_410);
+            let mut promoted = write.clone();
+            sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+                &staged.project_path,
+                "yue-complete",
+                None,
+                &mut promoted,
+            )
+            .expect("staged audio promotes cleanly");
+            assert!(public_wav.is_file());
             if write["assetId"] != mix_id {
                 assert_eq!(
                     write["parents"],

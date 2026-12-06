@@ -2017,8 +2017,8 @@ fn mlx_exact_replay_honors_differing_candidate_reserves_symmetrically() {
 fn sw7053_candle_budget_helpers_preserve_cap_clipping_host_separation_and_typed_unavailable() {
     use super::budget::{
         candle_driver_snapshot_from_total_free, candle_vram_snapshot_from_budget,
-        domain_budget_to_vram_budget, note_loaded_peak, reclaimable_pool_bytes,
-        reclaimable_pool_gb, resolve_emulated_vram_budget, retained_credit_gb,
+        domain_budget_to_vram_budget, reclaimable_pool_bytes, reclaimable_pool_gb,
+        record_cached_generator_residency_bytes, resolve_emulated_vram_budget, retained_credit_gb,
         vram_budget_to_domain_budget, CandleBackendBudget, CandleProbeMode,
     };
 
@@ -2157,13 +2157,17 @@ fn sw7053_candle_budget_helpers_preserve_cap_clipping_host_separation_and_typed_
 
     let _residency_guard = super::budget::cached_residency_test_lock();
     let unique_gpu = "sw7053-test-gpu-unique";
-    note_loaded_peak(unique_gpu, 11.5);
-    note_loaded_peak(unique_gpu, 9.0);
-    assert_eq!(reclaimable_pool_gb(unique_gpu), 11.5);
+    record_cached_generator_residency_bytes(super::budget::gib_to_bytes_rounded(11.5));
+    assert!((reclaimable_pool_gb(unique_gpu) - 11.5).abs() < 1e-6);
     assert_eq!(
         reclaimable_pool_bytes(unique_gpu),
         super::budget::gib_to_bytes_rounded(11.5)
     );
+    // Replacing with a smaller resident model lowers the reclaimable pool (not monotonic high-water).
+    record_cached_generator_residency_bytes(super::budget::gib_to_bytes_rounded(9.0));
+    assert!((reclaimable_pool_gb(unique_gpu) - 9.0).abs() < 1e-6);
+    record_cached_generator_residency_bytes(0);
+    assert_eq!(reclaimable_pool_gb(unique_gpu), 0.0);
 }
 
 #[test]

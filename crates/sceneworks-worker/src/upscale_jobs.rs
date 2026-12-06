@@ -66,6 +66,19 @@ fn onnx_file(factor: u8) -> String {
 
 static UPSCALERS: OnceLock<Mutex<HashMap<(u8, PathBuf), Upscaler>>> = OnceLock::new();
 
+/// Evict all cached Real-ESRGAN ONNX upscaler sessions (`SW-7063` / `LANE-3`).
+/// Returns `true` if at least one resident session was dropped.
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_upscalers() -> bool {
+    let Some(cell) = UPSCALERS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, HashMap::clear);
+    let had = !guard.is_empty();
+    guard.clear();
+    had
+}
+
 fn upscaler_cache_key(factor: u8, onnx_path: &Path) -> (u8, PathBuf) {
     (factor, onnx_path.to_path_buf())
 }
