@@ -15,57 +15,10 @@
 //!   is refused before the model loads (and so is a host whose capacity cannot be read). The
 //!   refusal names the row's own provenance — measured, extrapolated, lower bound or declared.
 
-use std::path::{Path, PathBuf};
-
-use gen_core_iris::train::{DataWalk, CANONICAL_CHUNKS};
-use serde::Serialize;
-
-/// An Iris training run's checkpoint root, `<output_dir>/<stem>.checkpoints` — the engine's own
-/// `gen_core_iris::train::checkpoint_root`, so resume / load-from / metrics read exactly where the
-/// trainers write.
-pub fn iris_checkpoint_root(output_dir: &Path, file_name: &str) -> PathBuf {
-    gen_core_iris::train::checkpoint_root(output_dir, file_name)
-}
-
-/// Every checkpoint directory an Iris training run leaves beside its export (sc-25690): the
-/// checkpoint root and the single sibling `<root>.prior` the trainers retire foreign or abandoned
-/// checkpoints into (`gen_core_iris::train::lineage::prior_checkpoint_root`). Both are part of the
-/// run's on-disk footprint, so whatever deletes a run's files deletes these too — taken from the
-/// engine contract, never re-derived here.
-pub fn iris_run_checkpoint_dirs(output_dir: &Path, file_name: &str) -> [PathBuf; 2] {
-    [
-        iris_checkpoint_root(output_dir, file_name),
-        gen_core_iris::train::lineage::prior_checkpoint_root(output_dir, file_name),
-    ]
-}
-
-/// The pre-launch view of the trainer's data walk for a dataset of `items` at `batch_size`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IrisDataWalkReport {
-    pub items: usize,
-    pub covered: usize,
-    pub unused_items: usize,
-    pub batch_size: usize,
-    pub chunks: usize,
-    /// The trainer's own run-start warning text (`DataWalk::unused_tail_warning`), or `None` when
-    /// every item is trained on.
-    pub warning: Option<String>,
-}
-
-/// Compute the Iris data walk for `items` dataset items at `batch_size`. `None` for an empty
-/// dataset or a zero batch (the trainer refuses both before walking).
-pub fn iris_data_walk_report(items: usize, batch_size: usize) -> Option<IrisDataWalkReport> {
-    let walk = DataWalk::new(items, batch_size).ok()?;
-    Some(IrisDataWalkReport {
-        items: walk.items,
-        covered: walk.covered,
-        unused_items: walk.unused_items(),
-        batch_size: walk.batch_size,
-        chunks: CANONICAL_CHUNKS,
-        warning: walk.unused_tail_warning(),
-    })
-}
+pub use sceneworks_core::iris_training::{
+    iris_checkpoint_root, iris_data_walk_report, iris_plan_memory_decision,
+    iris_run_checkpoint_dirs, IrisDataWalkReport,
+};
 
 /// The memory lane this build trains on: `"mlx"` (Apple-Silicon unified memory) or `"candle"`
 /// (NVIDIA VRAM).
@@ -86,76 +39,6 @@ pub(crate) fn device_noun(lane: &str) -> &'static str {
     }
 }
 
-const GENERATION_ADVICE: &str = "lower the training resolution, train a LoRA/LoKr adapter instead \
-                                 of a full fine-tune, run fewer ranks on one device, or run on a \
-                                 machine with more memory.";
-const TASK_ADVICE: &str = "lower the batch size or the training size, train a LoRA/LoKr where the \
-                           objective offers one, or run on a machine with more memory.";
-const TASK_NO_ROW: &str =
-    " Lower the batch size or the training size (raise gradient accumulation \
-                           to keep the global batch), or train a LoRA/LoKr where the objective \
-                           offers one.";
-
-/// sc-25690: a FULL generation run refused at its plain row is told when the SAME run under
-/// activation checkpointing (`advanced.iris.activation_checkpointing` = `full` or `selective_op`,
-/// the `full_ac` rows) fits this machine — the one change that admits it without giving up the
-/// resolution or the full fine-tune. `None` when the run already checkpoints every region, is not
-/// a full run, or would still not fit.
-fn activation_checkpointing_hint(
-    lane: &str,
-    config: &sceneworks_core::training::TrainingConfig,
-    devices: u64,
-    capacity_gib: Option<f64>,
-    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
-) -> Option<String> {
-    use sceneworks_core::training::iris::{curricula, IRIS_OPTIONS_KEY};
-    let full = options.common.network_type.eq_ignore_ascii_case("full");
-    if !full || options.iris.full_activation_checkpointing {
-        return None;
-    }
-    let mut checkpointed = config.clone();
-    let options = checkpointed
-        .advanced
-        .entry(IRIS_OPTIONS_KEY.to_owned())
-        .or_insert_with(|| serde_json::json!({}));
-    options
-        .as_object_mut()?
-        .insert("activation_checkpointing".to_owned(), "full".into());
-    let floor = curricula::iris_run_memory_floor(lane, &checkpointed, devices)?;
-    under_floor(lane, floor.gib, capacity_gib?)
-        .is_none()
-        .then(|| {
-            format!(
-                "With activation checkpointing (Memory → Activation checkpointing = full or \
-                 selective_op) the same run needs {} GiB ({}) and fits this machine, at the cost \
-                 of slower steps.",
-                floor.gib,
-                floor.provenance.describe()
-            )
-        })
-}
-
-fn run_shape(network_type: &str, resolution: u32) -> String {
-    let artifact = if network_type.trim().eq_ignore_ascii_case("full") {
-        "a full fine-tune"
-    } else {
-        "an adapter (LoRA/LoKr) run"
-    };
-    format!("{artifact} at {resolution}px")
-}
-
-fn capacity_noun(lane: &str) -> &'static str {
-    if lane == "mlx" {
-        "unified memory"
-    } else {
-        "GPU memory (VRAM)"
-    }
-}
-
-/// The admission decision for an Iris run against a host of `capacity_gib` on `lane`:
-/// `Some(message)` to refuse, `None` to admit. Missing evidence REFUSES (the inverse of the
-/// generation fit gate's fail-open): the floors are the only bound a training lane has, so an
-/// unreadable host or a shape no row covers is never admitted unbounded.
 #[cfg(test)]
 pub(crate) fn iris_memory_refusal(
     lane: &str,
@@ -163,224 +46,21 @@ pub(crate) fn iris_memory_refusal(
     resolution: u32,
     capacity_gib: Option<f64>,
 ) -> Option<String> {
-    let floor = sceneworks_core::training::iris::iris_generation_memory_floor(
-        lane,
-        network_type,
-        resolution,
-        false,
-    );
-    memory_refusal_for_floor(
-        lane,
-        floor,
-        &run_shape(network_type, resolution),
-        capacity_gib,
-        "",
-        GENERATION_ADVICE,
-    )
-}
-
-/// `Some((usable, reserve))` when a host of `capacity_gib` (GiB) is under a floor of `floor_gib`
-/// (GiB) on `lane`. Unified memory is shared with macOS and the other apps, so an MLX floor is
-/// judged against the pool minus the same OS/app reserve the MLX generation gate holds out. (A
-/// Candle floor already folds its allocator reserve into the row; dedicated VRAM has no OS share.)
-fn under_floor(lane: &str, floor_gib: u32, capacity_gib: f64) -> Option<(f64, f64)> {
-    let reserve = if lane == "mlx" {
-        crate::mlx_fit_gate::OS_APP_RESERVE_GB
-    } else {
-        0.0
-    };
-    let usable = capacity_gib - reserve;
-    (usable + 0.05 < f64::from(floor_gib)).then_some((usable, reserve))
-}
-
-/// The refusal of a run described by `shape` whose resolved floor row is `floor`, or `None` to
-/// admit. Floor and capacity are both GiB; the message names the row's own provenance.
-#[allow(clippy::too_many_arguments)]
-fn memory_decision_for_floor(
-    family: crate::admission::AdmissionRouteFamily,
-    lane: &str,
-    route_id: &str,
-    floor: Option<sceneworks_core::training::iris::floors::IrisMemoryFloor>,
-    shape: &str,
-    capacity_gib: Option<f64>,
-    no_row_advice: &str,
-    advice: &str,
-) -> crate::admission::AdmissionDecision {
-    let lane_static: &'static str = if lane == "mlx" { "mlx" } else { "candle" };
-    let noun = capacity_noun(lane_static);
-    let reserve = if lane_static == "mlx" {
-        crate::mlx_fit_gate::OS_APP_RESERVE_GB
-    } else {
-        0.0
-    };
-    let floor_gib = floor.map(|f| f.gib);
-    let provenance = floor.map(|f| f.provenance.describe());
-    crate::admission::training::admit_iris_training_floor(
-        family,
-        lane_static,
-        route_id,
-        "iris_training_floor",
-        floor_gib,
-        capacity_gib,
-        reserve,
-        || {
-            format!(
-                "Iris 3B training declares no memory floor for {shape} on the {lane} lane, so it is \
-                 refused rather than admitted without a bound.{no_row_advice}"
-            )
-        },
-        || {
-            let gib = floor_gib.unwrap_or(0);
-            let prov = provenance.unwrap_or_default();
-            format!(
-                "Iris 3B training needs at least {gib} GiB of {noun} for {shape} ({prov}), but \
-                 this machine's {noun} could not be read, so the run is refused rather than \
-                 admitted without a bound."
-            )
-        },
-        |capacity, usable, reserve| {
-            let gib = floor_gib.unwrap_or(0);
-            let prov = provenance.unwrap_or_default();
-            let reserve_note = if reserve > 0.0 {
-                format!(
-                    " ({:.1} GiB once the {} GiB macOS/app reserve is held out)",
-                    usable.max(0.0),
-                    reserve.round() as i64
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                "Iris 3B training needs at least {gib} GiB of {noun} for {shape} ({prov}), but \
-                 this machine has {capacity:.1} GiB{reserve_note}. To run it: {advice}"
-            )
-        },
-    )
-}
-
-#[cfg(test)]
-fn memory_refusal_for_floor(
-    lane: &str,
-    floor: Option<sceneworks_core::training::iris::floors::IrisMemoryFloor>,
-    shape: &str,
-    capacity_gib: Option<f64>,
-    no_row_advice: &str,
-    advice: &str,
-) -> Option<String> {
-    memory_decision_for_floor(
+    let mut config = sceneworks_core::training::iris::iris_generation_target().defaults;
+    config.resolution = resolution;
+    config
+        .advanced
+        .insert("networkType".to_owned(), serde_json::json!(network_type));
+    iris_plan_memory_decision(
         crate::admission::AdmissionRouteFamily::TrainingIrisWorker,
         lane,
         "iris_3b",
-        floor,
-        shape,
+        &config,
+        1,
         capacity_gib,
-        no_row_advice,
-        advice,
     )
     .refusal()
     .map(|refusal| refusal.message.clone())
-}
-
-/// Typed [`crate::admission::AdmissionDecision`] for any Iris training objective, evaluated
-/// through [`crate::admission::AdmissionPipeline`] under `family` (`TrainingIrisWorker` or
-/// `TrainingIrisApiSubmit`).
-pub(crate) fn iris_plan_memory_decision(
-    family: crate::admission::AdmissionRouteFamily,
-    lane: &str,
-    base_model: &str,
-    config: &sceneworks_core::training::TrainingConfig,
-    devices: u64,
-    capacity_gib: Option<f64>,
-) -> crate::admission::AdmissionDecision {
-    use sceneworks_core::training::iris::{
-        curricula, iris_objective_memory_floor, iris_objective_shape, IrisObjective,
-    };
-    let domain = if lane == "mlx" {
-        crate::admission::BudgetDomain::UnifiedMemory
-    } else {
-        crate::admission::BudgetDomain::DeviceVram
-    };
-    let Some(objective) = IrisObjective::from_base_model(base_model) else {
-        return crate::admission::AdmissionDecision::NotRouted {
-            route_id: base_model.to_owned(),
-            reason: "non_iris_training_base_model".to_owned(),
-        };
-    };
-    if objective == IrisObjective::Generation {
-        let options = match sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
-            config,
-            sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
-            base_model,
-        ) {
-            Ok(options) => options,
-            Err(message) => {
-                return crate::admission::AdmissionDecision::Refuse(
-                    crate::admission::AdmissionRefusal::invalid_plan(
-                        base_model,
-                        crate::admission::AdmissionPhase::Plan,
-                        domain,
-                        message,
-                    ),
-                );
-            }
-        };
-        let world = options.iris.dist_topology.world_size;
-        let ranks = curricula::ranks_per_device(world, devices);
-        let network_type = options.common.network_type.as_str();
-        let floor = curricula::iris_run_memory_floor(lane, config, devices);
-        let repa = options.iris.repa_enabled();
-        let mut shape = run_shape(network_type, config.resolution);
-        if repa {
-            shape.push_str(" with REPA (+ the DINOv2 teacher)");
-        }
-        if ranks > 1 {
-            shape.push_str(&format!(
-                " × {ranks} ranks sharing one {}",
-                device_noun(lane)
-            ));
-        }
-        let advice =
-            match activation_checkpointing_hint(lane, config, devices, capacity_gib, &options) {
-                Some(hint) => format!("{hint} Otherwise: {GENERATION_ADVICE}"),
-                None => GENERATION_ADVICE.to_owned(),
-            };
-        return memory_decision_for_floor(
-            family,
-            lane,
-            base_model,
-            floor,
-            &shape,
-            capacity_gib,
-            "",
-            &advice,
-        );
-    }
-    if let Some(refusal) = sceneworks_core::training::iris::iris_gradient_checkpointing_refusal(
-        objective, lane, config,
-    ) {
-        return crate::admission::AdmissionDecision::Refuse(
-            crate::admission::AdmissionRefusal::invalid_plan(
-                base_model,
-                crate::admission::AdmissionPhase::Plan,
-                domain,
-                refusal,
-            ),
-        );
-    }
-    let advice = match task_checkpointing_hint(objective, lane, config, capacity_gib) {
-        Some(hint) => format!("{hint} Otherwise: {TASK_ADVICE}"),
-        None => TASK_ADVICE.to_owned(),
-    };
-    memory_decision_for_floor(
-        family,
-        lane,
-        base_model,
-        iris_objective_memory_floor(objective, lane, config),
-        &iris_objective_shape(objective, config),
-        capacity_gib,
-        TASK_NO_ROW,
-        &advice,
-    )
 }
 
 /// [`iris_memory_refusal`] for any Iris objective: the plan's base model selects the objective's
@@ -406,47 +86,6 @@ pub(crate) fn iris_plan_memory_refusal(
     )
     .refusal()
     .map(|refusal| refusal.message.clone())
-}
-
-/// sc-25690: a depth / restoration run refused at its plain row is told when the SAME run under
-/// gradient (activation) checkpointing fits this machine — on a lane whose task trainer implements
-/// it ([`sceneworks_core::training::iris::iris_gradient_checkpointing_lanes`]), and only when the
-/// lane's `full_ac` row would actually admit it. `None` when the toggle is already on, the lane
-/// lacks it, or the run would still not fit (an adapter run reads the same row either way).
-fn task_checkpointing_hint(
-    objective: sceneworks_core::training::iris::IrisObjective,
-    lane: &str,
-    config: &sceneworks_core::training::TrainingConfig,
-    capacity_gib: Option<f64>,
-) -> Option<String> {
-    use sceneworks_core::training::iris::{
-        iris_gradient_checkpointing_lanes, iris_objective_memory_floor,
-    };
-    let checkpointing = sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
-        config,
-        sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
-        objective.base_model(),
-    )
-    .map(|options| options.common.gradient_checkpointing)
-    .unwrap_or(false);
-    if checkpointing || !iris_gradient_checkpointing_lanes(objective).contains(&lane) {
-        return None;
-    }
-    let mut checkpointed = config.clone();
-    checkpointed
-        .advanced
-        .insert("gradientCheckpointing".to_owned(), true.into());
-    let floor = iris_objective_memory_floor(objective, lane, &checkpointed)?;
-    under_floor(lane, floor.gib, capacity_gib?)
-        .is_none()
-        .then(|| {
-            format!(
-                "With gradient checkpointing on (Training Studio → Gradient checkpointing) the \
-                 same run needs {} GiB ({}) and fits this machine, at the cost of slower steps.",
-                floor.gib,
-                floor.provenance.describe()
-            )
-        })
 }
 
 /// This Mac's unified-memory training budget (GiB), honoring the `SCENEWORKS_MLX_MEMORY_CAP_GB`

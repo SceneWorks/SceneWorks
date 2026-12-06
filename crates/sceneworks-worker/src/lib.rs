@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+#[cfg(test)]
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -36,7 +37,6 @@ use sceneworks_core::model_artifacts::portable_binding::{
 use sceneworks_core::lora_family::read_safetensors_header;
 use sceneworks_core::lora_url::{
     lora_source_url_file_name, lora_source_url_file_stem, parse_lora_source_url_with_private,
-    validate_lora_url_host, validate_public_ip,
 };
 use sceneworks_core::project_store::{ProjectStore, ProjectStoreError};
 use sceneworks_core::slug::slugify;
@@ -92,63 +92,15 @@ async fn poll_portable_source_challenges(api: &ApiClient, settings: &Settings) {
     }
 }
 
-/// Resolve the same trusted receipt-backed immutable snapshot used by native generation.
-/// May baseline an unstamped, fully identified v2 source receipt; never mints a download receipt
-/// from an arbitrary cache directory, and never repairs an existing corrupt tree stamp.
-pub fn flux3_receipted_snapshot(
-    data_dir: &Path,
-    repo: &str,
-    revision: &str,
-    model: &str,
-) -> Option<PathBuf> {
-    // All these catalog rows download the SAME original whole repository. Derived q4/q8
-    // receipts never authorize an original, and the generic resolver's exact identity policy
-    // stays unchanged (including its legacy `None` => `default` interpretation).
-    ["bf16", "default", "fp8r", "nvfp4"]
-        .into_iter()
-        .find_map(|variant| {
-            model_jobs::huggingface_receipt_weights_dir_at_revision(
-                data_dir,
-                repo,
-                revision,
-                Some(model),
-                Some(variant),
-            )
-        })
-}
-
-/// Why a MiniMax-H3-Image LoRA/LoKr training run (SW-7103) cannot start on this host's installs, or
-/// `None` when it can: the plan's `advanced.baseTier` (absent / `auto` = densest installed) must name
-/// an installed DiT tier, with the image VAE + tokenizer and MiniMax-H3's text encoder at that tier.
-/// The SAME resolution the worker hands the trainer, so the API's real-run gate cannot admit a run
-/// the worker would refuse at load. Backend-neutral (no weights are read).
-pub fn minimax_h3_image_training_install_refusal(
-    data_dir: &Path,
-    config: &sceneworks_core::training::TrainingConfig,
-) -> Option<String> {
-    minimax_h3_image_training_base(data_dir, config).err()
-}
-
-/// The tier directory a MiniMax-H3-Image render of the job `payload` loads on this host — the
-/// render loader's own resolution (an explicit `advanced.mlxQuantize` honoured by name, else the
-/// densest installed tier). Lets the API's tests prove its admitted tier is the one loaded.
-pub fn minimax_h3_image_render_tier_dir(
-    data_dir: &Path,
-    payload: &JsonObject,
-) -> Result<Option<PathBuf>, String> {
-    image_jobs::minimax_h3_image::render_tier_dir(payload, data_dir)
-        .map_err(|error| error.to_string())
-}
-
-/// The MiniMax-H3-Image tier an unselected render loads on this host (the densest installed tier,
-/// by the render loader's own installed-ness rule), or `None` when no tier is installed. The API
-/// freezes it into the request so the binding and the loader agree.
-pub fn minimax_h3_image_installed_render_tier(
-    data_dir: &Path,
-    entry: &Value,
-) -> Option<&'static str> {
-    image_jobs::minimax_h3_image::installed_render_tier(entry.as_object()?, data_dir)
-}
+pub use sceneworks_core::minimax_h3_image::{
+    minimax_h3_image_installed_render_tier, minimax_h3_image_render_tier_dir,
+    minimax_h3_image_training_base, minimax_h3_image_training_install_refusal,
+};
+pub(crate) use sceneworks_core::produced_artifacts::flux3_snapshot_member;
+pub use sceneworks_core::produced_artifacts::{
+    flux3_converted_bundle_check, flux3_receipted_snapshot, flux3_runtime_bundle_check,
+    flux3_runtime_tier_bundle_check,
+};
 
 /// The tier the worker's portable guard verifies model carrier `slot` against before any loader
 /// runs: the job's admitted selection, else (for an unselected image request of a standard-tier
@@ -166,151 +118,6 @@ pub fn portable_guard_runtime_variant(
         job_type, payload, slot, entry, binding,
     )
     .map_err(|error| error.to_string())
-}
-
-/// The DiT tier a MiniMax-H3-Image LoRA/LoKr run trains over on this host's installs, and that
-/// tier's directory: the plan's `advanced.baseTier` (absent / `auto` = densest installed) resolved
-/// exactly as the trainer resolves it, or the refusal [`minimax_h3_image_training_install_refusal`]
-/// reports. The API freezes both into the plan so its portable source binding names the tier the
-/// trainer loads rather than the bf16 snapshot.
-pub fn minimax_h3_image_training_base(
-    data_dir: &Path,
-    config: &sceneworks_core::training::TrainingConfig,
-) -> Result<(&'static str, PathBuf), String> {
-    let tier = sceneworks_core::training::minimax_h3_image_base_tier(&config.advanced)?;
-    image_jobs::minimax_h3_image::training_base(data_dir, tier).map_err(|error| error.to_string())
-}
-
-/// Validate the canonical FLUX 3 runtime payload independently of download selectors.
-/// This is filesystem/index integrity, not whole-repository download completion or a weights
-/// rehash. It stays backend-neutral so the catalog and neither-backend API can use the exact
-/// pinned inference contract without linking MLX or CUDA. Indexed paths retain the inference
-/// resolver's containment rules and allowance for this HF repository's own blob symlinks.
-pub fn flux3_runtime_bundle_check(
-    package_dir: &Path,
-    model_id: &str,
-) -> std::result::Result<(), String> {
-    let resources = gen_core_flux3::GenerationResources {
-        package_dir: package_dir.to_path_buf(),
-        text_encoder_dir: package_dir.join(gen_core_flux3::TEXT_ENCODER_COMPONENT),
-        autoencoder_file: package_dir.join("ae.safetensors"),
-    };
-    resources
-        .check(model_id)
-        .map_err(|error| error.to_string())?;
-    let roots = gen_core::safetensors_shards::snapshot_shard_roots(&resources.text_encoder_dir)
-        .map_err(|error| error.to_string())?;
-    gen_core::safetensors_shards::resolve_safetensors_shards(
-        &resources.text_encoder_dir,
-        "model",
-        &roots,
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-/// Check one snapshot member by its canonical path. File symlinks may target this HF repository's
-/// own blob store; directory links must stay inside the snapshot. Nothing from a sibling repo or
-/// arbitrary caller path may certify a bundled component.
-pub(crate) fn flux3_snapshot_member(
-    root: &Path,
-    path: &Path,
-    directory: bool,
-) -> Result<(), String> {
-    let canonical_root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
-    let target = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let allowed = if directory {
-        target.starts_with(&canonical_root)
-    } else {
-        gen_core::safetensors_shards::snapshot_shard_roots(root)
-            .map_err(|e| e.to_string())?
-            .iter()
-            .any(|allowed| target.starts_with(allowed))
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} resolves outside the pinned snapshot (or its own blob store): {}",
-            path.display(),
-            target.display()
-        ))
-    }
-}
-
-/// Validate the runtime resources for a publisher FLUX 3 tier contained in a whole snapshot.
-/// Whole-repository download completion is separate: a dense bundle alone cannot certify FP8R or
-/// NVFP4. No tensors or accelerator are loaded.
-pub fn flux3_runtime_tier_bundle_check(root: &Path, tier: &str, model: &str) -> Result<(), String> {
-    if !matches!(tier, "fp8r" | "nvfp4") {
-        return flux3_runtime_bundle_check(root, model);
-    }
-    let package = root.join("variants").join(tier);
-    flux3_snapshot_member(root, &package, true)?;
-    for name in ["config.json", "model.safetensors"] {
-        flux3_snapshot_member(root, &package.join(name), false)?;
-    }
-    // Header-authoritative checkpoint boundary: flow map from the selected native header.
-    let config = gen_core_flux3::resolve_checkpoint(&package).map_err(|e| e.to_string())?;
-    let storage = gen_core_flux3::artifacts::NativeDitStorage::from_package(&package)
-        .map_err(|e| e.to_string())?;
-    if storage.key().map_err(|e| e.to_string())? != tier {
-        return Err(format!(
-            "{} is not the selected {tier} package",
-            package.display()
-        ));
-    }
-    let te = root.join(&config.text_encoder.path);
-    let ae = root.join(&config.vae.path);
-    flux3_snapshot_member(root, &te, true)?;
-    flux3_snapshot_member(root, &ae, false)?;
-    let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(package))
-        .with_component(
-            gen_core_flux3::TEXT_ENCODER_COMPONENT,
-            gen_core::WeightsSource::Dir(te),
-        )
-        .with_component(
-            gen_core_flux3::AUTOENCODER_COMPONENT,
-            gen_core::WeightsSource::File(ae),
-        );
-    gen_core_flux3::GenerationResources::from_spec(&spec, &config, model)
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-/// Check the complete inventory of a locally converted FLUX 3 package: owned outputs and external
-/// encoder/autoencoder files by their conversion receipt, plus the encoder shard set. This is an
-/// integrity check, not a GPU load or memory measurement.
-pub fn flux3_converted_bundle_check(root: &Path, package: &Path) -> Result<(), String> {
-    use gen_core_flux3::conversion::ComponentRole;
-    // Header-authoritative checkpoint boundary for the converted native package.
-    let config = gen_core_flux3::resolve_checkpoint(package).map_err(|e| e.to_string())?;
-    let receipt =
-        gen_core_flux3::conversion::open_conversion(package).map_err(|e| e.to_string())?;
-    let te = root.join(&config.text_encoder.path);
-    let ae = root.join(&config.vae.path);
-    flux3_snapshot_member(root, &te, true)?;
-    flux3_snapshot_member(root, &ae, false)?;
-    let prefix = format!("{}/", config.text_encoder.path);
-    receipt
-        .verify_external_with(|role, path| match role {
-            ComponentRole::TextEncoder => path
-                .strip_prefix(&prefix)
-                .map(|rest| te.join(rest))
-                .ok_or_else(|| {
-                    gen_core::Error::Unsupported(format!("unrecognized encoder path {path}"))
-                }),
-            ComponentRole::Autoencoder if path == config.vae.path => Ok(ae.clone()),
-            other => Err(gen_core::Error::Unsupported(format!(
-                "unexpected external {other:?}: {path}"
-            ))),
-        })
-        .map_err(|e| e.to_string())?;
-    let roots =
-        gen_core::safetensors_shards::snapshot_shard_roots(&te).map_err(|e| e.to_string())?;
-    gen_core::safetensors_shards::resolve_safetensors_shards(&te, "model", &roots)
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 /// Request-geometry admission against a model's declared `admissionGeometry` envelope (sc-24112).
@@ -550,8 +357,8 @@ use media_jobs::*;
 // `sceneworks_core::media_convert` routine (sips on macOS, ffmpeg elsewhere).
 mod image_decode;
 mod image_jobs;
-mod parquet_row;
 use image_jobs::*;
+pub(crate) use sceneworks_core::parquet_row;
 
 /// Model-scoped enhancement TOKEN ceiling shared by API enqueue and worker/native parsing.
 /// This is independent of effective-caption Unicode-character admission after enhancement.
@@ -637,7 +444,7 @@ mod dataset_parquet_jobs;
 use dataset_parquet_jobs::*;
 pub mod catalog_analysis;
 pub mod catalog_image_fetch;
-pub mod catalog_parquet_scanner;
+pub use sceneworks_core::catalog_parquet_scanner;
 // Dataset item parsing is shared by the native analysis, caption and upscale jobs.
 #[cfg(native_lane)]
 mod analysis_jobs_common;
@@ -1192,7 +999,7 @@ pub use util::*;
 mod preflight;
 pub use preflight::*;
 
-const INSTALL_MARKER: &str = ".sceneworks-download-complete.json";
+use sceneworks_core::produced_artifacts::INSTALL_MARKER;
 const DEFAULT_API_URL: &str = "http://localhost:8000";
 const DEFAULT_HUGGINGFACE_BASE_URL: &str = "https://huggingface.co";
 const DEFAULT_MAX_LORA_URL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -1450,15 +1257,10 @@ fn emit_event(event: &str, payload: Value) {
     emit_event_value(Level::INFO, value);
 }
 
-/// Stack reserved for the outermost worker future.
-///
-/// The worker dispatch future contains every platform-compiled job handler. Windows executable
-/// main threads have a smaller default stack than macOS/Linux, so polling that future directly
-/// from `#[tokio::main]` can overflow before a claimed job reaches its first network transfer.
-/// Keep this explicit rather than relying on a linker-specific `/STACK` flag or Tokio's runtime
-/// worker-thread setting, neither of which changes the stack used by `Runtime::block_on`.
 pub const WORKER_ENTRY_STACK_BYTES: usize = 8 * 1024 * 1024;
-pub const WORKER_ENTRY_THREAD_NAME: &str = "sceneworks-worker-entry";
+const _: () =
+    assert!(WORKER_ENTRY_STACK_BYTES == sceneworks_core::worker_scope::WORKER_ENTRY_STACK_BYTES);
+pub use sceneworks_core::worker_scope::WORKER_ENTRY_THREAD_NAME;
 
 /// Construct the Tokio runtime and the complete worker future on a named, explicitly sized thread.
 ///
@@ -2216,11 +2018,7 @@ impl IdleHeartbeat {
     }
 }
 
-/// The API can admit a private image job during worker startup as long as its configured
-/// in-process loop will register this capability. Remote and download-only pools cannot.
-pub fn api_utility_supports_image_analysis(gpu_id: &str, utility_scope: Option<&str>) -> bool {
-    gpu::is_cpu_worker(gpu_id) && gpu::utility_job_scope(utility_scope) == gpu::UtilityJobScope::All
-}
+pub use sceneworks_core::worker_scope::api_utility_supports_image_analysis;
 
 async fn register_worker(
     api: &ApiClient,

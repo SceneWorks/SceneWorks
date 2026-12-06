@@ -24,13 +24,21 @@ fn flux3_witness_entry(
     }
     let plan: sceneworks_core::training::TrainingPlan =
         serde_json::from_slice(&bytes).map_err(|_| "refused".to_owned())?;
-    let mut witness = sceneworks_worker::flux3_training_config_witness(&plan).map_err(|error| {
-        if error.starts_with("unsupported:") {
-            "unsupported".to_owned()
-        } else {
-            "refused".to_owned()
-        }
-    })?;
+    let mut witness = if cfg!(any(target_os = "macos", feature = "backend-candle")) {
+        sceneworks_core::training_engine::flux3_training_config_witness(
+            &plan,
+            cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
+        )
+        .map_err(|error| {
+            if error.starts_with("unsupported:") {
+                "unsupported".to_owned()
+            } else {
+                "refused".to_owned()
+            }
+        })?
+    } else {
+        return Err("unsupported".to_owned());
+    };
     witness["inputSha256"] = serde_json::json!(format!("{:x}", Sha256::digest(&bytes)));
     if serde_json::to_vec(&witness).map_err(|_| "refused")?.len() > 1024 * 1024 {
         return Err("refused".to_owned());
@@ -68,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // GPU check, the worker loop or the API — starts. Checked after the model-less witness:
     // rank processes inherit the
     // worker's environment, including SCENEWORKS_WORKER_ONLY.
+    #[cfg(feature = "worker")]
     if let Some(code) = sceneworks_worker::iris_rank_entry() {
         std::process::exit(code);
     }
@@ -96,12 +105,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if sceneworks_core::env_util::env_flag("SCENEWORKS_WORKER_ONLY", false) {
-        return sceneworks_worker::run_on_worker_entry_thread(|| async {
-            sceneworks_rust_api::run_worker()
-                .await
-                .map_err(|error| sceneworks_worker::WorkerError::Engine(error.to_string()))
-        })
-        .map_err(Into::into);
+        #[cfg(feature = "worker")]
+        {
+            return sceneworks_worker::run_on_worker_entry_thread(|| async {
+                sceneworks_rust_api::run_worker()
+                    .await
+                    .map_err(|error| sceneworks_worker::WorkerError::Engine(error.to_string()))
+            })
+            .map_err(Into::into);
+        }
+        #[cfg(not(feature = "worker"))]
+        {
+            eprintln!(
+                "SCENEWORKS_WORKER_ONLY=1 requires an embedded worker build (`worker` feature); \
+                 this binary was compiled API-only."
+            );
+            std::process::exit(2);
+        }
     }
     sceneworks_rust_api::api_runtime()?.block_on(sceneworks_rust_api::run())
 }

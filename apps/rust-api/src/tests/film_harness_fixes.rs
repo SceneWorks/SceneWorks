@@ -1499,6 +1499,7 @@ async fn the_repair_loop_ceiling_bounds_a_never_converging_planner_whatever_the_
 
 /// Decode `[start, start + seconds)` of `path` to mono 48 kHz PCM, the way the worker's measured
 /// mix tests do.
+#[cfg(feature = "worker")]
 fn decode_window(path: &Path, start: f64, seconds: f64) -> Vec<f64> {
     let output = std::process::Command::new("ffmpeg")
         .args([
@@ -1531,6 +1532,7 @@ fn decode_window(path: &Path, start: f64, seconds: f64) -> Vec<f64> {
 }
 
 /// Goertzel magnitude of `frequency` in `samples`, normalised by length.
+#[cfg(feature = "worker")]
 fn tone_level(samples: &[f64], frequency: f64) -> f64 {
     if samples.is_empty() {
         return 0.0;
@@ -1548,6 +1550,7 @@ fn tone_level(samples: &[f64], frequency: f64) -> f64 {
 }
 
 /// The `Stream #…: Audio:` / `Video:` lines ffmpeg prints for `path`.
+#[cfg(feature = "worker")]
 fn stream_kinds(path: &Path) -> Vec<String> {
     let output = std::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-i", &path.display().to_string()])
@@ -1576,6 +1579,7 @@ fn stream_kinds(path: &Path) -> Vec<String> {
 ///
 /// Gated exactly as the worker's measured mix tests are: skips without ffmpeg locally, asserts
 /// under `SCENEWORKS_REQUIRE_FFMPEG`, which CI sets on the Linux lane.
+#[cfg(feature = "worker")]
 #[tokio::test]
 async fn a_real_timeline_export_mixes_the_harness_four_track_sequence() {
     if !crate::tests::film_harness::ffmpeg_reachable() {

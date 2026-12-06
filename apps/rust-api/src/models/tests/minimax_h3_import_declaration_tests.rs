@@ -590,7 +590,7 @@ async fn h3_card_repairs_only_the_missing_bound_component_not_the_imported_dit()
         }
     }
     // E8/E9: capture complete contents before compile, then remove only the repair target.
-    let context = sceneworks_worker::minimax_h3_import_fixture::captured_component_context(
+    let context = sceneworks_core::minimax_h3_import_fixture::captured_component_context(
         &settings.data_dir,
         &entry,
     );
@@ -823,7 +823,7 @@ async fn h3_public_rescan_readiness_and_removal_keep_component_and_source_owners
     }
     // E7/E8/E9: fresh source and component tier/content are committed together, not rebound
     // after publication. Later disappearance is missing content, not historical unknown authority.
-    let context = sceneworks_worker::minimax_h3_import_fixture::captured_component_context(
+    let context = sceneworks_core::minimax_h3_import_fixture::captured_component_context(
         &settings.data_dir,
         &entry,
     );

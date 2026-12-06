@@ -516,7 +516,7 @@ jobs:
           CARGO_NET_OFFLINE: "false"
         run: cargo fetch --locked
       - name: Workspace tests except the worker
-        run: node scripts/unit-hf-sandbox.mjs -- cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options
+        run: node scripts/unit-hf-sandbox.mjs -- cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support
 
   # THE REQUIRED CHECK. Branch protection requires the context "macOS build, lint and workspace
   # tests (hosted)", which `macos-checks` reported before the split. This cheap Linux job now

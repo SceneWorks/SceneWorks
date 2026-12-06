@@ -679,13 +679,13 @@ pub(crate) fn json_decode_error_response(detail: String) -> Response {
 ///
 /// With `SCENEWORKS_RUN_UTILITY_INPROCESS` (the desktop default) the API's runtime threads poll the
 /// in-process utility workers' complete dispatch future, the same future the standalone worker
-/// gives an explicitly sized thread ([`sceneworks_worker::WORKER_ENTRY_STACK_BYTES`]). Tokio's
+/// gives an explicitly sized thread ([`sceneworks_core::worker_scope::WORKER_ENTRY_STACK_BYTES`]). Tokio's
 /// default worker stack is 2 MiB, and a claimed MiniMax-H3 model import overflowed it, aborting
 /// the whole API. Size every runtime thread the same as the worker entry thread.
 pub fn api_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_stack_size(sceneworks_worker::WORKER_ENTRY_STACK_BYTES)
+        .thread_stack_size(sceneworks_core::worker_scope::WORKER_ENTRY_STACK_BYTES)
         .build()
 }
 
@@ -697,26 +697,37 @@ pub fn api_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// A failure carries the reason shown in the desktop workspace.
 ///
 /// Exactly one of the two probes is ever live in a given build: `metal_preflight` is a
-/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS. A portable build
+/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS. A portable or API-only build
 /// reports that it has no GPU worker.
 pub fn gpu_check() -> Result<(), GpuCheckFailure> {
-    if !cfg!(any(target_os = "macos", feature = "backend-candle")) {
-        return Err(GpuCheckFailure {
-            message: "This SceneWorks build does not include a GPU worker.".to_owned(),
+    #[cfg(not(feature = "worker"))]
+    {
+        Err(GpuCheckFailure {
+            message: "This SceneWorks API-only build does not include an embedded worker runtime."
+                .to_owned(),
             blocking: true,
-        });
+        })
     }
-    if let Err(message) = sceneworks_worker::metal_preflight() {
-        // Any failure stops the Metal worker from starting.
-        return Err(GpuCheckFailure {
+    #[cfg(feature = "worker")]
+    {
+        if !cfg!(any(target_os = "macos", feature = "backend-candle")) {
+            return Err(GpuCheckFailure {
+                message: "This SceneWorks build does not include a GPU worker.".to_owned(),
+                blocking: true,
+            });
+        }
+        if let Err(message) = sceneworks_worker::metal_preflight() {
+            // Any failure stops the Metal worker from starting.
+            return Err(GpuCheckFailure {
+                message,
+                blocking: true,
+            });
+        }
+        sceneworks_worker::cuda_preflight().map_err(|message| GpuCheckFailure {
+            blocking: sceneworks_worker::cuda_failure_is_blocking(&message),
             message,
-            blocking: true,
-        });
+        })
     }
-    sceneworks_worker::cuda_preflight().map_err(|message| GpuCheckFailure {
-        blocking: sceneworks_worker::cuda_failure_is_blocking(&message),
-        message,
-    })
 }
 
 /// A failed [`gpu_check`], plus whether the GPU worker should stay disabled.
@@ -744,6 +755,7 @@ pub struct GpuCheckFailure {
 /// (sc-10723). Running ≥2 loops lets independent downloads proceed in parallel; the
 /// per-file `DownloadLock` (sc-8900) still serializes two jobs resolving the *same*
 /// cache target, so concurrency never corrupts a shared file.
+#[cfg(feature = "worker")]
 async fn spawn_inprocess_utility_worker(
     port: u16,
     data_dir: PathBuf,
@@ -792,6 +804,7 @@ async fn spawn_inprocess_utility_worker(
 /// (clamped to >= 1). This default is intentionally more conservative than the
 /// standalone/Docker worker pool's `Settings::utility_workers` default of 4, because the
 /// same knob also governs CPU/RAM-heavy conversions/imports that share this pool.
+#[cfg(feature = "worker")]
 fn inprocess_utility_worker_count() -> usize {
     parse_inprocess_utility_worker_count(std::env::var("SCENEWORKS_UTILITY_WORKERS").ok())
 }
@@ -799,6 +812,7 @@ fn inprocess_utility_worker_count() -> usize {
 /// Pure parser behind [`inprocess_utility_worker_count`] (env split out so it is unit
 /// testable): a present, parseable value wins (clamped to >= 1 so `0`/negative-ish input
 /// never yields a zero-worker pool); a missing/blank/unparseable value falls back to 2.
+#[cfg(any(test, feature = "worker"))]
 fn parse_inprocess_utility_worker_count(raw: Option<String>) -> usize {
     raw.and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(2)
@@ -809,6 +823,7 @@ fn parse_inprocess_utility_worker_count(raw: Option<String>) -> usize {
 /// configured `worker_id` unchanged (so a single-worker setup registers exactly as
 /// before); each additional worker is suffixed `-1`, `-2`, ... to avoid a registration
 /// collision. Mirrors the standalone pool's `utility_worker_id` scheme.
+#[cfg(any(test, feature = "worker"))]
 fn inprocess_utility_worker_id(base_worker_id: &str, index: usize) -> String {
     if index == 0 {
         base_worker_id.to_owned()
@@ -830,11 +845,13 @@ fn inprocess_worker_gpu_id(override_var: Option<String>) -> String {
         .unwrap_or_else(|| "cpu".to_owned())
 }
 
+#[cfg(feature = "worker")]
 struct InProcessUtilityWorker {
     handles: Vec<tokio::task::JoinHandle<sceneworks_worker::WorkerResult<()>>>,
     grace: Duration,
 }
 
+#[cfg(feature = "worker")]
 impl InProcessUtilityWorker {
     async fn shutdown(self) {
         let InProcessUtilityWorker { handles, grace } = self;
@@ -944,6 +961,7 @@ async fn shutdown_signal(
     // signals on their own. Whatever stopped THIS process — Ctrl-C, SIGTERM or the parent dying
     // (the campaign harness closing the guardian's stdin) — must stop them too, or
     // `InProcessUtilityWorker::shutdown` waits out its whole grace for loops never told to stop.
+    #[cfg(feature = "worker")]
     sceneworks_worker::request_shutdown();
     // Axum stops accepting connections when this future returns, but waits for existing
     // connections indefinitely. End app-owned long-lived streams immediately and wake the

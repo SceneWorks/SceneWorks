@@ -156,7 +156,10 @@ fn assert_worker_opens_the_verified_vae(
     snapshot: &std::path::Path,
     tamper: bool,
 ) {
-    #[cfg(any(target_os = "macos", feature = "backend-candle"))]
+    #[cfg(all(
+        feature = "worker-test-support",
+        any(target_os = "macos", feature = "backend-candle")
+    ))]
     {
         let mut worker = crate::tests::support::test_worker_settings(
             "http://127.0.0.1:9".to_owned(),
@@ -190,7 +193,10 @@ fn assert_worker_opens_the_verified_vae(
             std::fs::write(&weights, original).unwrap();
         }
     }
-    #[cfg(not(any(target_os = "macos", feature = "backend-candle")))]
+    #[cfg(not(all(
+        feature = "worker-test-support",
+        any(target_os = "macos", feature = "backend-candle")
+    )))]
     let _ = (fixture, job, binding, snapshot, tamper);
 }
 

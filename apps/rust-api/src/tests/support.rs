@@ -206,6 +206,7 @@ pub(crate) fn registered_entry_for_api_host(model_id: &str) -> Value {
 /// Built without reading the environment, so the worker never falls back to the developer's OS
 /// app-config directory: it shares the API's data dir, config dir and credential store, and the
 /// worker-proof key it presents is derived from the master that API created.
+#[cfg(feature = "worker")]
 pub(crate) fn test_worker_settings(
     api_url: String,
     api_settings: &Settings,

@@ -245,7 +245,7 @@ pub(crate) fn selected_route_source_rows_resolved(
             })
             .map(|(slot, _)| slot.as_str())
             .unwrap_or("");
-        let trainer_id = sceneworks_worker::portable_trainer_engine_id_for(
+        let trainer_id = sceneworks_core::training_engine::engine_trainer_id_for(
             &plan.target.kernel,
             &plan.target.base_model,
         )

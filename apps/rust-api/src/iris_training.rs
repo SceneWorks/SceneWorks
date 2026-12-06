@@ -87,7 +87,8 @@ pub(crate) async fn training_data_walk(
     if query.batch_size == 0 {
         return Err(ApiError::bad_request("batchSize must be at least 1."));
     }
-    let Some(report) = sceneworks_worker::iris_data_walk_report(query.items, query.batch_size)
+    let Some(report) =
+        sceneworks_core::iris_training::iris_data_walk_report(query.items, query.batch_size)
     else {
         return Ok(Json(json!({
             "applies": true,
@@ -177,7 +178,8 @@ pub(crate) async fn stopped_iris_run_resumable(
     let Ok(output_dir) = trusted_previous_output_dir(state, job).await else {
         return Some(false);
     };
-    let root = sceneworks_worker::iris_checkpoint_root(&output_dir, &plan.output.file_name);
+    let root =
+        sceneworks_core::iris_training::iris_checkpoint_root(&output_dir, &plan.output.file_name);
     Some(matches!(
         newest_complete_checkpoint(&root).await,
         Ok(Some(_))
@@ -325,7 +327,7 @@ pub(crate) async fn guard_iris_training_rerun(
     let Some(stem) = file_stem(&plan.output.file_name) else {
         return Ok(None);
     };
-    if newest_complete_checkpoint(&sceneworks_worker::iris_checkpoint_root(
+    if newest_complete_checkpoint(&sceneworks_core::iris_training::iris_checkpoint_root(
         &output_dir,
         &plan.output.file_name,
     ))
@@ -385,7 +387,7 @@ fn newest_complete_checkpoint_on_disk(root: &FsPath) -> Option<PathBuf> {
 /// full / depth / restoration export) was registered from, under its run directory `run_dir`: the
 /// checkpoint root and the single `.prior` sibling the trainers retire foreign or abandoned
 /// checkpoints into (sc-25690), named by the engine contract
-/// ([`sceneworks_worker::iris_run_checkpoint_dirs`]). Deleting the trained model or adapter deletes
+/// ([`sceneworks_core::iris_training::iris_run_checkpoint_dirs`]). Deleting the trained model or adapter deletes
 /// them by name. Empty for every entry that is not an Iris training output.
 pub(crate) fn iris_run_checkpoint_paths(entry: &Value, run_dir: &FsPath) -> Vec<PathBuf> {
     let Some(object) = entry.as_object() else {
@@ -417,7 +419,9 @@ pub(crate) fn iris_run_checkpoint_paths(entry: &Value, run_dir: &FsPath) -> Vec<
                 .map(str::to_owned)
         });
     match file_name.filter(|name| is_plain_relative_file(name)) {
-        Some(file_name) => sceneworks_worker::iris_run_checkpoint_dirs(run_dir, &file_name).into(),
+        Some(file_name) => {
+            sceneworks_core::iris_training::iris_run_checkpoint_dirs(run_dir, &file_name).into()
+        }
         None => Vec::new(),
     }
 }
@@ -521,7 +525,10 @@ pub(crate) async fn resolve_iris_run_sources(
                 "advanced.{RESUME_FROM_JOB_KEY}: {job_id} has no valid output name."
             ))
         })?;
-        let root = sceneworks_worker::iris_checkpoint_root(&output_dir, &previous.output.file_name);
+        let root = sceneworks_core::iris_training::iris_checkpoint_root(
+            &output_dir,
+            &previous.output.file_name,
+        );
         if newest_complete_checkpoint(&root).await?.is_none() {
             return Err(ApiError::bad_request(format!(
                 "advanced.{RESUME_FROM_JOB_KEY}: {job_id} saved no complete checkpoint to resume \
@@ -558,7 +565,7 @@ pub(crate) async fn resolve_iris_run_sources(
         {
             export
         } else {
-            newest_complete_checkpoint(&sceneworks_worker::iris_checkpoint_root(
+            newest_complete_checkpoint(&sceneworks_core::iris_training::iris_checkpoint_root(
                 &output_dir,
                 &previous.output.file_name,
             ))
@@ -590,7 +597,7 @@ pub(crate) fn check_restore_degradation_overrides(plan: &TrainingPlan) -> Result
     else {
         return Ok(());
     };
-    sceneworks_worker::check_restore_degradation(
+    sceneworks_core::iris_task_training::check_restore_degradation(
         &Value::Object(degradation.value),
         plan.config.resolution,
     )

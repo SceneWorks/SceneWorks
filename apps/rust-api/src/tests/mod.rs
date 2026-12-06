@@ -12,6 +12,7 @@ mod compression;
 mod dataset_catalogs;
 #[cfg(feature = "embed-web")]
 mod embedded_web;
+#[cfg(feature = "worker")]
 mod import_repair;
 // `pub(crate)` so the sc-22714 review suite can drive the same in-process API + fake worker
 // instead of standing up a second one.
@@ -25,9 +26,12 @@ mod film_harness_review;
 mod films;
 mod image_restoration;
 mod jobs;
-#[cfg(any(
-    target_os = "macos",
-    all(not(target_os = "macos"), feature = "backend-candle")
+#[cfg(all(
+    feature = "worker-test-support",
+    any(
+        target_os = "macos",
+        all(not(target_os = "macos"), feature = "backend-candle")
+    )
 ))]
 mod load_progress_acceptance;
 mod mcp;
@@ -36,19 +40,28 @@ mod minimax_h3_image_jobs;
 mod model_cache;
 mod model_library;
 mod moss_image;
-#[cfg(any(
-    target_os = "macos",
-    all(not(target_os = "macos"), feature = "backend-candle")
+#[cfg(all(
+    feature = "worker-test-support",
+    any(
+        target_os = "macos",
+        all(not(target_os = "macos"), feature = "backend-candle")
+    )
 ))]
 mod moss_training_acceptance;
-#[cfg(any(
-    target_os = "macos",
-    all(not(target_os = "macos"), feature = "backend-candle")
+#[cfg(all(
+    feature = "worker-test-support",
+    any(
+        target_os = "macos",
+        all(not(target_os = "macos"), feature = "backend-candle")
+    )
 ))]
 mod moss_training_acceptance_contracts;
-#[cfg(any(
-    target_os = "macos",
-    all(not(target_os = "macos"), feature = "backend-candle")
+#[cfg(all(
+    feature = "worker-test-support",
+    any(
+        target_os = "macos",
+        all(not(target_os = "macos"), feature = "backend-candle")
+    )
 ))]
 mod moss_training_native;
 mod projects;

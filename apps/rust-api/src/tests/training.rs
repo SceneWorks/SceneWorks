@@ -4189,9 +4189,12 @@ async fn completed_moss_lokr_registers_exact_provenance_for_library_selection() 
     // Exercise the campaign's actual library resolver on this real API result.
     // Windows canonical output paths carry a verbatim prefix while the API's
     // installed directory can retain its ordinary path and mixed separators.
-    #[cfg(any(
-        target_os = "macos",
-        all(not(target_os = "macos"), feature = "backend-candle")
+    #[cfg(all(
+        feature = "worker-test-support",
+        any(
+            target_os = "macos",
+            all(not(target_os = "macos"), feature = "backend-candle")
+        )
     ))]
     assert_eq!(
         super::moss_training_acceptance::resolve_training_library_adapter(entry, &adapter_path)
@@ -6084,7 +6087,7 @@ fn ltx_training_resolves_only_native_visible_packed_rows() {
                     &["model.embed_tokens.weight".to_owned()],
                 );
                 assert_eq!(
-                    sceneworks_worker::ltx_catalog_gemma_dir(&data),
+                    sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(&data),
                     Some(older.clone())
                 );
                 assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
@@ -6092,7 +6095,7 @@ fn ltx_training_resolves_only_native_visible_packed_rows() {
                 std::fs::create_dir_all(&current).unwrap();
                 std::fs::copy(older.join("config.json"), current.join("config.json")).unwrap();
                 assert_eq!(
-                    sceneworks_worker::ltx_catalog_gemma_dir(&data),
+                    sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(&data),
                     Some(older.clone())
                 );
                 assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
@@ -6101,7 +6104,7 @@ fn ltx_training_resolves_only_native_visible_packed_rows() {
                     std::fs::copy(older.join(file), current.join(file)).unwrap();
                 }
                 assert_eq!(
-                    sceneworks_worker::ltx_catalog_gemma_dir(&data),
+                    sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(&data),
                     Some(current)
                 );
             }
@@ -7260,8 +7263,9 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
         // filename-discovery fixture. The worker test covers native identity/admission separately.
         let output = private_training_output_dir(&settings.data_dir, id);
         std::fs::create_dir_all(&output).unwrap();
-        let stem =
-            sceneworks_worker::training_resume_stem(plan["output"]["fileName"].as_str().unwrap());
+        let stem = sceneworks_core::training_paths::training_resume_stem(
+            plan["output"]["fileName"].as_str().unwrap(),
+        );
         let checkpoint = output.join(format!("{stem}-step000100.resume.safetensors"));
         write_test_safetensors(&checkpoint);
         let checkpoint_bytes = std::fs::read(&checkpoint).unwrap();

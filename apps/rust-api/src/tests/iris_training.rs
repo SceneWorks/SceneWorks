@@ -885,7 +885,8 @@ async fn iris_adapter_registers_with_task_identity_and_resumes() {
     );
     // Deleting the adapter deletes the run's checkpoints AND the one `.prior` sibling the trainer
     // retires a foreign run's checkpoints into (sc-25690), named by the engine contract.
-    let [root, prior] = sceneworks_worker::iris_run_checkpoint_dirs(&output_dir, &file_name);
+    let [root, prior] =
+        sceneworks_core::iris_training::iris_run_checkpoint_dirs(&output_dir, &file_name);
     for dir in [&root, &prior] {
         std::fs::create_dir_all(dir.join("step_00000004")).unwrap();
         std::fs::write(dir.join("step_00000004/state.json"), b"{}").unwrap();
@@ -946,7 +947,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     std::fs::write(checkpoints.join("step_00000001/state.json"), b"{}").unwrap();
     // …and so does the one `.prior` sibling the trainer retires a foreign run's checkpoints into
     // (sc-25690), named by the engine contract.
-    let [_, prior] = sceneworks_worker::iris_run_checkpoint_dirs(
+    let [_, prior] = sceneworks_core::iris_training::iris_run_checkpoint_dirs(
         &output_dir,
         plan["output"]["fileName"].as_str().unwrap(),
     );
@@ -1730,8 +1731,10 @@ fn iris_delete_paths_name_the_checkpoint_root_and_its_prior() {
         "source": { "provider": "training", "path": "loras/lora_abc" },
         "files": ["iris.style.safetensors"],
     });
-    let [root, prior] =
-        sceneworks_worker::iris_run_checkpoint_dirs(&lora_dir, "iris.style.safetensors");
+    let [root, prior] = sceneworks_core::iris_training::iris_run_checkpoint_dirs(
+        &lora_dir,
+        "iris.style.safetensors",
+    );
     assert_eq!(prior, lora_dir.join("iris.style.checkpoints.prior"));
     let paths = crate::loras::lora_artifact_paths(&adapter, data_dir);
     assert_eq!(paths, vec![lora_dir.clone(), root, prior]);
@@ -1746,7 +1749,7 @@ fn iris_delete_paths_name_the_checkpoint_root_and_its_prior() {
         "files": ["config.yaml", "model.safetensors", "empty_prompt.safetensors"],
     });
     let [root, prior] =
-        sceneworks_worker::iris_run_checkpoint_dirs(&run_dir, "depth.v2.safetensors");
+        sceneworks_core::iris_training::iris_run_checkpoint_dirs(&run_dir, "depth.v2.safetensors");
     assert_eq!(root, run_dir.join("depth.v2.checkpoints"));
     let paths = crate::models::model_artifact_paths(&export, data_dir);
     assert!(paths.contains(&root), "{paths:?}");

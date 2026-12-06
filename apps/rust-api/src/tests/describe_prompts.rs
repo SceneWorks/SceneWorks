@@ -6,8 +6,7 @@ use sceneworks_core::dataset_batch_describe::{
     VISION_CAPTIONER_REPO,
 };
 
-const WORKER_ASSET: &str =
-    include_str!("../../../../crates/sceneworks-worker/src/image_batch_describe_v1.txt");
+const WORKER_ASSET: &str = sceneworks_core::dataset_batch_describe::IMAGE_BATCH_DESCRIBE_ASSET;
 
 /// The asset's `[NAME]` section, read independently of the shared section parser: the text after
 /// the marker line up to the next marker line (no section body line starts with `[`).

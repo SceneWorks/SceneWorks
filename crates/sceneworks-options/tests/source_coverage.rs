@@ -1686,7 +1686,7 @@ fn production_execution_has_no_raw_advanced_reads() {
     // Curriculum preset construction reads the authored nested Iris template to build a new
     // saved plan. The worker resolves the resulting plan before any training execution.
     let iris_preset_authoring_read = |read: &Read| {
-        read.file == "crates/sceneworks-worker/src/iris_curricula.rs"
+        read.file == "crates/sceneworks-core/src/iris_curricula.rs"
             && read.function == "iris_stage_presets"
             && read.location == "training.config.advanced"
             && read.key == "iris"
@@ -1984,12 +1984,12 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "NAG_REPORT_SNAKE_KEY",
         ),
         (
-            "crates/sceneworks-worker/src/iris_curricula.rs",
+            "crates/sceneworks-core/src/iris_curricula.rs",
             "iris_stage_presets",
             "computed expression",
         ),
         (
-            "crates/sceneworks-worker/src/iris_training.rs",
+            "crates/sceneworks-core/src/iris_training.rs",
             "activation_checkpointing_hint",
             "IRIS_OPTIONS_KEY.to_owned(...)",
         ),

@@ -82,7 +82,7 @@ function assertH3RootToolchainReader(job) {
 const MLX_WORKER_TESTS =
   "cargo test -p sceneworks-worker -p sceneworks-rust-worker --features sceneworks-worker/test-support -- --skip nax_16bit_sdpa_is_correct";
 const MLX_REST_TESTS =
-  "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options";
+  "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support";
 
 test("ordinary hosted macOS CI never opts into ignored H3 model forwards", async () => {
   const hosted = workflowJob(await source(".github/workflows/macos-mlx.yml"), "macos-checks");
@@ -1015,7 +1015,7 @@ test("Windows H3 opt-out with every model selector false runs the existing ordin
   assert.match(stepBody(worker, "Test the candle GPU worker (backend-candle)"),
     /^ +node scripts\/unit-hf-sandbox\.mjs -- cargo test -p sceneworks-worker --features backend-candle$/m);
   assert.match(stepBody(worker, "Check the candle sidecar builds (rust-api, backend-candle)"),
-    /cargo check -p sceneworks-rust-api --features backend-candle --tests/);
+    /cargo check -p sceneworks-rust-api --features backend-candle,worker-test-support --tests/);
   assert.match(stepBody(worker, "Clippy (candle worker)"),
     /cargo clippy -p sceneworks-worker --features backend-candle --all-targets -- -D warnings/);
   for (const step of jobSteps(worker)) {

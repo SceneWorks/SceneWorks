@@ -3802,15 +3802,15 @@ mod plan_backed_video_enqueue_tests {
 #[cfg(test)]
 mod imported_minimax_h3_video_tests {
     use crate::tests::support::*;
+    use sceneworks_core::minimax_h3_import_fixture::{
+        stage_managed_minimax_h3_import, ManagedMiniMaxH3Import,
+    };
     use sceneworks_core::model_artifacts::portable_binding::{
         canonical_authored_options_sha256, registered_digest_member_claim_id, PortableArtifactFile,
         PortableCheckpointPlan, PortableJobBinding, PortableModelBinding, PortableSourceClaim,
         PortableSourceIdentity, PortableSourceProvenance,
     };
     use sceneworks_core::model_artifacts::ArtifactMemberRole;
-    use sceneworks_worker::minimax_h3_import_fixture::{
-        stage_managed_minimax_h3_import, ManagedMiniMaxH3Import,
-    };
 
     const IMPORTED_ID: &str = "minimax_h3_custom";
 
