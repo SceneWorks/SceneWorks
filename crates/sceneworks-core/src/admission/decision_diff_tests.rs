@@ -151,9 +151,15 @@ fn family_backends_and_domains(family: AdmissionRouteFamily) -> Vec<(&'static st
         | AdmissionRouteFamily::IrisDepth
         | AdmissionRouteFamily::VectorStarVector
         | AdmissionRouteFamily::DatasetBatchDescribeQwen38
-        | AdmissionRouteFamily::RefModExtractAndBatch => vec![
+        | AdmissionRouteFamily::RefModExtractAndBatch
+        | AdmissionRouteFamily::Sam3Segmentation
+        | AdmissionRouteFamily::DatasetUpscale => vec![
             ("mlx", BudgetDomain::UnifiedMemory),
             ("candle", BudgetDomain::DeviceVram),
+        ],
+        AdmissionRouteFamily::ModelConvert => vec![
+            ("mlx", BudgetDomain::HostRam),
+            ("candle", BudgetDomain::HostRam),
         ],
     }
 }
@@ -194,8 +200,8 @@ fn dual_domain_plan(
 fn adm7_public_cell_decision_diff_covers_all_25_families_with_zero_unapproved_new_refusals() {
     assert_eq!(
         AdmissionRouteFamily::ALL.len(),
-        25,
-        "public-cell decision-diff suite expects all 25 canonical AdmissionRouteFamily profiles"
+        28,
+        "public-cell decision-diff suite expects all 28 canonical AdmissionRouteFamily profiles"
     );
 
     let tiers = ["q4", "q8", "bf16"];

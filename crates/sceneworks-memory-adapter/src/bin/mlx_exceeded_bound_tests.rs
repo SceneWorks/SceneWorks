@@ -99,6 +99,7 @@ fn store_of(
         component_deltas: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: bounds,
     }
 }
@@ -114,6 +115,7 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
         component_deltas: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
             id: "exceeded:bernini:mlx:bf16:base:base:fp:exc-0".to_owned(),
             model_id: "bernini".to_owned(),

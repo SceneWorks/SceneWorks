@@ -962,6 +962,7 @@ pub(super) fn exceeded_bound_capture_refusal_in(
         component_deltas: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: store
             .exceeded_bounds
             .iter()

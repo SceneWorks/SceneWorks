@@ -730,6 +730,64 @@ fn gib(bytes: u64) -> f64 {
     bytes as f64 / BYTES_PER_GIB
 }
 
+/// Pure decision with an optional measured optimized audio minimum override (`SW-7423`, `D4`, `E6`).
+///
+/// Under `D4`, when a measured optimized audio anchor exists and the live budget covers its scaled
+/// minimum, YuE admits in its staged-residency optimized composition instead of refusing.
+pub(crate) fn decide_with_minimum(
+    model: &str,
+    estimate: &YueEstimate,
+    shape: &YueRenderShape,
+    budget: Option<&YueBudget>,
+    measured_minimum_bytes: Option<u64>,
+) -> YueAdmission {
+    let decision = decide(model, estimate, shape, budget);
+    if !matches!(decision, YueAdmission::Refuse(_)) {
+        return decision;
+    }
+    let (Some(min_bytes), Some(budget)) = (measured_minimum_bytes, budget) else {
+        return decision;
+    };
+    match budget {
+        YueBudget::UnifiedWorkingSet { gb } => {
+            if crate::admission::budget::gib_to_bytes_rounded(*gb) >= min_bytes {
+                YueAdmission::Admit
+            } else {
+                decision
+            }
+        }
+        YueBudget::DedicatedVram {
+            free_gb,
+            total_gb,
+            reclaimable_gb,
+            ..
+        } => {
+            let reserve_bytes = crate::admission::budget::gib_to_bytes_rounded(
+                crate::fit_gate::dedicated_vram_reserve().gb,
+            );
+            let free_bytes = crate::admission::budget::gib_to_bytes_rounded(*free_gb);
+            if free_bytes.saturating_sub(reserve_bytes) >= min_bytes {
+                return YueAdmission::Admit;
+            }
+            if *reclaimable_gb > 0.0 {
+                let reclaimed_gb = crate::fit_gate::with_reclaimable(
+                    crate::fit_gate::VramBudget {
+                        free_gb: *free_gb,
+                        total_gb: *total_gb,
+                    },
+                    *reclaimable_gb,
+                )
+                .free_gb;
+                let reclaimed_bytes = crate::admission::budget::gib_to_bytes_rounded(reclaimed_gb);
+                if reclaimed_bytes.saturating_sub(reserve_bytes) >= min_bytes {
+                    return YueAdmission::AdmitAfterEvict;
+                }
+            }
+            decision
+        }
+    }
+}
+
 /// The pure admission decision. No budget admits (no evidence ⇒ no block; the engine's own load
 /// admission still stands).
 pub(crate) fn decide(
@@ -996,7 +1054,32 @@ pub(crate) async fn check(
         _ => YueLane::Dedicated,
     };
     let estimate = estimate(manifest_entry, &shape, lane).map_err(|why| cannot_price(&why))?;
-    match decide(model, &estimate, &shape, budget.as_ref()) {
+    let anchor_backend = match lane {
+        YueLane::Unified => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        YueLane::Dedicated => sceneworks_core::memory_anchor::AnchorBackend::Candle,
+    };
+    let measured_minimum_bytes = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .and_then(|store| {
+            let anchors =
+                store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
+                    model,
+                    anchor_backend,
+                    shape.tier.key(),
+                    None,
+                ));
+            let req = sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(
+                stage1_kv_positions(&shape),
+            )
+            .with_batch(stage1_batch(&shape) as u32);
+            anchors.optimized?.scale_optimized_peak(&req)
+        });
+    match decide_with_minimum(
+        model,
+        &estimate,
+        &shape,
+        budget.as_ref(),
+        measured_minimum_bytes,
+    ) {
         YueAdmission::Admit => Ok(()),
         YueAdmission::AdmitAfterEvict => {
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

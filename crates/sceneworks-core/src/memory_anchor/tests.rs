@@ -2761,6 +2761,7 @@ fn bound_store(bounds: Vec<ExceededBound>) -> MemoryAnchorStore {
         exceeded_bounds: bounds,
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        audio_anchors: Vec::new(),
     }
 }
 
@@ -4263,6 +4264,7 @@ fn the_store_resolves_an_axis_free_video_anchor_only_for_an_axis_free_request() 
         exceeded_bounds: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        audio_anchors: Vec::new(),
     };
     assert_eq!(
         store
@@ -5966,4 +5968,106 @@ fn ac3_memory_matrix_json_and_markdown_match_runtime_cell_minimum_byte_for_byte(
             );
         }
     }
+}
+
+#[test]
+fn sw7423_audio_anchor_two_anchor_lookup_and_e2_linear_token_scaling() {
+    let mut store = store().clone();
+    let stale_source = AnchorSource {
+        path: "docs/calibration/fixture/audio.json".to_owned(),
+        sha256: "a".repeat(64),
+        record_id: "rec-audio-1".to_owned(),
+        calibration_fingerprint: "fp-audio".to_owned(),
+        loader_closure_digest: "0".repeat(64),
+        currency_attestation: None,
+    };
+    let yue_resident = AudioMemoryAnchor {
+        id: "yue_en_cot:candle:q4:generate:resident".to_owned(),
+        model_id: "yue_en_cot".to_owned(),
+        backend: AnchorBackend::Candle,
+        tier: "q4".to_owned(),
+        mode: "generate".to_owned(),
+        anchor_role: AnchorRole::Resident,
+        anchor_tokens: 6_256,
+        anchor_duration_secs: Some(60),
+        peak_bytes: 8_500_000_000,
+        host_peak_bytes: None,
+        bytes_per_token: 65_536,
+        fixed_floor_bytes: Some(4_500_000_000),
+        max_tokens: Some(16_384),
+        source: Some(stale_source.clone()),
+    };
+    let yue_optimized = AudioMemoryAnchor {
+        id: "yue_en_cot:candle:q4:generate:optimized".to_owned(),
+        model_id: "yue_en_cot".to_owned(),
+        backend: AnchorBackend::Candle,
+        tier: "q4".to_owned(),
+        mode: "generate".to_owned(),
+        anchor_role: AnchorRole::Optimized,
+        anchor_tokens: 6_256,
+        anchor_duration_secs: Some(60),
+        peak_bytes: 5_700_000_000,
+        host_peak_bytes: None,
+        bytes_per_token: 65_536,
+        fixed_floor_bytes: Some(4_500_000_000),
+        max_tokens: Some(16_384),
+        source: Some(stale_source),
+    };
+    store.audio_anchors = vec![yue_resident.clone(), yue_optimized.clone()];
+
+    // Two-anchor lookup resolves both resident and optimized rows (and falls back across mode).
+    let pair = store.audio_anchors_for(&AudioAnchorKey::new(
+        "yue_en_cot",
+        AnchorBackend::Candle,
+        "q4",
+        Some("generate"),
+    ));
+    assert_eq!(
+        pair.resident.map(|a| a.id.as_str()),
+        Some(yue_resident.id.as_str())
+    );
+    assert_eq!(
+        pair.optimized.map(|a| a.id.as_str()),
+        Some(yue_optimized.id.as_str())
+    );
+    let opt = pair.optimized.expect("optimized audio anchor");
+
+    // E2 acceptance: scaling back to anchor geometry returns exact anchor peak.
+    let at_anchor = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(6_256))
+        .expect("scales at anchor");
+    assert_eq!(at_anchor, yue_optimized.peak_bytes);
+
+    // E2 acceptance: two request geometries -> larger yields strictly larger minimum.
+    let small = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(3_000))
+        .expect("scales smaller");
+    let large = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(12_000))
+        .expect("scales larger");
+    assert!(small < at_anchor, "{small} vs {at_anchor}");
+    assert!(large > at_anchor, "{large} vs {at_anchor}");
+    assert_eq!(large - at_anchor, (12_000 - 6_256) * 65_536);
+
+    // Context cap bounds growth past `max_tokens`.
+    let capped = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(16_384))
+        .expect("at cap");
+    let over_cap = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(32_000))
+        .expect("over cap");
+    assert_eq!(over_cap, capped);
+
+    // Duration scaling maps cleanly to tokens.
+    let from_dur = OptimizedAudioScaleRequest::from_duration_secs(120.0, 50.0);
+    assert_eq!(from_dur.tokens, 6_000);
+    assert!(opt.scale_optimized_peak(&from_dur).is_some());
+
+    // E7: mutating loaderClosureDigest never changes the scaled minimum.
+    let mut fresh = yue_optimized.clone();
+    fresh.source.as_mut().unwrap().loader_closure_digest = "f".repeat(64);
+    assert_eq!(
+        fresh.scale_optimized_peak(&OptimizedAudioScaleRequest::new(12_000)),
+        Some(large)
+    );
 }

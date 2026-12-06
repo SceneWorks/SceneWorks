@@ -241,6 +241,9 @@ pub(crate) async fn run_image_segment_job(
     .await?;
     // Both prompt modes load the same facebook/sam3 checkpoint — one resolve.
     let (model_path, tokenizer_path) = require_segmenter_weights(settings)?;
+    // SW-7423 (MMA-7): route SAM3 segmentation through AdmissionPipeline on its minimum (zero new
+    // refusals: warns below minimum and continues).
+    let _ = crate::admission::utility::check_sam3_segmentation_admission(settings, job).await;
 
     update_job(
         api,

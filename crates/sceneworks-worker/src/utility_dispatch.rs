@@ -569,17 +569,23 @@ async fn evaluate_worker_pre_guard_minimum(
     let visible_devices = crate::iris_dist::visible_training_devices(settings);
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
     let gpu_id = settings.gpu_id.as_str();
-    let decision = evaluate_worker_pre_guard_minimum_with_probe(
+    let decision = evaluate_worker_pre_guard_minimum_with_domain_probe(
         &job.job_type,
         &job.payload,
         backend,
         visible_devices,
         store,
-        || async move {
-            if backend == "mlx" {
-                crate::admission::budget::probe_mlx_pre_guard_live_snapshot().await
-            } else {
-                crate::admission::budget::probe_candle_pre_guard_snapshot(gpu_id).await
+        |domain| async move {
+            match domain {
+                crate::admission::BudgetDomain::HostRam => {
+                    crate::admission::budget::probe_host_ram_pre_guard_snapshot().await
+                }
+                crate::admission::BudgetDomain::UnifiedMemory => {
+                    crate::admission::budget::probe_mlx_pre_guard_live_snapshot().await
+                }
+                crate::admission::BudgetDomain::DeviceVram => {
+                    crate::admission::budget::probe_candle_pre_guard_snapshot(gpu_id).await
+                }
             }
         },
     )
@@ -613,6 +619,7 @@ async fn evaluate_worker_pre_guard_minimum(
 /// Async worker pre-guard minimum evaluation with an injectable live-snapshot probe (`SW-7417`,
 /// `E3`). Computes the catalog-only minimum FIRST so unrouted utility/download/CLIP jobs never
 /// invoke the budget probe.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn evaluate_worker_pre_guard_minimum_with_probe<F, Fut>(
     job_type: &JobType,
     payload: &JsonObject,
@@ -630,6 +637,37 @@ where
         >,
     >,
 {
+    evaluate_worker_pre_guard_minimum_with_domain_probe(
+        job_type,
+        payload,
+        backend,
+        visible_devices,
+        store,
+        |_domain| probe_snapshot(),
+    )
+    .await
+}
+
+/// Domain-aware async worker pre-guard minimum evaluation (`SW-7423`, `D9 a`, `E3`): passes the
+/// computed minimum's [`BudgetDomain`] to `probe_snapshot` so host-memory jobs (`ModelConvert`,
+/// off-Mac transcription) probe `HostRam` without waking a GPU probe.
+pub(crate) async fn evaluate_worker_pre_guard_minimum_with_domain_probe<F, Fut>(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    visible_devices: u64,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    probe_snapshot: F,
+) -> crate::admission::PreGuardDecision
+where
+    F: FnOnce(crate::admission::BudgetDomain) -> Fut,
+    Fut: std::future::Future<
+        Output = Result<
+            crate::admission::MemoryBudgetSnapshot,
+            crate::admission::BudgetUnavailable,
+        >,
+    >,
+{
     let registry = crate::admission::MinimumRegistry::default_providers();
     let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, backend, store)
         .with_visible_devices(visible_devices);
@@ -639,7 +677,7 @@ where
             return crate::admission::PreGuardDecision::Abstain { reason };
         }
     };
-    let probe = probe_snapshot().await;
+    let probe = probe_snapshot(minimum.domain).await;
     let backend_static: &'static str = if backend == "mlx" { "mlx" } else { "candle" };
     let budget = crate::admission::image::SnapshotBackendBudget::single(
         backend_static,
@@ -681,6 +719,12 @@ fn pre_guard_failure_label(job_type: &JobType) -> &'static str {
         JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge => {
             "Video generation failed."
         }
+        JobType::AudioGenerate => "Audio generation failed.",
+        JobType::RefModCreate | JobType::RefModBatchCreate => "RefMod creation failed.",
+        JobType::ImageSegment => "Image segmentation failed.",
+        JobType::DatasetSubjectMask => "Subject mask generation failed.",
+        JobType::DatasetUpscale => "Dataset upscale failed.",
+        JobType::ModelConvert => "Model conversion failed.",
         JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
         JobType::TrainingCaption => "Training captioning failed.",
         _ => "Job admission refused.",
@@ -2731,5 +2775,608 @@ mod minimum_admission_pre_guard_tests {
             matches!(decision, PreGuardDecision::Fits { live_budget_bytes, .. } if live_budget_bytes == 9 * GIB),
             "reclaimable cached generator residency must credit live headroom without eviction, got {decision:?}"
         );
+    }
+
+    #[test]
+    fn sw7423_ac1_yue_explicit_tier_fits_above_and_refuses_before_source_guard_below() {
+        let payload = json!({
+            "model": "yue_en_cot",
+            "quantTier": "q4",
+            "segments": 2,
+            "maxNewTokensPerSegment": 3000,
+            "prompt": "pop",
+            "lyrics": "[verse]\na\n[chorus]\nb"
+        });
+        let registry = crate::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        for (backend, domain) in [
+            ("candle", BudgetDomain::DeviceVram),
+            ("mlx", BudgetDomain::UnifiedMemory),
+        ] {
+            let min = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &JobType::AudioGenerate,
+                    payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("yue minimum")
+                .clone();
+            assert_eq!(min.model_id, "yue_en_cot");
+            assert_eq!(min.tier, "q4");
+            assert_eq!(min.domain, domain);
+
+            // minimum + 1 -> Fits with no warning.
+            let mut job_fit = stub_job(JobType::AudioGenerate, payload.clone());
+            let budget_above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let mut reached = false;
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_fit,
+                backend,
+                1,
+                &budget_above,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| {
+                    reached = true;
+                    assert!(job.memory_warning.is_none());
+                },
+            )
+            .expect("YuE at minimum + 1 must fit");
+            assert!(reached);
+
+            // minimum - 1 -> Refuses BEFORE source guard, downloader, and evictor!
+            let mut job_under = stub_job(JobType::AudioGenerate, payload.clone());
+            let budget_below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let refusal = execute_pre_guard_sequence_with_stubs(
+                &mut job_under,
+                backend,
+                1,
+                &budget_below,
+                |_job| panic!("AC1 violation: source guard must NOT run on YuE early refusal"),
+                |_job| panic!("AC1 violation: downloader must NOT run on YuE early refusal"),
+                |_job| panic!("AC1 violation: evictor must NOT run on YuE early refusal"),
+                |_job| panic!("AC1 violation: handler must NOT run on YuE early refusal"),
+            )
+            .expect_err(
+                "YuE with explicit quantTier below minimum must refuse before source guard",
+            );
+            assert_eq!(refusal.model.as_deref(), Some("yue_en_cot"));
+            assert_eq!(refusal.tier.as_deref(), Some("q4"));
+            assert_eq!(refusal.backend.as_deref(), Some(backend));
+            assert_eq!(refusal.minimum_bytes, Some(min.minimum_bytes));
+            assert_eq!(refusal.budget_bytes, Some(min.minimum_bytes - 1));
+            assert_eq!(refusal.basis, Some(EvidenceBasis::Floor));
+        }
+    }
+
+    #[test]
+    fn sw7423_ac1_yue_omitted_tier_warns_before_source_guard_and_defers_to_lane() {
+        // Without `quantTier`, `resolve_audio_tier` reads installed tiers on disk -> DeferredToLane.
+        let payload = json!({
+            "model": "yue_en_cot",
+            "segments": 2,
+            "maxNewTokensPerSegment": 3000,
+            "prompt": "pop",
+            "lyrics": "[verse]\na\n[chorus]\nb"
+        });
+        let mut job = stub_job(JobType::AudioGenerate, payload);
+        let budget_below = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::DeviceVram, GIB, 0, 0, 0),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let mut handler_warning: Option<MemoryWarning> = None;
+        execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "candle",
+            1,
+            &budget_below,
+            |_job| false,
+            |_job| {},
+            |_job| {},
+            |job| {
+                handler_warning = job.memory_warning.clone();
+            },
+        )
+        .expect("YuE with omitted quantTier must warn and defer to resolve_audio_tier");
+        let warning = handler_warning.expect("must carry warning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+        assert_eq!(warning.model.as_deref(), Some("yue_en_cot"));
+    }
+
+    #[test]
+    fn sw7423_ac1_yue2_catalog_only_fits_above_and_refuses_before_source_guard_below() {
+        let payload = json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "create",
+                "tier": "q4",
+                "planning": "off",
+                "cfgScale": 1.0,
+                "lyrics": "[verse]\nhello world",
+                "semanticSampling": { "maxTokens": 4000 }
+            }
+        });
+        let registry = crate::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        for (backend, domain) in [
+            ("candle", BudgetDomain::DeviceVram),
+            ("mlx", BudgetDomain::UnifiedMemory),
+        ] {
+            let min = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &JobType::AudioGenerate,
+                    payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("yue2 minimum")
+                .clone();
+
+            // minimum + 1 -> Fits with no warning.
+            let mut job_fit = stub_job(JobType::AudioGenerate, payload.clone());
+            let budget_above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_fit,
+                backend,
+                1,
+                &budget_above,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| assert!(job.memory_warning.is_none()),
+            )
+            .expect("YuE2 at minimum + 1 must fit");
+
+            // minimum - 1 -> Refuses BEFORE source guard, downloader, and evictor!
+            let mut job_under = stub_job(JobType::AudioGenerate, payload.clone());
+            let budget_below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let refusal = execute_pre_guard_sequence_with_stubs(
+                &mut job_under,
+                backend,
+                1,
+                &budget_below,
+                |_job| panic!("AC1 violation: source guard must NOT run on YuE2 early refusal"),
+                |_job| panic!("AC1 violation: downloader must NOT run on YuE2 early refusal"),
+                |_job| panic!("AC1 violation: evictor must NOT run on YuE2 early refusal"),
+                |_job| panic!("AC1 violation: handler must NOT run on YuE2 early refusal"),
+            )
+            .expect_err("YuE2 catalog-only job below minimum must refuse before source guard");
+            assert_eq!(refusal.model.as_deref(), Some("yue2"));
+            assert_eq!(refusal.tier.as_deref(), Some("q4"));
+            assert_eq!(refusal.backend.as_deref(), Some(backend));
+            assert_eq!(refusal.minimum_bytes, Some(min.minimum_bytes));
+            assert_eq!(refusal.budget_bytes, Some(min.minimum_bytes - 1));
+        }
+    }
+
+    #[test]
+    fn sw7423_ac1_yue2_transcription_and_refmod_fit_above_and_warn_before_source_guard_below() {
+        let registry = crate::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        let cases: Vec<(JobType, serde_json::Value, &str, BudgetDomain)> = vec![
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue2",
+                    "yue2": {
+                        "kind": "transcribe",
+                        "sourceAudioAssetId": "asset-rec-1",
+                        "transcription": { "maxSeconds": 120.0 }
+                    }
+                }),
+                "candle",
+                BudgetDomain::HostRam,
+            ),
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue2",
+                    "yue2": {
+                        "kind": "transcribe",
+                        "sourceAudioAssetId": "asset-rec-1",
+                        "transcription": { "maxSeconds": 120.0 }
+                    }
+                }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::RefModCreate,
+                json!({ "projectId": "p1", "refModId": "rm-1" }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::RefModBatchCreate,
+                json!({ "projectId": "p1", "items": [] }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+        ];
+
+        for (job_type, payload, backend, domain) in cases {
+            let min = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &job_type,
+                    payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("resolved minimum")
+                .clone();
+            assert_eq!(min.domain, domain);
+
+            // minimum + 1 -> Fits with no warning.
+            let mut job_fit = stub_job(job_type.clone(), payload.clone());
+            let budget_above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_fit,
+                backend,
+                1,
+                &budget_above,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| assert!(job.memory_warning.is_none()),
+            )
+            .expect("must fit at minimum + 1");
+
+            // minimum - 1 -> Warns before source guard (refusal stays at today's file/media point).
+            let mut job_under = stub_job(job_type.clone(), payload.clone());
+            let budget_below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let mut warning_seen: Option<MemoryWarning> = None;
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_under,
+                backend,
+                1,
+                &budget_below,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| warning_seen = job.memory_warning.clone(),
+            )
+            .expect("deferred lane must warn rather than refuse before source guard");
+            let warning = warning_seen.expect("must carry claim warning");
+            assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+            assert_eq!(warning.minimum_bytes, min.minimum_bytes);
+            assert_eq!(warning.budget_bytes, min.minimum_bytes - 1);
+        }
+    }
+
+    #[test]
+    fn sw7423_ac1_sam3_dataset_upscale_and_model_convert_fit_above_and_warn_without_refusal_below()
+    {
+        let registry = crate::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        let cases: Vec<(JobType, serde_json::Value, &str, BudgetDomain)> = vec![
+            (
+                JobType::ImageSegment,
+                json!({ "sourceAssetId": "a1", "box": [0, 0, 100, 100] }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::DatasetSubjectMask,
+                json!({ "datasetId": "ds1" }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::DatasetUpscale,
+                json!({ "datasetId": "ds1", "factor": 4 }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::ModelConvert,
+                json!({
+                    "modelId": "ltx_2_3_eros",
+                    "sourceRepo": "TenStrip/LTX2.3-10Eros",
+                    "outputDir": "ltx_2_3_eros",
+                    "converter": "ltx_video",
+                    "quantizeBits": 4
+                }),
+                "mlx",
+                BudgetDomain::HostRam,
+            ),
+            (
+                JobType::ModelConvert,
+                json!({
+                    "modelId": "flux2_klein_9b_true_v2",
+                    "sourceRepo": "wikeeyang/flux2",
+                    "outputDir": "flux2",
+                    "converter": "flux2_klein_diffusers"
+                }),
+                "candle",
+                BudgetDomain::HostRam,
+            ),
+        ];
+
+        for (job_type, payload, backend, domain) in cases {
+            let min = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &job_type,
+                    payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("resolved minimum")
+                .clone();
+            assert_eq!(min.domain, domain);
+
+            // Pre-guard at minimum + 1 -> Fits with no warning.
+            let mut job_fit = stub_job(job_type.clone(), payload.clone());
+            let budget_above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_fit,
+                backend,
+                1,
+                &budget_above,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| assert!(job.memory_warning.is_none()),
+            )
+            .expect("must fit at minimum + 1");
+
+            // Pre-guard at minimum - 1 -> Warns (NEVER refuses — zero new refusals per E5).
+            let mut job_under = stub_job(job_type.clone(), payload.clone());
+            let budget_below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min.minimum_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let mut warning_seen: Option<MemoryWarning> = None;
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_under,
+                backend,
+                1,
+                &budget_below,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| warning_seen = job.memory_warning.clone(),
+            )
+            .expect("no-legacy-refusal lane must warn and continue below minimum");
+            let warning = warning_seen.expect("must carry claim warning");
+            assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+            assert_eq!(warning.domain, domain.into());
+            assert_eq!(warning.minimum_bytes, min.minimum_bytes);
+            assert_eq!(warning.budget_bytes, min.minimum_bytes - 1);
+
+            // Handler AdmissionPipeline routing: admits at minimum + 1, warns (never refuses) at minimum - 1.
+            let backend_static: &'static str = if backend == "mlx" { "mlx" } else { "candle" };
+            let (above_out, below_out) = match job_type {
+                JobType::ImageSegment | JobType::DatasetSubjectMask => (
+                    crate::admission::utility::admit_sam3_segmentation(
+                        backend_static,
+                        &min.tier,
+                        min.minimum_bytes,
+                        min.basis,
+                        Some(min.minimum_bytes + 1),
+                    ),
+                    crate::admission::utility::admit_sam3_segmentation(
+                        backend_static,
+                        &min.tier,
+                        min.minimum_bytes,
+                        min.basis,
+                        Some(min.minimum_bytes - 1),
+                    ),
+                ),
+                JobType::DatasetUpscale => (
+                    crate::admission::utility::admit_dataset_upscale(
+                        backend_static,
+                        4,
+                        min.minimum_bytes,
+                        min.basis,
+                        Some(min.minimum_bytes + 1),
+                    ),
+                    crate::admission::utility::admit_dataset_upscale(
+                        backend_static,
+                        4,
+                        min.minimum_bytes,
+                        min.basis,
+                        Some(min.minimum_bytes - 1),
+                    ),
+                ),
+                JobType::ModelConvert => (
+                    crate::admission::utility::admit_model_convert(
+                        &min.model_id,
+                        backend_static,
+                        &min.tier,
+                        min.minimum_bytes,
+                        min.basis,
+                        Some(min.minimum_bytes + 1),
+                    ),
+                    crate::admission::utility::admit_model_convert(
+                        &min.model_id,
+                        backend_static,
+                        &min.tier,
+                        min.minimum_bytes,
+                        min.basis,
+                        Some(min.minimum_bytes - 1),
+                    ),
+                ),
+                _ => unreachable!(),
+            };
+            assert!(
+                above_out.warning().is_none(),
+                "handler must admit above minimum"
+            );
+            let handler_warn = below_out
+                .warning()
+                .expect("handler must admit with warning below minimum (never refuse)");
+            assert_eq!(handler_warn.phase, MemoryWarningPhase::Run);
+            assert_eq!(handler_warn.minimum_bytes, min.minimum_bytes);
+            assert_eq!(handler_warn.budget_bytes, min.minimum_bytes - 1);
+        }
+    }
+
+    #[test]
+    fn sw7423_model_convert_domain_aware_pre_guard_probes_host_ram_not_gpu() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let payload = json!({
+            "modelId": "ltx_2_3_eros",
+            "converter": "ltx_video",
+            "quantizeBits": 4
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let probed_domain = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let probed_clone = probed_domain.clone();
+        let decision = rt.block_on(evaluate_worker_pre_guard_minimum_with_domain_probe(
+            &JobType::ModelConvert,
+            &payload,
+            "candle",
+            1,
+            sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            move |domain| async move {
+                *probed_clone.lock().unwrap() = Some(domain);
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::HostRam, 16 * GIB, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                ))
+            },
+        ));
+        assert_eq!(*probed_domain.lock().unwrap(), Some(BudgetDomain::HostRam));
+        assert!(matches!(decision, PreGuardDecision::Warn { .. }));
+    }
+
+    #[test]
+    fn sw7423_e6_d4_yue2_selects_optimized_controls_at_measured_minimum() {
+        use crate::yue2_admission::{
+            self, Yue2Admission, Yue2ArMode, Yue2Backend, Yue2Budget, Yue2Controls, Yue2Pins,
+            Yue2Planning, Yue2Precision, Yue2Shape, Yue2Tier, Yue2Work,
+        };
+        let shape = Yue2Shape {
+            tier: Yue2Tier::Q4,
+            precision: Yue2Precision::Default,
+            ar: Yue2ArMode::Native,
+            text_tokens: 512,
+            work: Yue2Work::Generate {
+                planning: Yue2Planning::Off,
+                semantic_max_tokens: 4000,
+                cfg: false,
+            },
+            decoder_bytes: 530_546_498,
+            transcription_secs: None,
+            transcriber_bytes: 0,
+            pins: Yue2Pins::default(),
+        };
+        // Live CUDA budget of 6 GiB total / 6 GiB free (4 GiB usable after 2 GiB reserve):
+        // below the legacy analytic estimate (~5+ GiB), but 1 byte above a measured optimized
+        // anchor of 4 GiB - 1 byte -> D4 + E6 admits with optimized controls!
+        let measured_min = 4 * GIB - 1;
+        let budget = Yue2Budget::Dedicated {
+            free_bytes: 6 * GIB,
+            total_bytes: 6 * GIB,
+            reclaimable_bytes: 0,
+            host_available_bytes: None,
+            gpu_id: "0".to_owned(),
+            compute_cap: None,
+        };
+        assert!(matches!(
+            yue2_admission::decide("yue2", &shape, Some(&budget), 0),
+            Yue2Admission::Refuse(_)
+        ));
+        match yue2_admission::decide_with_minimum(
+            "yue2",
+            &shape,
+            Some(&budget),
+            0,
+            Some(measured_min),
+        ) {
+            Yue2Admission::Admit(est) => {
+                assert_eq!(
+                    est.controls,
+                    Yue2Controls::optimized(Yue2Backend::Cuda, Yue2Pins::default()),
+                    "E6: admission at measured minimum must select the cell's optimized composition"
+                );
+                assert!(est.controls.offload_ar);
+                assert_eq!(est.controls.decode_core_frames, 1);
+            }
+            other => {
+                panic!("expected Admit in optimized composition at measured minimum, got {other:?}")
+            }
+        }
     }
 }

@@ -15,9 +15,13 @@
 
 use gen_core::{MemoryCacheState, MemoryStrategy};
 use sceneworks_core::admission::{
-    AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRouteFamily, BudgetDomain,
-    BudgetUnavailable, DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+    AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRouteFamily, AdmittedPlan,
+    BudgetDomain, BudgetUnavailable, DomainBudget, EvidenceBasis, LegacyRefusalVerdict,
+    MarginPolicy, MemoryBudgetSnapshot, MemoryWarning, MemoryWarningPhase, MinimumLookupContext,
+    MinimumRegistry, MinimumResolution, PreGuardRefusalEligibility, RefusalRuleContext,
+    RefusalRuleProvider,
 };
+use sceneworks_core::contracts::{JobSnapshot, JobType, JsonObject};
 
 use sceneworks_core::dataset_batch_describe::{
     TieredDescriber, QWEN38_27B_DESCRIBER_MODEL_ID, QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
@@ -579,4 +583,391 @@ pub fn admit_refmod_extraction(
         EvidenceBasis::Floor,
         &budget,
     )
+}
+
+// ---------------------------------------------------------------------------------------------
+// SW-7423 (MMA-7): RefMod pre-guard deferral + SAM3 / DatasetUpscale / ModelConvert routing
+// ---------------------------------------------------------------------------------------------
+
+/// Deferred-to-lane refusal-rule provider for RefMod extraction (`SW-7423`, `D12`, `E3`).
+///
+/// RefMod's legacy refusal rule (`refmod_engine::{price_extraction,admit_price}`) reads VAE
+/// `config.json`, safetensors headers, and user media files on disk, so it cannot evaluate from
+/// catalog data alone before the source guard. Below-minimum requests emit a warning at claim and
+/// keep today's refusal exactly where it runs today.
+pub struct RefModDeferredRefusalRuleProvider;
+
+impl RefusalRuleProvider for RefModDeferredRefusalRuleProvider {
+    fn lane_id(&self) -> &'static str {
+        "refmod_deferred"
+    }
+
+    fn eligibility(
+        &self,
+        job_type: &JobType,
+        _payload: &JsonObject,
+    ) -> Option<PreGuardRefusalEligibility> {
+        matches!(job_type, JobType::RefModCreate | JobType::RefModBatchCreate)
+            .then_some(PreGuardRefusalEligibility::DeferredToLane)
+    }
+
+    fn evaluate_refusal(&self, _ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+        LegacyRefusalVerdict::Allow
+    }
+}
+
+/// Deferred-to-lane refusal-rule provider for SAM3 segmentation, dataset upscale, and model
+/// convert (`SW-7423`, `D8`, `D9 a`, `E3`, `E5`).
+///
+/// None of these lanes had a memory refusal today, so pre-guard NEVER refuses them: below-minimum
+/// requests carry a [`MemoryWarning`] and continue to run.
+pub struct UtilityMinimumDeferredRefusalRuleProvider;
+
+impl RefusalRuleProvider for UtilityMinimumDeferredRefusalRuleProvider {
+    fn lane_id(&self) -> &'static str {
+        "utility_minimum_deferred"
+    }
+
+    fn eligibility(
+        &self,
+        job_type: &JobType,
+        _payload: &JsonObject,
+    ) -> Option<PreGuardRefusalEligibility> {
+        matches!(
+            job_type,
+            JobType::ImageSegment
+                | JobType::DatasetSubjectMask
+                | JobType::DatasetUpscale
+                | JobType::ModelConvert
+        )
+        .then_some(PreGuardRefusalEligibility::DeferredToLane)
+    }
+
+    fn evaluate_refusal(&self, _ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+        LegacyRefusalVerdict::Allow
+    }
+}
+
+/// Outcome of routing a no-legacy-refusal model utility (SAM3, dataset upscale, model convert)
+/// through [`AdmissionPipeline`] (`SW-7423`, `D8`, `E5`).
+///
+/// Never refuses (zero new refusals): admits cleanly at or above the minimum (or when the probe is
+/// unavailable), and admits with a [`MemoryWarning`] below the minimum.
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
+pub enum UtilityMinimumOutcome {
+    Admit(AdmittedPlan),
+    AdmitWithWarning {
+        refusal: AdmissionRefusal,
+        warning: MemoryWarning,
+    },
+}
+
+impl UtilityMinimumOutcome {
+    #[cfg(test)]
+    pub fn warning(&self) -> Option<&MemoryWarning> {
+        match self {
+            Self::Admit(_) => None,
+            Self::AdmitWithWarning { warning, .. } => Some(warning),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn admit_utility_with_minimum(
+    family: AdmissionRouteFamily,
+    route_id: &str,
+    backend: &'static str,
+    tier: &str,
+    stage_id: &str,
+    domain: BudgetDomain,
+    minimum_bytes: u64,
+    basis: EvidenceBasis,
+    available_bytes: Option<u64>,
+) -> UtilityMinimumOutcome {
+    let probe = match available_bytes {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(domain, avail, 0, 0, 0),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            domain,
+            "utility_minimum_budget_unavailable",
+            format!("{route_id} {backend} memory budget is unavailable"),
+        )),
+    };
+    let budget = SnapshotBackendBudget::single(backend, probe, 0, MarginPolicy::ZERO);
+    match admit_single_stage_bytes(
+        family,
+        AdmissionPhase::Plan,
+        route_id,
+        backend,
+        tier,
+        stage_id,
+        domain,
+        Some(minimum_bytes),
+        basis,
+        MemoryStrategy::Resident,
+        &budget,
+    ) {
+        AdmissionDecision::Admit(plan) => UtilityMinimumOutcome::Admit(plan),
+        AdmissionDecision::Refuse(refusal) => {
+            let budget_bytes = available_bytes.unwrap_or(0);
+            crate::memory_guard::record_active_job_memory_context(
+                Some(minimum_bytes),
+                (budget_bytes > 0).then_some(budget_bytes),
+            );
+            let warning = MemoryWarning::below_minimum(
+                Some(route_id.to_owned()),
+                Some(tier.to_owned()),
+                Some(backend.to_owned()),
+                domain,
+                minimum_bytes,
+                basis,
+                budget_bytes,
+                MemoryWarningPhase::Run,
+            );
+            UtilityMinimumOutcome::AdmitWithWarning { refusal, warning }
+        }
+        AdmissionDecision::NotRouted { .. } => unreachable!("utility minimum candidate is routed"),
+    }
+}
+
+/// Route SAM3 segmentation (`image_segment`, `dataset_subject_mask`) through [`AdmissionPipeline`]
+/// (`AdmissionRouteFamily::Sam3Segmentation`, `SW-7423` / `MMA-7`, `E5`). Never newly refuses.
+pub fn admit_sam3_segmentation(
+    backend: &'static str,
+    tier: &str,
+    minimum_bytes: u64,
+    basis: EvidenceBasis,
+    available_bytes: Option<u64>,
+) -> UtilityMinimumOutcome {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    admit_utility_with_minimum(
+        AdmissionRouteFamily::Sam3Segmentation,
+        "sam3_person_segment",
+        backend,
+        tier,
+        "sam3_segment",
+        domain,
+        minimum_bytes,
+        basis,
+        available_bytes,
+    )
+}
+
+/// Route Real-ESRGAN dataset upscaling (`dataset_upscale`) through [`AdmissionPipeline`]
+/// (`AdmissionRouteFamily::DatasetUpscale`, `SW-7423` / `MMA-7`, `E5`). Never newly refuses.
+pub fn admit_dataset_upscale(
+    backend: &'static str,
+    factor: u8,
+    minimum_bytes: u64,
+    basis: EvidenceBasis,
+    available_bytes: Option<u64>,
+) -> UtilityMinimumOutcome {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let tier = if factor == 4 { "x4" } else { "x2" };
+    admit_utility_with_minimum(
+        AdmissionRouteFamily::DatasetUpscale,
+        "real_esrgan",
+        backend,
+        tier,
+        "dataset_upscale",
+        domain,
+        minimum_bytes,
+        basis,
+        available_bytes,
+    )
+}
+
+/// Route model conversion (`model_convert`) on host memory through [`AdmissionPipeline`]
+/// (`AdmissionRouteFamily::ModelConvert`, `BudgetDomain::HostRam`, `SW-7423` / `MMA-7`, `D9 a`,
+/// `E5`). Never newly refuses.
+pub fn admit_model_convert(
+    model_id: &str,
+    backend: &'static str,
+    tier: &str,
+    minimum_bytes: u64,
+    basis: EvidenceBasis,
+    available_host_bytes: Option<u64>,
+) -> UtilityMinimumOutcome {
+    admit_utility_with_minimum(
+        AdmissionRouteFamily::ModelConvert,
+        model_id,
+        backend,
+        tier,
+        "model_convert_host",
+        BudgetDomain::HostRam,
+        minimum_bytes,
+        basis,
+        available_host_bytes,
+    )
+}
+
+/// Handler-side SAM3 minimum-memory admission check (`SW-7423`, `E5`, `E6`).
+///
+/// Routes through [`admit_sam3_segmentation`] against the live non-evicting budget snapshot,
+/// records active memory context on the MLX guard, and logs a warning if below minimum without
+/// refusing.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) async fn check_sam3_segmentation_admission(
+    settings: &crate::Settings,
+    job: &JobSnapshot,
+) -> Option<UtilityMinimumOutcome> {
+    let backend_str = crate::portable_runtime_backend(settings);
+    let backend: &'static str = if backend_str == "mlx" {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = MinimumRegistry::default_providers();
+    let ctx = MinimumLookupContext::new(&job.job_type, &job.payload, backend, store);
+    let MinimumResolution::Resolved(minimum) = registry.compute(&ctx) else {
+        return None;
+    };
+    let available = if backend == "mlx" {
+        super::budget::probe_mlx_pre_guard_live_snapshot()
+            .await
+            .ok()
+            .and_then(|s| {
+                s.domain(BudgetDomain::UnifiedMemory)
+                    .map(DomainBudget::effective_bytes)
+            })
+    } else {
+        super::budget::probe_candle_pre_guard_snapshot(&settings.gpu_id)
+            .await
+            .ok()
+            .and_then(|s| {
+                s.domain(BudgetDomain::DeviceVram)
+                    .map(DomainBudget::effective_bytes)
+            })
+    };
+    let outcome = admit_sam3_segmentation(
+        backend,
+        &minimum.tier,
+        minimum.minimum_bytes,
+        minimum.basis,
+        available,
+    );
+    if let UtilityMinimumOutcome::AdmitWithWarning { ref warning, .. } = outcome {
+        tracing::warn!(
+            job_id = %job.id,
+            model = %minimum.model_id,
+            tier = %minimum.tier,
+            minimum_bytes = minimum.minimum_bytes,
+            budget_bytes = warning.budget_bytes,
+            "SAM3 segmentation admitted below minimum with warning (E5)"
+        );
+    }
+    Some(outcome)
+}
+
+/// Handler-side dataset upscale minimum-memory admission check (`SW-7423`, `E5`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) async fn check_dataset_upscale_admission(
+    settings: &crate::Settings,
+    job: &JobSnapshot,
+    factor: u8,
+) -> Option<UtilityMinimumOutcome> {
+    let backend_str = crate::portable_runtime_backend(settings);
+    let backend: &'static str = if backend_str == "mlx" {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = MinimumRegistry::default_providers();
+    let ctx = MinimumLookupContext::new(&job.job_type, &job.payload, backend, store);
+    let MinimumResolution::Resolved(minimum) = registry.compute(&ctx) else {
+        return None;
+    };
+    let available = if backend == "mlx" {
+        super::budget::probe_mlx_pre_guard_live_snapshot()
+            .await
+            .ok()
+            .and_then(|s| {
+                s.domain(BudgetDomain::UnifiedMemory)
+                    .map(DomainBudget::effective_bytes)
+            })
+    } else {
+        super::budget::probe_candle_pre_guard_snapshot(&settings.gpu_id)
+            .await
+            .ok()
+            .and_then(|s| {
+                s.domain(BudgetDomain::DeviceVram)
+                    .map(DomainBudget::effective_bytes)
+            })
+    };
+    let outcome = admit_dataset_upscale(
+        backend,
+        factor,
+        minimum.minimum_bytes,
+        minimum.basis,
+        available,
+    );
+    if let UtilityMinimumOutcome::AdmitWithWarning { ref warning, .. } = outcome {
+        tracing::warn!(
+            job_id = %job.id,
+            model = %minimum.model_id,
+            tier = %minimum.tier,
+            minimum_bytes = minimum.minimum_bytes,
+            budget_bytes = warning.budget_bytes,
+            "dataset upscale admitted below minimum with warning (E5)"
+        );
+    }
+    Some(outcome)
+}
+
+/// Handler-side model convert host-memory admission check (`SW-7423`, `D9 a`, `E5`).
+pub(crate) async fn check_model_convert_admission(
+    settings: &crate::Settings,
+    job: &JobSnapshot,
+) -> Option<UtilityMinimumOutcome> {
+    let backend_str = crate::portable_runtime_backend(settings);
+    let backend: &'static str = if backend_str == "mlx" {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = MinimumRegistry::default_providers();
+    let ctx = MinimumLookupContext::new(&job.job_type, &job.payload, backend, store);
+    let MinimumResolution::Resolved(minimum) = registry.compute(&ctx) else {
+        return None;
+    };
+    let available_host = super::budget::probe_host_ram_pre_guard_snapshot()
+        .await
+        .ok()
+        .and_then(|s| {
+            s.domain(BudgetDomain::HostRam)
+                .map(DomainBudget::effective_bytes)
+        });
+    let outcome = admit_model_convert(
+        &minimum.model_id,
+        backend,
+        &minimum.tier,
+        minimum.minimum_bytes,
+        minimum.basis,
+        available_host,
+    );
+    if let UtilityMinimumOutcome::AdmitWithWarning { ref warning, .. } = outcome {
+        tracing::warn!(
+            job_id = %job.id,
+            model = %minimum.model_id,
+            tier = %minimum.tier,
+            minimum_bytes = minimum.minimum_bytes,
+            budget_bytes = warning.budget_bytes,
+            "model convert admitted below host-memory minimum with warning (D9 a / E5)"
+        );
+    }
+    Some(outcome)
 }

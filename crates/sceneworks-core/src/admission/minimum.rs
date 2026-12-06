@@ -14,8 +14,8 @@ use serde_json::Value;
 use crate::contracts::{JobType, JsonObject};
 use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::memory_anchor::{
-    gib_to_bytes, inference_canvas, AnchorBackend, MemoryAnchorStore, ModelQuantKey,
-    OptimizedImageScaleRequest, MLX_OS_APP_RESERVE_GB,
+    gib_to_bytes, inference_canvas, AnchorBackend, AudioAnchorKey, MemoryAnchorStore,
+    ModelQuantKey, OptimizedAudioScaleRequest, OptimizedImageScaleRequest, MLX_OS_APP_RESERVE_GB,
 };
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
@@ -215,11 +215,14 @@ impl MinimumRegistry {
     /// Default provider set for the workspace.
     ///
     /// MMA-1 registers [`ImageMinimumProvider`] and [`IrisTrainingMinimumProvider`].
-    /// Subsequent lane items (`MMA-4`..`MMA-7`) register their providers here.
+    /// MMA-7 registers [`AudioMinimumProvider`] and [`OtherModelMinimumProvider`].
+    /// Subsequent lane items (`MMA-4`..`MMA-6`) register their providers here.
     pub fn default_providers() -> Self {
         Self::new(vec![
             Box::new(ImageMinimumProvider),
             Box::new(IrisTrainingMinimumProvider),
+            Box::new(AudioMinimumProvider),
+            Box::new(OtherModelMinimumProvider),
         ])
     }
 
@@ -535,6 +538,1036 @@ fn iris_training_tier_label(kernel: &str, base_model: &str, config: &TrainingCon
     } else {
         "adapter".to_owned()
     }
+}
+
+// =============================================================================================
+// SW-7423 (MMA-7): Audio (YuE, YuE2, transcription) and remaining model jobs (RefMod, SAM3,
+// dataset upscale, model convert on host memory)
+// =============================================================================================
+
+/// Audio-lane [`MinimumProvider`] (`SW-7423` / `MMA-7`, `E1`, `E2`, `E7`).
+///
+/// Covers:
+/// - YuE (`family == "yue"` / `yue_*`): measured optimized [`AudioMemoryAnchor`] scaled linearly in
+///   tokens, falling back to the catalog-only staged-residency floor until MMA-9 captures anchors.
+/// - YuE2 (`payload.yue2`, non-transcription): measured optimized [`AudioMemoryAnchor`] scaled
+///   linearly in tokens, falling back to the catalog-only optimized-controls floor.
+/// - YuE2 cover transcription (`payload.yue2.kind == "transcribe"`, SheetSage2 + MERT-v2-FullSong):
+///   measured optimized [`AudioMemoryAnchor`] scaled linearly in window tokens/duration, falling
+///   back to the catalog-only host/unified floor.
+/// - Any other audio model carrying a measured optimized [`AudioMemoryAnchor`] in `ctx.store`.
+pub struct AudioMinimumProvider;
+
+impl MinimumProvider for AudioMinimumProvider {
+    fn job_kind(&self) -> MinimumJobKind {
+        MinimumJobKind::Audio
+    }
+
+    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
+        if !matches!(ctx.job_type, JobType::AudioGenerate) {
+            return None;
+        }
+        let backend_key = normalize_backend(ctx.backend)?;
+        let anchor_backend = match backend_key {
+            "mlx" => AnchorBackend::Mlx,
+            "candle" => AnchorBackend::Candle,
+            _ => {
+                return Some(MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::Audio),
+                    reason: format!("unsupported backend {}", ctx.backend),
+                });
+            }
+        };
+
+        // 1. YuE2 (generation, plan, cover, decode, or SheetSage2 transcription).
+        if let Some(yue2_block) = ctx
+            .payload
+            .get(crate::yue2_score::jobs::PAYLOAD_KEY)
+            .filter(|v| !v.is_null())
+        {
+            return Some(compute_yue2_minimum(
+                ctx.payload,
+                yue2_block,
+                backend_key,
+                anchor_backend,
+                ctx.store,
+            ));
+        }
+
+        // 2. YuE1 lyrics-to-song family (`yue_en_cot`, `yue_en_icl`, etc.).
+        if is_yue_audio_payload(ctx.payload) {
+            return Some(compute_yue_minimum(
+                ctx.payload,
+                backend_key,
+                anchor_backend,
+                ctx.store,
+            ));
+        }
+
+        // 3. Generic audio models: resolve only when a measured audio anchor exists (D3).
+        let Some(model_id) = extract_image_model_id(ctx.payload) else {
+            return Some(MinimumResolution::None {
+                job_kind: Some(MinimumJobKind::Audio),
+                reason: "audio payload names no catalog model id".to_owned(),
+            });
+        };
+        let tier = ctx
+            .payload
+            .get("quantTier")
+            .or_else(|| ctx.payload.get("variant"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "default".to_owned());
+        if let Some(store) = ctx.store {
+            let anchors = store.audio_anchors_for(&AudioAnchorKey::new(
+                &model_id,
+                anchor_backend,
+                &tier,
+                None,
+            ));
+            if let Some(opt) = anchors.optimized {
+                let req = ctx
+                    .payload
+                    .get("targetDurationSecs")
+                    .and_then(Value::as_f64)
+                    .map(|secs| OptimizedAudioScaleRequest::from_duration_secs(secs, 50.0))
+                    .unwrap_or_else(|| OptimizedAudioScaleRequest::new(opt.anchor_tokens));
+                if let Some(min_bytes) = opt.scale_optimized_peak(&req) {
+                    let basis = if req.tokens == opt.anchor_tokens && req.batch == 1 {
+                        EvidenceBasis::Measured
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    };
+                    let domain = if anchor_backend == AnchorBackend::Mlx {
+                        BudgetDomain::UnifiedMemory
+                    } else {
+                        BudgetDomain::DeviceVram
+                    };
+                    return Some(MinimumResolution::Resolved(ComputedMinimum {
+                        job_kind: MinimumJobKind::Audio,
+                        model_id,
+                        tier,
+                        backend: backend_key.to_owned(),
+                        domain,
+                        minimum_bytes: min_bytes,
+                        basis,
+                        source_anchor_id: Some(opt.id.clone()),
+                        reserve_rule: MinimumReserveRule::BackendDefault,
+                        exact_replay_pinned: false,
+                        unpriced_overlay: false,
+                    }));
+                }
+            }
+        }
+        Some(MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::Audio),
+            reason: format!("no audio minimum or anchor for {model_id} ({backend_key}/{tier})"),
+        })
+    }
+}
+
+fn is_yue_audio_payload(payload: &JsonObject) -> bool {
+    if payload
+        .get("modelManifestEntry")
+        .and_then(|e| e.get("family"))
+        .and_then(Value::as_str)
+        == Some("yue")
+    {
+        return true;
+    }
+    extract_image_model_id(payload).is_some_and(|id| {
+        matches!(
+            id.as_str(),
+            "yue_en_cot"
+                | "yue_en_icl"
+                | "yue_zh_cot"
+                | "yue_zh_icl"
+                | "yue_jp_kr_cot"
+                | "yue_jp_kr_icl"
+        )
+    })
+}
+
+fn count_yue_lyric_sections(lyrics: &str) -> usize {
+    let bytes = lyrics.as_bytes();
+    let mut i = 0;
+    let mut count = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end] != b']' && bytes[end] != b'[' {
+                end += 1;
+            }
+            if end < bytes.len() && bytes[end] == b']' && end > start {
+                let tag = &lyrics[start..end];
+                if tag.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                    count += 1;
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    count
+}
+
+fn yue_manifest_download_bytes(
+    manifest: Option<&Value>,
+    component: Option<&str>,
+    variant: Option<&str>,
+) -> Option<u64> {
+    let downloads = manifest?.get("downloads")?.as_array()?;
+    downloads
+        .iter()
+        .find(|d| {
+            let co = d.get("coRequisite").and_then(Value::as_bool) == Some(true);
+            let id = d.get("componentId").and_then(Value::as_str);
+            co == component.is_some()
+                && (component.is_none() || id == component)
+                && (variant.is_none() || d.get("variant").and_then(Value::as_str) == variant)
+        })
+        .and_then(|d| {
+            d.get("estimatedSizeBytes")
+                .and_then(Value::as_u64)
+                .or_else(|| d.pointer("/footprint/diskSizeBytes")?.as_u64())
+        })
+        .filter(|&b| b > 0)
+}
+
+fn yue_default_tier_weights(tier: &str) -> (u64, u64, u64) {
+    // Shipped `config/manifests/builtin.models.jsonc` YuE tier sizes (stage1, stage2, xcodec).
+    const XCODEC: u64 = 888_703_120;
+    match tier {
+        "bf16" => (12_456_344_476, 3_932_179_917, XCODEC),
+        "q8" => (7_265_869_349, 2_414_365_844, XCODEC),
+        _ => (4_497_628_709, 1_604_865_100, XCODEC),
+    }
+}
+
+fn compute_yue_minimum(
+    payload: &JsonObject,
+    backend_key: &str,
+    anchor_backend: AnchorBackend,
+    store: Option<&MemoryAnchorStore>,
+) -> MinimumResolution {
+    const STAGE1_LAYERS: u64 = 32;
+    const STAGE1_HEADS: u64 = 32;
+    const STAGE1_KV_HEADS: u64 = 4;
+    const STAGE1_HEAD_DIM: u64 = 128;
+    const STAGE1_CONTEXT: u64 = 16_384;
+    const ATTN_QUERY_CHUNK: u64 = 256;
+    const STAGE1_PREFILL_CHUNK: u64 = 512;
+    const STAGE2_LAYERS: u64 = 32;
+    const STAGE2_KV_HEADS: u64 = 16;
+    const STAGE2_HEAD_DIM: u64 = 128;
+    const STAGE2_HEADS: u64 = 16;
+    const STAGE2_CHUNK_FRAMES: u64 = 300;
+    const STAGE2_BATCH: u64 = 4;
+    const NUM_CODEBOOKS: u64 = 8;
+    const KV_ELEMENT_BYTES: u64 = 2;
+    const DECODE_CHUNK_FRAMES: u64 = 250;
+    const XCODEC_CONTEXT_FRAMES: u64 = 12;
+    const CODEC_SAMPLES_PER_FRAME: u64 = 320;
+    const CODEC_WIDEST_BYTES_PER_SAMPLE: u64 = 64 * 4;
+    const UNIFIED_CODEC_ACTIVATION_TENSORS: u64 = 16;
+    const UNIFIED_CODEC_BYTES_PER_SONG_SEC: u64 = 5_872_026;
+
+    let model_id = extract_image_model_id(payload).unwrap_or_else(|| "yue_en_cot".to_owned());
+    let manifest = payload.get("modelManifestEntry");
+    let tier = payload
+        .get("quantTier")
+        .or_else(|| payload.get("variant"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "q4" | "q8" | "bf16"))
+        .or_else(|| {
+            manifest
+                .and_then(|m| m.get("downloads"))
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|d| d.get("default").and_then(Value::as_bool) == Some(true))
+                        .and_then(|d| d.get("variant"))
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                })
+        })
+        .unwrap_or_else(|| "q4".to_owned());
+    let domain = if anchor_backend == AnchorBackend::Mlx {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+
+    let lyrics = payload.get("lyrics").and_then(Value::as_str).unwrap_or("");
+    let prompt = payload.get("prompt").and_then(Value::as_str).unwrap_or("");
+    let requested_segments = payload
+        .get("segments")
+        .and_then(Value::as_u64)
+        .map(|v| v.min(u64::from(u32::MAX)) as u32)
+        .unwrap_or(2);
+    let sections = u32::try_from(count_yue_lyric_sections(lyrics)).unwrap_or(u32::MAX);
+    let segments = requested_segments.min(sections).max(1);
+    let max_new_tokens = payload
+        .get("maxNewTokensPerSegment")
+        .and_then(Value::as_u64)
+        .map(|v| v.min(u64::from(u32::MAX)) as u32)
+        .unwrap_or(3_000);
+    let guidance_enabled = payload.get("guidanceEnabled").and_then(Value::as_bool);
+    let guidance = payload.get("guidance").and_then(Value::as_f64);
+    let cfg = guidance_enabled != Some(false) && guidance.is_none_or(|g| g > 1.0);
+    let batch: u64 = if cfg { 2 } else { 1 };
+
+    let icl_mode = payload
+        .get("iclMode")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let (icl_tokens, icl_end_secs) = if let Some(ref mode) = icl_mode {
+        let tracks: u64 = if mode == "single" { 1 } else { 2 };
+        let start = payload
+            .get("iclStartSecs")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let end = payload
+            .get("iclEndSecs")
+            .and_then(Value::as_f64)
+            .unwrap_or(30.0)
+            .max(0.0);
+        let window = (end - start).max(0.0);
+        let tokens = (window * 50.0).ceil() as u64 * tracks;
+        (tokens, Some(end))
+    } else {
+        (0, None)
+    };
+
+    let prompt_tokens = 64u64
+        + prompt.len() as u64
+        + 2 * lyrics.len() as u64
+        + 32 * u64::from(segments)
+        + icl_tokens;
+    let generated = u64::from(segments) * (u64::from(max_new_tokens) + 1);
+    let positions = prompt_tokens.saturating_add(generated).min(STAGE1_CONTEXT);
+
+    // 1. Measured optimized audio anchor if present (`E1`, `E2`, `E7`).
+    if let Some(store) = store {
+        let anchors =
+            store.audio_anchors_for(&AudioAnchorKey::new(&model_id, anchor_backend, &tier, None));
+        if let Some(opt) = anchors.optimized {
+            let req = OptimizedAudioScaleRequest::new(positions).with_batch(batch as u32);
+            if let Some(min_bytes) = opt.scale_optimized_peak(&req) {
+                let basis = if positions == opt.anchor_tokens && batch == 1 {
+                    EvidenceBasis::Measured
+                } else {
+                    EvidenceBasis::AnchorDerived
+                };
+                return MinimumResolution::Resolved(ComputedMinimum {
+                    job_kind: MinimumJobKind::Audio,
+                    model_id,
+                    tier,
+                    backend: backend_key.to_owned(),
+                    domain,
+                    minimum_bytes: min_bytes,
+                    basis,
+                    source_anchor_id: Some(opt.id.clone()),
+                    reserve_rule: MinimumReserveRule::BackendDefault,
+                    exact_replay_pinned: false,
+                    unpriced_overlay: false,
+                });
+            }
+        }
+    }
+
+    // 2. Catalog-only YuE floor (exact mirror of `yue_admission::estimate`, `E10`).
+    let (def_s1, def_s2, def_codec) = yue_default_tier_weights(&tier);
+    let stage1 = yue_manifest_download_bytes(manifest, None, Some(&tier)).unwrap_or(def_s1);
+    let stage2 =
+        yue_manifest_download_bytes(manifest, Some("stage2"), Some(&tier)).unwrap_or(def_s2);
+    let codec = yue_manifest_download_bytes(manifest, Some("xcodec"), None).unwrap_or(def_codec);
+
+    let kv1 = 2
+        * STAGE1_LAYERS
+        * STAGE1_KV_HEADS
+        * STAGE1_HEAD_DIM
+        * KV_ELEMENT_BYTES
+        * batch
+        * positions;
+    let scores1 =
+        3 * batch * STAGE1_HEADS * ATTN_QUERY_CHUNK.min(positions) * positions * KV_ELEMENT_BYTES;
+    let ws1 = if cfg {
+        let prefill =
+            batch * STAGE1_PREFILL_CHUNK.min(positions) * positions * (4 + KV_ELEMENT_BYTES);
+        let step = batch * positions * KV_ELEMENT_BYTES;
+        scores1 + prefill + step
+    } else {
+        scores1
+    };
+
+    let frames = (u64::from(segments) * u64::from(max_new_tokens) / 2).max(1);
+    let rows2 = frames.div_ceil(STAGE2_CHUNK_FRAMES).clamp(1, STAGE2_BATCH);
+    let chunk2 = frames.min(STAGE2_CHUNK_FRAMES);
+    let cap2 = chunk2 + 3 + NUM_CODEBOOKS * chunk2 - 1;
+    let kv2 =
+        2 * STAGE2_LAYERS * STAGE2_KV_HEADS * STAGE2_HEAD_DIM * KV_ELEMENT_BYTES * rows2 * cap2;
+    let prefix2 = chunk2 + 4;
+    let ws2 = 3 * rows2 * STAGE2_HEADS * ATTN_QUERY_CHUNK.min(prefix2) * prefix2 * KV_ELEMENT_BYTES;
+
+    let scale_u64 = |bytes: u64, factor: f64| -> u64 { (bytes as f64 * factor).ceil() as u64 };
+    let unified = anchor_backend == AnchorBackend::Mlx;
+    let floor_bytes = if unified {
+        let load_factor = if tier == "bf16" { 1.25 } else { 2.05 };
+        let icl_bytes = icl_end_secs.map_or(0, |secs| {
+            ((1.9 + 0.011 * secs.max(0.0)) * BYTES_PER_GIB as f64).ceil() as u64
+        });
+        let s1_run = stage1 + kv1 + ws1 + scale_u64(kv1 + ws1, 1.0);
+        let s1_load = stage1 + scale_u64(stage1, load_factor - 1.0);
+        let s1_peak = icl_bytes + s1_run.max(s1_load);
+        let s2_peak = icl_bytes + scale_u64(stage1, 0.6) + stage2 + kv2 + ws2;
+        let window = frames.min(DECODE_CHUNK_FRAMES + 2 * XCODEC_CONTEXT_FRAMES);
+        let widest = window * CODEC_SAMPLES_PER_FRAME * CODEC_WIDEST_BYTES_PER_SAMPLE;
+        let codec_act = UNIFIED_CODEC_ACTIVATION_TENSORS
+            .saturating_mul(widest.next_power_of_two())
+            .saturating_add(
+                (frames as f64 / 50.0 * UNIFIED_CODEC_BYTES_PER_SONG_SEC as f64).ceil() as u64,
+            );
+        let codec_peak = codec + scale_u64(stage2, 0.35) + codec_act;
+        s1_peak.max(s2_peak).max(codec_peak)
+    } else {
+        let s2_non_kv_gib = match tier.as_str() {
+            "bf16" => 0.14,
+            "q8" => 0.32,
+            _ => 0.29,
+        };
+        let s2_non_kv = (s2_non_kv_gib * BYTES_PER_GIB as f64).ceil() as u64;
+        let s1_peak = stage1 + kv1 + ws1 + scale_u64(kv1 + ws1, 0.05);
+        let s2_peak = stage2 + kv2 + ws2 + scale_u64(kv2 + ws2, 0.05) + s2_non_kv;
+        s1_peak.max(s2_peak).max(codec)
+    };
+
+    MinimumResolution::Resolved(ComputedMinimum {
+        job_kind: MinimumJobKind::Audio,
+        model_id,
+        tier,
+        backend: backend_key.to_owned(),
+        domain,
+        minimum_bytes: floor_bytes,
+        basis: EvidenceBasis::Floor,
+        source_anchor_id: None,
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    })
+}
+
+fn compute_yue2_minimum(
+    payload: &JsonObject,
+    yue2_block: &Value,
+    backend_key: &str,
+    anchor_backend: AnchorBackend,
+    store: Option<&MemoryAnchorStore>,
+) -> MinimumResolution {
+    use crate::yue2_score::jobs::{
+        ComputePolicy, ComputePrecision, Planning, Yue2JobKind, Yue2JobSpec, ABC_TOKEN_DEFAULTS,
+        CONTEXT_TOKENS, MODEL_ID, SEMANTIC_TOKEN_DEFAULTS, TRANSCRIPTION_WINDOW_SECONDS,
+    };
+
+    let Ok(spec) = serde_json::from_value::<Yue2JobSpec>(yue2_block.clone()) else {
+        return MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::Audio),
+            reason: "yue2 payload block could not be parsed".to_owned(),
+        };
+    };
+
+    // Case A: SheetSage2 + MERT-v2-FullSong transcription (`kind == "transcribe"`).
+    if spec.kind == Yue2JobKind::Transcribe {
+        let model_id = "yue2_transcription".to_owned();
+        let tier = "f32".to_owned();
+        let domain = if anchor_backend == AnchorBackend::Mlx {
+            BudgetDomain::UnifiedMemory
+        } else {
+            BudgetDomain::HostRam
+        };
+        let reserve_rule = if anchor_backend == AnchorBackend::Mlx {
+            MinimumReserveRule::BackendDefault
+        } else {
+            MinimumReserveRule::IncludedInMinimum
+        };
+        let window_secs = spec
+            .transcription
+            .and_then(|t| t.max_seconds)
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(|s| s.clamp(1.0, TRANSCRIPTION_WINDOW_SECONDS).ceil() as u64)
+            .unwrap_or(TRANSCRIPTION_WINDOW_SECONDS as u64);
+        let tokens = window_secs.saturating_mul(25); // MERT-v2 25 Hz frames/s.
+
+        if let Some(store) = store {
+            let anchors = store.audio_anchors_for(&AudioAnchorKey::new(
+                &model_id,
+                anchor_backend,
+                &tier,
+                Some("transcribe"),
+            ));
+            if let Some(opt) = anchors.optimized {
+                let req = OptimizedAudioScaleRequest::new(tokens);
+                if let Some(min_bytes) = opt.scale_optimized_peak(&req) {
+                    let basis = if tokens == opt.anchor_tokens {
+                        EvidenceBasis::Measured
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    };
+                    return MinimumResolution::Resolved(ComputedMinimum {
+                        job_kind: MinimumJobKind::Audio,
+                        model_id,
+                        tier,
+                        backend: backend_key.to_owned(),
+                        domain,
+                        minimum_bytes: min_bytes,
+                        basis,
+                        source_anchor_id: Some(opt.id.clone()),
+                        reserve_rule,
+                        exact_replay_pinned: false,
+                        unpriced_overlay: false,
+                    });
+                }
+            }
+        }
+
+        // Catalog-only transcription floor: SheetSage2 + MERT-v2 weights + 1-window activations
+        // (exact mirror of `yue2_admission::transcription_terms`).
+        let weights = yue2_transcriber_catalog_bytes(payload.get("modelManifestEntry"));
+        let frames = tokens;
+        let encoder = 3u64
+            .saturating_mul(16)
+            .saturating_mul(512u64.min(frames))
+            .saturating_mul(frames)
+            .saturating_mul(4)
+            .saturating_add((4 * 1024 + 4 * 4096) * frames * 4);
+        let floor_bytes = weights.saturating_add(encoder);
+
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::Audio,
+            model_id,
+            tier,
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes: floor_bytes,
+            basis: EvidenceBasis::Floor,
+            source_anchor_id: None,
+            reserve_rule,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        });
+    }
+
+    // Case B: YuE2 song synthesis / plan / cover / decode.
+    let model_id = MODEL_ID.to_owned();
+    let tier = spec
+        .tier
+        .map(|t| t.as_str().to_owned())
+        .unwrap_or_else(|| "bf16".to_owned());
+    let mode = spec.kind.as_str();
+    let domain = if anchor_backend == AnchorBackend::Mlx {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let context = u64::from(CONTEXT_TOKENS);
+    let prompt_bytes = 256u64
+        + spec.style.as_deref().map_or(0, str::len) as u64
+        + spec.lyrics.as_deref().map_or(0, str::len) as u64;
+    let abc_max = spec
+        .score_sampling
+        .and_then(|s| s.max_tokens)
+        .map(u64::from)
+        .unwrap_or_else(|| u64::from(ABC_TOKEN_DEFAULTS.1));
+    let sem_max = spec
+        .semantic_sampling
+        .and_then(|s| s.max_tokens)
+        .map(u64::from)
+        .unwrap_or_else(|| u64::from(SEMANTIC_TOKEN_DEFAULTS.1));
+    let planning_off = spec.planning == Some(Planning::Off);
+    let supplied_score_bytes = spec
+        .score
+        .as_deref()
+        .or_else(|| spec.cover.as_ref().and_then(|c| c.score.as_deref()))
+        .map_or(0, str::len) as u64;
+    let cfg = spec.cfg_scale.is_none_or(|scale| scale > 1.0);
+    let tokens = match spec.kind {
+        Yue2JobKind::Plan => prompt_bytes.saturating_add(abc_max).min(context),
+        Yue2JobKind::Decode => sem_max.min(context),
+        _ => {
+            let abc_part = if planning_off {
+                0
+            } else if supplied_score_bytes > 0 {
+                supplied_score_bytes
+            } else {
+                abc_max
+            };
+            prompt_bytes
+                .saturating_add(abc_part)
+                .saturating_add(sem_max)
+                .min(context)
+        }
+    }
+    .max(1);
+
+    // 1. Measured optimized audio anchor if present (`E1`, `E2`, `E7`).
+    if let Some(store) = store {
+        let anchors = store.audio_anchors_for(&AudioAnchorKey::new(
+            &model_id,
+            anchor_backend,
+            &tier,
+            Some(mode),
+        ));
+        if let Some(opt) = anchors.optimized {
+            let batch = if cfg && !matches!(spec.kind, Yue2JobKind::Plan | Yue2JobKind::Decode) {
+                2
+            } else {
+                1
+            };
+            let req = OptimizedAudioScaleRequest::new(tokens).with_batch(batch);
+            if let Some(min_bytes) = opt.scale_optimized_peak(&req) {
+                let basis = if tokens == opt.anchor_tokens && batch == 1 && opt.mode == mode {
+                    EvidenceBasis::Measured
+                } else {
+                    EvidenceBasis::AnchorDerived
+                };
+                return MinimumResolution::Resolved(ComputedMinimum {
+                    job_kind: MinimumJobKind::Audio,
+                    model_id,
+                    tier,
+                    backend: backend_key.to_owned(),
+                    domain,
+                    minimum_bytes: min_bytes,
+                    basis,
+                    source_anchor_id: Some(opt.id.clone()),
+                    reserve_rule: MinimumReserveRule::BackendDefault,
+                    exact_replay_pinned: false,
+                    unpriced_overlay: false,
+                });
+            }
+        }
+    }
+
+    // 2. Catalog-only YuE2 optimized-composition floor (matches `yue2_admission::estimate` at
+    //    tightest equivalent controls: smallest NAR attention chunk, AR offload on CUDA, 1-frame
+    //    decode tile when free).
+    let fp32 = spec.compute_policy == Some(ComputePolicy::Fp32)
+        || spec.precision == Some(ComputePrecision::Fp32);
+    let dense_bytes: u64 = if fp32 { 4 } else { 2 };
+    let weights_bytes = match (tier.as_str(), fp32) {
+        ("q4", false) => 2_658_814_800u64,
+        ("q4", true) => 3_800_000_000u64,
+        ("q8", false) => 4_259_655_808u64,
+        ("q8", true) => 5_400_000_000u64,
+        (_, true) => 14_522_736_896u64,
+        (_, false) => 7_264_046_963u64,
+    };
+    let kv_bytes = |pos: u64| -> u64 { 28u64 * 2 * 8 * 128 * pos.min(context) * dense_bytes };
+    let metal_kv_pad = |pos: u64| -> u64 {
+        let tensor = 8u64 * 128 * pos.min(context) * dense_bytes;
+        28u64 * 2 * (tensor.next_power_of_two() - tensor)
+    };
+    let ar_ws = |pos: u64| -> u64 {
+        3u64 * 16 * 256u64 * pos.min(context) * dense_bytes
+            + 3 * 512 * 6144 * dense_bytes
+            + 4 * 512 * 2048 * dense_bytes
+            + 4 * 184_704 * 4
+    };
+    let ggml_transient = |rows: u64| -> u64 {
+        if tier == "bf16" {
+            0
+        } else {
+            rows * (2048 + 6144) * 4
+        }
+    };
+    let branches: u64 = if cfg && !matches!(spec.kind, Yue2JobKind::Plan | Yue2JobKind::Decode) {
+        2
+    } else {
+        1
+    };
+    let mut semantic_peak = weights_bytes
+        .saturating_add(branches.saturating_mul(kv_bytes(tokens)))
+        .saturating_add(ar_ws(tokens))
+        .saturating_add(ggml_transient(512u64.min(tokens)));
+    if anchor_backend == AnchorBackend::Mlx {
+        semantic_peak = semantic_peak.saturating_add(branches.saturating_mul(metal_kv_pad(tokens)));
+    }
+    let load_peak = if anchor_backend == AnchorBackend::Candle && fp32 {
+        weights_bytes.saturating_add(BYTES_PER_GIB)
+    } else {
+        weights_bytes
+    };
+    // Decode peak at 1-frame tile core (optimized composition): weights + 1 GiB decode reserve +
+    // tile activation (min(33, song_frames) * 28 MiB) + waveform.
+    let decode_peak = if matches!(spec.kind, Yue2JobKind::Plan) {
+        0
+    } else {
+        let song_frames = sem_max.min(context).max(1);
+        let tile_frames = 33u64.min(song_frames);
+        let waveform = song_frames * (3 * 1920 * 2 * 4 + 64 * 4);
+        weights_bytes
+            .saturating_add(BYTES_PER_GIB)
+            .saturating_add(tile_frames * (28 << 20))
+            .saturating_add(waveform)
+    };
+    let mut floor_bytes = semantic_peak.max(load_peak).max(decode_peak);
+    if anchor_backend == AnchorBackend::Mlx {
+        // Metal process/allocator reserve (`METAL_PROCESS_RESERVE_BYTES` = 2.25 GiB) + optional
+        // explicit-FP32 Metal MoT allowance (3 GiB).
+        floor_bytes = floor_bytes.saturating_add(9 << 28);
+        if fp32 {
+            floor_bytes = floor_bytes.saturating_add(3 * BYTES_PER_GIB);
+        }
+    }
+
+    MinimumResolution::Resolved(ComputedMinimum {
+        job_kind: MinimumJobKind::Audio,
+        model_id,
+        tier,
+        backend: backend_key.to_owned(),
+        domain,
+        minimum_bytes: floor_bytes,
+        basis: EvidenceBasis::Floor,
+        source_anchor_id: None,
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    })
+}
+
+fn yue2_transcriber_catalog_bytes(manifest: Option<&Value>) -> u64 {
+    const PINNED_SHEETSAGE2_AND_MERT_BYTES: u64 = 228_772_419 + 2_529_845_146;
+    let Some(components) = manifest
+        .and_then(|m| m.get("conditionalComponents"))
+        .and_then(Value::as_array)
+    else {
+        return PINNED_SHEETSAGE2_AND_MERT_BYTES;
+    };
+    let sum: u64 = components
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.get("componentId").and_then(Value::as_str),
+                Some("yue2_sheetsage2" | "yue2_mert_v2_fullsong")
+            )
+        })
+        .filter_map(|c| c.get("estimatedSizeBytes").and_then(Value::as_u64))
+        .sum();
+    if sum > 0 {
+        sum
+    } else {
+        PINNED_SHEETSAGE2_AND_MERT_BYTES
+    }
+}
+
+/// Remaining model-job [`MinimumProvider`] (`SW-7423` / `MMA-7`, `E3`, `E5`, `D9 a`).
+///
+/// Covers:
+/// - RefMod (`RefModCreate`, `RefModBatchCreate`): MiniMax-H3 video VAE encoder minimum.
+/// - SAM3 segmentation (`ImageSegment`, `DatasetSubjectMask`): SAM3 checkpoint minimum.
+/// - Dataset upscale (`DatasetUpscale`): Real-ESRGAN ONNX tiled minimum.
+/// - Model convert (`ModelConvert`, `D9 a`): host-memory minimum on [`BudgetDomain::HostRam`].
+pub struct OtherModelMinimumProvider;
+
+impl MinimumProvider for OtherModelMinimumProvider {
+    fn job_kind(&self) -> MinimumJobKind {
+        MinimumJobKind::OtherModel
+    }
+
+    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
+        match ctx.job_type {
+            JobType::RefModCreate | JobType::RefModBatchCreate => {
+                Some(compute_refmod_minimum(ctx.backend, ctx.store))
+            }
+            JobType::ImageSegment | JobType::DatasetSubjectMask => {
+                Some(compute_sam3_minimum(ctx.backend, ctx.store))
+            }
+            JobType::DatasetUpscale => Some(compute_dataset_upscale_minimum(
+                ctx.payload,
+                ctx.backend,
+                ctx.store,
+            )),
+            JobType::ModelConvert => Some(compute_model_convert_minimum(ctx.payload, ctx.backend)),
+            _ => None,
+        }
+    }
+}
+
+fn compute_refmod_minimum(backend: &str, store: Option<&MemoryAnchorStore>) -> MinimumResolution {
+    // MiniMax-H3 video VAE BF16 weights (`2_336_975_375` B) + 384 MiB tiled encode workspace.
+    const REFMOD_VAE_FLOOR_BYTES: u64 = 2_336_975_375 + (384 << 20);
+    let Some(backend_key) = normalize_backend(backend) else {
+        return MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::OtherModel),
+            reason: format!("unsupported backend {backend}"),
+        };
+    };
+    let anchor_backend = if backend_key == "mlx" {
+        AnchorBackend::Mlx
+    } else {
+        AnchorBackend::Candle
+    };
+    let domain = if anchor_backend == AnchorBackend::Mlx {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    if let Some(opt) = store.and_then(|s| {
+        s.optimized_anchor_for(&ModelQuantKey::image(
+            "minimax_h3_refmod",
+            anchor_backend,
+            "fp16",
+        ))
+    }) {
+        let peak = opt
+            .phase_active_peak_bytes
+            .conditioning
+            .max(opt.phase_active_peak_bytes.denoise)
+            .max(opt.phase_active_peak_bytes.decode);
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::OtherModel,
+            model_id: "minimax_h3_refmod".to_owned(),
+            tier: "fp16".to_owned(),
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes: peak,
+            basis: EvidenceBasis::Measured,
+            source_anchor_id: Some(opt.id.clone()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        });
+    }
+    MinimumResolution::Resolved(ComputedMinimum {
+        job_kind: MinimumJobKind::OtherModel,
+        model_id: "minimax_h3_refmod".to_owned(),
+        tier: "fp16".to_owned(),
+        backend: backend_key.to_owned(),
+        domain,
+        minimum_bytes: REFMOD_VAE_FLOOR_BYTES,
+        basis: EvidenceBasis::Floor,
+        source_anchor_id: None,
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    })
+}
+
+fn compute_sam3_minimum(backend: &str, store: Option<&MemoryAnchorStore>) -> MinimumResolution {
+    // MLX quantizes SAM3 to Q8 (~0.9 GB weights + parse/ViT 1008^2 working set -> 2 GiB floor).
+    // Candle runs dense F32 (`model.safetensors` 3.44 GB + ViT 1008^2 working set -> 4 GiB floor).
+    const SAM3_MLX_Q8_FLOOR_BYTES: u64 = 2 * BYTES_PER_GIB;
+    const SAM3_CANDLE_F32_FLOOR_BYTES: u64 = 4 * BYTES_PER_GIB;
+    let Some(backend_key) = normalize_backend(backend) else {
+        return MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::OtherModel),
+            reason: format!("unsupported backend {backend}"),
+        };
+    };
+    let (anchor_backend, domain, tier, floor_bytes) = if backend_key == "mlx" {
+        (
+            AnchorBackend::Mlx,
+            BudgetDomain::UnifiedMemory,
+            "q8",
+            SAM3_MLX_Q8_FLOOR_BYTES,
+        )
+    } else {
+        (
+            AnchorBackend::Candle,
+            BudgetDomain::DeviceVram,
+            "f32",
+            SAM3_CANDLE_F32_FLOOR_BYTES,
+        )
+    };
+    if let Some(opt) = store.and_then(|s| {
+        s.optimized_anchor_for(&ModelQuantKey::image(
+            "sam3_person_segment",
+            anchor_backend,
+            tier,
+        ))
+    }) {
+        let peak = opt
+            .phase_active_peak_bytes
+            .conditioning
+            .max(opt.phase_active_peak_bytes.denoise)
+            .max(opt.phase_active_peak_bytes.decode);
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::OtherModel,
+            model_id: "sam3_person_segment".to_owned(),
+            tier: tier.to_owned(),
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes: peak,
+            basis: EvidenceBasis::Measured,
+            source_anchor_id: Some(opt.id.clone()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        });
+    }
+    MinimumResolution::Resolved(ComputedMinimum {
+        job_kind: MinimumJobKind::OtherModel,
+        model_id: "sam3_person_segment".to_owned(),
+        tier: tier.to_owned(),
+        backend: backend_key.to_owned(),
+        domain,
+        minimum_bytes: floor_bytes,
+        basis: EvidenceBasis::Floor,
+        source_anchor_id: None,
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    })
+}
+
+fn compute_dataset_upscale_minimum(
+    payload: &JsonObject,
+    backend: &str,
+    store: Option<&MemoryAnchorStore>,
+) -> MinimumResolution {
+    const REAL_ESRGAN_X2_FLOOR_BYTES: u64 = 512 << 20;
+    const REAL_ESRGAN_X4_FLOOR_BYTES: u64 = BYTES_PER_GIB;
+    let Some(backend_key) = normalize_backend(backend) else {
+        return MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::OtherModel),
+            reason: format!("unsupported backend {backend}"),
+        };
+    };
+    let anchor_backend = if backend_key == "mlx" {
+        AnchorBackend::Mlx
+    } else {
+        AnchorBackend::Candle
+    };
+    let domain = if anchor_backend == AnchorBackend::Mlx {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let factor = payload.get("factor").and_then(Value::as_u64).unwrap_or(2);
+    let (tier, floor_bytes) = if factor == 4 {
+        ("x4", REAL_ESRGAN_X4_FLOOR_BYTES)
+    } else {
+        ("x2", REAL_ESRGAN_X2_FLOOR_BYTES)
+    };
+    if let Some(opt) = store.and_then(|s| {
+        s.optimized_anchor_for(&ModelQuantKey::image("real_esrgan", anchor_backend, tier))
+    }) {
+        let peak = opt
+            .phase_active_peak_bytes
+            .conditioning
+            .max(opt.phase_active_peak_bytes.denoise)
+            .max(opt.phase_active_peak_bytes.decode);
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::OtherModel,
+            model_id: "real_esrgan".to_owned(),
+            tier: tier.to_owned(),
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes: peak,
+            basis: EvidenceBasis::Measured,
+            source_anchor_id: Some(opt.id.clone()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        });
+    }
+    MinimumResolution::Resolved(ComputedMinimum {
+        job_kind: MinimumJobKind::OtherModel,
+        model_id: "real_esrgan".to_owned(),
+        tier: tier.to_owned(),
+        backend: backend_key.to_owned(),
+        domain,
+        minimum_bytes: floor_bytes,
+        basis: EvidenceBasis::Floor,
+        source_anchor_id: None,
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    })
+}
+
+fn compute_model_convert_minimum(payload: &JsonObject, backend: &str) -> MinimumResolution {
+    let model_id = extract_image_model_id(payload).unwrap_or_else(|| "model_convert".to_owned());
+    let converter = payload
+        .get("converter")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let quantize_bits = payload.get("quantizeBits").and_then(Value::as_u64);
+    let backend_label = normalize_backend(backend).unwrap_or("host");
+
+    let (tier, floor_bytes) = match converter {
+        "ltx_video" => {
+            let bits = quantize_bits.unwrap_or(4);
+            if bits >= 16 {
+                ("bf16".to_owned(), 48 * BYTES_PER_GIB)
+            } else if bits >= 8 {
+                ("q8".to_owned(), 32 * BYTES_PER_GIB)
+            } else {
+                ("q4".to_owned(), 24 * BYTES_PER_GIB)
+            }
+        }
+        "flux2_dev_quant" => {
+            let bits = quantize_bits.unwrap_or(4);
+            (format!("q{bits}"), 35 * BYTES_PER_GIB)
+        }
+        "flux2_klein_diffusers" => ("bf16".to_owned(), 20 * BYTES_PER_GIB),
+        "sd3_5_large_quant" | "sd3_5_large_turbo_quant" => {
+            let bits = quantize_bits.unwrap_or(8);
+            (format!("q{bits}"), 16 * BYTES_PER_GIB)
+        }
+        "sd3_5_medium_quant" => {
+            let bits = quantize_bits.unwrap_or(8);
+            (format!("q{bits}"), 6 * BYTES_PER_GIB)
+        }
+        "anima_quant" => ("matrix".to_owned(), 6 * BYTES_PER_GIB),
+        "supra2_img" => ("bf16".to_owned(), 4 * BYTES_PER_GIB),
+        _ => {
+            // Fall back to manifest download size if supplied, else abstain (D3).
+            let manifest_size = payload
+                .get("modelManifestEntry")
+                .and_then(|e| e.get("downloads"))
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter()
+                        .filter(|d| d.get("coRequisite").and_then(Value::as_bool) != Some(true))
+                        .filter_map(|d| d.get("estimatedSizeBytes").and_then(Value::as_u64))
+                        .max()
+                })
+                .filter(|&b| b > 0);
+            let Some(bytes) = manifest_size else {
+                return MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::OtherModel),
+                    reason: format!(
+                        "no host-memory convert minimum declared for {model_id} (converter={converter:?})"
+                    ),
+                };
+            };
+            let tier = quantize_bits
+                .map(|b| format!("q{b}"))
+                .unwrap_or_else(|| "host".to_owned());
+            (tier, bytes)
+        }
+    };
+
+    MinimumResolution::Resolved(ComputedMinimum {
+        job_kind: MinimumJobKind::OtherModel,
+        model_id,
+        tier,
+        backend: backend_label.to_owned(),
+        domain: BudgetDomain::HostRam,
+        minimum_bytes: floor_bytes,
+        basis: EvidenceBasis::Floor,
+        source_anchor_id: None,
+        reserve_rule: MinimumReserveRule::IncludedInMinimum,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    })
 }
 
 /// Whether today's refusal rule for a lane can evaluate from catalog data alone before the source
@@ -1925,5 +2958,294 @@ mod tests {
             .clone();
         assert!(unpriced_min.unpriced_overlay);
         assert_eq!(unpriced_min.minimum_bytes, base_min.minimum_bytes);
+    }
+
+    #[test]
+    fn sw7423_audio_minimum_provider_scales_measured_anchor_linearly_in_tokens_for_yue_yue2_and_transcription(
+    ) {
+        use crate::memory_anchor::{AnchorRole, AudioMemoryAnchor};
+
+        let mut store = packaged_memory_anchors()
+            .expect("packaged store loads")
+            .clone();
+        store.audio_anchors = vec![
+            AudioMemoryAnchor {
+                id: "yue_en_cot:candle:q4:generate:opt".to_owned(),
+                model_id: "yue_en_cot".to_owned(),
+                backend: AnchorBackend::Candle,
+                tier: "q4".to_owned(),
+                mode: "generate".to_owned(),
+                anchor_role: AnchorRole::Optimized,
+                anchor_tokens: 3_100,
+                anchor_duration_secs: Some(30),
+                peak_bytes: 5_500_000_000,
+                host_peak_bytes: None,
+                bytes_per_token: 65_536,
+                fixed_floor_bytes: Some(4_500_000_000),
+                max_tokens: Some(16_384),
+                source: None,
+            },
+            AudioMemoryAnchor {
+                id: "yue2:mlx:q4:create:opt".to_owned(),
+                model_id: "yue2".to_owned(),
+                backend: AnchorBackend::Mlx,
+                tier: "q4".to_owned(),
+                mode: "create".to_owned(),
+                anchor_role: AnchorRole::Optimized,
+                anchor_tokens: 4_000,
+                anchor_duration_secs: None,
+                peak_bytes: 6_200_000_000,
+                host_peak_bytes: None,
+                bytes_per_token: 114_688,
+                fixed_floor_bytes: Some(2_700_000_000),
+                max_tokens: Some(24_576),
+                source: None,
+            },
+            AudioMemoryAnchor {
+                id: "yue2_transcription:candle:f32:transcribe:opt".to_owned(),
+                model_id: "yue2_transcription".to_owned(),
+                backend: AnchorBackend::Candle,
+                tier: "f32".to_owned(),
+                mode: "transcribe".to_owned(),
+                anchor_role: AnchorRole::ResidentAndOptimized,
+                anchor_tokens: 7_500, // 300 s * 25 Hz
+                anchor_duration_secs: Some(300),
+                peak_bytes: 4_100_000_000,
+                host_peak_bytes: None,
+                bytes_per_token: 131_072,
+                fixed_floor_bytes: Some(2_800_000_000),
+                max_tokens: Some(7_500),
+                source: None,
+            },
+        ];
+
+        let registry = MinimumRegistry::default_providers();
+
+        // 1. YuE: larger maxNewTokensPerSegment scales linearly above smaller.
+        let yue_small = json_obj(json!({
+            "model": "yue_en_cot",
+            "quantTier": "q4",
+            "guidanceEnabled": false,
+            "segments": 1,
+            "maxNewTokensPerSegment": 1500,
+            "prompt": "pop",
+            "lyrics": "[verse]\nhi"
+        }));
+        let yue_large = json_obj(json!({
+            "model": "yue_en_cot",
+            "quantTier": "q4",
+            "guidanceEnabled": false,
+            "segments": 2,
+            "maxNewTokensPerSegment": 3000,
+            "prompt": "pop",
+            "lyrics": "[verse]\nhi\n[chorus]\nyo"
+        }));
+        let m_small = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                &yue_small,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("yue small")
+            .clone();
+        let m_large = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                &yue_large,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("yue large")
+            .clone();
+        assert_eq!(m_small.basis, EvidenceBasis::AnchorDerived);
+        assert_eq!(m_large.basis, EvidenceBasis::AnchorDerived);
+        assert!(m_large.minimum_bytes > m_small.minimum_bytes);
+
+        // 2. YuE2: larger semantic maxTokens yields strictly larger minimum.
+        let yue2_small = json_obj(json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "create",
+                "tier": "q4",
+                "planning": "off",
+                "cfgScale": 1.0,
+                "lyrics": "[verse]\nhello",
+                "semanticSampling": { "maxTokens": 2000 }
+            }
+        }));
+        let yue2_large = json_obj(json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "create",
+                "tier": "q4",
+                "planning": "off",
+                "cfgScale": 1.0,
+                "lyrics": "[verse]\nhello",
+                "semanticSampling": { "maxTokens": 8000 }
+            }
+        }));
+        let y2_small = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                &yue2_small,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("yue2 small")
+            .clone();
+        let y2_large = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                &yue2_large,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("yue2 large")
+            .clone();
+        assert!(y2_large.minimum_bytes > y2_small.minimum_bytes);
+
+        // 3. YuE2 transcription: exact 300 s anchor returns exact peak with basis Measured on HostRam.
+        let tx_300 = json_obj(json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "transcribe",
+                "sourceAudioAssetId": "asset-rec-1",
+                "transcription": { "maxSeconds": 300.0 }
+            }
+        }));
+        let tx_60 = json_obj(json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "transcribe",
+                "sourceAudioAssetId": "asset-rec-1",
+                "transcription": { "maxSeconds": 60.0 }
+            }
+        }));
+        let m_tx_300 = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                &tx_300,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("tx 300")
+            .clone();
+        let m_tx_60 = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                &tx_60,
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("tx 60")
+            .clone();
+        assert_eq!(m_tx_300.domain, BudgetDomain::HostRam);
+        assert_eq!(m_tx_300.basis, EvidenceBasis::Measured);
+        assert_eq!(m_tx_300.minimum_bytes, 4_100_000_000);
+        assert_eq!(m_tx_60.basis, EvidenceBasis::AnchorDerived);
+        assert!(m_tx_60.minimum_bytes < m_tx_300.minimum_bytes);
+    }
+
+    #[test]
+    fn sw7423_audio_and_other_model_providers_resolve_catalog_floors_without_files() {
+        let store = packaged_memory_anchors().expect("packaged store loads");
+        let registry = MinimumRegistry::default_providers();
+
+        // RefMod (create & batch) -> UnifiedMemory / DeviceVram floor.
+        for job_type in [JobType::RefModCreate, JobType::RefModBatchCreate] {
+            let payload = json_obj(json!({ "projectId": "p1", "refModId": "rm-1" }));
+            let min = registry
+                .compute(&MinimumLookupContext::new(
+                    &job_type,
+                    &payload,
+                    "mlx",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("refmod floor")
+                .clone();
+            assert_eq!(min.model_id, "minimax_h3_refmod");
+            assert_eq!(min.domain, BudgetDomain::UnifiedMemory);
+            assert_eq!(min.basis, EvidenceBasis::Floor);
+            assert!(min.minimum_bytes > 2 * BYTES_PER_GIB);
+        }
+
+        // SAM3 (ImageSegment & DatasetSubjectMask) -> MLX q8 vs Candle f32 floor.
+        for (backend, domain, expected_tier) in [
+            ("mlx", BudgetDomain::UnifiedMemory, "q8"),
+            ("candle", BudgetDomain::DeviceVram, "f32"),
+        ] {
+            for job_type in [JobType::ImageSegment, JobType::DatasetSubjectMask] {
+                let payload = json_obj(json!({ "sourceAssetId": "a1" }));
+                let min = registry
+                    .compute(&MinimumLookupContext::new(
+                        &job_type,
+                        &payload,
+                        backend,
+                        Some(store),
+                    ))
+                    .resolved()
+                    .expect("sam3 floor")
+                    .clone();
+                assert_eq!(min.model_id, "sam3_person_segment");
+                assert_eq!(min.domain, domain);
+                assert_eq!(min.tier, expected_tier);
+                assert_eq!(min.basis, EvidenceBasis::Floor);
+            }
+        }
+
+        // DatasetUpscale (x2 vs x4).
+        let x2 = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetUpscale,
+                &json_obj(json!({ "factor": 2 })),
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("x2 floor")
+            .clone();
+        let x4 = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetUpscale,
+                &json_obj(json!({ "factor": 4 })),
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("x4 floor")
+            .clone();
+        assert_eq!(x2.tier, "x2");
+        assert_eq!(x4.tier, "x4");
+        assert!(x4.minimum_bytes > x2.minimum_bytes);
+
+        // ModelConvert (D9 a) -> routed on HostRam for both backends.
+        for backend in ["mlx", "candle"] {
+            let ltx = registry
+                .compute(&MinimumLookupContext::new(
+                    &JobType::ModelConvert,
+                    &json_obj(json!({
+                        "modelId": "ltx_2_3_eros",
+                        "converter": "ltx_video",
+                        "quantizeBits": 4
+                    })),
+                    backend,
+                    Some(store),
+                ))
+                .resolved()
+                .expect("ltx convert floor")
+                .clone();
+            assert_eq!(ltx.domain, BudgetDomain::HostRam);
+            assert_eq!(ltx.reserve_rule, MinimumReserveRule::IncludedInMinimum);
+            assert_eq!(ltx.tier, "q4");
+            assert_eq!(ltx.minimum_bytes, 24 * BYTES_PER_GIB);
+        }
     }
 }

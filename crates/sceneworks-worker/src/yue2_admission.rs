@@ -820,6 +820,17 @@ impl Yue2Controls {
         }
     }
 
+    /// The cell's optimized composition (`SW-7423` / `MMA-7`, `E6`): every equivalent measure the
+    /// YuE2 engine implements engaged at once (smallest NAR attention chunk, AR offload on
+    /// discrete CUDA unless pinned, smallest 1-frame VAE decode tile core unless pinned).
+    pub(crate) fn optimized(backend: Yue2Backend, pins: Yue2Pins) -> Self {
+        Self {
+            offload_ar: pins.offload_ar.unwrap_or(!backend.unified()),
+            attention_elements: pins.attention_elements().unwrap_or(ATTENTION_ELEMENTS_MIN),
+            decode_core_frames: pins.decode_core_frames().unwrap_or(1),
+        }
+    }
+
     /// The request's `memory` block. Every field YuE2 reads is set explicitly, so what runs is
     /// exactly what was priced (the engine refuses any field it does not honour).
     pub(crate) fn generation_memory(&self) -> GenerationMemory {
@@ -1680,6 +1691,82 @@ pub(crate) enum Yue2Admission {
 
 fn gb(bytes: u64) -> f64 {
     bytes as f64 / BYTES_PER_GIB
+}
+
+/// Pure decision with an optional measured/derived audio minimum override (`SW-7423`, `D4`, `E6`).
+///
+/// Under `D4`, when a measured optimized audio anchor exists and the live budget covers its scaled
+/// minimum, admission does not refuse for memory: if the lane's own candidate search still fits,
+/// the cheapest-cost fitting controls win; otherwise admission selects [`Yue2Controls::optimized`].
+pub(crate) fn decide_with_minimum(
+    model: &str,
+    shape: &Yue2Shape,
+    budget: Option<&Yue2Budget>,
+    other_live: u64,
+    measured_minimum_bytes: Option<u64>,
+) -> Yue2Admission {
+    let decision = decide(model, shape, budget, other_live);
+    if !matches!(decision, Yue2Admission::Refuse(_)) {
+        return decision;
+    }
+    let (Some(min_bytes), Some(budget)) = (measured_minimum_bytes, budget) else {
+        return decision;
+    };
+    let live_covers_minimum = match budget {
+        Yue2Budget::Unified {
+            capacity_bytes,
+            resident_bytes,
+            reclaimable_bytes,
+            ..
+        } => {
+            let base = capacity_bytes.saturating_sub(other_live);
+            let reclaimed = base.saturating_sub(resident_bytes.saturating_sub(*reclaimable_bytes));
+            reclaimed >= min_bytes
+        }
+        Yue2Budget::Dedicated {
+            free_bytes,
+            total_bytes,
+            reclaimable_bytes,
+            ..
+        } => {
+            let reclaimed = crate::fit_gate::with_reclaimable_bytes(
+                *free_bytes,
+                *total_bytes,
+                *reclaimable_bytes,
+            );
+            reclaimed.saturating_sub(dedicated_reserve_bytes()) >= min_bytes
+        }
+    };
+    if !live_covers_minimum {
+        return decision;
+    }
+    let backend = budget.backend();
+    let controls = Yue2Controls::optimized(backend, shape.pins);
+    match estimate(shape, backend, controls, budget.compute_cap()) {
+        Ok(est) => {
+            let needs_evict = match budget {
+                Yue2Budget::Unified {
+                    capacity_bytes,
+                    resident_bytes,
+                    ..
+                } => {
+                    capacity_bytes
+                        .saturating_sub(other_live)
+                        .saturating_sub(*resident_bytes)
+                        < min_bytes
+                }
+                Yue2Budget::Dedicated { free_bytes, .. } => {
+                    free_bytes.saturating_sub(dedicated_reserve_bytes()) < min_bytes
+                }
+            };
+            if needs_evict {
+                Yue2Admission::AdmitAfterEvict(est)
+            } else {
+                Yue2Admission::Admit(est)
+            }
+        }
+        Err(_) => decision,
+    }
 }
 
 /// The pure decision for `shape` against `budget` (`None`: no reading — admitted under the
@@ -2788,7 +2875,52 @@ pub(crate) async fn check(
     })?;
     let budget = live_budget(gpu_id).await;
     let (other_device, other_host) = live_residency_bytes();
-    let estimate = match decide(model, &shape, budget.as_ref(), other_device + other_host) {
+    let measured_minimum_bytes = budget.as_ref().and_then(|b| {
+        let anchor_backend = match b.backend() {
+            Yue2Backend::Metal => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            Yue2Backend::Cuda | Yue2Backend::Cpu => {
+                sceneworks_core::memory_anchor::AnchorBackend::Candle
+            }
+        };
+        let (mode, tokens, batch) = match shape.work {
+            Yue2Work::PlanOnly { planning } => {
+                let max_t = match planning {
+                    Yue2Planning::Sample { max_tokens } => max_tokens,
+                    Yue2Planning::Supplied { abc_tokens } => abc_tokens,
+                    Yue2Planning::Off => 0,
+                };
+                ("plan", (shape.text_tokens + max_t).clamp(1, CONTEXT), 1u32)
+            }
+            Yue2Work::DecodeCached { frames } => ("decode", frames.clamp(1, CONTEXT), 1u32),
+            Yue2Work::Generate {
+                planning,
+                semantic_max_tokens,
+                cfg,
+            } => (
+                "create",
+                (shape.semantic_prefix(planning) + semantic_max_tokens).clamp(1, CONTEXT),
+                if cfg { 2 } else { 1 },
+            ),
+        };
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors()?;
+        let anchors =
+            store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
+                model,
+                anchor_backend,
+                shape.tier.key(),
+                Some(mode),
+            ));
+        let req = sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(tokens)
+            .with_batch(batch);
+        anchors.optimized?.scale_optimized_peak(&req)
+    });
+    let estimate = match decide_with_minimum(
+        model,
+        &shape,
+        budget.as_ref(),
+        other_device + other_host,
+        measured_minimum_bytes,
+    ) {
         Yue2Admission::Admit(estimate) => estimate,
         Yue2Admission::AdmitAfterEvict(estimate) => {
             evict_for_admission(gpu_id).await?;

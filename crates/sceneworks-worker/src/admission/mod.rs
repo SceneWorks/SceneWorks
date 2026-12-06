@@ -18,25 +18,29 @@ pub use sceneworks_core::admission::{
     parse_strategy_rung_key, route_admission_profile, stamp_memory_decision,
     stamp_memory_strategy_rung, strategy_rung_key, AdmissionDecision, AdmissionPhase,
     AdmissionPipeline, AdmissionRefusal, AdmissionRequest, AdmissionRouteFamily, AdmittedPlan,
-    BackendBudget, BudgetDomain, BudgetUnavailable, CandidateFeature, ComputedMinimum,
-    DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit, EvidenceBasis,
-    EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity, ImageMinimumProvider,
-    IrisTrainingMinimumProvider, LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot,
-    MemoryWarning, MemoryWarningPhase, MinimumJobKind, MinimumLookupContext, MinimumProvider,
-    MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
-    PreGuardRefusalEligibility, PricedPlan, PricingError, PricingOutcome, PricingPlan,
-    RefusalRuleContext, RefusalRuleProvider, RouteAdmissionProfile, RouteFailurePolicy,
-    SubmitCapacityDecision, MEMORY_STRATEGY_KEY,
+    AudioMinimumProvider, BackendBudget, BudgetDomain, BudgetUnavailable, CandidateFeature,
+    ComputedMinimum, DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit,
+    EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity,
+    ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict, MarginPolicy,
+    MemoryBudgetSnapshot, MemoryWarning, MemoryWarningPhase, MinimumJobKind, MinimumLookupContext,
+    MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution,
+    OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility, PricedPlan,
+    PricingError, PricingOutcome, PricingPlan, RefusalRuleContext, RefusalRuleProvider,
+    RouteAdmissionProfile, RouteFailurePolicy, SubmitCapacityDecision, MEMORY_STRATEGY_KEY,
 };
 
-/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `E3`, `D8`, `D12`).
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7423`, `E3`, `D8`, `D12`).
 ///
-/// MMA-1 registers Iris training (`CatalogOnly`) and image jobs (`DeferredToLane`). Subsequent
-/// lane items (`MMA-3`..`MMA-7`) register their refusal-rule providers here.
+/// MMA-1 registers Iris training (`CatalogOnly`) and image jobs (`DeferredToLane`).
+/// MMA-7 registers audio (`AudioRefusalRuleProvider`), RefMod (`RefModDeferredRefusalRuleProvider`),
+/// and SAM3 / dataset upscale / model convert (`UtilityMinimumDeferredRefusalRuleProvider`).
 pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
     vec![
         Box::new(training::IrisTrainingRefusalRuleProvider),
         Box::new(training::ImageDeferredRefusalRuleProvider),
+        Box::new(audio::AudioRefusalRuleProvider),
+        Box::new(utility::RefModDeferredRefusalRuleProvider),
+        Box::new(utility::UtilityMinimumDeferredRefusalRuleProvider),
     ]
 }
 
@@ -337,6 +341,9 @@ pub const CANONICAL_ROUTE_INVENTORY: &[(&str, AdmissionRouteFamily)] = &[
         "refmod_extract_and_batch",
         AdmissionRouteFamily::RefModExtractAndBatch,
     ),
+    ("sam3_segmentation", AdmissionRouteFamily::Sam3Segmentation),
+    ("dataset_upscale", AdmissionRouteFamily::DatasetUpscale),
+    ("model_convert", AdmissionRouteFamily::ModelConvert),
 ];
 
 /// Exhaustively classify every [`JobType`] dispatched by the worker (`ADM-6`).
@@ -385,27 +392,23 @@ pub const fn classify_job_type_admission(job_type: &JobType) -> RouteAdmissionDi
                 reason: "small SCRFD/ArcFace face utility with no memory admission gate",
             }
         }
-        JobType::ImageSegment | JobType::DatasetSubjectMask => NotRouted {
-            reason: "SAM3 segmentation utility with no memory admission gate",
-        },
+        JobType::ImageSegment | JobType::DatasetSubjectMask => Routed(F::Sam3Segmentation),
         JobType::VideoUpscale => NotRouted {
             reason: "SeedVR2/Real-ESRGAN video upscaler utility with no memory admission gate",
         },
-        JobType::DatasetUpscale => NotRouted {
-            reason: "Real-ESRGAN dataset upscaler utility with no memory admission gate",
-        },
+        JobType::DatasetUpscale => Routed(F::DatasetUpscale),
         JobType::FrameExtract | JobType::TimelineExport => NotRouted {
             reason: "CPU/ffmpeg media I/O job with no model load",
         },
         JobType::ModelDownload
         | JobType::ModelImport
-        | JobType::ModelConvert
         | JobType::LoraImport
         | JobType::LoraDownload
         | JobType::RefModImport
         | JobType::DatasetParquetImport => NotRouted {
             reason: "disk/network artifact transfer or import job with no GPU model load",
         },
+        JobType::ModelConvert => Routed(F::ModelConvert),
         JobType::ControlTraining => NotRouted {
             reason: "dedicated ControlNet training job (no Iris floor table)",
         },

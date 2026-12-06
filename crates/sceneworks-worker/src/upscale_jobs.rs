@@ -1431,6 +1431,9 @@ pub(crate) async fn run_dataset_upscale_job(
     )
     .await?;
     let onnx_path = resolve_onnx(settings, factor, &Value::Null)?;
+    // SW-7423 (MMA-7): route dataset upscaling through AdmissionPipeline on its minimum (zero new
+    // refusals: warns below minimum and continues).
+    let _ = crate::admission::utility::check_dataset_upscale_admission(settings, job, factor).await;
 
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store

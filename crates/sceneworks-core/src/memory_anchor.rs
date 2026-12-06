@@ -1981,6 +1981,11 @@ pub struct MemoryAnchorStore {
     /// Sampled accounting observations, NEVER input to the legacy residency/allocator laws.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observed_operating_envelopes: Vec<ObservedOperatingEnvelope>,
+    /// Measured audio anchors (YuE, YuE2, SheetSage2 transcription — `SW-7423` / `MMA-7`, `E1`,
+    /// `E2`). Two anchors per model quant (`resident` and `optimized`, or `resident_and_optimized`),
+    /// scaled linearly in tokens at runtime without reading model files or loader-closure currency.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_anchors: Vec<AudioMemoryAnchor>,
 }
 
 /// Exact executed recipe identity. Hashes bind actual native structs, not requested profiles.
@@ -2892,6 +2897,7 @@ pub fn load_memory_anchors(raw: &str) -> Result<MemoryAnchorStore, String> {
     validate_component_deltas(&store)?;
     validate_exceeded_bounds(&store)?;
     validate_observed_operating_envelopes(&store)?;
+    validate_audio_anchors(&store)?;
     Ok(store)
 }
 
@@ -6105,6 +6111,230 @@ impl OptimizedVideoScaleRequest {
             frames,
             overlay_bytes: 0,
             mode: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audio anchor kind and linear-in-tokens scaling rule (`SW-7423` / `MMA-7`, `E1`, `E2`, `E7`).
+// ---------------------------------------------------------------------------------------------
+
+/// One measured audio memory anchor (YuE, YuE2, SheetSage2 transcription — `SW-7423` / `MMA-7`).
+///
+/// Carries its own anchor token count, measured peak bytes, and per-token linear scaling slope so
+/// runtime minimum computation reads zero model files and never consults loader-closure currency
+/// (`E7`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AudioMemoryAnchor {
+    pub id: String,
+    pub model_id: String,
+    pub backend: AnchorBackend,
+    pub tier: String,
+    /// Audio job mode (e.g. `"generate"`, `"plan"`, `"transcribe"`).
+    pub mode: String,
+    /// Two-anchor role (`Resident`, `Optimized`, `ResidentAndOptimized`, or `Interim`).
+    pub anchor_role: AnchorRole,
+    /// Token count at which this anchor was captured (must be > 0).
+    pub anchor_tokens: u64,
+    /// Optional audio duration in seconds at the anchor capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_duration_secs: Option<u32>,
+    /// Measured peak bytes in the primary memory domain at `anchor_tokens` (must be > 0).
+    pub peak_bytes: u64,
+    /// Optional host-RAM peak bytes for discrete-GPU dual-domain audio jobs (e.g. YuE2 CUDA).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_peak_bytes: Option<u64>,
+    /// Linear scaling slope in bytes per token (`E2`: Audio scales linearly in tokens).
+    pub bytes_per_token: u64,
+    /// Optional lower floor in bytes when scaling down below `anchor_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_floor_bytes: Option<u64>,
+    /// Optional context cap in tokens (e.g. 16,384 for YuE stage 1, 24,576 for YuE2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+    /// Optional retained-evidence provenance (never consulted for runtime currency, `E7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AnchorSource>,
+}
+
+/// Lookup key for audio two-anchor resolution (`SW-7423` / `MMA-7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioAnchorKey<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub tier: &'a str,
+    /// Optional audio mode filter; when `Some`, exact mode matches are preferred over mode-agnostic
+    /// rows of the same `(model_id, backend, tier)` model quant.
+    pub mode: Option<&'a str>,
+}
+
+impl<'a> AudioAnchorKey<'a> {
+    pub const fn new(
+        model_id: &'a str,
+        backend: AnchorBackend,
+        tier: &'a str,
+        mode: Option<&'a str>,
+    ) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            mode,
+        }
+    }
+}
+
+/// Resident, optimized, and optional D5 interim audio anchors for one model quant (`E1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioModelQuantAnchors<'a> {
+    pub resident: Option<&'a AudioMemoryAnchor>,
+    pub optimized: Option<&'a AudioMemoryAnchor>,
+    pub interim_source: Option<&'a AudioMemoryAnchor>,
+}
+
+/// Request geometry for scaling a measured optimized audio anchor linearly in tokens (`E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizedAudioScaleRequest {
+    /// Target token count (e.g. prompt + generated tokens or audio frame tokens; must be > 0).
+    pub tokens: u64,
+    /// Optional batch multiplier (e.g. `2` under CFG vs `1` without CFG; defaults to `1`).
+    pub batch: u32,
+}
+
+impl OptimizedAudioScaleRequest {
+    pub const fn new(tokens: u64) -> Self {
+        Self { tokens, batch: 1 }
+    }
+
+    pub const fn with_batch(mut self, batch: u32) -> Self {
+        self.batch = if batch == 0 { 1 } else { batch };
+        self
+    }
+
+    /// Derive a token count from an audio duration in seconds and the model's frame/token rate.
+    pub fn from_duration_secs(duration_secs: f64, tokens_per_sec: f64) -> Self {
+        let tokens = if duration_secs.is_finite()
+            && duration_secs > 0.0
+            && tokens_per_sec.is_finite()
+            && tokens_per_sec > 0.0
+        {
+            (duration_secs * tokens_per_sec).ceil().max(1.0) as u64
+        } else {
+            1
+        };
+        Self::new(tokens)
+    }
+}
+
+impl AudioMemoryAnchor {
+    /// Scale a measured optimized audio anchor to `request` linearly in tokens (`SW-7423`, `E2`).
+    ///
+    /// - Exact match (`effective_request_tokens == effective_anchor_tokens`, `batch == 1`) returns
+    ///   `self.peak_bytes` byte-for-byte.
+    /// - Larger token counts add `(req_tokens - anc_tokens) * bytes_per_token`, capped by
+    ///   `max_tokens` when declared.
+    /// - Smaller token counts subtract linearly down to `fixed_floor_bytes` (or the implied fixed
+    ///   base `peak_bytes - anc_tokens * bytes_per_token`).
+    /// - Never reads `self.source` or loader-closure currency (`E7`).
+    pub fn scale_optimized_peak(&self, request: &OptimizedAudioScaleRequest) -> Option<u64> {
+        if self.anchor_tokens == 0 || self.peak_bytes == 0 || request.tokens == 0 {
+            return None;
+        }
+        let anc_tokens = self
+            .max_tokens
+            .map_or(self.anchor_tokens, |cap| self.anchor_tokens.min(cap.max(1)));
+        let req_tokens_unbatched = self
+            .max_tokens
+            .map_or(request.tokens, |cap| request.tokens.min(cap.max(1)));
+        let req_tokens = req_tokens_unbatched.saturating_mul(u64::from(request.batch.max(1)));
+        let anc_token_bytes =
+            u128::from(anc_tokens).saturating_mul(u128::from(self.bytes_per_token));
+        let req_token_bytes =
+            u128::from(req_tokens).saturating_mul(u128::from(self.bytes_per_token));
+        let fixed_floor = u128::from(self.fixed_floor_bytes.unwrap_or_else(|| {
+            u64::try_from(u128::from(self.peak_bytes).saturating_sub(anc_token_bytes)).unwrap_or(0)
+        }));
+        let scaled = if req_token_bytes >= anc_token_bytes {
+            u128::from(self.peak_bytes).saturating_add(req_token_bytes - anc_token_bytes)
+        } else {
+            u128::from(self.peak_bytes)
+                .saturating_sub(anc_token_bytes - req_token_bytes)
+                .max(fixed_floor)
+        };
+        Some(u64::try_from(scaled).unwrap_or(u64::MAX))
+    }
+}
+
+fn validate_audio_anchors(store: &MemoryAnchorStore) -> Result<(), String> {
+    let mut seen = BTreeMap::new();
+    for anchor in &store.audio_anchors {
+        if anchor.id.trim().is_empty()
+            || anchor.model_id.trim().is_empty()
+            || anchor.tier.trim().is_empty()
+            || anchor.mode.trim().is_empty()
+        {
+            return Err(format!(
+                "audio memory anchor {:?} has an empty identity field",
+                anchor.id
+            ));
+        }
+        if anchor.anchor_tokens == 0 || anchor.peak_bytes == 0 {
+            return Err(format!(
+                "audio memory anchor {} has zero anchorTokens or peakBytes",
+                anchor.id
+            ));
+        }
+        let key = (
+            anchor.model_id.clone(),
+            anchor.backend,
+            anchor.tier.clone(),
+            anchor.mode.clone(),
+            anchor.anchor_role,
+        );
+        if let Some(prev) = seen.insert(key, anchor.id.as_str()) {
+            return Err(format!(
+                "duplicate audio memory anchor for ({}, {}, {}, {}, {}): {} and {}",
+                anchor.model_id,
+                anchor.backend.as_key(),
+                anchor.tier,
+                anchor.mode,
+                anchor.anchor_role.as_key(),
+                prev,
+                anchor.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl MemoryAnchorStore {
+    /// Two-anchor lookup for an audio model quant (`SW-7423` / `MMA-7`, `E1`, `E7`).
+    ///
+    /// Prefers rows matching `key.mode` when provided, falling back to any mode of the same
+    /// `(model_id, backend, tier)` model quant. Never consults loader-closure digests or currency.
+    pub fn audio_anchors_for(&self, key: &AudioAnchorKey<'_>) -> AudioModelQuantAnchors<'_> {
+        let matches_quant = |anchor: &AudioMemoryAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+        };
+        let find_role = |pred: fn(AnchorRole) -> bool| -> Option<&AudioMemoryAnchor> {
+            if let Some(mode) = key.mode {
+                if let Some(exact) = self.audio_anchors.iter().find(|anchor| {
+                    matches_quant(anchor) && anchor.mode == mode && pred(anchor.anchor_role)
+                }) {
+                    return Some(exact);
+                }
+            }
+            self.audio_anchors
+                .iter()
+                .find(|anchor| matches_quant(anchor) && pred(anchor.anchor_role))
+        };
+        AudioModelQuantAnchors {
+            resident: find_role(AnchorRole::is_resident),
+            optimized: find_role(AnchorRole::is_optimized),
+            interim_source: find_role(|role| role == AnchorRole::Interim),
         }
     }
 }

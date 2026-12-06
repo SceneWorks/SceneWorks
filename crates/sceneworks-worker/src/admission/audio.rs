@@ -12,10 +12,14 @@ use sceneworks_core::admission::{
     route_admission_profile, strategy_rung_key, AdmissionDecision, AdmissionPhase,
     AdmissionPipeline, AdmissionRefusal, AdmissionRequest, AdmissionRouteFamily, AdmittedPlan,
     BudgetDomain, BudgetUnavailable, CandidateFeature, DomainBudget, EvidenceBasis,
-    EvidenceCoverage, MarginPolicy, MemoryBudgetSnapshot, PricingPlan, RouteFailurePolicy,
+    EvidenceCoverage, LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot,
+    PreGuardRefusalEligibility, PricingPlan, RefusalRuleContext, RefusalRuleProvider,
+    RouteFailurePolicy,
 };
+use sceneworks_core::contracts::{JobType, JsonObject};
+use serde_json::Value;
 
-use super::budget::gib_to_bytes_rounded;
+use super::budget::{bytes_to_gib, gib_to_bytes_rounded};
 use super::image::SnapshotBackendBudget;
 use super::{admit_dual_domain_bytes, admit_single_stage_bytes, gib_pair_to_exact_bytes};
 
@@ -339,4 +343,423 @@ pub fn admit_yue2_transcription(
         super::record_admitted_memory_context(admitted);
     }
     decision
+}
+
+// ---------------------------------------------------------------------------------------------
+// SW-7423 (MMA-7): Audio pre-guard today's-refusal-rule provider (`E3`, `D8`, `D12`, `E10`)
+// ---------------------------------------------------------------------------------------------
+
+/// Shipped builtin manifest entry lookup for catalog-only audio pre-guard evaluation (cached once,
+/// zero model-file reads).
+fn builtin_audio_manifest_entry(model_id: &str) -> Option<Value> {
+    static MODELS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    let models = MODELS.get_or_init(|| {
+        let Some((_, raw)) = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
+            .iter()
+            .find(|(name, _)| *name == "builtin.models.jsonc")
+        else {
+            return Vec::new();
+        };
+        let stripped = sceneworks_core::jsonc::strip_jsonc_comments(raw);
+        serde_json::from_str::<Value>(&stripped)
+            .ok()
+            .and_then(|v| v.get("models").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+    });
+    models
+        .iter()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model_id))
+        .cloned()
+}
+
+fn is_yue_payload(payload: &JsonObject) -> bool {
+    if payload
+        .get("modelManifestEntry")
+        .and_then(|e| e.get("family"))
+        .and_then(Value::as_str)
+        == Some(crate::yue_admission::YUE_FAMILY)
+    {
+        return true;
+    }
+    payload
+        .get("model")
+        .or_else(|| payload.get("modelId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|id| {
+            matches!(
+                id,
+                "yue_en_cot"
+                    | "yue_en_icl"
+                    | "yue_zh_cot"
+                    | "yue_zh_icl"
+                    | "yue_jp_kr_cot"
+                    | "yue_jp_kr_icl"
+            )
+        })
+}
+
+fn resolve_yue_catalog_entry(payload: &JsonObject) -> Option<(String, Value)> {
+    let model_id = payload
+        .get("model")
+        .or_else(|| payload.get("modelId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            payload
+                .get("modelManifestEntry")
+                .and_then(|e| e.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("yue_en_cot")
+        .to_owned();
+    if let Some(entry) = payload.get("modelManifestEntry").filter(|e| {
+        e.get("downloads")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    }) {
+        return Some((model_id, entry.clone()));
+    }
+    builtin_audio_manifest_entry(&model_id).map(|entry| (model_id, entry))
+}
+
+fn parse_explicit_yue_tier(payload: &JsonObject) -> Option<crate::yue_admission::YueTier> {
+    let raw = payload
+        .get("quantTier")
+        .or_else(|| payload.get("variant"))
+        .and_then(Value::as_str)?
+        .trim()
+        .to_ascii_lowercase();
+    crate::yue_admission::YueTier::from_key(&raw)
+}
+
+fn parse_yue2_spec(payload: &JsonObject) -> Option<sceneworks_core::yue2_score::jobs::Yue2JobSpec> {
+    let block = payload
+        .get(sceneworks_core::yue2_score::jobs::PAYLOAD_KEY)
+        .filter(|v| !v.is_null())?;
+    serde_json::from_value(block.clone()).ok()
+}
+
+fn yue2_spec_is_catalog_only(spec: &sceneworks_core::yue2_score::jobs::Yue2JobSpec) -> bool {
+    use sceneworks_core::yue2_score::jobs::{ArMode, Yue2JobKind};
+    matches!(spec.kind, Yue2JobKind::Create | Yue2JobKind::Plan)
+        && spec.tier.is_some()
+        && spec.ar_mode.unwrap_or_default() == ArMode::Native
+        && spec.sources.is_none()
+        && spec.score.is_none()
+}
+
+/// Today's-refusal-rule provider for audio jobs (`SW-7423` / `MMA-7`, `E3`, `D8`, `D12`).
+///
+/// Classification:
+/// - **YuE** (`family == "yue"`) with an explicit `quantTier` and catalog download sizes:
+///   [`PreGuardRefusalEligibility::CatalogOnly`] — evaluates `yue_admission::estimate` + `decide`
+///   before the source guard, downloader, or evictor runs. When `quantTier` is omitted, tier
+///   selection depends on installed directories on disk (`resolve_audio_tier`), so it classifies
+///   [`PreGuardRefusalEligibility::DeferredToLane`].
+/// - **YuE2** plain `create`/`plan` with an explicit `tier`, native AR mode, and no external
+///   score/plan/source-run inputs: [`PreGuardRefusalEligibility::CatalogOnly`] — evaluates
+///   `yue2_admission::decide` before the source guard. File-backed kinds (`fromPlan`, `cover`,
+///   `renderVersion`, `decode`), `transcribe` (which reads recording files and checks replay
+///   artifacts on disk), omitted tier, or experimental FP8 AR classify
+///   [`PreGuardRefusalEligibility::DeferredToLane`].
+/// - Other audio models: [`PreGuardRefusalEligibility::DeferredToLane`] (no legacy memory gate).
+pub struct AudioRefusalRuleProvider;
+
+impl RefusalRuleProvider for AudioRefusalRuleProvider {
+    fn lane_id(&self) -> &'static str {
+        "audio_yue_and_yue2"
+    }
+
+    fn eligibility(
+        &self,
+        job_type: &JobType,
+        payload: &JsonObject,
+    ) -> Option<PreGuardRefusalEligibility> {
+        if !matches!(job_type, JobType::AudioGenerate) {
+            return None;
+        }
+        if payload
+            .get(sceneworks_core::yue2_score::jobs::PAYLOAD_KEY)
+            .is_some_and(|v| !v.is_null())
+        {
+            return match parse_yue2_spec(payload) {
+                Some(ref spec) if yue2_spec_is_catalog_only(spec) => {
+                    Some(PreGuardRefusalEligibility::CatalogOnly)
+                }
+                _ => Some(PreGuardRefusalEligibility::DeferredToLane),
+            };
+        }
+        if is_yue_payload(payload) {
+            if parse_explicit_yue_tier(payload).is_some()
+                && resolve_yue_catalog_entry(payload).is_some()
+            {
+                return Some(PreGuardRefusalEligibility::CatalogOnly);
+            }
+            return Some(PreGuardRefusalEligibility::DeferredToLane);
+        }
+        Some(PreGuardRefusalEligibility::DeferredToLane)
+    }
+
+    fn evaluate_refusal(&self, ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+        if let Some(spec) = parse_yue2_spec(ctx.payload) {
+            return evaluate_yue2_catalog_refusal(&spec, ctx);
+        }
+        if is_yue_payload(ctx.payload) {
+            return evaluate_yue_catalog_refusal(ctx);
+        }
+        LegacyRefusalVerdict::Allow
+    }
+}
+
+fn evaluate_yue_catalog_refusal(ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+    use crate::yue_admission::{
+        self, YueAdmission, YueBudget, YueLane, YueRenderShape, YueRequestFacts,
+    };
+
+    let Some(tier) = parse_explicit_yue_tier(ctx.payload) else {
+        return LegacyRefusalVerdict::Allow;
+    };
+    let Some((model_id, entry)) = resolve_yue_catalog_entry(ctx.payload) else {
+        return LegacyRefusalVerdict::Allow;
+    };
+    let guidance_enabled = ctx.payload.get("guidanceEnabled").and_then(Value::as_bool);
+    let guidance = if guidance_enabled == Some(false) {
+        Some(0.0f32)
+    } else {
+        ctx.payload
+            .get("guidance")
+            .and_then(Value::as_f64)
+            .map(|v| v as f32)
+    };
+    let icl_mode = ctx
+        .payload
+        .get("iclMode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let facts = YueRequestFacts {
+        tier: Some(tier),
+        segments: ctx
+            .payload
+            .get("segments")
+            .and_then(Value::as_u64)
+            .map(|v| v.min(u64::from(u32::MAX)) as u32),
+        max_new_tokens: ctx
+            .payload
+            .get("maxNewTokensPerSegment")
+            .and_then(Value::as_u64)
+            .map(|v| v.min(u64::from(u32::MAX)) as u32),
+        guidance,
+        icl_mode,
+        icl_start_secs: ctx
+            .payload
+            .get("iclStartSecs")
+            .and_then(Value::as_f64)
+            .map(|v| v as f32),
+        icl_end_secs: ctx
+            .payload
+            .get("iclEndSecs")
+            .and_then(Value::as_f64)
+            .map(|v| v as f32),
+        icl_clip_secs: None,
+        prompt: ctx
+            .payload
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        lyrics: ctx
+            .payload
+            .get("lyrics")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    };
+    let Some(shape) = YueRenderShape::new(&facts) else {
+        return LegacyRefusalVerdict::Allow;
+    };
+    let (lane, budget) = if ctx.minimum.backend == "mlx" {
+        let working_set_gb = resolve_pre_guard_mlx_working_set_gb(ctx);
+        let Some(gb) = working_set_gb else {
+            return LegacyRefusalVerdict::Allow;
+        };
+        (YueLane::Unified, YueBudget::UnifiedWorkingSet { gb })
+    } else {
+        let (Some(live_bytes), Some(total_bytes)) =
+            (ctx.live_budget_bytes, ctx.total_capacity_bytes)
+        else {
+            return LegacyRefusalVerdict::Allow;
+        };
+        // `live_budget_bytes` already accounts for free + reclaimable - reserve.
+        let free_gb = bytes_to_gib(live_bytes.saturating_add(ctx.reserve_bytes));
+        let total_gb = bytes_to_gib(total_bytes);
+        (
+            YueLane::Dedicated,
+            YueBudget::DedicatedVram {
+                free_gb,
+                total_gb,
+                reclaimable_gb: 0.0,
+                gpu_id: "0".to_owned(),
+            },
+        )
+    };
+    let Ok(est) = yue_admission::estimate(&entry, &shape, lane) else {
+        return LegacyRefusalVerdict::Allow;
+    };
+    match yue_admission::decide(&model_id, &est, &shape, Some(&budget)) {
+        YueAdmission::Refuse(err) => {
+            let (_, floor_bytes) = est.floor();
+            let refusal = AdmissionRefusal::insufficient_memory(
+                &model_id,
+                tier.key(),
+                AdmissionPhase::Plan,
+                "yue_stage_floor",
+                ctx.minimum.domain,
+                floor_bytes,
+                ctx.live_budget_bytes.unwrap_or(0),
+                ctx.reserve_bytes,
+                vec![tier.key().to_owned()],
+                vec!["Select a smaller tier (q4) or render fewer segments / tokens.".to_owned()],
+            )
+            .with_message(err.to_string());
+            LegacyRefusalVerdict::Refuse(refusal)
+        }
+        YueAdmission::Admit | YueAdmission::AdmitAfterEvict => LegacyRefusalVerdict::Allow,
+    }
+}
+
+fn evaluate_yue2_catalog_refusal(
+    spec: &sceneworks_core::yue2_score::jobs::Yue2JobSpec,
+    ctx: &RefusalRuleContext<'_>,
+) -> LegacyRefusalVerdict {
+    use crate::yue2_admission::{
+        self, Yue2Admission, Yue2ArMode, Yue2Backend, Yue2Budget, Yue2Planning, Yue2Precision,
+        Yue2Shape, Yue2Tier, Yue2Work,
+    };
+    use sceneworks_core::yue2_score::jobs::{
+        ComputePolicy, ComputePrecision, Decoder, Planning, Yue2JobKind, ABC_TOKEN_DEFAULTS,
+        MODEL_ID, SEMANTIC_TOKEN_DEFAULTS,
+    };
+
+    if !yue2_spec_is_catalog_only(spec) {
+        return LegacyRefusalVerdict::Allow;
+    }
+    let Some(tier) = spec.tier.and_then(|t| Yue2Tier::from_key(t.as_str())) else {
+        return LegacyRefusalVerdict::Allow;
+    };
+    let precision = match spec.compute_policy {
+        Some(ComputePolicy::Bf16) => Yue2Precision::StrictBf16,
+        Some(ComputePolicy::Fp32) => Yue2Precision::Fp32,
+        Some(ComputePolicy::Auto) | None => match spec.precision {
+            Some(ComputePrecision::Fp32) => Yue2Precision::Fp32,
+            Some(ComputePrecision::Default) | None => Yue2Precision::Default,
+        },
+    };
+    let Ok(pins) = crate::yue2_jobs::admission_pins(spec) else {
+        return LegacyRefusalVerdict::Allow;
+    };
+    let text_tokens = 256u64
+        + spec.style.as_deref().map_or(0, str::len) as u64
+        + spec.lyrics.as_deref().map_or(0, str::len) as u64;
+    let abc_max = spec
+        .score_sampling
+        .and_then(|s| s.max_tokens)
+        .map(u64::from)
+        .unwrap_or_else(|| u64::from(ABC_TOKEN_DEFAULTS.1));
+    let sem_max = spec
+        .semantic_sampling
+        .and_then(|s| s.max_tokens)
+        .map(u64::from)
+        .unwrap_or_else(|| u64::from(SEMANTIC_TOKEN_DEFAULTS.1));
+    let planning = match spec.planning {
+        Some(Planning::Off) => Yue2Planning::Off,
+        _ => Yue2Planning::Sample {
+            max_tokens: abc_max,
+        },
+    };
+    let work = match spec.kind {
+        Yue2JobKind::Plan => Yue2Work::PlanOnly { planning },
+        _ => Yue2Work::Generate {
+            planning,
+            semantic_max_tokens: sem_max,
+            cfg: spec.cfg_scale.is_none_or(|scale| scale > 1.0),
+        },
+    };
+    let decoder_bytes = match spec.decoder.unwrap_or(Decoder::Standard) {
+        Decoder::Standard => 530_546_498u64,
+        Decoder::Legacy => 530_546_133u64,
+    };
+    let shape = Yue2Shape {
+        tier,
+        precision,
+        ar: Yue2ArMode::Native,
+        text_tokens,
+        work,
+        decoder_bytes,
+        transcription_secs: None,
+        transcriber_bytes: 0,
+        pins,
+    };
+    let budget = if ctx.minimum.backend == "mlx" {
+        let Some(gb) = resolve_pre_guard_mlx_working_set_gb(ctx) else {
+            return LegacyRefusalVerdict::Allow;
+        };
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Metal,
+            capacity_bytes: gib_to_bytes_rounded(gb),
+            resident_bytes: 0,
+            reclaimable_bytes: 0,
+        }
+    } else {
+        let (Some(live_bytes), Some(total_bytes)) =
+            (ctx.live_budget_bytes, ctx.total_capacity_bytes)
+        else {
+            return LegacyRefusalVerdict::Allow;
+        };
+        Yue2Budget::Dedicated {
+            free_bytes: live_bytes.saturating_add(ctx.reserve_bytes),
+            total_bytes,
+            reclaimable_bytes: 0,
+            host_available_bytes: None,
+            gpu_id: "0".to_owned(),
+            compute_cap: None,
+        }
+    };
+    match yue2_admission::decide(MODEL_ID, &shape, Some(&budget), 0) {
+        Yue2Admission::Refuse(err) => {
+            let refusal = AdmissionRefusal::insufficient_memory(
+                MODEL_ID,
+                tier.key(),
+                AdmissionPhase::Plan,
+                "yue2_stage_floor",
+                ctx.minimum.domain,
+                ctx.minimum.minimum_bytes,
+                ctx.live_budget_bytes.unwrap_or(0),
+                ctx.reserve_bytes,
+                vec![tier.key().to_owned()],
+                vec![
+                    "Select a smaller YuE2 tier (q4) or reduce semantic/plan token budget."
+                        .to_owned(),
+                ],
+            )
+            .with_message(err.to_string());
+            LegacyRefusalVerdict::Refuse(refusal)
+        }
+        Yue2Admission::Admit(_) | Yue2Admission::AdmitAfterEvict(_) => LegacyRefusalVerdict::Allow,
+    }
+}
+
+fn resolve_pre_guard_mlx_working_set_gb(ctx: &RefusalRuleContext<'_>) -> Option<f64> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let _ = ctx;
+        super::budget::probe_mlx_working_set_gb(true).ok()
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    {
+        ctx.total_capacity_bytes
+            .map(|total| bytes_to_gib(total.saturating_sub(ctx.reserve_bytes)))
+    }
 }
