@@ -1260,6 +1260,9 @@ pub(crate) async fn run_prompt_refine_job(
         )
         .await
     };
+    if let Some(warning) = admitted_memory.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
     if !admitted_memory.composition.allow_block_draft {
         block_draft = None;
         refine_spec.draft_source = None;

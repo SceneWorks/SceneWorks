@@ -668,7 +668,9 @@ pub fn resolve_llm_vlm_target(
             None
         }
         JobType::PromptRefine => {
-            let task = trimmed(payload.get("task")).unwrap_or("rewrite");
+            let task = crate::request_validation::utility_validation::prompt_refine_task(
+                payload.get("task").and_then(Value::as_str),
+            );
             let image_count = count_prompt_refine_images(payload);
             if task == "minimax_h3_image_expand" {
                 let expander = minimax_h3_image_expander_model(
@@ -940,11 +942,9 @@ pub fn extract_llm_vlm_scale_request(
         JobType::ImageVqa => 256,
         JobType::DatasetBatchDescribe | JobType::TrainingCaption | JobType::ImageInterleave => 1024,
         JobType::PromptRefine => {
-            match payload
-                .get("task")
-                .and_then(Value::as_str)
-                .unwrap_or("rewrite")
-            {
+            match crate::request_validation::utility_validation::prompt_refine_task(
+                payload.get("task").and_then(Value::as_str),
+            ) {
                 "film_plan" | "minimax_h3_image_expand" => 2048,
                 _ => 512,
             }
@@ -2563,6 +2563,7 @@ mod tests {
             geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
             architecture_facts: LlmVlmArchitectureFacts {
                 num_layers: 64,
+                num_kv_layers: Some(16),
                 num_kv_heads: 4,
                 head_dim: 128,
                 kv_dtype_bytes: 2,
@@ -2832,6 +2833,7 @@ mod tests {
             geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
             architecture_facts: LlmVlmArchitectureFacts {
                 num_layers: 32,
+                num_kv_layers: None,
                 num_kv_heads: 8,
                 head_dim: 128,
                 kv_dtype_bytes: 2,
@@ -2885,5 +2887,36 @@ mod tests {
             ))
             .resolved()
             .is_none());
+
+        // 6. PromptRefine task normalization is case-insensitive, matching `RefineTask::from_payload`.
+        let mixed_h3 = json_obj(json!({
+            "task": "  MiniMax_H3_Image_Expand ",
+            "variant": "q4",
+            "prompt": "cinematic neon rain",
+        }));
+        let h3_target = resolve_llm_vlm_target(&JobType::PromptRefine, &mixed_h3, "mlx")
+            .expect("mixed-case minimax_h3_image_expand resolves");
+        assert_eq!(h3_target.model_id, "minimax_h3_image_pe");
+        assert_eq!(h3_target.tier, "q4");
+
+        let mixed_qwen_rewrite = json_obj(json!({
+            "task": "QWEN_IMAGE_REWRITE",
+            "prompt": "editorial portrait",
+        }));
+        let qwen_target =
+            resolve_llm_vlm_target(&JobType::PromptRefine, &mixed_qwen_rewrite, "mlx")
+                .expect("mixed-case qwen_image_rewrite resolves");
+        assert_eq!(qwen_target.model_id, QWEN_PE_T2I_MODEL_ID);
+
+        let mixed_describe = json_obj(json!({
+            "task": "Image_Describe",
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+        }));
+        let describe_target =
+            resolve_llm_vlm_target(&JobType::PromptRefine, &mixed_describe, "mlx")
+                .expect("mixed-case image_describe resolves");
+        assert!(describe_target.is_vision_task);
+        assert_eq!(describe_target.image_count, 1);
     }
 }

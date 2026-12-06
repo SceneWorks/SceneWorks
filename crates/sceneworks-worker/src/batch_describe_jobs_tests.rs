@@ -5850,10 +5850,24 @@ fn ac2_qwen38_describe_at_minimum_is_admitted_with_optimized_composition_stamped
             Some(crate::admission::utility::LLM_RESIDENT_COMPOSITION_FEATURE_ID)
         );
 
-        // 3. D4: When a measured optimized anchor has a lower minimum than the legacy floor,
-        //    a budget covering the measured minimum is NEVER refused by the higher legacy floor.
+        // 3. D4 + reserve-rule alignment: when a measured optimized anchor (`BackendDefault`
+        //    reserve) has a lower minimum than the legacy floor:
+        //    - `measured_gib + reserve_gb` yields `live_budget_bytes == measured_gib * GIB` and is
+        //      NEVER refused by the higher legacy floor, selecting `llm_optimized_composition`.
+        //    - below `measured_gib + reserve_gb` (e.g. raw `measured_gib` without reserve),
+        //      subtracting the backend reserve puts `live_budget_bytes < measured_gib * GIB`,
+        //      aligning with API submit & worker pre-guard and refusing via the legacy floor rule.
         let mut anchored_store = store.expect("packaged store").clone();
         let measured_gib = (floor_gb as u64) - 3;
+        let reserve_gb = if backend == "mlx" {
+            crate::admission::budget::bytes_to_gib(
+                crate::admission::budget::mlx_unified_reserve_bytes(floor_gb),
+            )
+        } else {
+            crate::admission::budget::bytes_to_gib(
+                crate::admission::budget::candle_vram_reserve_bytes(),
+            )
+        };
         anchored_store.llm_vlm_anchors.push(LlmVlmAnchor {
             id: format!("vision_describe_qwen3_8_27b:{backend}:q4:optimized"),
             model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:q4")),
@@ -5868,6 +5882,7 @@ fn ac2_qwen38_describe_at_minimum_is_admitted_with_optimized_composition_stamped
             geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
             architecture_facts: LlmVlmArchitectureFacts {
                 num_layers: 64,
+                num_kv_layers: Some(16),
                 num_kv_heads: 4,
                 head_dim: 128,
                 kv_dtype_bytes: 2,
@@ -5887,15 +5902,43 @@ fn ac2_qwen38_describe_at_minimum_is_admitted_with_optimized_composition_stamped
             &QWEN38_27B_DESCRIBER,
             "q4",
             Some(floor_gb),
-            Some(measured_gib as f64),
+            Some(measured_gib as f64 + reserve_gb),
             Some(&anchored_store),
         )
-        .expect("D4: live budget at measured anchor minimum must admit even below legacy floor");
+        .expect(
+            "D4: measured_gib + reserve covers measured minimum and must admit even below legacy floor",
+        );
+        assert!(d4_admitted.warning.is_none());
         assert!(d4_admitted.composition.optimized);
+        assert!(!d4_admitted.composition.allow_block_draft);
+        assert_eq!(
+            d4_admitted.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
         assert_eq!(d4_admitted.plan.minimum_bytes, Some(measured_gib * GIB));
         assert_eq!(
             d4_admitted.plan.minimum_basis,
             Some(EvidenceBasis::Measured)
+        );
+
+        let below_reserve = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(measured_gib as f64 + reserve_gb - 0.5),
+            Some(&anchored_store),
+        )
+        .expect_err(
+            "below measured_gib + reserve must fail reserve-adjusted minimum and refuse via legacy rule",
+        );
+        assert!(
+            below_reserve
+                .to_string()
+                .contains(&QWEN38_27B_DESCRIBER.display_name()),
+            "{below_reserve}"
         );
     }
 }

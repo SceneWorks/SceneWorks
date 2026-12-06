@@ -5969,3 +5969,74 @@ fn ac3_memory_matrix_json_and_markdown_match_runtime_cell_minimum_byte_for_byte(
         }
     }
 }
+
+#[test]
+fn llm_vlm_hybrid_gdn_num_kv_layers_scales_kv_four_times_less_than_total_layers() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let pure_attention = LlmVlmArchitectureFacts {
+        num_layers: 64,
+        num_kv_layers: None,
+        num_kv_heads: 4,
+        head_dim: 128,
+        kv_dtype_bytes: 2,
+        hidden_size: Some(5120),
+        vision_activation_bytes_per_token: None,
+    };
+    let hybrid_gdn = LlmVlmArchitectureFacts {
+        num_kv_layers: Some(16),
+        ..pure_attention
+    };
+
+    // 16 full-attention KV layers scale 4x less per token than 64 total layers.
+    assert_eq!(
+        pure_attention.kv_bytes_per_token(),
+        4 * hybrid_gdn.kv_bytes_per_token()
+    );
+    assert_eq!(hybrid_gdn.kv_bytes_per_token(), 2 * 16 * 4 * 128 * 2);
+
+    // Serde omits `numKvLayers` when `None` and preserves it when `Some(16)`.
+    let pure_json = serde_json::to_value(pure_attention).expect("serialize pure attention");
+    assert!(pure_json.get("numKvLayers").is_none());
+    let hybrid_json = serde_json::to_value(hybrid_gdn).expect("serialize hybrid GDN");
+    assert_eq!(hybrid_json["numKvLayers"], serde_json::json!(16));
+    let roundtrip: LlmVlmArchitectureFacts =
+        serde_json::from_value(hybrid_json).expect("deserialize hybrid GDN");
+    assert_eq!(roundtrip, hybrid_gdn);
+
+    // Anchor scaling delta for additional tokens scales 4x less on hybrid GDN than pure attention.
+    let base_anchor = LlmVlmAnchor {
+        id: "vision_describe_qwen3_8_27b:mlx:q4:optimized".to_owned(),
+        model_quant_id: Some("vision_describe_qwen3_8_27b:mlx:q4".to_owned()),
+        model_id: "vision_describe_qwen3_8_27b".to_owned(),
+        backend: AnchorBackend::Mlx,
+        tier: "q4".to_owned(),
+        anchor_role: AnchorRole::Optimized,
+        geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+        architecture_facts: pure_attention,
+        peak_bytes: 20 * GIB,
+        weights_bytes: Some(16 * GIB),
+        kv_compression_engaged: false,
+        speculative_draft_engaged: false,
+        source_capture: None,
+    };
+    let gdn_anchor = LlmVlmAnchor {
+        architecture_facts: hybrid_gdn,
+        ..base_anchor.clone()
+    };
+
+    let longer = OptimizedLlmVlmScaleRequest::new(4096, 2048, 576, 1);
+    let pure_delta = base_anchor
+        .scale_optimized_peak(&longer)
+        .expect("pure scales")
+        - base_anchor.peak_bytes;
+    let gdn_delta = gdn_anchor
+        .scale_optimized_peak(&longer)
+        .expect("hybrid GDN scales")
+        - gdn_anchor.peak_bytes;
+    assert_eq!(pure_delta, 4 * gdn_delta);
+    assert_eq!(
+        gdn_delta,
+        u64::from(longer.total_tokens() - gdn_anchor.geometry.total_tokens())
+            * hybrid_gdn.kv_bytes_per_token()
+    );
+}

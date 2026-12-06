@@ -843,6 +843,12 @@ pub(crate) async fn create_training_dataset_caption_job(
         )
         .await?;
     }
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::TrainingCaption,
+        &job_payload,
+    )
+    .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::TrainingCaption,
@@ -862,7 +868,7 @@ pub(crate) async fn create_training_dataset_caption_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
-                memory_warning: None,
+                memory_warning,
             },
             None,
             None,
@@ -1727,6 +1733,12 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
         }
     }
     let requested_gpu = payload.requested_gpu;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetBatchDescribe,
+        &job_payload,
+    )
+    .await?;
     // Freeze the exact source each worker route loads (for a tiered describer, that tier's row on
     // that platform) now, like the other dataset jobs, so a claim runs only what was admitted.
     let portable_binding = portable_training_binding(
@@ -1748,7 +1760,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
-                memory_warning: None,
+                memory_warning,
             },
             None,
             None,

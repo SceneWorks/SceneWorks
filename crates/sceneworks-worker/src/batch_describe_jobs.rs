@@ -416,7 +416,20 @@ pub(crate) fn admit_tiered_describer_plan(
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
     let default_kv = crate::llm_kv_cache::job_policy(payload)
         .unwrap_or_else(|_| crate::llm_kv_cache::worker_default_policy());
-    let live_budget_bytes = available_gb.map(crate::admission::budget::gib_to_bytes_rounded);
+    let live_budget_bytes = match (minimum.as_ref(), available_gb) {
+        (Some(min), Some(avail)) => {
+            let avail_bytes = crate::admission::budget::gib_to_bytes_rounded(avail);
+            let default_reserve = if backend == "mlx" {
+                crate::admission::budget::mlx_unified_reserve_bytes(avail)
+            } else {
+                crate::admission::budget::candle_vram_reserve_bytes()
+            };
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            Some(avail_bytes.saturating_sub(reserve))
+        }
+        (None, Some(avail)) => Some(crate::admission::budget::gib_to_bytes_rounded(avail)),
+        _ => None,
+    };
     let legacy_refusal = match crate::admission::with_refusal_message(
         crate::admission::utility::admit_tiered_describer(
             backend,
@@ -3050,6 +3063,9 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 true,
             )
             .await;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
             Box::new(
                 VisionCaptionerDescriber::new(
                     DescribeModel::VisionCaptioner,
@@ -3087,6 +3103,9 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 &requirements,
             )
             .await?;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
             let effective_block_draft =
                 block_draft.filter(|_| admitted.composition.allow_block_draft);
             Box::new(
@@ -3103,6 +3122,9 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 &job.payload,
             )
             .await?;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
             let mtp_head_source = admitted
                 .composition
                 .allow_mtp_head
@@ -3128,6 +3150,9 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 false,
             )
             .await;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
             Box::new(
                 JoyCaptionDescriber::spawn(
                     resolve_app_managed_model_dir(

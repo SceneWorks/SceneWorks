@@ -2912,6 +2912,7 @@ mod minimum_admission_pre_guard_tests {
             geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
             architecture_facts: LlmVlmArchitectureFacts {
                 num_layers: 32,
+                num_kv_layers: None,
                 num_kv_heads: 8,
                 head_dim: 128,
                 kv_dtype_bytes: 2,
@@ -3004,6 +3005,19 @@ mod minimum_admission_pre_guard_tests {
                 JobType::PromptRefine,
                 json!({
                     "task": "image_describe",
+                    "model": QWEN4_35B_A3B_DESCRIBER_REPO,
+                    "variant": "q4",
+                    "imagePath": "a.png",
+                }),
+                "candle",
+                BudgetDomain::DeviceVram,
+                22 * GIB,
+            ),
+            (
+                "qwen4_prompt_from_image_mixed_case_candle",
+                JobType::PromptRefine,
+                json!({
+                    "task": "Image_Describe",
                     "model": QWEN4_35B_A3B_DESCRIBER_REPO,
                     "variant": "q4",
                     "imagePath": "a.png",

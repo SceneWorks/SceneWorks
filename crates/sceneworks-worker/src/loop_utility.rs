@@ -154,7 +154,20 @@ pub(crate) fn admit_loop_plan(
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
     let default_kv = crate::llm_kv_cache::job_policy(payload)
         .unwrap_or(gen_core::core_llm::KvCompressionPolicy::Off);
-    let live_budget_bytes = available_gb.map(crate::admission::budget::gib_to_bytes_rounded);
+    let live_budget_bytes = match (minimum.as_ref(), available_gb) {
+        (Some(min), Some(avail)) => {
+            let avail_bytes = crate::admission::budget::gib_to_bytes_rounded(avail);
+            let default_reserve = if backend == "mlx" {
+                crate::admission::budget::mlx_unified_reserve_bytes(avail)
+            } else {
+                crate::admission::budget::candle_vram_reserve_bytes()
+            };
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            Some(avail_bytes.saturating_sub(reserve))
+        }
+        (None, Some(avail)) => Some(crate::admission::budget::gib_to_bytes_rounded(avail)),
+        _ => None,
+    };
     let legacy_refusal = match crate::admission::with_refusal_message(
         crate::admission::utility::admit_loop_utility(backend, tier, needed_gb, available_gb),
         |_| {
@@ -396,6 +409,92 @@ mod tests {
             )
             .expect_err("Loop below minimum must refuse");
             assert!(err.to_string().contains(loop_utility::MODEL_NAME), "{err}");
+
+            // Reserve-rule alignment for measured anchors (`MinimumReserveRule::BackendDefault`):
+            // budget = measured_gib + reserve covers minimum (D4 admits in optimized composition
+            // even below the legacy floor), while budget = measured_gib falls below minimum once
+            // the backend reserve is subtracted and refuses via the legacy rule.
+            use sceneworks_core::memory_anchor::{
+                AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry,
+                LlmVlmArchitectureFacts,
+            };
+            const GIB: u64 = 1024 * 1024 * 1024;
+            let measured_gib = (floor_gb as u64) - 3;
+            let reserve_gb = if backend == "mlx" {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::mlx_unified_reserve_bytes(floor_gb),
+                )
+            } else {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::candle_vram_reserve_bytes(),
+                )
+            };
+            let mut anchored_store = store.expect("packaged store").clone();
+            anchored_store.llm_vlm_anchors.push(LlmVlmAnchor {
+                id: format!("{}:{backend}:q4:optimized", loop_utility::MODEL_ID),
+                model_quant_id: Some(format!("{}:{backend}:q4", loop_utility::MODEL_ID)),
+                model_id: loop_utility::MODEL_ID.to_owned(),
+                backend: if backend == "mlx" {
+                    AnchorBackend::Mlx
+                } else {
+                    AnchorBackend::Candle
+                },
+                tier: "q4".to_owned(),
+                anchor_role: AnchorRole::Optimized,
+                geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+                architecture_facts: LlmVlmArchitectureFacts {
+                    num_layers: 36,
+                    num_kv_layers: None,
+                    num_kv_heads: 4,
+                    head_dim: 128,
+                    kv_dtype_bytes: 2,
+                    hidden_size: Some(4096),
+                    vision_activation_bytes_per_token: None,
+                },
+                peak_bytes: measured_gib * GIB,
+                weights_bytes: Some((measured_gib - 2) * GIB),
+                kv_compression_engaged: true,
+                speculative_draft_engaged: false,
+                source_capture: None,
+            });
+            let d4_at_reserve_boundary = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(measured_gib as f64 + reserve_gb),
+                Some(&anchored_store),
+            )
+            .expect("D4: measured_gib + reserve must admit in optimized composition");
+            assert!(d4_at_reserve_boundary.warning.is_none());
+            assert!(d4_at_reserve_boundary.composition.optimized);
+            assert!(!d4_at_reserve_boundary.composition.allow_mtp_head);
+            assert_eq!(
+                d4_at_reserve_boundary.plan.selected_feature_id.as_deref(),
+                Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+            );
+            assert_eq!(
+                d4_at_reserve_boundary.plan.minimum_basis,
+                Some(EvidenceBasis::Measured)
+            );
+
+            let below_reserve_err = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(measured_gib as f64 + reserve_gb - 0.5),
+                Some(&anchored_store),
+            )
+            .expect_err("below measured_gib + reserve must refuse once BackendDefault reserve is subtracted");
+            assert!(
+                below_reserve_err
+                    .to_string()
+                    .contains(loop_utility::MODEL_NAME),
+                "{below_reserve_err}"
+            );
         }
     }
 }

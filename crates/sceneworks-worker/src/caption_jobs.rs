@@ -230,7 +230,11 @@ async fn run_training_caption_job_using(
             ))
         }
     };
+    if let Some(warning) = admitted_memory.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
     let allow_loop_mtp_head = admitted_memory.composition.allow_mtp_head;
+    let loop_kv_compression = admitted_memory.composition.kv_compression;
     let admitted_plan = Some(admitted_memory.plan);
     let backend = backend_label(&settings.gpu_id);
 
@@ -373,7 +377,7 @@ async fn run_training_caption_job_using(
             spec,
             requirements,
             "SenseNova-Loop-9B caption model load failed",
-            move |refiner| run_captions(CaptionInvocation::Loop(refiner)),
+            move |refiner| run_captions(CaptionInvocation::Loop(refiner, loop_kv_compression)),
         ))
     } else {
         crate::load_progress::spawn_blocking(move || {
@@ -489,7 +493,10 @@ async fn run_training_caption_job_using(
 #[cfg(native_lane)]
 enum CaptionInvocation<'a> {
     Joy(&'a dyn Captioner),
-    Loop(&'a dyn gen_core::core_llm::TextLlm),
+    Loop(
+        &'a dyn gen_core::core_llm::TextLlm,
+        gen_core::core_llm::KvCompressionPolicy,
+    ),
 }
 
 #[cfg(native_lane)]
@@ -512,7 +519,9 @@ impl CaptionInvocation<'_> {
                         ))
                     })
                 }),
-            Self::Loop(refiner) => loop_caption(*refiner, request, progress),
+            Self::Loop(refiner, kv_compression) => {
+                loop_caption(*refiner, request, *kv_compression, progress)
+            }
         }
     }
 }
@@ -521,6 +530,7 @@ impl CaptionInvocation<'_> {
 fn loop_caption(
     refiner: &dyn gen_core::core_llm::TextLlm,
     caption: &CaptionRequest,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
     progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<String> {
     use gen_core::core_llm::{
@@ -577,6 +587,7 @@ fn loop_caption(
         cancel: caption.cancel.clone(),
         thinking: ThinkingMode::Disabled,
         speculative: Some(gen_core::core_llm::Speculative::Auto),
+        kv_compression,
         ..Default::default()
     };
     let output = crate::load_progress::generate_text(refiner, &request, &mut |event| {

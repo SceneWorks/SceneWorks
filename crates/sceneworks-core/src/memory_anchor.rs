@@ -6173,8 +6173,14 @@ impl LlmVlmAnchorGeometry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LlmVlmArchitectureFacts {
-    /// Decoder layer count carrying a KV cache.
+    /// Total decoder layer count.
     pub num_layers: u32,
+    /// Optional count of full-attention layers carrying a growing KV cache for hybrid
+    /// linear/recurrent-attention architectures (e.g. Qwen3.8-27B Gated DeltaNet has 64 total
+    /// layers, of which 16 carry a token-growing KV cache while the remaining 48 hold fixed-size
+    /// recurrent state). Defaults to [`Self::num_layers`] when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub num_kv_layers: Option<u32>,
     /// Key/value heads per layer (GQA / MQA / MHA).
     pub num_kv_heads: u32,
     /// Per-head width.
@@ -6190,11 +6196,16 @@ pub struct LlmVlmArchitectureFacts {
 }
 
 impl LlmVlmArchitectureFacts {
-    /// Exact KV-cache bytes per token (`2 * num_layers * num_kv_heads * head_dim * kv_dtype_bytes`),
-    /// counting both K and V tensors (`E2`).
+    /// Exact KV-cache bytes per token (`2 * kv_layers * num_kv_heads * head_dim * kv_dtype_bytes`),
+    /// counting both K and V tensors across the full-attention KV layers (`num_kv_layers`,
+    /// defaulting to `num_layers` for pure-attention transformers) (`E2`).
     pub const fn kv_bytes_per_token(self) -> u64 {
+        let kv_layers = match self.num_kv_layers {
+            Some(layers) => layers,
+            None => self.num_layers,
+        };
         let bytes = 2u128
-            * (self.num_layers as u128)
+            * (kv_layers as u128)
             * (self.num_kv_heads as u128)
             * (self.head_dim as u128)
             * (self.kv_dtype_bytes as u128);

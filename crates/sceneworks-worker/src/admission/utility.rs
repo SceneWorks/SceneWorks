@@ -872,7 +872,9 @@ fn classify_llm_vlm_catalog_refusal(
             None
         }
         JobType::PromptRefine => {
-            let task = trimmed(payload.get("task")).unwrap_or("rewrite");
+            let task = sceneworks_core::request_validation::utility_validation::prompt_refine_task(
+                payload.get("task").and_then(Value::as_str),
+            );
             if task == "minimax_h3_image_expand" {
                 return None;
             }
