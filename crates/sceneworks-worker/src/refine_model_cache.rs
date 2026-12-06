@@ -260,10 +260,10 @@ where
 /// Drop the resident refine model now and release its backend allocation (SW-7102). Returns
 /// whether a model was resident.
 ///
-/// The idle window keeps a refine model resident for minutes after its job; MiniMax-H3-Image's
-/// 27B prompt expander and the image model it serves do not fit together on most hosts, so the
-/// image route stages the expander out before it loads. A no-op when the cache thread never
-/// started.
+/// The idle window keeps a refine/describe/caption model resident for minutes after its job.
+/// Image generation stages it out before admission so an idle LLM cannot block the next render.
+/// Eviction is queued on the owner thread and waits for active generation to finish. A no-op when
+/// the cache thread never started.
 pub(crate) async fn evict_resident_refiner() -> WorkerResult<bool> {
     match REFINE_WORKER.get() {
         Some(worker) => evict_resident_refiner_on(worker).await,
@@ -432,6 +432,39 @@ pub(crate) mod tests {
         }))
         .expect("check cache state");
         assert!(reply_rx.await.unwrap(), "the resident model is gone");
+        assert!(!evict_resident_refiner_on(&tx).await.unwrap());
+        drop(tx);
+        worker.join().expect("cache worker exits");
+    }
+
+    #[tokio::test]
+    async fn eviction_waits_for_the_active_llm_call_to_finish() {
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let (busy_tx, busy_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = mpsc::channel();
+        tx.send(Box::new(move |cache: &mut RefineModelCache| {
+            seed_stub_entry(cache);
+            busy_tx.send(()).expect("active call started");
+            finish_rx.recv().expect("finish active call");
+            assert!(
+                !cache.is_empty(),
+                "eviction must not interrupt an active call"
+            );
+        }))
+        .expect("queue active call");
+        busy_rx.await.unwrap();
+
+        {
+            let eviction = evict_resident_refiner_on(&tx);
+            tokio::pin!(eviction);
+            assert!(futures_util::poll!(&mut eviction).is_pending());
+            finish_tx.send(()).unwrap();
+            assert!(
+                eviction.await.unwrap(),
+                "evict after the active call finishes"
+            );
+        }
         assert!(!evict_resident_refiner_on(&tx).await.unwrap());
         drop(tx);
         worker.join().expect("cache worker exits");

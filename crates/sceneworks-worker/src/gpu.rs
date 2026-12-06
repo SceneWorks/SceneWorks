@@ -708,15 +708,23 @@ pub(crate) fn parse_f64(value: &str) -> Option<f64> {
 const GPU_UTILIZATION_CACHE_AGE: Duration = Duration::from_secs(1);
 type GpuUtilizationCache =
     tokio::sync::Mutex<HashMap<String, (Instant, Option<WorkerUtilizationSnapshot>)>>;
+static GPU_UTILIZATION_CACHE: std::sync::OnceLock<GpuUtilizationCache> = std::sync::OnceLock::new();
+
+/// Forget a pre-eviction snapshot so admission reads the memory the next job can actually use.
+#[cfg(any(native_lane, test))]
+pub(crate) async fn invalidate_gpu_utilization(gpu_id: &str) {
+    if let Some(cache) = GPU_UTILIZATION_CACHE.get() {
+        cache.lock().await.remove(gpu_id);
+    }
+}
 
 pub(crate) async fn gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSnapshot> {
     if is_cpu_worker(gpu_id) {
         return None;
     }
-    static CACHE: std::sync::OnceLock<GpuUtilizationCache> = std::sync::OnceLock::new();
     cached_gpu_utilization_with(
         gpu_id,
-        CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new())),
+        GPU_UTILIZATION_CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new())),
         GPU_UTILIZATION_CACHE_AGE,
         |gpu_id| async move { query_gpu_utilization(&gpu_id).await },
     )
@@ -1648,5 +1656,42 @@ mod bounded_probe_tests {
                 .stdout,
             b"137438953472"
         );
+    }
+}
+
+#[cfg(test)]
+mod utilization_eviction_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn eviction_invalidates_the_old_budget_and_preserves_other_devices() {
+        let gpu_id = "llm-eviction-test";
+        let other_id = "llm-eviction-other-device";
+        let cache = GPU_UTILIZATION_CACHE.get_or_init(Default::default);
+        let snapshot = |free| WorkerUtilizationSnapshot {
+            memory_total_mb: Some(98_000),
+            memory_used_mb: Some(98_000 - free),
+            memory_free_mb: Some(free),
+            gpu_load_percent: Some(0.0),
+        };
+        {
+            let mut entries = cache.lock().await;
+            entries.insert(gpu_id.to_owned(), (Instant::now(), Some(snapshot(35_000))));
+            entries.insert(
+                other_id.to_owned(),
+                (Instant::now(), Some(snapshot(35_000))),
+            );
+        }
+        invalidate_gpu_utilization(gpu_id).await;
+        let refreshed =
+            cached_gpu_utilization_with(gpu_id, cache, Duration::from_secs(60), |_| async {
+                Some(snapshot(90_000))
+            })
+            .await;
+        assert_eq!(refreshed, Some(snapshot(90_000)));
+        let mut entries = cache.lock().await;
+        assert_eq!(entries[other_id].1, Some(snapshot(35_000)));
+        entries.remove(gpu_id);
+        entries.remove(other_id);
     }
 }
