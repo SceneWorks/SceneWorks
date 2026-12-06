@@ -1044,8 +1044,8 @@ impl JobsStore {
             "integer not null default 0",
         )?;
         // Durable worker-queue priority. Zero is the normal FIFO lane; positive ranks are
-        // assigned monotonically whenever a job jumps to the front. Prompt-refinement jobs get a
-        // rank automatically at creation, while the Queue screen can rank any still-pending jobs
+        // assigned monotonically whenever a job jumps to the front. Image Editor and language-model
+        // jobs get a rank at creation, while the Queue screen can rank any still-pending jobs
         // explicitly. The claim query reads this column before its existing GPU-affinity
         // optimizations, so priority survives restarts and never preempts work already in flight.
         ensure_column(
@@ -1622,6 +1622,7 @@ impl JobsStore {
             download_binding,
             portable_binding,
             None,
+            false,
         )
     }
 
@@ -1634,6 +1635,7 @@ impl JobsStore {
         download_binding: Option<&Value>,
         portable_binding: Option<&Value>,
         id: Option<&str>,
+        from_image_editor: bool,
     ) -> JobsStoreResult<JobSnapshot> {
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
@@ -1681,6 +1683,7 @@ impl JobsStore {
             request,
             id.map(str::to_owned),
             provenance,
+            from_image_editor,
         )?;
         Self::write_download_binding(&transaction, &job.id, download_binding)?;
         Self::write_portable_binding(&transaction, &job.id, portable_binding)?;
@@ -1937,7 +1940,7 @@ impl JobsStore {
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let job = self.create_job_on_connection(&transaction, request, Some(id), None)?;
+        let job = self.create_job_on_connection(&transaction, request, Some(id), None, false)?;
         Self::write_portable_binding(&transaction, &job.id, portable_binding)?;
         transaction.commit()?;
         Ok(job)
@@ -2725,6 +2728,7 @@ impl JobsStore {
                     },
                     Some(id.clone()),
                     None,
+                    false,
                 )?;
             }
             Err(e) => return Err(e),
@@ -3088,6 +3092,7 @@ impl JobsStore {
             },
             None,
             source_provenance.as_ref(),
+            false,
         )?;
         Self::write_download_binding(&transaction, &job.id, download_binding)?;
         Self::write_portable_binding(&transaction, &job.id, portable_binding)?;
@@ -3243,6 +3248,7 @@ impl JobsStore {
             },
             id,
             source_provenance.as_ref(),
+            false,
         )?;
         Self::write_download_binding(&transaction, &job.id, download_binding)?;
         Self::write_portable_binding(&transaction, &job.id, portable.binding)?;
@@ -5083,6 +5089,7 @@ impl JobsStore {
             },
             None,
             provenance,
+            false,
         )?;
         Self::write_download_binding(&transaction, &replay.id, download_binding.as_ref())?;
         Self::write_portable_binding(&transaction, &replay.id, Some(&portable_binding))?;
@@ -6204,6 +6211,7 @@ impl JobsStore {
         request: CreateJob,
         job_id: Option<String>,
         provenance: Option<&Value>,
+        from_image_editor: bool,
     ) -> JobsStoreResult<JobSnapshot> {
         let requested_gpu = normalize_requested_gpu(&request.requested_gpu);
         if job_requires_gpu(&request.job_type) && requested_gpu == "cpu" {
@@ -6241,7 +6249,7 @@ impl JobsStore {
             "pending_workflow" => "Creating the source image before vectorization.",
             _ => "Waiting for an available worker.",
         };
-        let automatically_prioritized = job_type_automatically_jumps_queue(&request.job_type);
+        let automatically_prioritized = from_image_editor || is_language_model_job(&request);
         let claim_facts = ClaimRoutingFacts::from_parts(&request.job_type, &request.payload);
         connection.execute(
             "
@@ -8660,11 +8668,23 @@ fn normalize_requested_gpu(value: &str) -> String {
     }
 }
 
-/// Queue policy for short, latency-sensitive work that should run before the normal FIFO lane.
-/// Keeping it as a typed predicate makes adding another automatic priority job an explicit review
-/// of the job inventory instead of scattering string comparisons through SQL and API handlers.
-fn job_type_automatically_jumps_queue(job_type: &JobType) -> bool {
-    matches!(job_type, JobType::PromptRefine)
+fn is_language_model_job(job: &CreateJob) -> bool {
+    match job.job_type {
+        JobType::PromptRefine
+        | JobType::ImageVqa
+        | JobType::ImageInterleave
+        | JobType::VectorGenerate => true,
+        JobType::DatasetBatchDescribe | JobType::TrainingCaption => {
+            !crate::model_artifacts::portable_binding::model_free_job(&job.job_type, &job.payload)
+        }
+        JobType::CatalogAnalysis => {
+            job.payload
+                .get("visionAnalysisEnabled")
+                .and_then(Value::as_bool)
+                == Some(true)
+        }
+        _ => false,
+    }
 }
 
 // Keep GPU-required job types in sync with the native worker dispatch

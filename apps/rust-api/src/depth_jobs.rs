@@ -10,6 +10,8 @@ pub(crate) struct ImageDepthJobRequest {
     pub(crate) request: ImageDepthJobPayload,
     #[serde(default = "crate::defaults::default_requested_gpu")]
     pub(crate) requested_gpu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_image_editor: Option<bool>,
 }
 
 /// `POST /api/v1/image/depth/jobs` — enqueue one `image_depth` job for one source image. The Image
@@ -24,6 +26,7 @@ pub(crate) async fn create_image_depth_job(
     let ImageDepthJobRequest {
         request,
         requested_gpu,
+        from_image_editor,
     } = body;
     request.validate().map_err(ApiError::bad_request)?;
     // A trained depth model (sc-25687) must be a registered depth model, never another task's.
@@ -37,13 +40,17 @@ pub(crate) async fn create_image_depth_job(
     }
     ensure_depth_source_is_an_image(&state, &request.project_id, &request.source_asset_id).await?;
     let payload = to_json_object(&request)?;
-    let job = create_generation_job(
+    let job = create_generation_job_with_binding(
         state,
         JobType::ImageDepth,
         Some(request.project_id.clone()),
         request.project_name.clone(),
         payload,
         requested_gpu,
+        GenerationJobAdmission {
+            from_image_editor: from_image_editor.unwrap_or_default(),
+            ..Default::default()
+        },
     )
     .await?;
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))

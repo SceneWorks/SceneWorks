@@ -855,12 +855,12 @@ mod tests {
         assert!(refused.to_string().contains("q8"), "{refused}");
     }
 
-    /// SW-7102: a MiniMax-H3-Image job stages a resident prompt expander out of the refine cache
-    /// before it resolves (let alone loads or renders) its own weights. The job here has no weights
-    /// and an unroutable API, so it fails at route preparation — after the expander is already gone.
+    /// Every image model stages a resident LLM out before resolving or loading its own weights.
+    /// These jobs have no weights and an unroutable API; failure must leave the LLM evicted even
+    /// for a custom/imported model ID, rather than limiting this handoff to MiniMax.
     #[cfg(native_lane)]
     #[tokio::test]
-    async fn an_image_job_stages_the_resident_expander_out_before_generation() {
+    async fn image_jobs_release_resident_llms_before_generation_including_imports() {
         use crate::refine_model_cache::tests::{
             global_refiner_is_resident, seed_global_resident_stub,
         };
@@ -871,10 +871,17 @@ mod tests {
         let project = crate::ProjectStore::new(data, "worker")
             .create_project("sw-7102-expander-stage-out")
             .unwrap();
-        let job: crate::JobSnapshot = serde_json::from_value(json!({
+        let mut imported = crate::test_env::shipped_catalog_entry("krea_2_raw");
+        imported.insert("id".to_owned(), json!("sick_ollie"));
+        for (model, entry) in [
+            (MODEL_ID, shipped_entry()),
+            ("sdxl", crate::test_env::shipped_catalog_entry("sdxl")),
+            ("sick_ollie", imported),
+        ] {
+            let job: crate::JobSnapshot = serde_json::from_value(json!({
             "id": "job_h3_image_stage_out", "type": "image_generate", "status": "queued",
             "payload": {
-                "projectId": project.id, "model": MODEL_ID, "modelManifestEntry": shipped_entry(),
+                "projectId": project.id, "model": model, "modelManifestEntry": entry,
                 "prompt": "a lighthouse", "width": 2048, "height": 2048, "count": 1,
             },
             "result": {}, "requestedGpu": "auto", "progress": 0, "stage": "queued", "message": "",
@@ -883,19 +890,24 @@ mod tests {
         }))
         .unwrap();
 
-        seed_global_resident_stub().await;
-        assert!(
-            global_refiner_is_resident().await,
-            "the expander is resident"
-        );
-        let api = crate::ApiClient::new(&settings);
-        let result =
-            crate::image_jobs::run_image_generate_job(&api, &settings, &job, &Default::default())
-                .await;
-        assert!(result.is_err(), "no weights: the job cannot render");
-        assert!(
-            !global_refiner_is_resident().await,
-            "the image job evicted the expander before generation ({result:?})"
-        );
+            seed_global_resident_stub().await;
+            assert!(
+                global_refiner_is_resident().await,
+                "the LLM is resident before {model}"
+            );
+            let api = crate::ApiClient::new(&settings);
+            let result = crate::image_jobs::run_image_generate_job(
+                &api,
+                &settings,
+                &job,
+                &Default::default(),
+            )
+            .await;
+            assert!(result.is_err(), "no weights: the job cannot render");
+            assert!(
+                !global_refiner_is_resident().await,
+                "{model} evicted the LLM before generation ({result:?})"
+            );
+        }
     }
 }

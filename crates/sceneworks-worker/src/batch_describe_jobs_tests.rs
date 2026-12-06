@@ -11,6 +11,9 @@ use sceneworks_core::dataset_batch_describe::MAX_JOYCAPTION_DESCRIBE_PROMPT_CHAR
 
 const DRAFT_OUTPUT_HEADING: &str = "## OUTPUT — one JSON object, no other text";
 
+// Exercise the optional chunked seam independently of the production single-row policy.
+const TEST_BATCH_DESCRIBE_CHUNK_SIZE: usize = 8;
+
 #[test]
 fn explicit_custom_observation_instructions_keep_their_detail_level() {
     let instruction = "Describe the clearly visible palm orientation and exact hand positions.";
@@ -4140,16 +4143,12 @@ fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_it
 }
 
 #[test]
-fn qwen38_describer_enables_multi_image_batch_chunking_while_other_models_stay_single() {
-    let qwen = VisionCaptionerDescriber::new(
+fn dataset_describers_process_one_row_at_a_time_including_qwen38() {
+    for model in [
         DescribeModel::Qwen38,
-        PathBuf::from("/weights/qwen38"),
-        "job-qwen".to_owned(),
-    );
-    assert_eq!(qwen.batch_chunk_size(), BATCH_DESCRIBE_CHUNK_SIZE);
-    assert!((4..=8).contains(&qwen.batch_chunk_size()));
-
-    for model in [DescribeModel::VisionCaptioner, DescribeModel::Loop] {
+        DescribeModel::VisionCaptioner,
+        DescribeModel::Loop,
+    ] {
         let other = VisionCaptionerDescriber::new(
             model,
             PathBuf::from("/weights/other"),
@@ -4561,7 +4560,7 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
             .collect(),
     );
     let describer = ChunkedStubDescriber {
-        chunk_size: BATCH_DESCRIBE_CHUNK_SIZE,
+        chunk_size: TEST_BATCH_DESCRIBE_CHUNK_SIZE,
         describe_chunks: Mutex::new(Vec::new()),
         condense_chunks: Mutex::new(Vec::new()),
         fail_first_condense_slot: AtomicBool::new(true),
@@ -4613,7 +4612,7 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
             .collect(),
     );
     let canceling = ChunkedStubDescriber {
-        chunk_size: BATCH_DESCRIBE_CHUNK_SIZE,
+        chunk_size: TEST_BATCH_DESCRIBE_CHUNK_SIZE,
         describe_chunks: Mutex::new(Vec::new()),
         condense_chunks: Mutex::new(Vec::new()),
         fail_first_condense_slot: AtomicBool::new(false),
@@ -4635,7 +4634,7 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
 
     impl BatchDescriber for ChunkedCondenseOnlyDescriber {
         fn batch_chunk_size(&self) -> usize {
-            BATCH_DESCRIBE_CHUNK_SIZE
+            TEST_BATCH_DESCRIBE_CHUNK_SIZE
         }
         fn describe(
             &self,
@@ -4719,7 +4718,7 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
     struct CancelDuringCondenseDescriber;
     impl BatchDescriber for CancelDuringCondenseDescriber {
         fn batch_chunk_size(&self) -> usize {
-            BATCH_DESCRIBE_CHUNK_SIZE
+            TEST_BATCH_DESCRIBE_CHUNK_SIZE
         }
         fn describe(
             &self,
@@ -4786,7 +4785,7 @@ async fn chunked_batch_describe_caps_high_resolution_images_before_retaining_chu
 
     impl BatchDescriber for SizeInspectingBatchDescriber {
         fn batch_chunk_size(&self) -> usize {
-            BATCH_DESCRIBE_CHUNK_SIZE
+            TEST_BATCH_DESCRIBE_CHUNK_SIZE
         }
 
         fn describe(

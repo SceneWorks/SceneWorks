@@ -396,7 +396,7 @@ export function QueueScreen() {
       </div>
 
       <div className="queue-priority-toolbar">
-        <span>Prompt refinement moves to the front automatically. Select waiting jobs to prioritize them.</span>
+        <span>Image Editor and language-model jobs move to the front automatically. Select waiting jobs to prioritize them.</span>
         <button
           className="queue-move-to-top"
           disabled={selectedJobIds.size === 0 || prioritizing || !prioritizeJobs}

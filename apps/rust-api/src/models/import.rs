@@ -1062,14 +1062,17 @@ async fn queue_import_component_downloads(
                 .map_err(|error| ApiError::internal(error.to_string()))
             })
             .transpose()?;
-        let job = crate::generation::create_generation_job_with_binding_once(
+        let job = create_generation_job_with_binding(
             state.clone(),
             JobType::ModelDownload,
             None,
             None,
             component,
             "auto".to_owned(),
-            (None, None, id),
+            GenerationJobAdmission {
+                job_id: id,
+                ..Default::default()
+            },
         )
         .await?;
         jobs.push(job.id);

@@ -136,6 +136,7 @@ it("adds the result on top as one undoable layer and records the settings", asyn
   expect(jobPosts()[0].body).toMatchObject({
     type: "image_dlss5",
     requestedGpu: "auto",
+    fromImageEditor: true,
     payload: { projectId: "p", sourceAssetId: "scratch", settings },
   });
   expect(container.textContent).toContain("Applying DLSS 5…");

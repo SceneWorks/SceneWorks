@@ -765,12 +765,19 @@ async fn run_image_generate_job_unexplained(
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
     tokio::fs::create_dir_all(project_path.join("assets").join("images")).await?;
-    // SW-7102: MiniMax-H3-Image's prompt expander (a 27B text model) stays resident in the refine
-    // cache for its idle window after an expansion. Stage it out before the image model loads, so
-    // the expansion the user just accepted never shares memory with the render it feeds.
+    // Describe, caption and refine LLMs share this worker's GPU with image generation. Stage their
+    // resident model out before ANY image route probes memory or loads (including imported models).
+    // The cache owner serializes eviction after any active generation and releases backend buffers
+    // before acknowledging it; the idle timeout must not keep a finished LLM job's VRAM occupied.
     #[cfg(native_lane)]
-    if minimax_h3_image::is_model(&request.model) {
-        crate::refine_model_cache::evict_resident_refiner().await?;
+    if crate::refine_model_cache::evict_resident_refiner().await? {
+        // Admission must not reuse a heartbeat sampled while the LLM was still resident.
+        crate::gpu::invalidate_gpu_utilization(&settings.gpu_id).await;
+        tracing::info!(
+            event = "image_generation_evicted_resident_refiner",
+            job_id = %job.id,
+            model = %request.model,
+        );
     }
 
     // sc-8091: when the Image Studio "Upscale" toggle is on, each generated image also yields a
