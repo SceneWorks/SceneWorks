@@ -463,9 +463,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     try {
       const [views, projectList] = await Promise.all([
         catalogsApi.catalogsItemSavedViews(catalogId, token, { signal: controller.signal }),
-        !local || sourceKind === LOCAL_IMAGE_SOURCE_KIND
-          ? projectsApi.projects(token, { signal: controller.signal })
-          : Promise.resolve([]),
+        projectsApi.projects(token, { signal: controller.signal }),
       ]);
       if (controller.signal.aborted) return;
       setSavedViews(views ?? []);

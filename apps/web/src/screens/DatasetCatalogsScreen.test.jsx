@@ -964,6 +964,63 @@ describe("DatasetCatalogsScreen", () => {
     expect(button("Rescan source folder")).toBeTruthy();
   });
 
+  it("builds a video dataset in an existing workspace from the kept clips preview", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    window.localStorage.removeItem("sceneworks.catalog-video-dataset.pending.v1.cat-1");
+    const original = fetch.getMockImplementation();
+    const previewPath = "/api/v1/catalogs/cat-1/video-dataset/preview";
+    const buildPath = "/api/v1/catalogs/cat-1/video-dataset/build";
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path === previewPath || path === buildPath) {
+        const body = JSON.parse(options.body);
+        requests.push({ path, options, body });
+        if (path === previewPath) {
+          return response({
+            fingerprint: "checked-kept-clips",
+            profile: body,
+            rows: [{ recordId: "kept", relativePath: "kept.mp4", omission: null,
+              caption: "A slow camera pan.", hasAudio: true }],
+          });
+        }
+        return response({ dataset: { id: "video-ds", name: "Kept scenes", projectId: "project-1" } }, 201);
+      }
+      return original(url, options);
+    });
+
+    const click = (label) => act(async () => [...container.querySelectorAll("button")]
+      .find((button) => button.textContent.trim() === label).click());
+    await click("Refresh");
+    await click("Browse catalog");
+    await click("Preview kept clips");
+
+    const section = container.querySelector('[aria-label="Build a video training dataset"]');
+    expect(section.querySelector('[aria-label="Kept video clips"]').textContent).toContain("kept.mp4");
+    const build = section.querySelector("form:has(select[name='project'])");
+    expect([...build.elements.project.options].map((option) => option.text)).toContain("Portrait project");
+    build.elements.project.value = "project-1";
+    build.elements.name.value = "Kept scenes";
+    await click("Create video training dataset");
+
+    const preview = requests.find((entry) => entry.path === previewPath);
+    expect(preview.options.method).toBe("POST");
+    const submitted = requests.find((entry) => entry.path === buildPath);
+    expect(submitted.options.method).toBe("POST");
+    expect(submitted.body).toEqual({
+      projectId: "project-1",
+      name: "Kept scenes",
+      fingerprint: "checked-kept-clips",
+      profile: preview.body,
+      acknowledgeOmissions: false,
+      acknowledgeUncaptioned: false,
+      idempotencyKey: expect.any(String),
+    });
+    expect(section.textContent).toContain("Created Kept scenes in Training Studio.");
+  });
+
   it("shows source-bounded video previews, exact frame trims, splits, and shared keyboard review", async () => {
     catalogs[0] = catalog({
       sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
