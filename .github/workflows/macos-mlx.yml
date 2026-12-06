@@ -375,6 +375,8 @@ jobs:
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Prune stale inference artifacts from restored cache
+        run: node scripts/ci/prune-stale-inference-cache.mjs
       - name: Ensure Metal compiler
         # The hosted image ships Xcode but not necessarily the Metal toolchain component,
         # and mlx-sys's build script shells out to `xcrun metal`. Same step the inference
@@ -494,6 +496,8 @@ jobs:
         with:
           shared-key: macos-checks
           save-if: false
+      - name: Prune stale inference artifacts from restored cache
+        run: node scripts/ci/prune-stale-inference-cache.mjs
       - name: Ensure Metal compiler
         run: |
           if ! xcrun --find metal >/dev/null 2>&1; then
