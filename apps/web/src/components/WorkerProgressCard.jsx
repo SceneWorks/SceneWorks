@@ -1010,7 +1010,8 @@ export function WorkerProgressCard({
         {showOpenQueue ? (
           <button className="secondary-action" onClick={() => onOpenQueue(job)} type="button">View in Queue</button>
         ) : null}
-        {extraActions}
+        {/* Keep caller-supplied keys separate from the card's own action keys. */}
+        <React.Fragment>{extraActions}</React.Fragment>
       </div>
       {typeof job.payload?.continuation?.sourceJobId === "string" && Number.isInteger(job.payload.continuation.initialStep) ? (
         <p className="worker-progress-card__continuation">
