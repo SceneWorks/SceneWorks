@@ -4814,3 +4814,50 @@ fn sw7065_lane6_desktop_sidecar_composition_preserves_m7_modes() {
         );
     }
 }
+
+#[test]
+fn sw7066_pat3_evidence_and_zero_code_edit_seams_stay_model_agnostic() {
+    let repo_root = root();
+
+    // 1. Core zero-code-edit production seams must never hardcode `pat3_demo_*` fixture IDs.
+    for rel in [
+        "crates/sceneworks-worker/src/generation_lane/route_resolver.rs",
+        "crates/sceneworks-core/src/admission/pipeline.rs",
+        "apps/web/src/optionPanels/GeneratedOptionPanel.jsx",
+    ] {
+        let content = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|error| panic!("failed to read {rel}: {error}"));
+        assert!(
+            !content.contains("pat3_demo_"),
+            "SW-7066 / PAT-3 violation: {rel} must stay model-agnostic and contain zero `pat3_demo_*` literals"
+        );
+    }
+
+    // 2. The PAT-3 / APP-38 evidence document must exist and explicitly record dispositions for
+    //    every semi-static declaration required by APP-38 plus the 2-anchor-per-tier rule.
+    let doc_rel =
+        "docs/architecture/shared-generation-architecture/evidence/app-6/pat3-model-addition.md";
+    let doc = std::fs::read_to_string(repo_root.join(doc_rel))
+        .unwrap_or_else(|error| panic!("missing {doc_rel}: {error}"));
+    for required in [
+        "PAT-3",
+        "APP-38",
+        "ios_evidence_is_two_anchors_plus_derivation_not_a_grid",
+        "lora_family.rs::SIGNATURES",
+        "NATIVE_CONVERTERS",
+        "CANDLE_NATIVE_CONVERTERS",
+        "SAMPLER_LABELS",
+        "SCHEDULER_LABELS",
+        "GUIDANCE_METHOD_LABELS",
+        "prompt-guides/*.md",
+        "config/manifests/registry/route-policy.json",
+        "MODEL_TABLE",
+        "previewSupportDerivation.js",
+        "jobs_store/routing/{mlx,candle}.rs",
+    ] {
+        assert!(
+            doc.contains(required),
+            "SW-7066 / APP-38 violation: {doc_rel} missing explicit disposition for `{required}`"
+        );
+    }
+}

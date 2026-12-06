@@ -3566,3 +3566,533 @@ fn sw7063_utility_dispatch_and_cache_ownership_parity_for_all_job_types() {
     // Cold lane-managed eviction hook is safe and returns 0 when nothing is resident.
     assert_eq!(crate::cache_thread::evict_lane_managed_caches(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sw7066_pat3_new_model_in_existing_class_plans_resolves_and_executes_without_worker_edits()
+{
+    use super::modality_resolvers::{
+        AudioRouteClass, AudioRouteResolutionInput, DataDrivenAudioRouteResolver,
+        DataDrivenVideoRouteResolver, VideoRouteClass, VideoRouteResolutionInput,
+    };
+    use super::route_resolver::{
+        DataDrivenImageRouteResolver, ImageRouteClass, ImageRouteResolutionInput,
+    };
+    use super::staging::{shared_stager, AttemptOutputStager, SharedAttemptStager};
+    use super::video_adapter::{commit_staged_generation_outcome, StagedAssetAttemptPublisher};
+    use gen_core::{
+        Capabilities, CheckpointBackend, ConditioningKind, GenerationRequest, Generator, LoadSpec,
+        Modality, ModelDescriptor, ModelRegistration, ProviderRegistryBuilder, RenderPlan,
+        RenderPlanRegistration, SizeFloor,
+    };
+    use sceneworks_core::attempt_staging::{
+        attempt_staging_dir_rel, promote_asset_write_staged_files, STAGED_MEDIA_PATH_KEY,
+    };
+
+    fn fixture_load(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+        Err(gen_core::Error::Unsupported("tier 0 mock".into()))
+    }
+
+    fn pat3_image_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "pat3_demo_z_image",
+            family: "z-image",
+            backend: "mlx",
+            modality: Modality::Image,
+            capabilities: Capabilities {
+                min_size: 256,
+                max_size: 2048,
+                size_floor: SizeFloor::RangeCheckedOnGrid { multiple: 16 },
+                conditioning: vec![ConditioningKind::Reference],
+                supports_guidance: true,
+                supports_negative_prompt: true,
+                supports_lora: true,
+                supports_lokr: true,
+                supports_preview: true,
+                ..Capabilities::default()
+            },
+            denoiser_output_latent_space: Some(&gen_core::FLUX1_LATENT_SPACE),
+            control_kinds: None,
+            encoder_contract: None,
+            required_components: &[],
+        }
+    }
+
+    fn pat3_video_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "pat3_demo_wan_video",
+            family: "wan",
+            backend: "mlx",
+            modality: Modality::Video,
+            capabilities: Capabilities {
+                supports_guidance: true,
+                supports_negative_prompt: true,
+                supports_lora: true,
+                ..Capabilities::default()
+            },
+            denoiser_output_latent_space: None,
+            control_kinds: None,
+            encoder_contract: None,
+            required_components: &[],
+        }
+    }
+
+    fn pat3_audio_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "pat3_demo_flow_audio",
+            family: "stable-audio",
+            backend: "candle",
+            modality: Modality::Audio,
+            capabilities: Capabilities::default(),
+            denoiser_output_latent_space: None,
+            control_kinds: None,
+            encoder_contract: None,
+            required_components: &[],
+        }
+    }
+
+    fn pat3_compile_image_plan(
+        _spec: &LoadSpec,
+        req: &GenerationRequest,
+    ) -> gen_core::Result<Option<RenderPlan>> {
+        let descriptor = pat3_image_descriptor();
+        let steps = req.steps.unwrap_or(4);
+        let plan = RenderPlan::base_image(
+            &descriptor,
+            req,
+            gen_core::render::PackedImagePass {
+                pixel_stride: 16,
+                token_width: 16,
+                sampler: "euler",
+                guidance: req.guidance.unwrap_or(4.0),
+                sigmas: vec![1.0, 0.75, 0.5, 0.25, 0.0],
+                executed_steps: steps as usize,
+                capture_sigma: 0.0,
+            },
+        )?;
+        Ok(Some(plan))
+    }
+
+    fn pat3_compile_noop_plan(
+        _spec: &LoadSpec,
+        _req: &GenerationRequest,
+    ) -> gen_core::Result<Option<RenderPlan>> {
+        Ok(None)
+    }
+
+    let registry = ProviderRegistryBuilder::new()
+        .register_generator(ModelRegistration {
+            descriptor: pat3_image_descriptor,
+            load: fixture_load,
+            footprint: None,
+        })
+        .register_render_plan(RenderPlanRegistration {
+            provider_id: "pat3_demo_z_image",
+            compile: pat3_compile_image_plan,
+        })
+        .register_generator(ModelRegistration {
+            descriptor: pat3_video_descriptor,
+            load: fixture_load,
+            footprint: None,
+        })
+        .register_render_plan(RenderPlanRegistration {
+            provider_id: "pat3_demo_wan_video",
+            compile: pat3_compile_noop_plan,
+        })
+        .register_generator(ModelRegistration {
+            descriptor: pat3_audio_descriptor,
+            load: fixture_load,
+            footprint: None,
+        })
+        .register_render_plan(RenderPlanRegistration {
+            provider_id: "pat3_demo_flow_audio",
+            compile: pat3_compile_noop_plan,
+        })
+        .build()
+        .expect("build PAT-3 fixture registry");
+
+    // 1. Data-driven resolution works with ZERO worker switch-case edits across image, video,
+    //    and diffusion/flow audio classes.
+    let image_resolver =
+        DataDrivenImageRouteResolver::with_registry(&registry, Some(CheckpointBackend::Mlx));
+    let image_plan = GenerationLane::plan(
+        "job-pat3-image",
+        JobType::ImageGenerate,
+        "pat3_demo_z_image",
+        &ImageRouteResolutionInput::for_class(
+            "pat3_demo_z_image",
+            "mlx",
+            ImageRouteClass::TextToImage,
+            1,
+        ),
+        &image_resolver,
+        fast_watchdog(),
+    )
+    .expect("unseen image model in existing z-image class plans cleanly");
+    assert_eq!(image_plan.route.engine_id, "pat3_demo_z_image");
+    assert_eq!(
+        image_plan.route.route_name,
+        "RegistryTextToImage(pat3_demo_z_image)"
+    );
+    assert_eq!(image_plan.route.adapter_label, "mlx_z_image");
+    assert_eq!(
+        image_plan.route.render_plan_mode,
+        RenderPlanMode::CompileRenderPlan
+    );
+    assert!(image_plan.route.uses_shared_generator_cache);
+    assert_eq!(
+        image_plan.classification.cache_owner,
+        CacheOwner::SharedGeneratorCache
+    );
+
+    let video_resolver = DataDrivenVideoRouteResolver::with_registry(&registry);
+    let video_plan = GenerationLane::plan(
+        "job-pat3-video",
+        JobType::VideoGenerate,
+        "pat3_demo_wan_video",
+        &VideoRouteResolutionInput::for_class(
+            "pat3_demo_wan_video",
+            "mlx",
+            "text_to_video",
+            VideoRouteClass::Standard,
+        ),
+        &video_resolver,
+        fast_watchdog(),
+    )
+    .expect("unseen video model in existing wan class plans cleanly");
+    assert_eq!(video_plan.route.engine_id, "pat3_demo_wan_video");
+    assert_eq!(video_plan.route.adapter_label, "mlx_wan");
+    assert_eq!(
+        video_plan.route.render_plan_mode,
+        RenderPlanMode::CompileRenderPlan
+    );
+    assert!(video_plan.route.uses_shared_generator_cache);
+
+    let audio_resolver = DataDrivenAudioRouteResolver::with_registry(&registry);
+    assert_eq!(
+        audio_resolver.classify_route("pat3_demo_flow_audio", None),
+        AudioRouteClass::DiffusionOrFlow
+    );
+    let audio_plan = GenerationLane::plan(
+        "job-pat3-audio",
+        JobType::AudioGenerate,
+        "pat3_demo_flow_audio",
+        &AudioRouteResolutionInput::single("pat3_demo_flow_audio", "candle"),
+        &audio_resolver,
+        fast_watchdog(),
+    )
+    .expect("unseen audio model in existing flow class plans cleanly");
+    assert_eq!(audio_plan.route.engine_id, "pat3_demo_flow_audio");
+    assert_eq!(audio_plan.route.adapter_label, "stable_audio");
+    assert_eq!(
+        audio_plan.route.render_plan_mode,
+        RenderPlanMode::CompileRenderPlan
+    );
+    assert!(!audio_plan.route.uses_shared_generator_cache);
+
+    // 2. End-to-end execution of `pat3_demo_z_image` through `GenerationLane::run_pipeline`
+    //    (CompileRenderPlan -> AdmitPlan -> AcquireCache -> AdmitRun -> consume_stream_events ->
+    //    AttemptOutputStager -> BuildReceipt -> CommitTerminal) with attempt-owned staging.
+    struct StagingOutputSink {
+        stager: SharedAttemptStager,
+        asset_writes: Vec<Value>,
+        progress_updates: Vec<ProgressUpdate>,
+        stream_completed_steps: Option<Option<u32>>,
+    }
+
+    impl OutputSink for StagingOutputSink {
+        fn on_item_started(&mut self, _index: usize) {}
+
+        fn on_progress_tick(&mut self) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn on_progress(&mut self, update: ProgressUpdate) -> BoxFuture<'_, WorkerResult<()>> {
+            self.progress_updates.push(update);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stage_output(
+            &mut self,
+            input: StagedOutputInput,
+        ) -> BoxFuture<'_, WorkerResult<StagedOutputArtifact>> {
+            let StagedOutputInput::ImagePixels {
+                index,
+                seed,
+                width,
+                height,
+                pixels,
+                raw_settings,
+                execution_report,
+                ..
+            } = input
+            else {
+                panic!("expected ImagePixels output for PAT-3 image lane");
+            };
+            let asset_id = format!("pat3_asset_{index}");
+            let target_rel = format!("assets/images/pat3/{asset_id}.rgb");
+            let staged = self
+                .stager
+                .lock()
+                .unwrap()
+                .stage_bytes(index, &asset_id, &target_rel, &pixels)
+                .expect("stage PAT-3 image output");
+            let mut fact = JsonObject::new();
+            fact.insert("assetId".into(), json!(asset_id));
+            fact.insert("type".into(), json!("image"));
+            fact.insert("mediaPath".into(), json!(target_rel));
+            fact.insert(STAGED_MEDIA_PATH_KEY.into(), json!(staged.staged_rel));
+            fact.insert("seed".into(), json!(seed));
+            fact.insert("width".into(), json!(width));
+            fact.insert("height".into(), json!(height));
+            fact.insert("rawAdapterSettings".into(), Value::Object(raw_settings));
+            if let Some(report) = execution_report {
+                fact.insert("workerExecutionReport".into(), report);
+            }
+            let fact_val = Value::Object(fact);
+            self.asset_writes.push(fact_val.clone());
+            Box::pin(async move {
+                Ok(StagedOutputArtifact {
+                    index,
+                    fact: fact_val,
+                    output: TypedGenerationOutput::Images {
+                        count: 1,
+                        width,
+                        height,
+                    },
+                })
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        fn on_canceled(&mut self, _message: &str) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn on_stream_completed(
+            &mut self,
+            effective_steps: Option<u32>,
+            _measured_checkpoint_facts: Option<
+                &sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+            >,
+            _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+        ) -> BoxFuture<'_, ()> {
+            self.stream_completed_steps = Some(effective_steps);
+            Box::pin(async {})
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            self.asset_writes.as_slice()
+        }
+    }
+
+    let tmp = tempfile::tempdir().expect("pat3 staging tempdir");
+    let project_path = tmp.path().to_path_buf();
+    let stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-pat3-image",
+        "att-pat3-1",
+        "worker-pat3",
+        "fin-pat3-1",
+    ));
+    let mut control = FakeStreamControl::new();
+    let mut sink = StagingOutputSink {
+        stager: stager.clone(),
+        asset_writes: Vec::new(),
+        progress_updates: Vec::new(),
+        stream_completed_steps: None,
+    };
+    let mut publisher = FakeAttemptPublisher {
+        attempt_id: Some("att-pat3-1".to_owned()),
+        ..Default::default()
+    };
+    let recovery = MlxWorkerRecovery::new();
+    let recorded_compiled_plan = Arc::new(AtomicBool::new(false));
+    let recorded_compiled_plan_clone = recorded_compiled_plan.clone();
+    let consumer_config =
+        StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, fast_watchdog());
+
+    let outcome = GenerationLane::run_pipeline(
+        image_plan.clone(),
+        consumer_config,
+        |plan| {
+            let load_spec = LoadSpec::new(gen_core::WeightsSource::Dir(project_path.clone()));
+            let gen_req = GenerationRequest {
+                prompt: "alpine observatory at twilight".into(),
+                width: 768,
+                height: 768,
+                count: 1,
+                steps: Some(4),
+                guidance: Some(4.0),
+                ..Default::default()
+            };
+            let compiled = registry
+                .compile_render_plan(&plan.route.engine_id, &load_spec, &gen_req)
+                .map_err(|err| WorkerError::Engine(err.to_string()))?;
+            assert!(
+                compiled.is_some(),
+                "registered pat3_demo_z_image must compile a real RenderPlan before load"
+            );
+            recorded_compiled_plan_clone.store(true, Ordering::SeqCst);
+            Ok(compiled)
+        },
+        |_plan| Ok(Some(sample_admitted_plan(AdmissionPhase::Plan))),
+        |plan| {
+            assert!(plan.route.uses_shared_generator_cache);
+            Box::pin(async {
+                Ok(CacheAcquisition {
+                    handle: "shared-cache:pat3_demo_z_image",
+                    cache_state: MemoryCacheState::Warm,
+                })
+            })
+        },
+        |_plan, cache_state| {
+            assert_eq!(cache_state, MemoryCacheState::Warm);
+            Ok(Some(sample_admitted_plan(AdmissionPhase::Run)))
+        },
+        |_plan, handle| {
+            assert_eq!(handle, "shared-cache:pat3_demo_z_image");
+            let cancel = CancelFlag::new();
+            let (tx, rx) = tokio::sync::mpsc::channel(16);
+            let producer = tokio::spawn(async move {
+                tx.send(StreamEvent::Loading {
+                    index: 0,
+                    phase: LoadPhase::Renderer,
+                })
+                .await
+                .unwrap();
+                tx.send(StreamEvent::Step {
+                    index: 0,
+                    current: 1,
+                    total: 4,
+                })
+                .await
+                .unwrap();
+                tx.send(StreamEvent::Preview {
+                    index: 0,
+                    frame: sample_preview_frame(2, 4),
+                })
+                .await
+                .unwrap();
+                tx.send(StreamEvent::Decoding { index: 0 }).await.unwrap();
+                let mut facts = JsonObject::new();
+                facts.insert(
+                    "workerExecutionReport".into(),
+                    json!({"route": "pat3_demo_z_image", "adapter": "mlx_z_image", "steps": 4}),
+                );
+                tx.send(StreamEvent::ImageFacts { index: 0, facts })
+                    .await
+                    .unwrap();
+                tx.send(StreamEvent::Image {
+                    index: 0,
+                    seed: Some(7066),
+                    width: 4,
+                    height: 4,
+                    pixels: vec![42u8; 4 * 4 * 3],
+                    face_likeness: None,
+                })
+                .await
+                .unwrap();
+                Ok(())
+            });
+            Ok(SpawnedGenerationStream {
+                cancel,
+                rx,
+                producer,
+            })
+        },
+        &mut control,
+        &mut sink,
+        &mut publisher,
+        &recovery,
+    )
+    .await
+    .expect("PAT-3 unseen model completes canonical GenerationLane pipeline");
+
+    assert!(recorded_compiled_plan.load(Ordering::SeqCst));
+    let GenerationOutcome::Completed(mut receipt) = outcome else {
+        panic!("expected Completed outcome for pat3_demo_z_image");
+    };
+    assert_eq!(
+        receipt.stages,
+        vec![
+            GenerationStage::PlanValidate,
+            GenerationStage::ModelSpecSnapshot,
+            GenerationStage::Route,
+            GenerationStage::CompileRenderPlan,
+            GenerationStage::AdmitPlan,
+            GenerationStage::AcquireCache,
+            GenerationStage::AdmitRun,
+            GenerationStage::ConsumeStream,
+            GenerationStage::BuildReceipt,
+            GenerationStage::CommitTerminal,
+        ]
+    );
+    assert_eq!(receipt.asset_writes.len(), 1);
+    assert_eq!(
+        receipt.asset_writes[0]["workerExecutionReport"]["route"],
+        "pat3_demo_z_image"
+    );
+
+    // Zero public files before explicit staged promotion; manifest verifies SHA-256 and promotes.
+    assert!(!project_path.join("assets").exists());
+    let verified = stager
+        .lock()
+        .unwrap()
+        .verify_and_hash_manifest(&receipt.asset_writes)
+        .expect("staged PAT-3 artifact hashes and verifies");
+    assert_eq!(verified.len(), 1);
+    stager.lock().unwrap().mark_committed();
+    for fact in &mut receipt.asset_writes {
+        promote_asset_write_staged_files(&project_path, "job-pat3-image", Some("att-pat3-1"), fact)
+            .expect("promote PAT-3 staged output");
+    }
+    assert_eq!(
+        std::fs::read(project_path.join("assets/images/pat3/pat3_asset_0.rgb")).unwrap(),
+        vec![42u8; 4 * 4 * 3]
+    );
+
+    // 3. StagedAssetAttemptPublisher enforces fail-closed pre-commit verification for unseen
+    //    PAT-3 outputs before any network POST and cleans owned attempt staging.
+    let bad_stager = shared_stager(AttemptOutputStager::new(
+        project_path.clone(),
+        "job-pat3-missing",
+        "att-pat3-missing",
+        "worker-pat3",
+        "fin-pat3-missing",
+    ));
+    let missing_rel = format!(
+        "{}/assets/images/pat3/missing.rgb",
+        attempt_staging_dir_rel("job-pat3-missing", "att-pat3-missing").unwrap()
+    );
+    let settings = crate::tests::test_settings("http://127.0.0.1:1".into(), None);
+    let api = crate::ApiClient::new(&settings);
+    let mut staged_publisher = StagedAssetAttemptPublisher::new(
+        &api,
+        "job-pat3-missing",
+        Some("mlx"),
+        "PAT-3 image generation canceled.",
+        Some(JsonObject::new()),
+        Some(bad_stager),
+    );
+    let bad_err = commit_staged_generation_outcome(
+        image_plan,
+        "Generated 1 PAT-3 image.".into(),
+        vec![json!({
+            "assetId": "pat3_missing",
+            "type": "image",
+            "mediaPath": "assets/images/pat3/missing.rgb",
+            STAGED_MEDIA_PATH_KEY: missing_rel,
+        })],
+        vec![],
+        &mut staged_publisher,
+    )
+    .await
+    .expect_err("missing staged artifact must fail closed before commit POST");
+    assert!(
+        bad_err.to_string().contains("staged file missing"),
+        "{bad_err}"
+    );
+}

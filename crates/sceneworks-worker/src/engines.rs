@@ -1776,7 +1776,7 @@ mod tests {
     /// sensenova `CELL`; candle spells those `SIZE_MULTIPLE` (sana/anima stay `RES_MULTIPLE`); lens is
     /// `VAE_SCALE_FACTOR` on both — so the mapping is compiled per backend.
     #[cfg(native_lane)]
-    fn pinned_image_stride(engine_id: &str) -> Option<u32> {
+    fn legacy_pinned_image_stride(engine_id: &str) -> Option<u32> {
         use crate::inference_runtime::memory_helpers::image_strides as s;
         Some(match engine_id {
             "sana_1600m" | "sana_sprint_1600m" => s::SANA,
@@ -1822,6 +1822,50 @@ mod tests {
             "bernini" => s::WAN_14B,
             _ => return None,
         })
+    }
+
+    #[cfg(native_lane)]
+    fn model_spec_dimension_multiple(spec: &sceneworks_core::registry::ModelSpec) -> Option<u32> {
+        spec.product
+            .fields
+            .get("limits")
+            .and_then(|limits| limits.get("requiresDimensionsMultipleOf"))
+            .and_then(|value| value.as_u64())
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|&value| value > 0)
+    }
+
+    /// Derive the request-dimension stride for `engine_id` from the linked descriptor's
+    /// [`gen_core::Capabilities::size_floor`] first, then from the registered model's compiled
+    /// [`sceneworks_core::registry::ModelSpec`] (`limits.requiresDimensionsMultipleOf`), falling
+    /// back to [`legacy_pinned_image_stride`] for pre-`SizeFloor` providers (`SW-7066` / `PAT-3`).
+    ///
+    /// An unseen route in an existing class declaring `SizeFloor::RangeCheckedOnGrid { multiple }`
+    /// or `limits.requiresDimensionsMultipleOf` therefore requires ZERO hardcoded stride arms.
+    #[cfg(native_lane)]
+    fn pinned_image_stride_in(
+        registry: &gen_core::ProviderRegistry,
+        engine_id: &str,
+        model_spec: Option<&sceneworks_core::registry::ModelSpec>,
+    ) -> Option<u32> {
+        if let Some(desc) = registry.generator_descriptor(engine_id) {
+            if let Some(multiple) = desc.capabilities.size_floor.explicit_size_multiple() {
+                return Some(multiple);
+            }
+            if let Some(multiple) = model_spec.and_then(model_spec_dimension_multiple) {
+                return Some(multiple);
+            }
+        }
+        legacy_pinned_image_stride(engine_id)
+    }
+
+    #[cfg(native_lane)]
+    fn pinned_image_stride(engine_id: &str) -> Option<u32> {
+        pinned_image_stride_in(
+            crate::inference_runtime::media(),
+            engine_id,
+            sceneworks_core::registry::builtin_model_spec(engine_id),
+        )
     }
 
     /// sc-12384 — the image-lane twin of [`shipped_manifest_matches_each_engines_real_geometry`]
@@ -1924,7 +1968,11 @@ mod tests {
             // `runtime-*` pin bump that moves the lattice — is RED here instead of a job-time reject
             // (candle) / silent refit (mlx). `None` = no exposed stride on this backend (the bespoke
             // InstantID/PuLID ids never reach here — `mlx_model` returned `None` and we `continue`d).
-            let stride = pinned_image_stride(resolved.engine_id());
+            let stride = pinned_image_stride_in(
+                crate::inference_runtime::media(),
+                resolved.engine_id(),
+                Some(spec),
+            );
             // sc-24108: tie the hand-written table to the DESCRIPTOR wherever the descriptor has an
             // opinion. `pinned_image_stride` spells some strides as a provider const and others as
             // a bare literal (Mage, and Qwen-Image 2.1, whose providers keep `SIZE_MULTIPLE`
@@ -1932,7 +1980,7 @@ mod tests {
             // catch someone editing one of the two copies, never a pin bump that moved the real
             // grid. `Capabilities::size_floor` advertises that grid weights-free
             // (`SizeFloor::RangeCheckedOnGrid { multiple }`), so where it is advertised it is the
-            // authority and the table must agree with it.
+            // authority and any legacy table entry must agree with it.
             //
             // `None` = this descriptor's floor makes no grid claim (plain `RangeChecked`), so the
             // table's value stays a SceneWorks-side assertion for that engine and is checked only
@@ -1951,6 +1999,13 @@ mod tests {
                      the authority — correct the table (sc-24108).",
                     resolved.engine_id()
                 );
+                if let Some(legacy) = legacy_pinned_image_stride(resolved.engine_id()) {
+                    assert_eq!(
+                        legacy,
+                        advertised,
+                        "{id}: legacy_pinned_image_stride ({legacy}) drifted from descriptor size_floor ({advertised})"
+                    );
+                }
             }
             // The DECLARED free-size envelope (`limits.minDimension` / `limits.maxDimension`) is a
             // claim too, and a stronger one than any bucket: Image Studio's ratio + megapixel picker
@@ -2086,6 +2141,95 @@ mod tests {
         assert_eq!(pinned_image_stride("instantid_realvisxl"), None);
         assert_eq!(pinned_image_stride("pulid_flux_dev"), None);
         assert_eq!(pinned_image_stride("definitely_not_an_engine"), None);
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn sw7066_pinned_image_stride_derives_from_descriptor_size_floor_and_model_spec_without_hardcoded_arm(
+    ) {
+        fn fixture_load(
+            _spec: &gen_core::LoadSpec,
+        ) -> gen_core::Result<Box<dyn gen_core::Generator>> {
+            Err(gen_core::Error::Msg("fixture only".into()))
+        }
+        fn descriptor_on_grid() -> gen_core::ModelDescriptor {
+            gen_core::ModelDescriptor {
+                id: "pat3_demo_z_image",
+                family: "z-image",
+                backend: "mlx",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    size_floor: gen_core::SizeFloor::RangeCheckedOnGrid { multiple: 16 },
+                    ..Default::default()
+                },
+                denoiser_output_latent_space: None,
+                control_kinds: None,
+                encoder_contract: None,
+                required_components: &[],
+            }
+        }
+        fn descriptor_range_only() -> gen_core::ModelDescriptor {
+            gen_core::ModelDescriptor {
+                id: "pat3_demo_range_only",
+                family: "z-image",
+                backend: "mlx",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    size_floor: gen_core::SizeFloor::RangeChecked,
+                    ..Default::default()
+                },
+                denoiser_output_latent_space: None,
+                control_kinds: None,
+                encoder_contract: None,
+                required_components: &[],
+            }
+        }
+        let registry = gen_core::ProviderRegistryBuilder::new()
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: descriptor_on_grid,
+                load: fixture_load,
+                footprint: None,
+            })
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: descriptor_range_only,
+                load: fixture_load,
+                footprint: None,
+            })
+            .build()
+            .expect("build fixture registry");
+
+        // 1. Descriptor `SizeFloor::RangeCheckedOnGrid { multiple }` derives stride directly with
+        //    zero legacy table arm.
+        assert_eq!(legacy_pinned_image_stride("pat3_demo_z_image"), None);
+        assert_eq!(
+            pinned_image_stride_in(&registry, "pat3_demo_z_image", None),
+            Some(16)
+        );
+
+        // 2. When descriptor is plain `RangeChecked`, a registered model's compiled `ModelSpec`
+        //    `limits.requiresDimensionsMultipleOf` supplies the stride without a hardcoded arm.
+        let spec: sceneworks_core::registry::ModelSpec =
+            serde_json::from_value(serde_json::json!({
+                "product": {
+                    "id": "pat3_demo_range_only",
+                    "name": "PAT-3 Demo Range Only",
+                    "family": "z-image",
+                    "type": "image",
+                    "limits": { "requiresDimensionsMultipleOf": 32 }
+                },
+                "routes": {},
+                "evidence": {}
+            }))
+            .expect("parse fixture ModelSpec");
+        assert_eq!(legacy_pinned_image_stride("pat3_demo_range_only"), None);
+        assert_eq!(
+            pinned_image_stride_in(&registry, "pat3_demo_range_only", Some(&spec)),
+            Some(32)
+        );
     }
 
     /// The API's Candle routing table mirrors this provider fact. Pin it at the registry boundary so
