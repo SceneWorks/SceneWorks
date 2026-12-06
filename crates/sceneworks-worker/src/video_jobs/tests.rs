@@ -9867,43 +9867,55 @@ async fn seedvr2_failed_mux_cleanup_removes_silent_and_partial_outputs() {
 #[test]
 fn seedvr2_output_guard_covers_the_full_post_encode_interval() {
     let dir_guard = tempfile::tempdir().expect("temp dir");
-    let dir = dir_guard.path();
-    let media_path = dir.join("upscaled.mp4");
-    let mux_tmp = dir.join("upscaled.audiomux.mp4");
-    let poster_path = media_path.with_extension("poster.jpg");
-    std::fs::write(&media_path, b"silent output").unwrap();
-    std::fs::write(&mux_tmp, b"partial mux").unwrap();
-    std::fs::write(&poster_path, b"poster").unwrap();
+    let project = dir_guard.path();
+    let media_rel = "assets/videos/genset_test/2026-12-06_seedvr2_upscale.mp4";
+    let (staged_media_abs, staged_mux_tmp, staged_poster_abs) = {
+        let mut stager = crate::generation_lane::staging::AttemptOutputStager::new(
+            project.to_path_buf(),
+            "job_seedvr2_abort",
+            "att_seedvr2_abort",
+            "worker-1",
+            "fin_seedvr2_abort",
+        );
+        let (_, staged_media_abs) = stager.prepare_staged_target(media_rel).unwrap();
+        let staged_mux_tmp = staged_media_abs.with_extension("audiomux.mp4");
+        let staged_poster_abs = staged_media_abs.with_extension("poster.jpg");
+        std::fs::write(&staged_media_abs, b"silent output").unwrap();
+        std::fs::write(&staged_mux_tmp, b"partial mux").unwrap();
+        std::fs::write(&staged_poster_abs, b"poster").unwrap();
+        // Dropping an uncommitted stager simulates any `?` after encode and before commit.
+        (staged_media_abs, staged_mux_tmp, staged_poster_abs)
+    };
 
-    {
-        let _guard = Seedvr2OutputGuard::new(&media_path, &mux_tmp);
-        // Simulates any `?` after encode and before the completion update succeeds.
-    }
-
-    assert!(!media_path.exists());
-    assert!(!mux_tmp.exists());
-    assert!(!poster_path.exists());
+    assert!(!staged_media_abs.exists());
+    assert!(!staged_mux_tmp.exists());
+    assert!(!staged_poster_abs.exists());
+    assert!(!project.join(media_rel).exists());
 }
 
 #[test]
 fn seedvr2_output_guard_preserves_published_outputs_after_disarm() {
     let dir_guard = tempfile::tempdir().expect("temp dir");
-    let dir = dir_guard.path();
-    let media_path = dir.join("upscaled.mp4");
-    let mux_tmp = dir.join("upscaled.audiomux.mp4");
-    let poster_path = media_path.with_extension("poster.jpg");
-    std::fs::write(&media_path, b"published output").unwrap();
-    std::fs::write(&mux_tmp, b"completed mux").unwrap();
-    std::fs::write(&poster_path, b"published poster").unwrap();
+    let project = dir_guard.path();
+    let media_rel = "assets/videos/genset_test/2026-12-06_seedvr2_upscale.mp4";
+    let (staged_media_abs, staged_poster_abs) = {
+        let mut stager = crate::generation_lane::staging::AttemptOutputStager::new(
+            project.to_path_buf(),
+            "job_seedvr2_commit",
+            "att_seedvr2_commit",
+            "worker-1",
+            "fin_seedvr2_commit",
+        );
+        let (_, staged_media_abs) = stager.prepare_staged_target(media_rel).unwrap();
+        let staged_poster_abs = staged_media_abs.with_extension("poster.jpg");
+        std::fs::write(&staged_media_abs, b"published output").unwrap();
+        std::fs::write(&staged_poster_abs, b"published poster").unwrap();
+        stager.mark_committed();
+        (staged_media_abs, staged_poster_abs)
+    };
 
-    {
-        let mut guard = Seedvr2OutputGuard::new(&media_path, &mux_tmp);
-        guard.disarm();
-    }
-
-    assert!(media_path.exists());
-    assert!(mux_tmp.exists());
-    assert!(poster_path.exists());
+    assert!(staged_media_abs.exists());
+    assert!(staged_poster_abs.exists());
 }
 
 #[test]

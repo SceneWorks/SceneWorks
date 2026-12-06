@@ -3278,12 +3278,21 @@ pub(super) async fn generate_video_using(
     // (sc-10418), so the completion-time metrics POST reports exactly what reached
     // the engine (resolved quant / sampler / scheduler / guidance / dims / seed).
     let video_settings = VideoSettingsSnapshot::from_input(&input);
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Progress>(64);
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(64);
+    let chunk_collector =
+        std::sync::Arc::new(std::sync::Mutex::new(gen_core::TerminalChunkCollector::<
+            DecodedVideo,
+        >::new(cancel.clone())));
+    let measured_facts_slot = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
+        sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+    >::new()));
     let blocking = {
         let cancel = cancel.clone();
         let engine_id = input.engine_id;
         let receipt_job_id = job.id.clone();
         let receipt_backend = backend.to_owned();
+        let chunk_collector_for_task = chunk_collector.clone();
+        let measured_facts_for_task = measured_facts_slot.clone();
         // The frozen component closure comparison resolves the persisted declaration against the
         // data dir's source library; captured before `input` moves so it reaches the spawned task.
         let preparation_data_dir = settings.data_dir.clone();
@@ -3829,8 +3838,39 @@ pub(super) async fn generate_video_using(
                     // 409); trip the engine flag so the denoise bails instead of running unheard
                     // (sc-8804, F-003 — the swallowed-closed-channel leak).
                     crate::load_progress::generator_progress(&progress);
-                    if tx.blocking_send(progress).is_err() {
-                        cancel.cancel();
+                    let stream_event = match progress {
+                        Progress::Step { current, total } => {
+                            Some(crate::generation_lane::consumer::StreamEvent::Step {
+                                index: 0,
+                                current,
+                                total,
+                            })
+                        }
+                        Progress::Decoding => {
+                            Some(crate::generation_lane::consumer::StreamEvent::Decoding {
+                                index: 0,
+                            })
+                        }
+                        Progress::PostProcessing => Some(
+                            crate::generation_lane::consumer::StreamEvent::PostProcessing {
+                                index: 0,
+                            },
+                        ),
+                        Progress::Loading(phase) => {
+                            Some(crate::generation_lane::consumer::StreamEvent::Loading {
+                                index: 0,
+                                phase,
+                            })
+                        }
+                        Progress::PromptEncodingComplete
+                        | Progress::PromptUpsamplingComplete
+                        | Progress::ConditioningComplete
+                        | Progress::Upsampling { .. } => None,
+                    };
+                    if let Some(event) = stream_event {
+                        if tx.blocking_send(event).is_err() {
+                            cancel.cancel();
+                        }
                     }
                 };
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -4053,258 +4093,246 @@ pub(super) async fn generate_video_using(
                 )
                 .await
             };
-            result
+            let (decoded, facts) = result?;
+            let causal_policy = if engine_id == "krea_realtime_14b" {
+                Some(gen_core::CausalCodecStatePolicy::FullSequenceKv)
+            } else {
+                Some(gen_core::CausalCodecStatePolicy::Stateless)
+            };
+            gen_core::emit_terminal_chunk(
+                &mut *chunk_collector_for_task
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()),
+                decoded,
+                causal_policy,
+            )
+            .map_err(|error| match error {
+                gen_core::Error::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
+                other => {
+                    WorkerError::Engine(format!("video terminal chunk emission failed: {other}"))
+                }
+            })?;
+            *measured_facts_for_task
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = facts;
+            Ok(())
         })
     };
 
-    // Bind the blocking generation task to its cancel flag (sc-8804, F-003): every `update_job`/
-    // `heartbeat` `?` in the loop below returns early on a transient POST failure or a 409
-    // (stale-sweep reclaim); on that early return this guard trips the engine `CancelFlag` and
-    // aborts the still-running denoise instead of leaving it burning GPU memory alongside the next
-    // claimed job. The stall/abandon watchdog and final join reach through `guard.handle_mut()` /
-    // `guard.into_handle()`. `cancel` is kept alongside (it's `Clone`) for the in-loop pollers.
-    let mut guard = CancelJoinGuard::new(cancel.clone(), blocking);
-    let mut canceled = false;
-    // Set when the watchdog (not the user) tripped, so the job is failed with a stall error
-    // rather than reported as a clean user cancellation.
-    let mut stalled = false;
-    // Once a stall is detected we request engine cancel and wait at most `VIDEO_STALL_GRACE`
-    // for the blocking task to unwind; past this deadline we abandon it (a hard Metal wedge)
-    // so the watchdog never re-hangs on the join.
-    let mut abandon_deadline: Option<Instant> = None;
-    let mut abandoned = false;
-    let mut last_cancel = Instant::now();
-    // Time of the most recent progress event; the forward-progress watchdog fails the job if
-    // this goes stale for `stall_timeout` (covers both the silent load phase and step-to-step).
-    let mut last_progress = Instant::now();
-    // Until the first denoise step the job is preparing and cold-loading, which the per-step
-    // budget does not model; see [`video_stall_window`].
-    let mut first_step_seen = false;
-    // Interval arm so the cold model-load phase (crate::inference_runtime::load emits no progress)
-    // still heartbeats and polls cancel, instead of looking dead to the API's
-    // staleness check until the first denoise step (sc-4276 / F-MLXW-12; mirrors
-    // the caption-job select!-with-interval).
-    let mut interval = tokio::time::interval(crate::progress_report_interval(settings));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Per-phase wall-clock (epic 10402, sc-10405): load = start→first Step,
-    // sample = Step→Decoding, decode = Decoding→engine-return (video emits no
-    // per-frame decode-done event). Posted best-effort at clean completion.
-    let mut phase_timer = crate::job_metrics::PhaseTimer::new(Instant::now());
-    // Effective denoise step count from the Step event (sc-10406).
-    let mut video_effective_steps: Option<u32> = None;
-    // Run the progress loop capturing its Result so any `?`-error path performs the explicit awaited
-    // bounded-join teardown BEFORE returning, instead of drop-and-run (sc-8804, F-003). The stall/
-    // abandon watchdog inside the loop still handles the hard-wedge case via `abandoned`.
-    let loop_result: WorkerResult<()> = async {
-        loop {
-            tokio::select! {
-                maybe_progress = rx.recv() => {
-                    let Some(progress) = maybe_progress else {
-                        break;
-                    };
-                    last_progress = Instant::now(); // forward progress — reset the stall watchdog.
-                    if canceled {
-                        continue; // drain so the blocking sender never blocks.
-                    }
-                    // sc-9618: a process shutdown is a cancel checkpoint too — short-circuit the API
-                    // poll so a quit stops the gen at this frame step, matching a user cancel.
-                    if shutdown_requested() {
-                        begin_video_cancel(api, &job.id, &cancel, backend).await;
-                        canceled = true;
-                        continue;
-                    }
-                    if last_cancel.elapsed() >= Duration::from_secs(2) {
-                        last_cancel = Instant::now();
-                        if cancel_requested_peek(api, &job.id).await {
-                            begin_video_cancel(api, &job.id, &cancel, backend).await;
-                            canceled = true;
-                            continue;
-                        }
-                        heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-                    }
-                    // Phase-boundary capture (sc-10405), borrowing so `progress` is
-                    // still owned by the fraction/message match below.
-                    match &progress {
-                        Progress::Step { total, .. } => {
-                            first_step_seen = true;
-                            phase_timer.mark_sample_step(Instant::now());
-                            if video_effective_steps.is_none() {
-                                video_effective_steps = Some(*total);
-                            }
-                        }
-                        Progress::Decoding => phase_timer.mark_decoding(Instant::now()),
-                        Progress::Loading(_) => {}
-                        Progress::PromptEncodingComplete | Progress::PromptUpsamplingComplete | Progress::PostProcessing => {}
-                        // FLUX 3 image enhancement is not a Wan sampling/decode boundary.
-                        Progress::ConditioningComplete | Progress::Upsampling { .. } => {}
-                    }
-                    let (status, stage, fraction, message) = match progress {
-                        Progress::PromptEncodingComplete | Progress::PromptUpsamplingComplete => continue,
-                        Progress::ConditioningComplete | Progress::Upsampling { .. } => continue,
-                        Progress::Step { current, total } => (
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            0.25 + 0.30 * (current as f64 / total.max(1) as f64),
-                            format!("Generating frames — step {current}/{total}."),
-                        ),
-                        Progress::PostProcessing => (
-                            JobStatus::Running, ProgressStage::Generating, 0.58, "Finishing output.".to_owned(),
-                        ),
-                        Progress::Decoding => (
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            0.58,
-                            "Decoding frames.".to_owned(),
-                        ),
-                        Progress::Loading(phase) => (
-                            crate::load_progress::generator_phase_stage(phase).0,
-                            crate::load_progress::generator_phase_stage(phase).1,
-                            0.24,
-                            crate::load_progress::generator_phase(phase).to_owned(),
-                        ),
-                    };
-                    update_job(
-                        api,
-                        &job.id,
-                        video_progress(
-                            status,
-                            stage,
-                            fraction,
-                            &message,
-                            None,
-                            backend,
-                        ),
-                    )
-                    .await?;
-                }
-                _ = interval.tick() => {
-                    heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-                    // sc-9618: honor a process shutdown on every tick (local flag read, unthrottled).
-                    if !canceled && (shutdown_requested()
-                        || (last_cancel.elapsed() >= Duration::from_secs(2) && {
-                            last_cancel = Instant::now();
-                            cancel_requested_peek(api, &job.id).await
-                        }))
-                    {
-                        begin_video_cancel(api, &job.id, &cancel, backend).await;
-                        canceled = true;
-                    }
-                    // Forward-progress watchdog: a wedged engine keeps this async loop heartbeating
-                    // (the block runs on a separate thread), so the API sees a healthy job forever.
-                    // If no progress has arrived for `stall_timeout`, request engine cancel and start
-                    // the abandon countdown.
-                    let stall_window = video_stall_window(stall_policy, first_step_seen);
-                    if !canceled && last_progress.elapsed() >= stall_window {
-                        tracing::warn!(
-                            event = "rust_worker_video_stalled",
-                            jobId = %job.id,
-                            engine = %log_engine_id,
-                            stallSeconds = stall_window.as_secs(),
-                            firstStepSeen = first_step_seen,
-                            "no progress within the stall window — requesting engine cancel"
-                        );
-                        cancel.cancel();
-                        canceled = true;
-                        stalled = true;
-                        abandon_deadline = Some(Instant::now() + VIDEO_STALL_GRACE);
-                    }
-                    if let Some(deadline) = abandon_deadline {
-                        if Instant::now() >= deadline {
-                            abandoned = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-    .await;
-    if let Err(error) = loop_result {
-        guard.cancel_and_join().await;
-        return Err(error);
+    // Bind the blocking generation task to the shared StreamSupervisor-backed event consumer
+    // (`SW-7062` / `LANE-4` / `PIPE-16`), guaranteeing producer cancellation + bounded join on
+    // every exit path while preserving the dynamic load-vs-step stall watchdog and video metrics.
+    struct VideoStreamSink<'a> {
+        api: &'a ApiClient,
+        job: &'a JobSnapshot,
+        backend: &'a str,
+        cancel: CancelFlag,
+        video_settings: &'a VideoSettingsSnapshot,
+        manifest_entry: &'a JsonObject,
+        chunk_collector:
+            std::sync::Arc<std::sync::Mutex<gen_core::TerminalChunkCollector<DecodedVideo>>>,
+        measured_facts: std::sync::Arc<
+            std::sync::Mutex<
+                Vec<sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1>,
+            >,
+        >,
+        asset_writes: Vec<Value>,
     }
 
-    if abandoned {
-        // The engine never honored the cancel flag within the grace window (a hard Metal wedge).
-        // Detach the still-running blocking task instead of awaiting it — awaiting would re-hang
-        // the very failure path this watchdog exists to break. The thread (and the GPU it holds)
-        // leaks until the worker is restarted by the supervisor.
-        tracing::error!(
-            event = "rust_worker_video_abandoned",
-            jobId = %job.id,
-            engine = %log_engine_id,
-            graceSeconds = VIDEO_STALL_GRACE.as_secs(),
-            "engine did not respond to cancellation within the grace window — exiting the worker \
-             so the supervisor can recover the wedged GPU task"
-        );
-        guard.handle_mut().abort();
-        std::process::exit(70);
+    impl crate::generation_lane::OutputSink for VideoStreamSink<'_> {
+        fn on_progress(
+            &mut self,
+            update: crate::generation_lane::ProgressUpdate,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                update_job(
+                    self.api,
+                    &self.job.id,
+                    video_progress(
+                        update.status,
+                        update.stage,
+                        update.progress,
+                        &update.message,
+                        None,
+                        self.backend,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn stage_output(
+            &mut self,
+            input: crate::generation_lane::StagedOutputInput,
+        ) -> crate::generation_lane::BoxFuture<
+            '_,
+            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+        > {
+            Box::pin(async move {
+                match input {
+                    crate::generation_lane::StagedOutputInput::PrewrittenAsset {
+                        index,
+                        fact,
+                        output,
+                    } => {
+                        let fact_val = Value::Object(fact);
+                        self.asset_writes.push(fact_val.clone());
+                        Ok(crate::generation_lane::StagedOutputArtifact {
+                            index,
+                            fact: fact_val,
+                            output,
+                        })
+                    }
+                    crate::generation_lane::StagedOutputInput::ImagePixels { .. } => {
+                        Err(WorkerError::InvalidPayload(
+                            "video stream sink does not stage raw image pixels".to_owned(),
+                        ))
+                    }
+                }
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                begin_video_cancel(self.api, &self.job.id, &self.cancel, self.backend).await;
+            })
+        }
+
+        fn on_canceled(
+            &mut self,
+            message: &str,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move {
+                crate::progress::update_job_terminal_with_redelivery(
+                    self.api,
+                    &self.job.id,
+                    video_progress(
+                        JobStatus::Canceled,
+                        ProgressStage::Canceled,
+                        1.0,
+                        &message,
+                        None,
+                        self.backend,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn on_stream_completed(
+            &mut self,
+            effective_steps: Option<u32>,
+            _measured_checkpoint_facts: Option<
+                &sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+            >,
+            phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+        ) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                let mut timing = GenerationMetrics::default();
+                if let Some((load_ms, sample_ms, decode_ms)) = phase_metrics {
+                    timing.load_ms = load_ms;
+                    timing.sample_ms = sample_ms;
+                    timing.decode_ms = decode_ms;
+                }
+                let model = self
+                    .job
+                    .payload
+                    .get("model")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned);
+                let mut metrics =
+                    build_video_metrics(timing, self.video_settings, model, effective_steps);
+                let measured_facts = self
+                    .measured_facts
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .clone();
+                crate::checkpoint_weight_facts_host::record_checkpoint_metrics(
+                    &mut metrics,
+                    self.manifest_entry,
+                    &measured_facts,
+                );
+                {
+                    let collector_guard = self
+                        .chunk_collector
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    if let Some(chunk) = collector_guard.chunk() {
+                        record_video_veda_metrics(
+                            &mut metrics,
+                            chunk.payload.veda_execution.as_ref(),
+                        );
+                    }
+                }
+                crate::job_metrics::post_generation_metrics(self.api, &self.job.id, &metrics).await;
+            })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            self.asset_writes.as_slice()
+        }
     }
-    // Loop exited cleanly — reclaim the handle (disarming the drop-guard) and join the finished task.
-    let result = guard
-        .into_handle()
-        .await
-        .map_err(|error| task_join_error("video task join", error))?;
-    if let Some(fatal) = crate::process_fault(&result) {
-        return Err(fatal);
-    }
-    if stalled {
-        return Err(WorkerError::Engine(format!(
-            "Video generation stalled: no progress for {}s. The job was canceled.",
-            video_stall_window(stall_policy, first_step_seen).as_secs()
-        )));
-    }
-    if canceled {
-        // Reached only on a genuine user cancel — the stall/abandon watchdog returns above.
-        // Generation has actually stopped now, so post the TERMINAL Canceled here (not at the
-        // earlier cancel poll, which only tripped the flag + showed "Cancelling…"). This terminal
-        // write is what frees the worker row (`jobs_store::update_job_progress`), so it lands as
-        // the worker returns to its claim loop — the next queued job waits only until the GPU is
-        // genuinely free (sc-5516; mirrors the image path sc-5515).
-        update_job(
-            api,
-            &job.id,
-            video_progress(
-                JobStatus::Canceled,
-                ProgressStage::Canceled,
-                1.0,
-                CANCEL_MESSAGE,
-                None,
-                backend,
-            ),
+
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_load_and_step_stall_timeout(
+            video_stall_window(stall_policy, false),
+            video_stall_window(stall_policy, true),
         )
-        .await?;
-        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
-    }
-    // Post the video metrics (epic 10402): the resolved effective settings
-    // (quant / sampler / scheduler / guidance / dims / seed, sc-10418) + model +
-    // effective steps (sc-10406) folded with the per-phase timing (sc-10405).
-    // into_metrics closes the decode span still open at completion (video emits no
-    // decode-done event). Best-effort; coalesce-merges with the S2 hardware block
-    // server-side.
-    let timing = phase_timer.into_metrics(Instant::now()).unwrap_or_default();
-    let model = job
-        .payload
-        .get("model")
-        .and_then(|value| value.as_str())
-        .map(str::to_owned);
-    let mut metrics = build_video_metrics(timing, &video_settings, model, video_effective_steps);
-    let measured_facts = result
-        .as_ref()
-        .map(|(_, facts)| facts.as_slice())
-        .unwrap_or_default();
-    crate::checkpoint_weight_facts_host::record_checkpoint_metrics(
-        &mut metrics,
-        &manifest_entry,
-        measured_facts,
+        .with_stall_grace(VIDEO_STALL_GRACE);
+    let consumer_config = crate::generation_lane::consumer::StreamConsumerConfig::for_video(
+        watchdog,
+        CANCEL_MESSAGE,
+        Some(crate::generation_lane::consumer::StallWatchdogMeta {
+            job_id: job.id.clone(),
+            engine_id: log_engine_id.to_owned(),
+            exit_on_abandon: Some(70),
+        }),
     );
-    let result = result.map(|(decoded, _)| {
-        record_video_veda_metrics(&mut metrics, decoded.veda_execution.as_ref());
-        decoded
-    });
-    crate::job_metrics::post_generation_metrics(api, &job.id, &metrics).await;
-    result
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = VideoStreamSink {
+        api,
+        job,
+        backend,
+        cancel: cancel.clone(),
+        video_settings: &video_settings,
+        manifest_entry: &manifest_entry,
+        chunk_collector: chunk_collector.clone(),
+        measured_facts: measured_facts_slot,
+        asset_writes: Vec::new(),
+    };
+    match crate::generation_lane::consumer::consume_stream_events(
+        consumer_config,
+        rx,
+        cancel,
+        blocking,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            Err(WorkerError::Canceled(message))
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => {
+            drop(sink);
+            let collector = std::sync::Arc::try_unwrap(chunk_collector)
+                .map_err(|_| {
+                    WorkerError::Engine(
+                        "video terminal chunk collector still referenced after producer join"
+                            .to_owned(),
+                    )
+                })?
+                .into_inner()
+                .unwrap_or_else(|poison| poison.into_inner());
+            collector.into_output().map_err(|error| {
+                WorkerError::Engine(format!("video terminal chunk missing: {error}"))
+            })
+        }
+    }
 }
 
 /// Query a generator's optional sparse-attention workspace bound for the effective video geometry

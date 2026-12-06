@@ -64,9 +64,9 @@ mod prelude {
         fresh_asset_id, heartbeat, huggingface_snapshot_dir, json, now_rfc3339,
         picture_bound_seconds, resolve_video_seed, run_ffmpeg, safe_download_dir,
         shutdown_requested, task_join_error, update_job, video_progress, write_poster_frame,
-        ApiClient, AudioTrack, BTreeMap, CancelJoinGuard, DecodedVideo, Duration, FfmpegContext,
-        Instant, JobSnapshot, JobStatus, JsonObject, Path, PathBuf, ProgressStage, ProjectStore,
-        RgbFrame, Settings, Uuid, Value, VideoRequest, WorkerError, WorkerResult, WorkerStatus,
+        ApiClient, AudioTrack, BTreeMap, DecodedVideo, Duration, FfmpegContext, Instant,
+        JobSnapshot, JobStatus, JsonObject, Path, PathBuf, ProgressStage, ProjectStore, RgbFrame,
+        Settings, Uuid, Value, VideoRequest, WorkerError, WorkerResult, WorkerStatus,
         CANCEL_MESSAGE,
     };
     #[cfg(native_lane)]
@@ -732,9 +732,6 @@ pub(crate) async fn run_video_generate_job(
     // which is the trade the early refusal is worth.
     resolve_reference_audio_conditioning(api, settings, job, &request, &project_path).await?;
     let plan = VideoPlan::new(&request, &project_path);
-    if let Some(parent) = plan.media_path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
 
     let backend = backend_label(&settings.gpu_id);
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
@@ -807,10 +804,67 @@ pub(crate) async fn run_video_generate_job(
             sceneworks_core::options::lossy_attention::mlx_refusal(&request.model).detail,
         ));
     }
+    // Plan this video generation through the shared GenerationLane + DataDrivenVideoRouteResolver
+    // (`SW-7062` / `LANE-1`, `LANE-2`).
+    let route_class = match request.mode.as_str() {
+        "replace_person" => {
+            crate::generation_lane::modality_resolvers::VideoRouteClass::ReplacePerson
+        }
+        "extend_clip" | "video_bridge" => {
+            crate::generation_lane::modality_resolvers::VideoRouteClass::ExtendOrBridge
+        }
+        _ if sceneworks_core::jobs_store::checkpoint_plan_checkpoint_id(
+            &request.model_manifest_entry,
+        )
+        .is_some() =>
+        {
+            crate::generation_lane::modality_resolvers::VideoRouteClass::ImportedCheckpoint
+        }
+        _ => crate::generation_lane::modality_resolvers::VideoRouteClass::Standard,
+    };
+    let mut route_input =
+        crate::generation_lane::modality_resolvers::VideoRouteResolutionInput::for_class(
+            request.model.clone(),
+            backend,
+            request.mode.clone(),
+            route_class,
+        );
+    // Preserve backend route-resolution ownership while feeding `GenerationLane::plan`.
+    #[cfg(target_os = "macos")]
+    let resolved_mlx_route = resolve_video_route(&request, settings);
+    #[cfg(target_os = "macos")]
+    {
+        route_input.route_name_override = Some(format!("{resolved_mlx_route:?}"));
+        if let VideoRoute::Stub = resolved_mlx_route {
+            route_input.uses_shared_generator_cache_override = Some(false);
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let resolved_candle_route = resolve_candle_video_route(&request, settings)?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        route_input.route_name_override = Some(format!("{resolved_candle_route:?}"));
+        if let CandleVideoRoute::Stub = resolved_candle_route {
+            route_input.uses_shared_generator_cache_override = Some(false);
+        }
+    }
+    #[cfg(not(native_lane))]
+    {
+        route_input.route_name_override = Some("Stub".to_owned());
+        route_input.uses_shared_generator_cache_override = Some(false);
+    }
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &request.model,
+        &route_input,
+        &crate::generation_lane::modality_resolvers::DataDrivenVideoRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
     // `replacementStatus` the asset sidecar folds in (project_store::build_video_sidecar_parts).
     #[cfg(target_os = "macos")]
     let outcome = dispatch::execute_mlx_video_route(
-        resolve_video_route(&request, settings),
+        resolved_mlx_route,
         api,
         settings,
         job,
@@ -831,7 +885,7 @@ pub(crate) async fn run_video_generate_job(
     crate::attention_path::apply_video_request(&request);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let outcome = dispatch::execute_candle_video_route(
-        resolve_candle_video_route(&request, settings)?,
+        resolved_candle_route,
         api,
         settings,
         job,
@@ -885,31 +939,44 @@ pub(crate) async fn run_video_generate_job(
         raw_settings
     };
     let clip = EncodedClip::measure(&decoded);
+    let has_audio = decoded.audio.is_some();
+    let frame_count_u32 = decoded.frames.len() as u32;
+    let clip_fps = decoded.fps as f32;
+    // SW-7062 (LANE-4 / M11): stage the encoded clip and its poster companion inside this
+    // claiming attempt's private `.staging/attempts/<job_id>/<attempt_id>/` tree. Nothing reaches
+    // public `assets/videos/` until the winning attempt commits terminal `Completed`.
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let (staged_media_rel, staged_media_abs) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&plan.media_rel)?;
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
-    // sc-15956: the sanitized workflow, written beside the clip as an `ffmetadata` document for
-    // the encoder to read. `None` means "encode exactly as before" — the user turned the setting
-    // off, the job carries no payload, or the envelope is over the recording ceiling — which is
-    // the same three-reasons-one-`Option` shape the image seam's `workflow_source` has.
-    let workflow_metadata = plan.media_path.with_extension("workflow.ffmeta");
+    // sc-15956: the sanitized workflow, written beside the staged clip as an `ffmetadata` document
+    // for the encoder to read. Cleaned up on every exit path before propagating `encoded?`.
+    let workflow_metadata = staged_media_abs.with_extension("workflow.ffmeta");
     let embedded =
         video_workflow_metadata(settings, job, &request, &plan, seed, &workflow_metadata);
     let decoded_execution_report = decoded.execution_report.clone();
     let encoded = encode_media(
-        &plan.media_path,
+        &staged_media_abs,
         decoded,
         embedded.then_some(workflow_metadata.as_path()),
         Some(ctx),
     )
     .await;
-    // The scratch goes on EVERY path, and the `?` waits for it. `encode_media(...).await?` here
-    // propagated FIRST, so a failed or cancelled encode left `*.workflow.ffmeta` — the whole
-    // envelope, prompt in plaintext — sitting in the user's project directory permanently, next to
-    // no video. A metadata document is a file the user never asked for; it must not outlive the
-    // encode it was written for. `encode_media` already keeps its own three temporaries on this
-    // exact shape (`let result = …; remove; result`), and `seedvr2.rs` uses an RAII `ScratchDir`
-    // for the same reason. Pinned by `the_workflow_metadata_scratch_does_not_outlive_a_failed_
-    // encode` in `crates/sceneworks-worker/src/video_jobs/tests.rs`.
     let _ = tokio::fs::remove_file(&workflow_metadata).await;
+    if encoded.is_err() {
+        let _ = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
+    }
     encoded?;
 
     let mut fact = video_asset_fact(&plan, seed, adapter, raw_settings, replacement_status, clip);
@@ -921,20 +988,45 @@ pub(crate) async fn run_video_generate_job(
                 serde_json::to_value(execution).map_err(WorkerError::Json)?,
             );
     }
+    crate::generation_lane::video_adapter::attach_staged_video_paths(
+        &mut fact,
+        &plan.media_rel,
+        staged_media_rel,
+        &staged_media_abs,
+    )?;
+    // PIPE-16 (§6.9): route the completed batch whole-clip artifact through the shared terminal
+    // chunk contract (`sequence = 0, is_final = true`, `TerminalWholeClip`) with zero extra copy.
+    let terminal_chunk = crate::generation_lane::video_adapter::deliver_terminal_chunk(
+        fact,
+        &gen_core::CancelFlag::new(),
+        Some(if request.model == "krea_realtime_14b" {
+            gen_core::CausalCodecStatePolicy::FullSequenceKv
+        } else {
+            gen_core::CausalCodecStatePolicy::Stateless
+        }),
+    )?;
+    let fact = terminal_chunk.payload;
     let result = streaming_result(&plan, &fact, adapter);
     // Before the terminal post, so a late tick cannot re-advertise a finished worker as busy.
     drop(preload_heartbeat);
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        video_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Generated video.",
-            Some(result),
-            backend,
-        ),
+        Some(backend),
+        CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Generated video.".to_owned(),
+        vec![fact],
+        vec![crate::generation_lane::TypedGenerationOutput::Video {
+            frames: frame_count_u32,
+            fps: clip_fps,
+            has_audio,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -1058,7 +1150,8 @@ struct VideoPlan {
     family: String,
     /// `assets/videos/<genset>/<date>_<model>_<slug>.mp4` (project-relative).
     media_rel: String,
-    /// Absolute path to the media file.
+    /// Absolute public target path (staging writes under `.staging/attempts/...` until promotion).
+    #[cfg_attr(not(test), allow(dead_code))]
     media_path: PathBuf,
 }
 

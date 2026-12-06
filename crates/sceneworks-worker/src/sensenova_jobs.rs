@@ -556,6 +556,122 @@ const VQA_CANCEL_MESSAGE: &str = "Visual question answering canceled by user.";
 #[cfg(native_lane)]
 const INTERLEAVE_CANCEL_MESSAGE: &str = "Interleaved generation canceled by user.";
 
+/// Shared `OutputSink` for SenseNova VQA & Interleave streams driven by `consume_stream_events`
+/// (`SW-7062` / `LANE-4` / `B2`). Forwards non-terminal progress (including B2 outer progress bar
+/// ticks and early-finish terminal bar fill) and commits terminal `Canceled` through
+/// `update_job_terminal_with_redelivery`.
+#[cfg(native_lane)]
+struct SenseNovaStreamSink<'a> {
+    api: &'a ApiClient,
+    job_id: &'a str,
+    backend: &'a str,
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
+}
+
+#[cfg(native_lane)]
+impl crate::generation_lane::OutputSink for SenseNovaStreamSink<'_> {
+    fn on_progress(
+        &mut self,
+        update: crate::generation_lane::ProgressUpdate,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async move {
+            update_job(
+                self.api,
+                self.job_id,
+                image_progress(
+                    update.status,
+                    update.stage,
+                    update.progress,
+                    &update.message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn stage_output(
+        &mut self,
+        _input: crate::generation_lane::StagedOutputInput,
+    ) -> crate::generation_lane::BoxFuture<
+        '_,
+        WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+    > {
+        Box::pin(async {
+            Err(WorkerError::InvalidPayload(
+                "SenseNova stream sink stages outputs after rollout completion".to_owned(),
+            ))
+        })
+    }
+
+    fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn on_canceled(
+        &mut self,
+        message: &str,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        let message = message.to_owned();
+        Box::pin(async move {
+            if let Some(stager) = &self.stager {
+                let _ = stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cleanup();
+            }
+            crate::progress::update_job_terminal_with_redelivery(
+                self.api,
+                self.job_id,
+                image_progress(
+                    JobStatus::Canceled,
+                    ProgressStage::Canceled,
+                    1.0,
+                    &message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn asset_writes(&self) -> &[Value] {
+        &[]
+    }
+}
+
+/// Forward a SenseNova `gen_core::Progress` callback into `StreamEvent` on the shared
+/// `StreamSupervisor`-backed consumer (`SW-7062` / `B2` / `PLAN §6.10`).
+#[cfg(native_lane)]
+fn map_sensenova_progress_event(
+    progress: gen_core::Progress,
+) -> Option<crate::generation_lane::consumer::StreamEvent> {
+    match progress {
+        gen_core::Progress::Step { current, total } => {
+            Some(crate::generation_lane::consumer::StreamEvent::Step {
+                index: 0,
+                current,
+                total,
+            })
+        }
+        gen_core::Progress::Decoding => {
+            Some(crate::generation_lane::consumer::StreamEvent::Decoding { index: 0 })
+        }
+        gen_core::Progress::Loading(phase) => {
+            Some(crate::generation_lane::consumer::StreamEvent::Loading { index: 0, phase })
+        }
+        gen_core::Progress::PromptEncodingComplete
+        | gen_core::Progress::PromptUpsamplingComplete
+        | gen_core::Progress::ConditioningComplete
+        | gen_core::Progress::PostProcessing
+        | gen_core::Progress::Upsampling { .. } => None,
+    }
+}
+
 /// Lift a SenseNova engine error into the worker's error space, preserving the TYPED cancellation:
 /// the engine's per-token/per-step cancel check surfaces `Error::Canceled` when the keepalive trips
 /// the threaded `CancelFlag` (sc-9123), and it must map to [`WorkerError::Canceled`] — not a
@@ -656,6 +772,21 @@ pub(crate) async fn run_vqa_job(
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
     let backend = backend_label(&settings.gpu_id).to_owned();
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &model_id,
+        &crate::generation_lane::modality_resolvers::SenseNovaRouteResolutionInput {
+            model_id: model_id.clone(),
+            backend: backend.clone(),
+            kind: crate::generation_lane::modality_resolvers::SenseNovaRouteKind::Vqa,
+            max_images: 0,
+            adapter_label: SENSENOVA_ADAPTER.to_owned(),
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenSenseNovaRouteResolver::for_runtime(
+        ),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -696,62 +827,83 @@ pub(crate) async fn run_vqa_job(
 
     let job_id = job.id.clone();
     let question_for_vqa = question.clone();
-    let ready_api = api.clone();
-    let ready_backend = backend.clone();
-    let runtime_handle = tokio::runtime::Handle::current();
-    // Keep the worker heartbeat alive across the blocking VLM load + generation (a cold
-    // SenseNova-U1 8B load + long answer easily exceeds the API's 90s stale-sweep) so the in-flight
-    // job is never falsely marked `interrupted` (sc-8390). The engine checks the threaded
-    // `CancelFlag` before each decoded token (mlx-gen #634 / its candle sibling), so the keepalive's
-    // cancel poll actually STOPS a multi-minute answer mid-rollout instead of only waiting for it
-    // (sc-9123, the sc-8804 F-003 residual).
     let cancel = gen_core::CancelFlag::new();
     let task_cancel = cancel.clone();
-    let (answer, execution) = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel),
-        VQA_CANCEL_MESSAGE,
-        "VQA task join",
-        crate::no_cancel_ack(),
-        crate::load_progress::spawn_blocking(
-            move || -> WorkerResult<(String, gen_core::core_llm::ExecutionIdentity)> {
-                vqa_generate(
-                    &weights_dir,
-                    &source,
-                    &question_for_vqa,
-                    max_new_tokens,
-                    max_image_pixels,
-                    &job_id,
-                    &task_cancel,
-                    direct_admission,
-                    || {
-                        if task_cancel.is_cancelled() {
-                            return Err(WorkerError::Canceled(VQA_CANCEL_MESSAGE.to_owned()));
-                        }
-                        runtime_handle.block_on(async {
-                            update_job(
-                                &ready_api,
-                                &job_id,
-                                image_progress(
-                                    JobStatus::Running,
-                                    ProgressStage::Generating,
-                                    0.6,
-                                    "Analyzing image.",
-                                    None,
-                                    &ready_backend,
-                                ),
-                            )
-                            .await
-                            .map(|_| ())
-                        })
-                    },
-                )
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(32);
+    let output_slot: std::sync::Arc<
+        std::sync::Mutex<Option<(String, gen_core::core_llm::ExecutionIdentity)>>,
+    > = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = output_slot.clone();
+    let producer = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
+        let tx_loaded = tx.clone();
+        let output = vqa_generate(
+            &weights_dir,
+            &source,
+            &question_for_vqa,
+            max_new_tokens,
+            max_image_pixels,
+            &job_id,
+            &task_cancel,
+            direct_admission,
+            || {
+                if task_cancel.is_cancelled() {
+                    return Err(WorkerError::Canceled(VQA_CANCEL_MESSAGE.to_owned()));
+                }
+                if tx_loaded
+                    .blocking_send(
+                        crate::generation_lane::consumer::StreamEvent::StageProgress {
+                            index: 0,
+                            status: JobStatus::Running,
+                            stage: ProgressStage::Generating,
+                            progress: 0.6,
+                            message: "Analyzing image.".to_owned(),
+                        },
+                    )
+                    .is_err()
+                {
+                    task_cancel.cancel();
+                    return Err(WorkerError::Canceled(VQA_CANCEL_MESSAGE.to_owned()));
+                }
+                Ok(())
             },
-        ),
+        )?;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(output);
+        Ok(())
+    });
+    let consumer_config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+        VQA_CANCEL_MESSAGE,
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = SenseNovaStreamSink {
+        api,
+        job_id: &job.id,
+        backend: &backend,
+        stager: None,
+    };
+    let (answer, execution) = match crate::generation_lane::consumer::consume_stream_events(
+        consumer_config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
     )
-    .await?;
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            return Err(WorkerError::Canceled(message));
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => output_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| WorkerError::Engine("SenseNova VQA produced no answer".to_owned()))?,
+    };
 
     let mut result = vqa_result_json(&answer, &question, &source_asset_id, &model_id);
     result.insert(
@@ -759,17 +911,23 @@ pub(crate) async fn run_vqa_job(
         serde_json::to_value(execution).map_err(WorkerError::Json)?,
     );
 
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Answer ready.",
-            Some(result),
-            &backend,
-        ),
+        Some(&backend),
+        VQA_CANCEL_MESSAGE,
+        Some(result),
+        None,
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Answer ready.".to_owned(),
+        Vec::new(),
+        vec![crate::generation_lane::TypedGenerationOutput::Interleaved {
+            text_segments: 1,
+            image_count: 0,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -1077,9 +1235,29 @@ pub(crate) async fn run_interleave_job(
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
-    tokio::fs::create_dir_all(project_path.join("assets").join("documents")).await?;
-    tokio::fs::create_dir_all(project_path.join("assets").join("images")).await?;
     let backend = backend_label(&settings.gpu_id).to_owned();
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &model_id,
+        &crate::generation_lane::modality_resolvers::SenseNovaRouteResolutionInput {
+            model_id: model_id.clone(),
+            backend: backend.clone(),
+            kind: crate::generation_lane::modality_resolvers::SenseNovaRouteKind::Interleave,
+            max_images: params.max_images as u32,
+            adapter_label: SENSENOVA_ADAPTER.to_owned(),
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenSenseNovaRouteResolver::for_runtime(
+        ),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -1131,16 +1309,12 @@ pub(crate) async fn run_interleave_job(
     .await?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
 
-    // The engine's `interleave_gen` is a single synchronous rollout with no per-segment callback,
-    // so (like the Python adapter's single `interleave_gen` call) the document streams as one final
-    // result rather than incrementally. The whole rollout runs on a blocking thread; the decoded
-    // images come back as Send `Image`s for asset writing on the async side. The only per-backend
-    // piece — load → preprocess → `interleave_gen` → decode — is the `interleave_generate` seam.
+    // Drive the conditional rollout (`gen_core::render::conditional::run_conditional`, B2 / §6.10)
+    // through the shared `StreamSupervisor`-backed consumer so outer progress bar ticks (including
+    // early-finish terminal bar fill) stream live, zero-image runs emit no step ticks, and mid-run
+    // cancellation stops subsequent feedback/output while cleaning attempt-private staging.
     let job_id = job.id.clone();
     let prompt_for_gen = prompt.clone();
-    // The document-write hand-off below needs these resolved scalars after `params` moves into the
-    // rollout closure; snapshot the `Copy` fields now (`system_message` is rollout-only, so `params`
-    // itself still moves whole into the seam closure).
     let (
         width,
         height,
@@ -1166,34 +1340,72 @@ pub(crate) async fn run_interleave_job(
     );
     let cancel = gen_core::CancelFlag::new();
     let task_cancel = cancel.clone();
-    let interleave_task = crate::load_progress::spawn_blocking(
-        move || -> WorkerResult<(String, Vec<Image>, gen_core::core_llm::ExecutionIdentity)> {
-            interleave_generate(
-                &weights_dir,
-                &input_images,
-                &prompt_for_gen,
-                &params,
-                &job_id,
-                &task_cancel,
-                direct_admission,
-            )
-        },
-    );
-    // Keep the worker heartbeat alive across the blocking VLM load + interleave rollout (cold 8B
-    // load + multi-image generation easily exceeds the API's 90s stale-sweep) so the in-flight job
-    // is never falsely marked `interrupted` (sc-8390). Cancelable mid-rollout via the threaded
-    // flag (sc-9123).
-    let (generated_text, images, execution) = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel),
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(64);
+    type InterleaveOutput = (String, Vec<Image>, gen_core::core_llm::ExecutionIdentity);
+    let output_slot: std::sync::Arc<std::sync::Mutex<Option<InterleaveOutput>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = output_slot.clone();
+    let producer = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
+        let mut forward_progress = |progress: gen_core::Progress| {
+            if let Some(event) = map_sensenova_progress_event(progress) {
+                if tx.blocking_send(event).is_err() {
+                    task_cancel.cancel();
+                }
+            }
+        };
+        let output = interleave_generate(
+            &weights_dir,
+            &input_images,
+            &prompt_for_gen,
+            &params,
+            &job_id,
+            &task_cancel,
+            direct_admission,
+            &mut forward_progress,
+        )?;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(output);
+        Ok(())
+    });
+    let consumer_config = crate::generation_lane::consumer::StreamConsumerConfig::for_interleave(
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
         INTERLEAVE_CANCEL_MESSAGE,
-        "interleave task join",
-        crate::no_cancel_ack(),
-        interleave_task,
-    )
-    .await?;
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = SenseNovaStreamSink {
+        api,
+        job_id: &job.id,
+        backend: &backend,
+        stager: Some(attempt_stager.clone()),
+    };
+    let (generated_text, images, execution) =
+        match crate::generation_lane::consumer::consume_stream_events(
+            consumer_config,
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            crate::mlx_worker_recovery::global(),
+        )
+        .await?
+        {
+            crate::generation_lane::consumer::StreamConsumeOutcome::Canceled {
+                message, ..
+            } => {
+                return Err(WorkerError::Canceled(message));
+            }
+            crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => output_slot
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take()
+                .ok_or_else(|| {
+                    WorkerError::Engine(
+                        "SenseNova interleave produced no document output".to_owned(),
+                    )
+                })?,
+        };
 
     update_job(
         api,
@@ -1209,23 +1421,9 @@ pub(crate) async fn run_interleave_job(
     )
     .await?;
 
-    // The document assembly synchronously PNG-encodes up to `max_images` multi-megapixel images
-    // (`write_image_asset`) and does the document `fs::write`/`rename` — multi-second work that must
-    // not run on the async runtime thread. Move it onto the blocking pool under the heartbeat wrapper
-    // so the in-flight job keeps beating across the encode + IO and is never falsely swept as
-    // `interrupted` during those seconds (sc-8838, sc-8390). Ownership is moved into the closure.
-    // Cancel flag stays `None` (sc-9123 decision): this is bounded CPU encode + filesystem IO with
-    // no loop worth interrupting, and aborting a half-written document asset mid-rename is worse
-    // than letting the seconds-long write finish.
     let job_owned = job.clone();
     let workflow_source = crate::image_jobs::workflow_source(settings, &job.payload);
-    let attempt_stager = crate::generation_lane::staging::shared_stager(
-        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
-            project_path.clone(),
-            &job.id,
-            &settings.worker_id,
-        ),
-    );
+    let image_count = images.len();
     let stager_for_write = attempt_stager.clone();
     let write_task = crate::load_progress::spawn_blocking(move || {
         write_interleaved_document(
@@ -1250,17 +1448,16 @@ pub(crate) async fn run_interleave_job(
             Some(&stager_for_write),
         )
     });
-    let mut result = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        None,
-        "",
-        "interleave document write join",
-        crate::no_cancel_ack(),
+    let (_canceled, write_joined) = crate::stream_supervision::StreamSupervisor::new(
+        gen_core::CancelFlag::new(),
         write_task,
+        crate::progress_report_interval(settings),
+        None,
     )
+    .wait(api, settings, &job.id)
     .await?;
+    let mut result = write_joined
+        .map_err(|error| task_join_error("interleave document write join", error))??;
     let report = serde_json::to_value(execution).map_err(WorkerError::Json)?;
     if let Some(writes) = result.get_mut("assetWrites").and_then(Value::as_array_mut) {
         for write in writes {
@@ -1269,63 +1466,41 @@ pub(crate) async fn run_interleave_job(
             }
         }
     }
-    if let Some(writes) = result.get("assetWrites").and_then(Value::as_array).cloned() {
-        let stager_for_verify = attempt_stager.clone();
-        crate::load_progress::spawn_blocking(move || {
-            stager_for_verify
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .verify_and_hash_manifest(&writes)
+    let text_segments = result
+        .get("segments")
+        .and_then(Value::as_array)
+        .map(|segments| {
+            segments
+                .iter()
+                .filter(|seg| seg.get("type").and_then(Value::as_str) == Some("text"))
+                .count()
         })
-        .await
-        .map_err(|error| crate::task_join_error("verify staged interleave manifest", error))??;
-    }
-
-    match crate::progress::update_job_terminal_with_redelivery(
+        .unwrap_or(0);
+    let asset_writes = result
+        .get("assetWrites")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Interleaved document ready.",
-            Some(result),
-            &backend,
-        ),
+        Some(&backend),
+        INTERLEAVE_CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Interleaved document ready.".to_owned(),
+        asset_writes,
+        vec![crate::generation_lane::TypedGenerationOutput::Interleaved {
+            text_segments,
+            image_count,
+        }],
+        &mut publisher,
     )
-    .await
-    {
-        Ok(_) => {
-            attempt_stager
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .mark_committed();
-            Ok(())
-        }
-        Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
-            crate::generation_lane::staging::finalize_cancel_barrier_conflict(
-                api,
-                &job.id,
-                Some(&attempt_stager),
-                image_progress(
-                    JobStatus::Canceled,
-                    ProgressStage::Canceled,
-                    1.0,
-                    "Interleaved generation canceled by user.",
-                    None,
-                    &backend,
-                ),
-            )
-            .await;
-            Err(WorkerError::Canceled(
-                "Interleaved generation canceled by user.".to_owned(),
-            ))
-        }
-        Err(err) => {
-            crate::generation_lane::staging::handle_terminal_commit_error(&attempt_stager, &err);
-            Err(err)
-        }
-    }
+    .await?;
+    Ok(())
 }
 
 /// macOS (MLX) interleave seam: the blocking load → preprocess → `interleave_gen` → decode body run
@@ -1335,6 +1510,7 @@ pub(crate) async fn run_interleave_job(
 /// `init_noises: None`, and a no-op `on_progress` sink — arg shapes intrinsic to the MLX API, not
 /// shared with the candle sibling (sc-8839).
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn interleave_generate(
     weights_dir: &Path,
     input_images: &[Image],
@@ -1343,6 +1519,7 @@ fn interleave_generate(
     job_id: &str,
     cancel: &gen_core::CancelFlag,
     direct_admission: Option<SenseNovaDirectAdmission>,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
 ) -> WorkerResult<(String, Vec<Image>, gen_core::core_llm::ExecutionIdentity)> {
     let direct_admission = direct_admission.ok_or_else(|| {
         WorkerError::InvalidPayload("SenseNova-U1 MLX admission was not prepared".to_owned())
@@ -1419,7 +1596,10 @@ fn interleave_generate(
             params.max_images,
             None,
             cancel,
-            &mut |progress| crate::load_progress::generator_progress(&progress),
+            &mut |progress| {
+                crate::load_progress::generator_progress(&progress);
+                on_progress(progress);
+            },
         )
         .map_err(|error| {
             map_sensenova_engine_error(
@@ -1446,6 +1626,7 @@ fn interleave_generate(
 /// each model-space tensor with `tensor_to_image` and retiring the Python torch `image_interleave`
 /// path off-Mac.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
 fn interleave_generate(
     weights_dir: &Path,
     input_images: &[Image],
@@ -1454,6 +1635,7 @@ fn interleave_generate(
     job_id: &str,
     cancel: &gen_core::CancelFlag,
     direct_admission: Option<SenseNovaDirectAdmission>,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
 ) -> WorkerResult<(String, Vec<Image>, gen_core::core_llm::ExecutionIdentity)> {
     let direct_admission = direct_admission.ok_or_else(|| {
         WorkerError::InvalidPayload("SenseNova-U1 Candle admission was not prepared".to_owned())
@@ -1527,7 +1709,10 @@ fn interleave_generate(
             params.max_new_tokens,
             params.max_images,
             cancel,
-            &mut |progress| crate::load_progress::generator_progress(&progress),
+            &mut |progress| {
+                crate::load_progress::generator_progress(&progress);
+                on_progress(progress);
+            },
         )
         .map_err(|error| {
             map_sensenova_engine_error(

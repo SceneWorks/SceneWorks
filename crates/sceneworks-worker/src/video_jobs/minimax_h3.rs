@@ -2473,43 +2473,80 @@ pub(super) fn h3_preparation_checkpoint(cancel: &gen_core::CancelFlag) -> std::i
 
 /// CPU preparation is cooperative, not an abortable GPU operation. The blocking closure owns
 /// every source/derivative lease; even an abandoned async owner cannot release a reader's leases.
+/// Supervised via the shared [`crate::stream_supervision::StreamSupervisor`] (`SW-7062` / `LANE-4`).
 #[cfg(native_lane)]
 pub(super) async fn supervise_h3_preparation<R, P, F>(
     cancel: gen_core::CancelFlag,
     task: tokio::task::JoinHandle<WorkerResult<R>>,
     poll_period: Duration,
-    mut poll: P,
+    poll: P,
 ) -> WorkerResult<R>
 where
     R: Send + 'static,
-    P: FnMut() -> F,
-    F: std::future::Future<Output = WorkerResult<bool>>,
+    P: FnMut() -> F + Send,
+    F: std::future::Future<Output = WorkerResult<bool>> + Send,
 {
-    let mut guard = CancelJoinGuard::new(cancel.clone(), task);
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + poll_period, poll_period);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            result = &mut *guard.handle_mut() => {
-                guard.disarm();
-                return result.map_err(|error| task_join_error("H3 checkpoint preparation", error))?;
-            }
-            _ = tick.tick() => {
-                match poll().await {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        cancel.cancel();
-                        guard.cancel_and_join().await;
-                        return Err(WorkerError::Canceled(H3_PREPARATION_CANCELED.into()));
-                    }
-                    Err(error) => {
-                        guard.cancel_and_join().await;
-                        return Err(error);
-                    }
+    struct H3PrepControl<P> {
+        poll: P,
+        first_tick: bool,
+        canceled_by_poll: bool,
+    }
+
+    impl<P, F> crate::stream_supervision::StreamControl for H3PrepControl<P>
+    where
+        P: FnMut() -> F + Send,
+        F: std::future::Future<Output = WorkerResult<bool>> + Send,
+    {
+        fn heartbeat(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = WorkerResult<()>> + Send + '_>>
+        {
+            Box::pin(async move {
+                if self.first_tick {
+                    self.first_tick = false;
+                    return Ok(());
                 }
-            }
+                if (self.poll)().await? {
+                    self.canceled_by_poll = true;
+                }
+                Ok(())
+            })
+        }
+
+        fn cancel_requested(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+            let requested = self.canceled_by_poll;
+            Box::pin(async move { requested })
         }
     }
+
+    let mut supervisor =
+        crate::stream_supervision::StreamSupervisor::new(cancel, task, poll_period, None);
+    let mut control = H3PrepControl {
+        poll,
+        first_tick: true,
+        canceled_by_poll: false,
+    };
+    let handling: WorkerResult<()> = async {
+        loop {
+            match supervisor
+                .next_with_control::<(), _>(None, &mut control)
+                .await?
+            {
+                crate::stream_supervision::StreamSignal::Finished => break,
+                crate::stream_supervision::StreamSignal::CancelRequested => {
+                    return Err(WorkerError::Canceled(H3_PREPARATION_CANCELED.into()));
+                }
+                crate::stream_supervision::StreamSignal::ProgressTick
+                | crate::stream_supervision::StreamSignal::Event(()) => {}
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let (_canceled, joined) = supervisor.finish(handling).await?;
+    joined.map_err(|error| task_join_error("H3 checkpoint preparation", error))?
 }
 
 #[cfg(native_lane)]

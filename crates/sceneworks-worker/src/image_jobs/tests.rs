@@ -24609,6 +24609,8 @@ mod preview_stream_tests {
             GenEvent::StageProgress { .. } => "StageProgress",
             GenEvent::Warning { .. } => "Warning",
             GenEvent::TypedOutput { .. } => "TypedOutput",
+            GenEvent::PostProcessing { .. } => "PostProcessing",
+            GenEvent::OutputChunk { .. } => "OutputChunk",
         }
     }
 
@@ -24766,6 +24768,8 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
         progress_tick_interval: None,
         cancel_poll_min_interval: std::time::Duration::from_secs(60),
         stall_timeout: None,
+        load_stall_timeout: None,
+        stall_grace: None,
     };
     let config = StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, watchdog);
     let cancel = gen_core::CancelFlag::new();
