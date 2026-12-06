@@ -208,9 +208,9 @@ fn measure_footprint_spec(
 
     // 1. Clean baseline: drop the allocator's free cache and zero the peak high-water mark so the
     //    numbers below are this tier's own load+gen, not a prior test's residue.
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
-    let baseline = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
+    let baseline = crate::inference_runtime::mlx::active_memory_bytes();
 
     let generator = crate::inference_runtime::load(engine_id, spec)
         .unwrap_or_else(|e| panic!("load {engine_id} ({model} {tier}): {e:?}"));
@@ -264,13 +264,13 @@ fn measure_footprint_spec(
         }
         None => (None, None, None),
     };
-    let peak = mlx_rs::memory::get_peak_memory() as u64;
+    let peak = crate::inference_runtime::mlx::peak_memory_bytes();
 
     // 4. STEADY-STATE RESIDENT: release the gen's transient working buffers, THEN sample. This is the
     //    credibility fix — the old harness sampled active WITHOUT this clear_cache, so resident carried
     //    the freeable transient and peak−resident was an artifact, not the real transient.
-    mlx_rs::memory::clear_cache();
-    let active_resident = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    let active_resident = crate::inference_runtime::mlx::active_memory_bytes();
     let resident = active_resident.saturating_sub(baseline);
     let transient = peak.saturating_sub(active_resident);
 

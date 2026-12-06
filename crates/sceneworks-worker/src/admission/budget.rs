@@ -676,9 +676,9 @@ impl BackendBudget for MlxBackendBudget {
                 {
                     // Reclaim only allocator-cache buffers from prior geometries; live arrays
                     // remain committed so A->B->A stays independent of B's freed scratch.
-                    mlx_rs::memory::clear_cache();
-                    let active = mlx_rs::memory::get_active_memory() as u64;
-                    let cached = mlx_rs::memory::get_cache_memory() as u64;
+                    crate::inference_runtime::mlx::clear_cache();
+                    let active = crate::inference_runtime::mlx::active_memory_bytes();
+                    let cached = crate::inference_runtime::mlx::cache_memory_bytes();
                     let total_gib =
                         resolve_emulated_unified_total_gib(raw_unified_memory_gib(), cap_gb)?;
                     let total_bytes = gib_to_bytes_rounded(total_gib);
@@ -735,8 +735,8 @@ impl BackendBudget for MlxBackendBudget {
                         )
                         .with_source("metal:recommendedMaxWorkingSetSize")
                     })?;
-                    let active = mlx_rs::memory::get_active_memory() as u64;
-                    let cached = mlx_rs::memory::get_cache_memory() as u64;
+                    let active = crate::inference_runtime::mlx::active_memory_bytes();
+                    let cached = crate::inference_runtime::mlx::cache_memory_bytes();
                     let resident_bytes = active.saturating_add(cached);
                     let reclaimable_bytes = cached
                         .saturating_add(self.reclaimable_resident_bytes.min(active))
@@ -1458,16 +1458,14 @@ pub(crate) async fn probe_candle_vram_with_reclaimable(
 /// (`ADM-8`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 pub(crate) fn probe_cuda_driver_mem_get_info() -> Result<(u64, u64), BudgetUnavailable> {
-    runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-        .map(|(free, total)| (free as u64, total as u64))
-        .map_err(|error| {
-            BudgetUnavailable::new(
-                BudgetDomain::DeviceVram,
-                "cuda_driver_mem_get_info_failed",
-                format!("cuMemGetInfo_v2 failed: {error}"),
-            )
-            .with_source("cudarc:cuMemGetInfo_v2")
-        })
+    crate::inference_runtime::cuda::driver_mem_get_info().map_err(|error| {
+        BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "cuda_driver_mem_get_info_failed",
+            format!("cuMemGetInfo_v2 failed: {error}"),
+        )
+        .with_source("cudarc:cuMemGetInfo_v2")
+    })
 }
 
 #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle", not(test))))]

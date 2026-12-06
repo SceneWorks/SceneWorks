@@ -4331,7 +4331,7 @@ fn minimax_h3_fit_charges_additive_lora_bytes() {
 #[tokio::test]
 #[ignore]
 async fn reclaimable_high_water_flips_a_real_warm_reject() {
-    use runtime_cuda::media::candle_core::{DType, Device, Tensor};
+    use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
 
     let gpu = "0";
     // Qwen-Image bf16 published tier peaks (builtin.models.jsonc `candle` block, sc-10969).

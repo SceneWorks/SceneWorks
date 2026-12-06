@@ -871,26 +871,9 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
 pub(crate) fn release_backend_cache_after_evict() {
-    // No allocator call against a device a typed fault has poisoned.
-    if crate::owner_device_cleanup_allowed() {
-        mlx_rs::memory::clear_cache();
-    }
+    crate::inference_runtime::clear_backend_cache_for_production();
 }
-
-/// Off-Mac (candle/CUDA) this is intentionally a no-op (epic 10765, sc-10766). candle's CUDA backend
-/// uses cudarc, which exposes no `empty_cache`/trim to call here — but none is needed: dropping the
-/// evicted model is what frees its VRAM. GPU-measured (sc-13960, RTX PRO 6000): a full generator drop
-/// returns most of that VRAM to the DRIVER — `nvidia-smi` free RISES (a resident ~45.7 GB QwenEdit's
-/// drop gave ~45 GB back) — so the incoming load has room without any separate driver-level trim. (The
-/// stronger "cudarc keeps the freed pages pooled in-process so `nvidia-smi` free stays flat" framing
-/// holds at most for a WITHIN-DEVICE component free under sequential residency, where the device stays
-/// alive; it does NOT hold for a full evict, which drops the device.) The VRAM fit-gate therefore
-/// budgets on predicted peak, not resident deltas — and predicts the post-evict `free` via
-/// `reclaimable_pool_gb` rather than trying to read it (the gate runs before the evict).
-#[cfg(any(not(target_os = "macos"), test))]
-pub(crate) fn release_backend_cache_after_evict() {}
 
 /// Explicit ownership record for every resident model/session cache in `sceneworks-worker`
 /// (`SW-7063` / `LANE-3`), aligned 1-to-1 with [`sceneworks_core::job_classification::CacheOwner`].

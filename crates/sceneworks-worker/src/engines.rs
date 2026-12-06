@@ -1775,9 +1775,9 @@ mod tests {
     /// `SIZE_MULTIPLE` vs `SIZE_ALIGN`): mlx spells sana/anima/boogu/ideogram/krea `RES_MULTIPLE` and
     /// sensenova `CELL`; candle spells those `SIZE_MULTIPLE` (sana/anima stay `RES_MULTIPLE`); lens is
     /// `VAE_SCALE_FACTOR` on both — so the mapping is compiled per backend.
-    #[cfg(target_os = "macos")]
+    #[cfg(native_lane)]
     fn pinned_image_stride(engine_id: &str) -> Option<u32> {
-        use runtime_macos::memory_helpers::image_strides as s;
+        use crate::inference_runtime::memory_helpers::image_strides as s;
         Some(match engine_id {
             "sana_1600m" | "sana_sprint_1600m" => s::SANA,
             "sensenova_u1_8b" | "sensenova_u1_8b_fast" => s::SENSENOVA,
@@ -1810,59 +1810,6 @@ mod tests {
             "iris_3b" => gen_core_iris::SIZE_MULTIPLE,
             // Both frozen FLUX3 checkpoints share the pinned packed-token grid, not weights.
             "flux3_klein" | "flux3_klein_base" => gen_core_flux3::DOWNSAMPLING_RATIO,
-            // Supra2-IMG (sc-24213) renders exactly one 256x256 geometry (min = max =
-            // gen_core_checkpoint::supra2::IMAGE_SIZE), so its only legal stride is the whole edge.
-            "supra2_img" => 256,
-            // MiniMax-H3-Image (SW-7100) accepts ANY positive size: it generates on its own 32 px
-            // canvas and resizes back (`gen_core::h3_image::generation_canvas`), so the request
-            // carries no lattice.
-            "minimax_h3_image" => 1,
-            "z_image" | "z_image_turbo" => s::Z_IMAGE,
-            // bernini_image renders on a Wan2.2-A14B snapshot; its stride is wan's, not a bernini const.
-            "bernini" => s::WAN_14B,
-            _ => return None,
-        })
-    }
-
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    fn pinned_image_stride(engine_id: &str) -> Option<u32> {
-        use runtime_cuda::memory_helpers::image_strides as s;
-        Some(match engine_id {
-            "sana_1600m" | "sana_sprint_1600m" => s::SANA,
-            "sensenova_u1_8b" | "sensenova_u1_8b_fast" => s::SENSENOVA,
-            "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => s::SD3,
-            "sdxl" => s::SDXL,
-            "kolors" => s::KOLORS,
-            "chroma1_hd" | "chroma1_base" | "chroma1_flash" => s::CHROMA,
-            "flux1_schnell" | "flux1_dev" => s::FLUX,
-            "flux2_dev" | "flux2_klein_9b" => s::FLUX2,
-            "ideogram_4" | "ideogram_4_turbo" => s::IDEOGRAM,
-            "anima_base" | "anima_aesthetic" | "anima_turbo" => s::ANIMA,
-            "krea_2_turbo" | "krea_2_raw" => s::KREA,
-            // Mage now has native MLX and Candle providers. Its Candle facade does not export a
-            // stride constant through `runtime_cuda::memory_helpers::image_strides`, so keep the
-            // shared ÷16 contract explicit here and checked against the all-target MODEL_TABLE
-            // lattice.
-            "qwen_image" | "qwen_image_edit" => s::QWEN_IMAGE,
-            // Qwen-Image 2.1 (sc-24108) enforces a DIFFERENT lattice from 2512: 32, not 16
-            // (its 16x-spatial 64-channel latent is patched on a 2x grid). Spelled as a literal for
-            // the same reason the Mage arm above is — the provider keeps its `SIZE_MULTIPLE`
-            // private, so there is no const to re-export.
-            //
-            // A literal here is only an ASSERTION, not a reading of the engine, so on its own it
-            // could not catch a pin bump that moved the real grid — the lattice test below would be
-            // comparing this literal with itself. What closes that is
-            // `shipped_image_geometry_is_within_the_pinned_engine_envelope`, which on the lane that
-            // LINKS the provider reads `Capabilities::size_floor` and asserts the advertised grid
-            // equals this value — live for this id since the pin carries the provider.
-            "qwen_image_2_1" | "qwen_image_2_1_turbo" => 32,
-            "moss_image_base" | "moss_image_sft" => 16,
-            // Iris-3B (sc-25679): the backend-neutral contract publishes the patch lattice.
-            "iris_3b" => gen_core_iris::SIZE_MULTIPLE,
-            // FLUX 3 Image Klein (sc-26234): 16 pixels per packed token (8× VAE × 2×2 patchify).
-            // An ASSERTION-only literal on this lane: no Candle provider exists until sc-26235,
-            // which replaces it with that provider's constant.
-            "flux3_klein" | "flux3_klein_base" => 16,
             // Supra2-IMG (sc-24213) renders exactly one 256x256 geometry (min = max =
             // gen_core_checkpoint::supra2::IMAGE_SIZE), so its only legal stride is the whole edge.
             "supra2_img" => 256,

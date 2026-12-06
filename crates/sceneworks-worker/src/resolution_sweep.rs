@@ -248,9 +248,9 @@ fn measure_cell(
 ) -> (u64, u64, f64) {
     // Re-base: drop the allocator's free cache so the high-water mark starts at the live weights and
     // this cell's peak is its own, not the previous (possibly larger) cell's leftovers.
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
-    let resident_before = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
+    let resident_before = crate::inference_runtime::mlx::active_memory_bytes();
 
     let output = generator
         .generate(request, &mut |_| {})
@@ -277,17 +277,17 @@ fn measure_cell(
         );
     }
 
-    let peak = mlx_rs::memory::get_peak_memory() as u64;
+    let peak = crate::inference_runtime::mlx::peak_memory_bytes();
     // Release this cell's freeable scratch BEFORE sampling resident, so `peak − resident` is the
     // activation transient and not an artifact of retained buffers (the sc-8516 credibility fix).
-    mlx_rs::memory::clear_cache();
-    let resident_after = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    let resident_after = crate::inference_runtime::mlx::active_memory_bytes();
     // The whole credibility of `transient = peak − resident` rests on that `clear_cache()` having
     // actually drained the generation's freeable scratch. `get_cache_memory` is the direct proof:
     // anything still sitting in the allocator's free cache here would be scratch wrongly counted as
     // resident, understating the transient. Asserted rather than printed, because a silent
     // regression would corrupt the calibration this harness exists to produce.
-    let cached_after = mlx_rs::memory::get_cache_memory() as u64;
+    let cached_after = crate::inference_runtime::mlx::cache_memory_bytes();
     assert!(
         cached_after <= resident_after / 100,
         "{label}: clear_cache() left {cached_after} bytes in the allocator cache against \
@@ -377,8 +377,8 @@ fn sweep_with_spec(
         disk as f64 / GIB,
     );
 
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
     let generator = crate::inference_runtime::load(engine_id, &spec)
         .unwrap_or_else(|error| panic!("load {engine_id} ({tier}): {error:?}"));
 

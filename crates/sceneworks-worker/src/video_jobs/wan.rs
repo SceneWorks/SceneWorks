@@ -372,7 +372,7 @@ pub(super) const WAN_LIGHTNING_REVISION: &str = "18bccf8884ec0a078eed79785eb4ef1
 #[cfg(native_lane)]
 mod lightning_policy {
     #[cfg(target_os = "macos")]
-    pub(super) use runtime_macos::converters::wan::product_load::{
+    pub(super) use crate::inference_runtime::mlx::converters::wan::product_load::{
         lightning_default, lightning_subdir, LIGHTNING_GUIDANCE, LIGHTNING_STEPS,
     };
 
@@ -534,7 +534,7 @@ pub(super) fn wan_load_quant(
     request: &VideoRequest,
     packed_tier: bool,
 ) -> WorkerResult<Option<Quant>> {
-    runtime_macos::converters::wan::product_load::load_quant(
+    crate::inference_runtime::mlx::converters::wan::product_load::load_quant(
         engine_id,
         resolve_wan_quant(request),
         packed_tier,
@@ -653,12 +653,14 @@ pub(super) fn resolve_lightning_loras(
     // macOS: the MLX provider crate names the per-architecture pair (the product's single source).
     #[cfg(target_os = "macos")]
     {
-        runtime_macos::converters::wan::product_load::lightning_lora_files(engine_id, &snapshot)
-            .map_err(|error| {
-                crate::provider_error(error, |error| {
-                    WorkerError::InvalidPayload(error.to_string())
-                })
+        crate::inference_runtime::mlx::converters::wan::product_load::lightning_lora_files(
+            engine_id, &snapshot,
+        )
+        .map_err(|error| {
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(error.to_string())
             })
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -728,7 +730,11 @@ pub(super) fn resolve_wan_adapters(
         let (high, low) = resolve_lightning_loras(settings, engine_id)?;
         // macOS: the MLX provider crate builds the product's pair (strength 1.0, high/low experts).
         #[cfg(target_os = "macos")]
-        for adapter in runtime_macos::converters::wan::product_load::lightning_adapters(high, low) {
+        for adapter in
+            crate::inference_runtime::mlx::converters::wan::product_load::lightning_adapters(
+                high, low,
+            )
+        {
             specs.push(settings, adapter)?;
         }
         #[cfg(not(target_os = "macos"))]
@@ -1262,9 +1268,10 @@ pub(super) fn scail2_sampling(
 /// engine surfaces the real load error downstream).
 #[cfg(target_os = "macos")]
 pub(super) fn scail2_adapters_have_lightning(adapters: &[AdapterSpec]) -> bool {
-    adapters
-        .iter()
-        .any(|a| runtime_macos::converters::scail2::has_diff_patch_keys(&a.path).unwrap_or(false))
+    adapters.iter().any(|a| {
+        crate::inference_runtime::mlx::converters::scail2::has_diff_patch_keys(&a.path)
+            .unwrap_or(false)
+    })
 }
 
 /// In-place ComfyUI Wan2.2 A14B experts for the sc-10671 base lane (epic 10451 Phase 2c). When set on a
@@ -3777,7 +3784,7 @@ pub(super) async fn generate_video_using(
                         ));
                     }
                     let host_bytes =
-                        runtime_cuda::memory_helpers::minimax_h3::memory_strategy::host_peak_bytes(
+                        crate::inference_runtime::cuda::memory_helpers::minimax_h3::memory_strategy::host_peak_bytes(
                             &admission_spec,
                             gen_core_h3::veda::workspace::Request {
                                 width: input.width,
@@ -4018,7 +4025,7 @@ pub(super) async fn generate_video_using(
                     crate::generator_cache::with_uncached_generator(
                         move || {
                             receipts.scope.with_prepared(|| {
-                                runtime_cuda::converters::wan::wan14b::load_from_comfyui_experts_with_offload(
+                                crate::inference_runtime::cuda::converters::wan::wan14b::load_from_comfyui_experts_with_offload(
                                     experts.high_file,
                                     experts.low_file,
                                     experts.te_file,

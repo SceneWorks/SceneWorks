@@ -458,11 +458,7 @@ impl Context {
             }
         }
         let quantization = self.quantization.install();
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        let runtime_weights =
-            runtime_cuda::media::quantization_cache::install_runtime_cache_context();
-        #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
-        let runtime_weights = ();
+        let runtime_weights = crate::inference_runtime::install_quantization_cache_context();
         Guard {
             previous: THREAD_JOB.with(|slot| slot.replace(self.session.clone())),
             _attempt: crate::progress::install_thread_active_attempt(self.attempt.clone()),

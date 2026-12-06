@@ -6,10 +6,6 @@ use super::wan::{generate_video_using, resolved_video_f32, resolved_video_u32, V
 pub(crate) use crate::ref_mod_conditioning::{
     load_minimax_h3_ref_mods, minimax_h3_ref_mod_composition,
 };
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda as platform_runtime;
-#[cfg(target_os = "macos")]
-use runtime_macos as platform_runtime;
 
 /// Catalog-only optional component staging shared by both native H3 routes. Never fetches.
 #[cfg(native_lane)]
@@ -31,34 +27,7 @@ pub(super) fn resolve_veda_predictor_offline(settings: &Settings) -> Option<Weig
 /// Opt-in validation observes the allocator's continuous high-water counters, including errors.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn record_cuda_proof_pool(job_id: &str, stage: &str) -> WorkerResult<()> {
-    let snapshot = runtime_cuda::media::candle_core::cuda_backend::proof_pool::snapshot(0)
-        .map_err(|error| WorkerError::Engine(format!("H3 CUDA proof pool: {error}")))?;
-    if let Some(pool) = snapshot {
-        let (free, total) =
-            runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-                .map_err(|error| {
-                    WorkerError::Engine(format!("H3 CUDA device memory observation: {error}"))
-                })?;
-        let device_used_bytes = total.checked_sub(free).ok_or_else(|| {
-            WorkerError::Engine(
-                "H3 CUDA device memory observation returned free above total".into(),
-            )
-        })? as u64;
-        tracing::info!(
-            event = "h3_cuda_proof_pool_snapshot",
-            jobId = job_id,
-            stage,
-            logical_ordinal = pool.logical_ordinal,
-            cap_bytes = pool.cap_bytes,
-            device_used_bytes,
-            used_bytes = pool.used_bytes,
-            used_high_bytes = pool.used_high_bytes,
-            reserved_bytes = pool.reserved_bytes,
-            reserved_high_bytes = pool.reserved_high_bytes,
-            "observed the bounded CUDA allocator"
-        );
-    }
-    Ok(())
+    crate::inference_runtime::cuda::record_h3_proof_pool(job_id, stage)
 }
 
 // ---------------------------------------------------------------------------
@@ -3136,7 +3105,7 @@ const IMPORTED_MINIMAX_H3_TIER: &str = "imported";
 /// Validate shared components with the pinned provider's parsers before provider loading.
 #[cfg(native_lane)]
 fn validate_imported_minimax_h3_shared(root: &Path, encoder: &Path) -> WorkerResult<()> {
-    use platform_runtime::memory_helpers::minimax_h3 as engine;
+    use crate::inference_runtime::memory_helpers::minimax_h3 as engine;
     let refuse = |reason: String| {
         WorkerError::InvalidPayload(format!("[checkpoint-plan:incompatible-component] {reason}"))
     };

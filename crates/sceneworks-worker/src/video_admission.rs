@@ -344,7 +344,7 @@ fn packaged_video_encode_profile(
     #[cfg(target_os = "macos")]
     if lane == VideoLane::Mlx {
         let encode = |mode: &str, reference_count: u32| {
-            runtime_macos::conservative_video_encode_memory_profile(
+            crate::inference_runtime::mlx::conservative_video_encode_memory_profile(
                 provider_id,
                 mode,
                 geometry.width,
@@ -367,7 +367,7 @@ fn packaged_video_encode_profile(
             frames,
             answer,
             |encode_frames| {
-                runtime_macos::conservative_video_decode_memory_profile(
+                crate::inference_runtime::mlx::conservative_video_decode_memory_profile(
                     provider_id,
                     geometry.width,
                     geometry.height,
@@ -384,7 +384,7 @@ fn packaged_video_encode_profile(
             frames,
             ProviderEncodeAnswer::Uncalibrated,
             |encode_frames| {
-                runtime_cuda::conservative_video_decode_memory_profile(
+                crate::inference_runtime::cuda::conservative_video_decode_memory_profile(
                     provider_id,
                     geometry.width,
                     geometry.height,
@@ -508,7 +508,7 @@ fn video_decode_profile_at_mlx_limit(
                 selection.parameters.decode_tile_edge,
                 selection.parameters.decode_overlap,
             ) {
-                let selected = runtime_macos::selected_video_decode_memory_profile(
+                let selected = crate::inference_runtime::mlx::selected_video_decode_memory_profile(
                     provider_id,
                     geometry.width,
                     geometry.height,
@@ -535,7 +535,7 @@ fn video_decode_profile_at_mlx_limit(
             return Ok(None);
         }
         if let Some((profile, _decision)) = mlx_limit_bytes.and_then(|limit| {
-            runtime_macos::budgeted_video_decode_memory_profile(
+            crate::inference_runtime::mlx::budgeted_video_decode_memory_profile(
                 provider_id,
                 geometry.width,
                 geometry.height,
@@ -548,32 +548,36 @@ fn video_decode_profile_at_mlx_limit(
                 evidence_revision: BUDGETED_DECODE_PROFILE_EVIDENCE_REVISION,
             }));
         }
-        return Ok(runtime_macos::conservative_video_decode_memory_profile(
-            provider_id,
-            geometry.width,
-            geometry.height,
-            frames,
-        )
-        .map(|profile| ResolvedVideoDecodeProfile {
-            profile,
-            evidence_revision: "video-provider-conservative-decode-profile-v1",
-        }));
+        return Ok(
+            crate::inference_runtime::mlx::conservative_video_decode_memory_profile(
+                provider_id,
+                geometry.width,
+                geometry.height,
+                frames,
+            )
+            .map(|profile| ResolvedVideoDecodeProfile {
+                profile,
+                evidence_revision: "video-provider-conservative-decode-profile-v1",
+            }),
+        );
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     if lane == VideoLane::Candle {
         if selection.strategy == MemoryStrategy::BoundedDecode {
             return Ok(None);
         }
-        return Ok(runtime_cuda::conservative_video_decode_memory_profile(
-            provider_id,
-            geometry.width,
-            geometry.height,
-            frames,
-        )
-        .map(|profile| ResolvedVideoDecodeProfile {
-            profile,
-            evidence_revision: "video-provider-conservative-decode-profile-v1",
-        }));
+        return Ok(
+            crate::inference_runtime::cuda::conservative_video_decode_memory_profile(
+                provider_id,
+                geometry.width,
+                geometry.height,
+                frames,
+            )
+            .map(|profile| ResolvedVideoDecodeProfile {
+                profile,
+                evidence_revision: "video-provider-conservative-decode-profile-v1",
+            }),
+        );
     }
     #[cfg(not(native_lane))]
     let _ = (lane, provider_id, selection, frames);

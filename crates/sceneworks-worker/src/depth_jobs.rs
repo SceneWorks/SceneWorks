@@ -69,14 +69,7 @@ fn typed(code: &str, detail: impl std::fmt::Display) -> WorkerError {
 
 /// The production loader: the backend's Iris depth provider.
 fn backend_load(spec: &LoadSpec) -> gen_core::Result<Box<dyn IrisDepthEstimator>> {
-    #[cfg(target_os = "macos")]
-    {
-        runtime_macos::utilities::iris_depth::load(spec)
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        runtime_cuda::utilities::iris_depth::load(spec)
-    }
+    crate::inference_runtime::load_iris_depth_estimator(spec)
 }
 
 pub(crate) async fn run_image_depth_job(

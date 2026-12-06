@@ -10865,7 +10865,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     ]);
     assert_eq!(
         sceneworks_core::mlx_tier_completeness::SCAIL2_TIER_FILES,
-        runtime_cuda::converters::scail2::SHARED_TIER_FILES,
+        crate::inference_runtime::cuda::converters::scail2::SHARED_TIER_FILES,
         "API/MLX completeness and the pinned candle provider must require identical package files"
     );
     let data = tempfile::Builder::new()
@@ -10894,7 +10894,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     let write_complete_tier = |tier: Scail2CandleTier, marker: Value| {
         let path = snapshot.join(tier.key());
         std::fs::create_dir_all(&path).unwrap();
-        for file in runtime_cuda::converters::scail2::SHARED_TIER_FILES {
+        for file in crate::inference_runtime::cuda::converters::scail2::SHARED_TIER_FILES {
             std::fs::write(path.join(file), b"").unwrap();
         }
         std::fs::write(
@@ -12643,7 +12643,7 @@ fn wan_t2v_14b_tier_real_weights() {
         return;
     };
     // Cap the buffer cache so three sequential heavy loads release between tiers (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
     let mut verified = 0;
     for tier in ["bf16", "q8", "q4"] {
         let dir = root.join(tier);
@@ -12713,7 +12713,7 @@ fn wan_t2v_14b_tier_real_weights() {
             "{tier}: frame 0 looks degenerate (std {:.2}) — packed load likely broken",
             var.sqrt()
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         verified += 1;
     }
     assert!(
@@ -12833,7 +12833,7 @@ fn wan_a14b_lightning_additive_ondevice() {
     eprintln!("lightning → {}", light_high.display());
 
     // Cap the buffer cache so the sequential heavy loads release between sub-cases (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     // Sub-case common frame/coherence assertions.
     fn assert_coherent(label: &str, decoded: &DecodedVideo, steps: u32) {
@@ -12903,11 +12903,12 @@ fn wan_a14b_lightning_additive_ondevice() {
         // Reset the MLX GPU allocator's peak counter so `get_peak_memory` below reports THIS
         // sub-case's peak — the number a dense dequant-then-merge would blow up (a 14B bf16
         // expert dequant is ~28 GB/expert; the packed q4 additive path stays far below that).
-        mlx_rs::memory::reset_peak_memory();
+        crate::inference_runtime::mlx::reset_peak_memory();
         let decoded = run_video_generation(input, &cancel, &mut on_progress)
             .unwrap_or_else(|e| panic!("{label} generation failed: {e:?}"));
         assert_coherent(label, &decoded, n_steps);
-        let mlx_peak_gib = mlx_rs::memory::get_peak_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+        let mlx_peak_gib =
+            crate::inference_runtime::mlx::peak_memory_bytes() as f64 / (1024.0 * 1024.0 * 1024.0);
         eprintln!(
             "{label}: MLX peak GPU mem {mlx_peak_gib:.2} GiB, process RSS {} MiB",
             peak_rss_mib()
@@ -12920,7 +12921,7 @@ fn wan_a14b_lightning_additive_ondevice() {
             "{label}: MLX peak {mlx_peak_gib:.2} GiB — a dense per-expert dequant spike \
                  (~28 GB/expert) appears to have happened; the packed q4 additive path regressed"
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     };
 
     // 1) Lightning ON, 4 steps — the exact pre-epic model.rs:614 failure case, now additive.
@@ -13015,7 +13016,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
     };
     eprintln!("q4 I2V tier → {}", tier.display());
 
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     // A small non-flat start frame (diagonal gradient) so the VAE-encoded `y` is meaningful.
     let (w, h) = (256u32, 256u32);
@@ -13066,7 +13067,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
                 n_steps += 1;
             }
         };
-        mlx_rs::memory::reset_peak_memory();
+        crate::inference_runtime::mlx::reset_peak_memory();
         let decoded = run_video_generation(input, &cancel, &mut on_progress)
             .unwrap_or_else(|e| panic!("{label} I2V generation failed: {e:?}"));
         assert!(
@@ -13095,7 +13096,8 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
             "{label}: frame 0 degenerate (std {:.2})",
             var.sqrt()
         );
-        let mlx_peak_gib = mlx_rs::memory::get_peak_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+        let mlx_peak_gib =
+            crate::inference_runtime::mlx::peak_memory_bytes() as f64 / (1024.0 * 1024.0 * 1024.0);
         eprintln!(
             "{label}: OK — {} frames, {n_steps} steps, std {:.2}, MLX peak {mlx_peak_gib:.2} GiB",
             decoded.frames.len(),
@@ -13105,7 +13107,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
             mlx_peak_gib < 40.0,
             "{label}: MLX peak {mlx_peak_gib:.2} GiB — dense dequant spike; q4 additive regressed"
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     };
 
     // I2V q4 Lightning ON (4-step) — the close-the-loop case for the image-to-video engine.
@@ -13146,7 +13148,7 @@ fn wan_ti2v_5b_tier_real_weights() {
         return;
     };
     // Cap the buffer cache so three sequential loads release between tiers (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
     let mut verified = 0;
     for tier in ["bf16", "q8", "q4"] {
         let dir = root.join(tier);
@@ -13210,7 +13212,7 @@ fn wan_ti2v_5b_tier_real_weights() {
             "{tier}: frame 0 looks degenerate (std {:.2}) — packed load likely broken",
             var.sqrt()
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         verified += 1;
     }
     assert!(
@@ -13275,7 +13277,7 @@ fn wan_i2v_14b_tier_real_weights() {
         .expect("fit synthetic I2V start frame")
     };
     // Cap the buffer cache so three sequential heavy loads release between tiers (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
     let mut verified = 0;
     for tier in ["bf16", "q8", "q4"] {
         let dir = root.join(tier);
@@ -13351,7 +13353,7 @@ fn wan_i2v_14b_tier_real_weights() {
             "{tier}: frame 0 looks degenerate (std {:.2}) — packed load likely broken",
             var.sqrt()
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         verified += 1;
     }
     assert!(
@@ -13513,13 +13515,15 @@ fn wan_5b_timing() {
     // smaller decode working-set is faster than the default "largest tile under budget" (sc-5089).
     let mem_limit_gb = env_u32("WAN_TIMING_MEM_LIMIT_GB", 0);
     if mem_limit_gb > 0 {
-        let prev = mlx_rs::memory::set_memory_limit((mem_limit_gb as usize) * 1024 * 1024 * 1024);
+        let prev = crate::inference_runtime::mlx::set_memory_limit_bytes(
+            (mem_limit_gb as usize) * 1024 * 1024 * 1024,
+        );
         eprintln!(
             "WAN5B_TIMING mem_limit set to {mem_limit_gb} GB (was {:.0} GB)",
             prev as f64 / (1024.0 * 1024.0 * 1024.0)
         );
     }
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::mlx::reset_peak_memory();
     let input = VideoGenInput {
         sampler: None,
         scheduler: None,
@@ -13540,7 +13544,7 @@ fn wan_5b_timing() {
     let mut first_step: Option<Instant> = None;
     let mut last_step: Option<Instant> = None;
     let mut decode_at: Option<Instant> = None;
-    let mut dit_peak_bytes: Option<usize> = None;
+    let mut dit_peak_bytes: Option<u64> = None;
     let mut on_progress = |progress: Progress| match progress {
         Progress::Step { .. } => {
             let now = Instant::now();
@@ -13550,7 +13554,7 @@ fn wan_5b_timing() {
         Progress::Decoding => {
             decode_at.get_or_insert(Instant::now());
             // Peak so far = the DiT-denoise peak (the VAE decode is the *next* stage).
-            dit_peak_bytes.get_or_insert(mlx_rs::memory::get_peak_memory());
+            dit_peak_bytes.get_or_insert(crate::inference_runtime::mlx::peak_memory_bytes());
         }
         Progress::Loading(_) => {}
         Progress::PromptEncodingComplete
@@ -13560,8 +13564,8 @@ fn wan_5b_timing() {
     };
     let decoded = run_video_generation(input, &cancel, &mut on_progress).expect("5B generation");
     let end = Instant::now();
-    let total_peak_bytes = mlx_rs::memory::get_peak_memory();
-    let gib = |b: usize| b as f64 / (1024.0 * 1024.0 * 1024.0);
+    let total_peak_bytes = crate::inference_runtime::mlx::peak_memory_bytes();
+    let gib = |b: u64| b as f64 / (1024.0 * 1024.0 * 1024.0);
     let secs = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64();
     let fs = first_step.unwrap_or(start);
     let dec = decode_at.or(last_step).unwrap_or(end);
@@ -20879,7 +20883,7 @@ fn minimax_h3_reference_clip_filter_never_pads_or_upscales() {
     // a literal — the same tie `pinned_engine_geometry` makes for the manifest's `maxPixels`.
     assert_eq!(
         MINIMAX_H3_CANVAS_MAX_PIXELS,
-        runtime_macos::memory_helpers::minimax_h3::pipeline::CANVAS_MAX_PIXELS,
+        crate::inference_runtime::mlx::memory_helpers::minimax_h3::pipeline::CANVAS_MAX_PIXELS,
         "the extraction's area bound must be the canvas budget the pinned engine actually enforces"
     );
 
@@ -24318,7 +24322,7 @@ fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
         .join("c0ffee0000000000000000000000000000000002")
         .join("q4");
     std::fs::create_dir_all(&snapshot).unwrap();
-    for file in runtime_cuda::converters::scail2::SHARED_TIER_FILES {
+    for file in crate::inference_runtime::cuda::converters::scail2::SHARED_TIER_FILES {
         std::fs::write(snapshot.join(file), b"").unwrap();
     }
     // The twin's real marker: GGML block storage, no MLX group size.

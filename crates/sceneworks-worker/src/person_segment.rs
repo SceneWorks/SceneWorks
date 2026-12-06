@@ -23,7 +23,7 @@ use std::sync::{Mutex, OnceLock};
 
 use gen_core::CancelFlag;
 // CARVE-OUT(epic 3720): backend-specific; absorbed by Segmenter in Phase 6.
-use runtime_macos::utilities::sam2::{Sam2ModelSize, Sam2VideoPredictor};
+use crate::inference_runtime::mlx::utilities::sam2::{Sam2ModelSize, Sam2VideoPredictor};
 
 use crate::{Settings, WorkerError, WorkerResult};
 
@@ -298,7 +298,7 @@ pub(crate) fn propagate_track_blocking(
                     .map(|cb| cb as &mut dyn FnMut(usize, usize)),
             )
             .map_err(|e| match e {
-                runtime_macos::media::Error::Canceled => {
+                crate::inference_runtime::mlx::media::Error::Canceled => {
                     WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
                 }
                 e => crate::generation_error("sam2 propagate", e),

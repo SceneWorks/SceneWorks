@@ -3122,7 +3122,8 @@ fn every_advertised_candle_capability_is_a_declared_platform_capability() {
         Some(12.0),
         &crate::GpuHealth::Usable,
     );
-    let declared = sceneworks_core::registry::route_bindings::platform_worker_capabilities("candle");
+    let declared =
+        sceneworks_core::registry::route_bindings::platform_worker_capabilities("candle");
     let advertised: Vec<String> = crate::gpu::worker_capabilities_with_utility(&healthy, true)
         .iter()
         .map(|capability| capability.as_str().to_owned())
@@ -3457,10 +3458,7 @@ fn qwen_image_2_1_declares_the_admission_envelope_the_gate_needs() {
 #[cfg(native_lane)]
 #[test]
 fn qwen_image_2_1_reference_cap_and_envelope_come_from_the_linked_provider() {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::memory_helpers::qwen_image_2_1 as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
+    use crate::inference_runtime::memory_helpers::qwen_image_2_1 as provider;
 
     let models = builtin_models_manifest();
     let entry = models
@@ -3550,7 +3548,7 @@ fn qwen_image_2_1_every_floor_key_the_ui_reads_has_a_worker_source() {
     // resident + bounded-decode activation at the largest-area preset), per tier.
     #[cfg(target_os = "macos")]
     {
-        use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
+        use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1 as provider;
         const GIB: f64 = (1_u64 << 30) as f64;
         let floor = |bytes: u64| (bytes as f64 / GIB * 1.25).ceil() as u64;
         for tier in provider::quant::Tier::ALL {
@@ -3688,8 +3686,8 @@ fn qwen_image_2_1_turbo_every_floor_key_the_ui_reads_has_a_worker_source() {
     }
     #[cfg(target_os = "macos")]
     {
+        use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1 as provider;
         use provider::memory_strategy::derived;
-        use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
         const GIB: f64 = (1_u64 << 30) as f64;
         let floor = |bytes: u64| (bytes as f64 / GIB * 1.25).ceil() as u64;
         let base = models
@@ -3733,10 +3731,7 @@ fn qwen_image_2_1_turbo_every_floor_key_the_ui_reads_has_a_worker_source() {
 #[cfg(native_lane)]
 #[test]
 fn qwen_image_2_1_turbo_envelope_menu_and_revision_come_from_the_linked_provider() {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::memory_helpers::qwen_image_2_1 as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
+    use crate::inference_runtime::memory_helpers::qwen_image_2_1 as provider;
     use std::collections::BTreeSet;
 
     let models = builtin_models_manifest();

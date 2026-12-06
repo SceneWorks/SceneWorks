@@ -4,10 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda as platform_runtime;
-#[cfg(target_os = "macos")]
-use runtime_macos as platform_runtime;
+use crate::inference_runtime as platform_runtime;
 use serde_json::{json, Map, Value};
 
 /// Write a safetensors file declaring `entries` (one element each) filled with `fill`.
@@ -968,7 +965,7 @@ fn convrot_import_native_mlx_projection_smoke() {
         .cache()
         .bundle_path(&cache.cache_key(&resolved, &request).unwrap())
         .unwrap();
-    let weights = platform_runtime::media::weights::Weights::from_file(
+    let weights = platform_runtime::mlx::media::weights::Weights::from_file(
         output.join("diffusion_pytorch_model-00001-of-00001.safetensors"),
     )
     .unwrap();
@@ -983,13 +980,13 @@ fn convrot_import_native_mlx_projection_smoke() {
         assert!(projection.dense_weight().is_none());
         let mut activation = vec![0f32; input];
         activation[3] = 1.0;
-        let x = mlx_rs::Array::from_slice(&activation, &[1, input as i32])
-            .as_dtype(mlx_rs::Dtype::Bfloat16)
+        let x = crate::inference_runtime::mlx::Array::from_slice(&activation, &[1, input as i32])
+            .as_dtype(crate::inference_runtime::mlx::Dtype::Bfloat16)
             .unwrap();
         let output = projection
             .forward(&x)
             .unwrap()
-            .as_dtype(mlx_rs::Dtype::Float32)
+            .as_dtype(crate::inference_runtime::mlx::Dtype::Float32)
             .unwrap();
         output.eval().unwrap();
         assert_eq!(output.shape(), &[1, rows as i32]);
@@ -1002,8 +999,8 @@ fn convrot_import_native_mlx_projection_smoke() {
 #[test]
 #[ignore = "requires coordinator-reserved CUDA runner; tiny synthetic projections only"]
 fn convrot_import_native_cuda_projection_smoke() {
+    use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
     use platform_runtime::memory_helpers::minimax_h3 as h3;
-    use runtime_cuda::media::candle_core::{DType, Device, Tensor};
     use sceneworks_core::checkpoint_derivative::CheckpointDerivativeStore;
     use sceneworks_core::checkpoint_plan_store::CheckpointPlanStore;
     use sceneworks_core::minimax_h3_codec::H3SourceInventory;
@@ -1029,7 +1026,7 @@ fn convrot_import_native_cuda_projection_smoke() {
     let device = Device::new_cuda(0).expect("CUDA fixture must execute, never skip-as-pass");
     // Match MiniMaxH3Dit::load_from_dir: preserve I8 codes and F32 row scales through
     // the validated native reader, not Candle's generic safetensors dtype loader.
-    let weights = runtime_cuda::media::Weights::from_files_native_int8(
+    let weights = crate::inference_runtime::cuda::media::Weights::from_files_native_int8(
         &[output.join("diffusion_pytorch_model-00001-of-00001.safetensors")],
         &device,
     )
@@ -1372,7 +1369,7 @@ fn assert_pruned_period(actual: &[f32], case: &Value, rows: usize, tolerance: f3
 #[test]
 #[ignore = "requires explicit native Metal fixture workflow; never run in ordinary CI"]
 fn w4a8_import_native_mlx_projection_smoke() {
-    use mlx_rs::{Array, Dtype};
+    use crate::inference_runtime::mlx::{Array, Dtype};
     use platform_runtime::memory_helpers::minimax_h3 as h3;
     let data = tempfile::tempdir().unwrap();
     let artifact = stage_sealed_pruned_artifact(data.path(), "packed-native-mlx", "w4a8");
@@ -1380,7 +1377,7 @@ fn w4a8_import_native_mlx_projection_smoke() {
         artifact.imported.entry["importQuantFormat"],
         "asym_w4a8_int8"
     );
-    let mut weights = platform_runtime::media::weights::Weights::from_file(
+    let mut weights = platform_runtime::mlx::media::weights::Weights::from_file(
         artifact
             .output
             .join("diffusion_pytorch_model-00001-of-00001.safetensors"),
@@ -1433,8 +1430,8 @@ fn w4a8_import_native_mlx_projection_smoke() {
 #[test]
 #[ignore = "requires explicit native CUDA fixture workflow; never run in ordinary CI"]
 fn w4a8_import_native_cuda_projection_smoke() {
+    use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
     use platform_runtime::memory_helpers::minimax_h3 as h3;
-    use runtime_cuda::media::candle_core::{DType, Device, Tensor};
     let device = Device::new_cuda(0).expect("CUDA fixture must execute, never skip-as-pass");
     let data = tempfile::tempdir().unwrap();
     let artifact = stage_sealed_pruned_artifact(data.path(), "packed-native-cuda", "w4a8");
@@ -1442,7 +1439,7 @@ fn w4a8_import_native_cuda_projection_smoke() {
         artifact.imported.entry["importQuantFormat"],
         "asym_w4a8_int8"
     );
-    let weights = runtime_cuda::media::Weights::from_files_native_int8(
+    let weights = crate::inference_runtime::cuda::media::Weights::from_files_native_int8(
         &[artifact
             .output
             .join("diffusion_pytorch_model-00001-of-00001.safetensors")],
@@ -1498,13 +1495,13 @@ fn w4a8_import_native_cuda_projection_smoke() {
 #[test]
 #[ignore = "requires native Metal; managed synthetic source only, never skip-as-pass"]
 fn pruned_import_native_mlx_projection_smoke() {
+    use crate::inference_runtime::mlx::{Array, Dtype};
     use h3::dit::model::{BlockModulation, PackedForward};
-    use mlx_rs::{Array, Dtype};
     use platform_runtime::memory_helpers::minimax_h3 as h3;
     let data = tempfile::tempdir().unwrap();
     let artifact = stage_sealed_pruned_artifact(data.path(), "pruned-native-mlx", "pruned");
     let foreign = stage_sealed_pruned_artifact(data.path(), "foreign-pruned-mlx", "pruned-other");
-    let mut weights = platform_runtime::media::weights::Weights::from_file(
+    let mut weights = platform_runtime::mlx::media::weights::Weights::from_file(
         artifact
             .output
             .join("diffusion_pytorch_model-00001-of-00001.safetensors"),
@@ -1636,7 +1633,7 @@ fn pruned_import_native_mlx_projection_smoke() {
             "MLX imported resident/cache full forward",
         );
     }
-    let foreign_weights = platform_runtime::media::weights::Weights::from_file(
+    let foreign_weights = platform_runtime::mlx::media::weights::Weights::from_file(
         foreign
             .output
             .join("diffusion_pytorch_model-00001-of-00001.safetensors"),
@@ -1659,14 +1656,14 @@ fn pruned_import_native_mlx_projection_smoke() {
 #[test]
 #[ignore = "requires native CUDA; managed synthetic source only, never skip-as-pass"]
 fn pruned_import_native_cuda_projection_smoke() {
+    use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
     use h3::dit::model::{BlockModulation, PackedForward};
     use platform_runtime::memory_helpers::minimax_h3 as h3;
-    use runtime_cuda::media::candle_core::{DType, Device, Tensor};
     let device = Device::new_cuda(0).expect("CUDA fixture must execute, never skip-as-pass");
     let data = tempfile::tempdir().unwrap();
     let artifact = stage_sealed_pruned_artifact(data.path(), "pruned-native-cuda", "pruned");
     let foreign = stage_sealed_pruned_artifact(data.path(), "foreign-pruned-cuda", "pruned-other");
-    let weights = runtime_cuda::media::Weights::from_files_native_int8(
+    let weights = crate::inference_runtime::cuda::media::Weights::from_files_native_int8(
         &[artifact
             .output
             .join("diffusion_pytorch_model-00001-of-00001.safetensors")],
@@ -1817,7 +1814,7 @@ fn pruned_import_native_cuda_projection_smoke() {
             "CUDA imported resident/cache full forward",
         );
     }
-    let foreign_weights = runtime_cuda::media::Weights::from_files_native_int8(
+    let foreign_weights = crate::inference_runtime::cuda::media::Weights::from_files_native_int8(
         &[foreign
             .output
             .join("diffusion_pytorch_model-00001-of-00001.safetensors")],

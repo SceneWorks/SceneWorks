@@ -35,23 +35,12 @@
 /// panicked the host.
 const CLEAR_INTERVAL_EVENTS: u32 = 16;
 
-/// Releases MLX's process-global freed-buffer cache.
+/// Releases MLX's process-global freed-buffer cache through the single platform boundary.
 ///
-/// `not(test)` mirrors the [`crate::generator_cache`] precedent: unit tests must never initialise
-/// Metal, and every test of this module injects its own clear through [`DecodeCacheBound::new`].
-#[cfg(all(target_os = "macos", not(test)))]
+/// No-op off macOS and under `cfg(test)` so unit tests never initialize Metal.
 fn clear_mlx_buffer_cache() {
-    // The terminal clear runs from `Drop`, including after a decode that failed with a typed
-    // fault: never touch a poisoned device.
-    if crate::owner_device_cleanup_allowed() {
-        mlx_rs::memory::clear_cache();
-    }
+    crate::inference_runtime::clear_backend_cache_for_production();
 }
-
-/// Off-Mac (and under test) there is no MLX allocator to bound, so the whole policy is inert and the
-/// candle lane compiles unchanged.
-#[cfg(not(all(target_os = "macos", not(test))))]
-fn clear_mlx_buffer_cache() {}
 
 /// Event-counting bound a decode drives from its own stream callback.
 ///
