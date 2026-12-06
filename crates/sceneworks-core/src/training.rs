@@ -2229,7 +2229,7 @@ fn ltx_lora_target(
         }));
     if is_ltx_2_5 {
         limits.insert("preparedBundleSchema".to_owned(), json!("ltx-prepared-v1"));
-        limits.insert("gradientCheckpointingLanes".to_owned(), json!(["mlx"]));
+        limits.insert("gradientCheckpointing".to_owned(), json!(false));
         limits.insert(
             "ltxWorkflows".to_owned(),
             json!([
