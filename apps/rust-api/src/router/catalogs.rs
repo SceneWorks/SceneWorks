@@ -1,8 +1,9 @@
 use super::*;
 use crate::catalogs::image_shortlist::{materialize_image_shortlist, preview_image_shortlist};
 use crate::catalogs::local_videos::{
-    cancel_video_quality, catalog_record_video, edit_video_shot, get_video_quality,
-    start_video_quality,
+    build_video_dataset, cancel_video_quality, catalog_record_video, edit_video_shot,
+    get_video_caption, get_video_quality, preview_video_dataset, queue_motion_caption,
+    start_video_quality, update_video_caption,
 };
 use crate::catalogs::{bulk_review_catalog_records, undo_catalog_record_reviews};
 
@@ -65,6 +66,20 @@ pub(super) fn routes() -> Router<AppState> {
             get(get_video_quality)
                 .post(start_video_quality)
                 .delete(cancel_video_quality),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/records/:record_id/video-caption",
+            get(get_video_caption)
+                .put(update_video_caption)
+                .post(queue_motion_caption),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/video-dataset/preview",
+            post(preview_video_dataset),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/video-dataset/build",
+            post(build_video_dataset),
         )
         .route(
             "/api/v1/catalogs/:catalog_id/analyzer-config",

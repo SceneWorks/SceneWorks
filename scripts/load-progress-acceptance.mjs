@@ -17,7 +17,9 @@ export const CUDA_CASES = ['image_cuda', 'audio', 'training'];
 const senseNovaCases = ['sensenova_q4', 'sensenova_q8', 'sensenova_bf16', 'sensenova_bf16_product'];
 // SW-F394 AT5: Qwen4-35B-A3B installed through the app and run in both image-to-prompt features.
 export const QWEN4_CASES = ['qwen4_q4', 'qwen4_q8', 'qwen4_bf16'];
-export const CASES = [...NATIVE_CASES, 'cuda_all', 'ort_cpu', ...senseNovaCases, ...QWEN4_CASES];
+export const VIDEO_MOTION_CASE = 'qwen4_video_motion';
+export const CASES = [...NATIVE_CASES, 'cuda_all', 'ort_cpu', ...senseNovaCases, ...QWEN4_CASES, VIDEO_MOTION_CASE];
+const usesQwen4Install = selectedCase => selectedCase === VIDEO_MOTION_CASE || QWEN4_CASES.includes(selectedCase);
 const qwen4Model = 'vision_describe_qwen4_35b_a3b';
 // The labels the Qwen4 cases run on (workflow `runs-on`); `mac_runner` names the Mac label set.
 export const QWEN4_RUNNERS = {
@@ -68,6 +70,7 @@ export function admission(env, platform = process.platform, { execute = true } =
     return ORT_FILTER;
   }
   if (platform === 'darwin') {
+    assert(!['image_cuda','cuda_all',VIDEO_MOTION_CASE].includes(env.LOAD_PROGRESS_CASE), 'CUDA case needs Windows');
     if (QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE)) {
       assert(QWEN4_MAC_RUNNERS.includes(env.LOAD_PROGRESS_MAC_RUNNER ?? 'cv-validation'), 'mac_runner must be cv-validation or nax-macos-2');
       if (execute) assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME && env.RUNNER_NAME !== 'nax-macos',
@@ -77,7 +80,6 @@ export function admission(env, platform = process.platform, { execute = true } =
       assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME === runner,
         `SenseNova MLX execution requires the selected self-hosted Actions runner ${runner}`);
     } else if (execute) assert.equal(env.LOAD_PROGRESS_MAC_GO, 'true', "Michael's explicit dev Mac GPU go required");
-    assert(!['image_cuda','cuda_all'].includes(env.LOAD_PROGRESS_CASE), 'CUDA case needs Windows');
   } else {
     assert.notEqual(env.LOAD_PROGRESS_CASE, 'image_mlx', 'MLX case needs Mac');
     // Bind this dedicated acceptance to the authorized physical GPU1.
@@ -116,12 +118,12 @@ export function dispatchOptions(inputs, dispatchedSha) {
   if(cpu) assert.equal(inputs.backend,'candle','ORT CPU requires the Windows candle compiler');
   const backend=cpu?'cpu':inputs.backend==='mlx'?'mlx':'cuda', platform=backend==='mlx'?'darwin':'win32';
   // Qwen4 installs into its own empty hub; every other GPU case reads an existing frozen hub.
-  if(!cpu && !QWEN4_CASES.includes(options.case)) assert(typeof options.hf_hub_cache==='string' && (platform==='win32'?path.win32:path.posix).isAbsolute(options.hf_hub_cache), 'absolute existing HF hub cache required');
+  if(!cpu && !usesQwen4Install(options.case)) assert(typeof options.hf_hub_cache==='string' && (platform==='win32'?path.win32:path.posix).isAbsolute(options.hf_hub_cache), 'absolute existing HF hub cache required');
   assert(!/[\r\n]/.test(options.hf_hub_cache??''), 'invalid cache path');
   const selected={case:options.case,backend,hf_hub_cache:cpu?'':options.hf_hub_cache??'',build_only:options.build_only??true,mac_go:options.mac_go??false};
   // The hosted selector cannot attest the destination machine. Both runner preflight and the
   // native entry check it on-site. Legacy dev Mac execution still requires the explicit go here.
-  const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !QWEN4_CASES.includes(selected.case);
+  const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !usesQwen4Install(selected.case);
   admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval});
   return selected;
 }
@@ -180,8 +182,9 @@ const tierPrefix = (row) => `${row.variant}/`;
 // every tier shares (the block draft). Each primary pattern lies in the tier's folder; every other
 // tier's row is listed as excluded. Catalog data only: nothing is read from a hub or downloaded.
 export async function qwen4InstallPlan(selectedCase, platform = process.platform, manifest = null) {
-  assert(QWEN4_CASES.includes(selectedCase), 'Qwen4 case required');
-  const tier = selectedCase.slice('qwen4_'.length);
+  assert(usesQwen4Install(selectedCase), 'Qwen4 case required');
+  if (selectedCase === VIDEO_MOTION_CASE) assert.equal(platform, 'win32', 'CUDA case needs Windows');
+  const tier = selectedCase === VIDEO_MOTION_CASE ? 'q4' : selectedCase.slice('qwen4_'.length);
   const os = platform === 'darwin' ? 'macos' : 'windows';
   const entry = (manifest ?? await catalogModels()).find(model => model.id === qwen4Model);
   assert(entry, 'shipped Qwen4 entry missing');
@@ -243,7 +246,8 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
 }
 // The runner labels and command the workflow uses for a selected dispatch (mirrors its runs-on).
 export function qwen4Dispatch(selectedCase, backend, {buildOnly = false, macRunner = 'cv-validation'} = {}) {
-  assert(QWEN4_CASES.includes(selectedCase) && ['mlx','cuda'].includes(backend));
+  assert(usesQwen4Install(selectedCase) && ['mlx','cuda'].includes(backend));
+  if (selectedCase === VIDEO_MOTION_CASE) assert.equal(backend, 'cuda', 'CUDA case needs Windows');
   assert(QWEN4_MAC_RUNNERS.includes(macRunner));
   const node = `node scripts/load-progress-acceptance.mjs${buildOnly ? ' --build-only' : ''}`;
   const command = backend === 'mlx' || buildOnly ? node
@@ -358,7 +362,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       receipt.device = {gpuId:'1',cudaVisibleDevices:'1',nvidiaVisibleDevices:'1',cudaDeviceOrder:'PCI_BUS_ID'};
     }
     await persist();
-    const qwen4 = QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE);
+    const qwen4 = usesQwen4Install(env.LOAD_PROGRESS_CASE);
     if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !qwen4) { receipt.status='checked-no-model-execution'; return receipt; }
     if (qwen4) {
       // The run installs the tier itself into an empty hub under the output (disk checked after the build).
@@ -439,6 +443,16 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     assert.equal(result.case,env.LOAD_PROGRESS_CASE); assert.equal(result.status,'passed');
     // The test-only Qwen4 setup stop point (LOAD_PROGRESS_QWEN4_SETUP_ONLY) never counts as acceptance.
     assert.notEqual(result.setupOnly, true, 'a setup-only run is not an acceptance run');
+    if (result.case === VIDEO_MOTION_CASE) {
+      assert.equal(result.sourceSha, receipt.sourceSha);
+      assert.equal(result.inferenceSha, receipt.inferenceSha);
+      assert.equal(result.catalogId, receipt.installPlan.model);
+      assert.equal(result.variant, receipt.installPlan.tier);
+      assert.equal(result.motionCaption?.backend, 'cuda');
+      assert.equal(result.motionCaption?.manualPreserved, true);
+      assert.equal(result.motionCaption?.visibleMotionDescribed, true);
+      assert.equal(result.motionCaption?.sourceUnchanged, true);
+    }
     if (senseNovaCases.includes(result.case) || QWEN4_CASES.includes(result.case)) {
       assert.equal(result.sourceSha, receipt.sourceSha);
       assert.equal(result.inferenceSha, receipt.inferenceSha);
@@ -473,7 +487,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
   } catch(error) { receipt.status='failed'; receipt.error=error.message; throw error; }
   finally {
     // The native test removes its hub itself; this covers a test that failed or died before that.
-    if (QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
+    if (usesQwen4Install(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
     receipt.finishedAt=new Date().toISOString(); await persist();
   }
 }
@@ -493,12 +507,12 @@ export async function removeQwen4Hubs(output) {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   if (process.argv.includes('--help')) {
-    process.stdout.write('Set LOAD_PROGRESS_CASE=image_mlx|image_cuda|audio|training|cuda_all|ort_cpu|sensenova_q4|sensenova_q8|sensenova_bf16|sensenova_bf16_product|qwen4_q4|qwen4_q8|qwen4_bf16, LOAD_PROGRESS_SOURCE_SHA, LOAD_PROGRESS_INFERENCE_SHA, LOAD_PROGRESS_OUTPUT. SenseNova MLX uses the secondary rw-llm Actions runner unless an explicit dev Mac go selects the primary; other MLX cases require LOAD_PROGRESS_MAC_GO=true; Windows GPU cases use physical GPU1. ort_cpu uses CPU only with empty CUDA/NVIDIA visibility and GPU_ID=cpu. --check-only validates source/device metadata; --build-only compiles ignored tests without model execution. cuda_all runs the three existing CUDA jobs sequentially with one shared build target. Qwen4 cases install their tier through the app into an empty run-owned hub (MLX on the cv-validation runner); --plan --case qwen4_q4 --backend mlx|cuda [--resolve] prints the dispatch and the files the install requests without running anything. Run at the final clean pin pair.\n');
+    process.stdout.write('Set LOAD_PROGRESS_CASE=image_mlx|image_cuda|audio|training|cuda_all|ort_cpu|sensenova_q4|sensenova_q8|sensenova_bf16|sensenova_bf16_product|qwen4_q4|qwen4_q8|qwen4_bf16|qwen4_video_motion, LOAD_PROGRESS_SOURCE_SHA, LOAD_PROGRESS_INFERENCE_SHA, LOAD_PROGRESS_OUTPUT. SenseNova MLX uses the secondary rw-llm Actions runner unless an explicit dev Mac go selects the primary; other MLX cases require LOAD_PROGRESS_MAC_GO=true; Windows GPU cases use physical GPU1. ort_cpu uses CPU only with empty CUDA/NVIDIA visibility and GPU_ID=cpu. --check-only validates source/device metadata; --build-only compiles ignored tests without model execution. cuda_all runs the three existing CUDA jobs sequentially with one shared build target. Qwen4 cases install their tier through the app into an empty run-owned hub (MLX on the cv-validation runner); qwen4_video_motion runs one CUDA q4 clip caption. --plan --case qwen4_q4 --backend mlx|cuda [--resolve] prints the dispatch and the files the install requests without running anything. Run at the final clean pin pair.\n');
   } else if (process.argv.includes('--plan')) {
     // Metadata-only dry run of a Qwen4 dispatch: labels, command and the files the install requests.
     try {
       const arg = (name, fallback) => { const at = process.argv.indexOf(name); return at < 0 ? fallback : process.argv[at + 1]; };
-      const selectedCase = arg('--case'), backend = arg('--backend', 'mlx');
+      const selectedCase = arg('--case'), backend = arg('--backend', selectedCase === VIDEO_MOTION_CASE ? 'cuda' : 'mlx');
       const plan = await qwen4InstallPlan(selectedCase, backend === 'mlx' ? 'darwin' : 'win32');
       const report = {case:selectedCase, backend, ...qwen4Dispatch(selectedCase, backend, {macRunner:arg('--mac-runner','cv-validation')}), installPlan:plan};
       if (process.argv.includes('--resolve')) report.resolved = await resolveInstallFiles(plan);

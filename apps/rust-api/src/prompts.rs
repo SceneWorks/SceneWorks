@@ -23,6 +23,7 @@ pub(crate) async fn create_prompt_refine_job(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<PromptRefineRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    crate::catalogs::local_videos::require_shot_route(payload.task.as_deref())?;
     let effective = sceneworks_core::request_validation::resolve(
         "promptRefine",
         &to_json_object(&payload)?,

@@ -18,6 +18,7 @@ mod sensenova_product;
 
 #[path = "qwen4_describer_acceptance.rs"]
 mod qwen4_describer;
+pub(super) use qwen4_describer::{fresh_hub as fresh_qwen4_hub, seed_q4_describer_without_weights};
 
 type Result<T> = std::result::Result<T, String>;
 fn require(ok: bool, message: impl Into<String>) -> Result<()> {
@@ -984,6 +985,17 @@ async fn run(case: &str) {
             qwen4_hub.as_ref(),
             qwen4_app.as_ref(),
         ) {
+            if case == "qwen4_video_motion" {
+                return qwen4_describer::exercise_video_motion(
+                    &api,
+                    state,
+                    &worker,
+                    &root,
+                    hub,
+                    &mut receipt,
+                )
+                .await;
+            }
             return qwen4_describer::exercise(
                 &api,
                 state,
@@ -1108,6 +1120,24 @@ async fn qwen4() {
         "physical GPU1 execution supervisor required"
     );
     run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-7456 dedicated real-weight CUDA motion caption acceptance"]
+async fn qwen4_video_motion() {
+    assert_eq!(std::env::consts::OS, "windows", "Windows CUDA required");
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("self-hosted")
+    );
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run("qwen4_video_motion").await;
 }
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

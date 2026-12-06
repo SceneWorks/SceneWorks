@@ -217,6 +217,11 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    if payload.job_type == JobType::PromptRefine {
+        crate::catalogs::local_videos::require_shot_route(
+            payload.payload.get("task").and_then(Value::as_str),
+        )?;
+    }
     if payload.job_type == JobType::ImageAiAnalysis {
         return Err(ApiError::bad_request(
             "Submit an original through the project's image analysis route",
@@ -1728,6 +1733,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
+    if job.job_type == JobType::PromptRefine {
+        // A catalog caption is associated with a single shot and job id. A
+        // generic replay cannot allocate the source frames or replace that link.
+        crate::catalogs::local_videos::require_shot_route(
+            job.payload.get("task").and_then(Value::as_str),
+        )?;
+    }
     if job.job_type == JobType::ImageAiAnalysis
         && !job
             .payload
@@ -1837,6 +1849,11 @@ async fn validate_and_canonicalize_merged_generation_payload(
         }
     }
     merged.extend(changes.clone());
+    if job_type == JobType::PromptRefine {
+        crate::catalogs::local_videos::require_shot_route(
+            merged.get("task").and_then(Value::as_str),
+        )?;
+    }
     // Match fresh generation: prompt content (including native-batch equality) is validated
     // after removing directives, while adapter admission stays at the normal LoRA gate.
     let mut prompt_loras = if matches!(
@@ -3759,6 +3776,7 @@ async fn apply_progress_side_effects(
             .and_then(Value::as_bool)
             == Some(true);
     if matches!(job.status, JobStatus::Completed) || canceled_with_export {
+        crate::catalogs::local_videos::persist_completed_motion_caption(state, &job).await?;
         if let Some(status) = register_completed_training_lora(state, &job_id).await {
             result.extend(status);
         }

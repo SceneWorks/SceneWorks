@@ -185,6 +185,12 @@ pub struct Caption {
     pub extra: ExtraFields,
 }
 
+impl Caption {
+    pub fn effective_text(&self) -> String {
+        caption_with_trigger_words(&self.text, &self.trigger_words)
+    }
+}
+
 /// The registry of available training targets. Rust owns the built-in set
 /// returned by [`builtin_training_targets`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

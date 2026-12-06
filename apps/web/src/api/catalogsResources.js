@@ -23,6 +23,12 @@ export const catalogsApi = {
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/materialize`, token, options),
   catalogs: (token, options = {}) =>
     apiFetch(`/api/v1/catalogs`, token, options),
+  videoCaption: (catalogId, recordId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/records/${encodeURIComponent(recordId)}/video-caption`, token, options),
+  videoDatasetPreview: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-dataset/preview`, token, options),
+  videoDatasetBuild: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-dataset/build`, token, options),
   catalogsItemVideoShots: (catalogId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-shots`, token, options),
   catalogsItemVideoQuality: (catalogId, token, options = {}) =>
