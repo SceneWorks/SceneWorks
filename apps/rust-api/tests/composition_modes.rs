@@ -48,7 +48,16 @@ fn isolated_api_command(root: &Path) -> Command {
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_sceneworks-rust-api"));
     command.env_clear();
-    for key in ["PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"] {
+    for key in [
+        "PATH",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "HOME",
+        "USERPROFILE",
+        "PMETAL_METALLIB_PATH",
+        "PMETAL_MLX_PREBUILT_DIR",
+    ] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
         }

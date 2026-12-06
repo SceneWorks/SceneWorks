@@ -1218,8 +1218,15 @@ async fn generate(
 
     impl Yue2StreamSink<'_> {
         async fn post_update(&mut self, update: (f64, String)) {
-            if self.cancel.is_cancelled() || self.last_sent.as_ref() == Some(&update) {
+            if self.cancel.is_cancelled() {
                 return;
+            }
+            if let Some((prev_fraction, prev_message)) = self.last_sent.as_ref() {
+                if update.0 < *prev_fraction
+                    || (update.0 == *prev_fraction && &update.1 == prev_message)
+                {
+                    return;
+                }
             }
             let (fraction, message) = update.clone();
             // A 409 after a concurrent cancel is expected; `StreamSupervisor` owns terminal state.
@@ -1269,7 +1276,11 @@ async fn generate(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                self.post_update((update.progress, update.message)).await;
+                let candidate = match self.take_latest() {
+                    Some(latest) if latest.0 >= update.progress => latest,
+                    _ => (update.progress, update.message),
+                };
+                self.post_update(candidate).await;
                 Ok(())
             })
         }
