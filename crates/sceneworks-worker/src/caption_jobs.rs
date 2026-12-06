@@ -83,6 +83,23 @@ fn caption_job_mode(payload: &JsonObject) -> WorkerResult<CaptionMode> {
     }
 }
 
+/// The Loop tier a training caption job loads, read from the payload as its handler reads it: the
+/// SenseNova-Loop captioner on its own model, in any mode but `triggerOnly` (which loads nothing).
+/// `None` for every other job, and for a payload the handler refuses anyway.
+#[cfg(native_lane)]
+pub(crate) fn loop_caption_tier(payload: &JsonObject) -> Option<&'static str> {
+    use sceneworks_core::loop_utility;
+    let captioner = payload.get("captioner").and_then(Value::as_str);
+    let model = crate::payload::trimmed_string(payload.get("modelNameOrPath"));
+    if captioner != Some(loop_utility::CAPTIONER)
+        || model != Some(loop_utility::MODEL_REPO)
+        || caption_job_mode(payload).ok()? == CaptionMode::TriggerOnly
+    {
+        return None;
+    }
+    crate::loop_utility::job_tier(payload).ok()
+}
+
 /// The prompt actually sent to the captioner for `mode`: the subject-only prompt for
 /// `subjectOnly`, otherwise the caller's prompt override (empty means the provider renders its
 /// type/length template, today's behaviour). `triggerOnly` never reaches a captioner.

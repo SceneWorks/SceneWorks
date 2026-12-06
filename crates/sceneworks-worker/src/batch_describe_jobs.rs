@@ -427,6 +427,145 @@ pub(crate) async fn tiered_describer_memory_admission(
     }
 }
 
+/// The describer tier a job's handler checks against this worker's memory before its load.
+#[cfg(native_lane)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum EarlyFitCheck {
+    /// A tiered describer, checked by [`tiered_describer_memory_admission`].
+    Tiered(&'static TieredDescriber, &'static str),
+    /// SenseNova-Loop, checked by [`crate::loop_utility::weights_dir`].
+    Loop(&'static str),
+}
+
+/// The describer and tier a job's handler checks against this worker's memory before its load,
+/// read from the payload alone: a batch describe on any tiered describer or on Loop (not a
+/// measure-only one, which loads nothing), "Prompt from image" on a tiered describer whose floor it
+/// checks, a prompt refinement on Loop, and a training caption on Loop. `None` for every other job,
+/// and for a payload the handler would refuse anyway (its own parse reports why).
+#[cfg(native_lane)]
+pub(crate) fn early_fit_check(job_type: &JobType, payload: &JsonObject) -> Option<EarlyFitCheck> {
+    match job_type {
+        JobType::DatasetBatchDescribe => {
+            if payload.get("measureOnly").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            match DescribeModel::from_payload(payload.get("model").and_then(Value::as_str)).ok()? {
+                DescribeModel::Tiered(describer) => {
+                    let requested = match payload.get("variant") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(tier)) => Some(tier.as_str()),
+                        Some(_) => return None,
+                    };
+                    let tier = describer.resolve_tier(requested).ok()?;
+                    Some(EarlyFitCheck::Tiered(describer, tier))
+                }
+                DescribeModel::Loop => crate::loop_utility::job_tier(payload)
+                    .ok()
+                    .map(EarlyFitCheck::Loop),
+                _ => None,
+            }
+        }
+        JobType::PromptRefine => crate::prompt_refine_jobs::vision_describer_floor_check(payload)
+            .map(|(describer, tier)| EarlyFitCheck::Tiered(describer, tier))
+            .or_else(|| {
+                crate::prompt_refine_jobs::loop_refine_tier(payload).map(EarlyFitCheck::Loop)
+            }),
+        JobType::TrainingCaption => {
+            crate::caption_jobs::loop_caption_tier(payload).map(EarlyFitCheck::Loop)
+        }
+        _ => None,
+    }
+}
+
+/// The folder the handler would load `check`'s tier from, when it is installed. The refine cache
+/// keys on it.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn early_fit_source(
+    settings: &Settings,
+    payload: &JsonObject,
+    check: EarlyFitCheck,
+) -> Option<PathBuf> {
+    match check {
+        EarlyFitCheck::Tiered(describer, tier) => {
+            tiered_describer_weights_dir(settings, describer, tier).ok()
+        }
+        EarlyFitCheck::Loop(_) => crate::loop_utility::installed_weights(settings, payload)
+            .ok()
+            .map(|(_, weights)| weights),
+    }
+}
+
+/// SW-F394 (E7, E11): refuse a describer tier this worker cannot hold BEFORE the dispatcher's
+/// source guard hash-verifies its files (or downloads a cold revision), which on a host without a
+/// recorded verdict reads the whole tier (34-114 GB for Qwen4). A request that cannot fit is refused
+/// at once, never after a full verification. The floor is the catalog entry the API attached to
+/// the job, never the files. The refusal is the handler's own message.
+///
+/// MLX makes the handler's own check: the tier's floor against total unified memory, which nothing
+/// resident changes. Candle refuses here only what can never fit: the handler's floor against the
+/// card's (capped) total, which bounds the free VRAM the handler reads. A tier the refine cache
+/// already holds from the same folder is left to the handler, which reuses a warm one with no check.
+/// Free VRAM and evicting the generator stay with the handler after the guard, so a tier that fits
+/// the card is admitted exactly as before.
+#[cfg(native_lane)]
+pub(crate) async fn refuse_unfit_describer_before_verification(
+    settings: &Settings,
+    job: &JobSnapshot,
+) -> WorkerResult<()> {
+    let Some(check) = early_fit_check(&job.job_type, &job.payload) else {
+        return Ok(());
+    };
+    let needed_gb = match check {
+        #[cfg(target_os = "macos")]
+        EarlyFitCheck::Tiered(describer, tier) => {
+            describer_tier_floor_gb(&job.payload, describer, "mlx", tier)
+        }
+        #[cfg(not(target_os = "macos"))]
+        EarlyFitCheck::Tiered(describer, tier) => describer_catalog_entry(&job.payload, describer)
+            .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier)),
+        EarlyFitCheck::Loop(tier) => crate::loop_utility::tier_floor_gb(&job.payload, tier),
+    };
+    let Some(needed_gb) = needed_gb else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    let available_gb = crate::fit_gate::unified_total_gb();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let available_gb = {
+        if let Some(source) = early_fit_source(settings, &job.payload, check) {
+            if crate::refine_model_cache::refiner_resident_from(&source).await? {
+                return Ok(());
+            }
+        }
+        crate::refine_model_cache::fresh_card_budget(&settings.gpu_id)
+            .await?
+            .map(|card| card.total_gb)
+    };
+    #[cfg(target_os = "macos")]
+    let _ = settings;
+    match check {
+        EarlyFitCheck::Tiered(describer, tier) => {
+            describer_fit_refusal(describer, tier, Some(needed_gb), available_gb)
+        }
+        EarlyFitCheck::Loop(tier) => {
+            crate::loop_utility::fit_refusal(tier, Some(needed_gb), available_gb)
+        }
+    }
+}
+
+/// Without a native lane no describer runs, so there is nothing to refuse.
+#[cfg(not(native_lane))]
+pub(crate) async fn refuse_unfit_describer_before_verification(
+    _settings: &Settings,
+    _job: &JobSnapshot,
+) -> WorkerResult<()> {
+    Ok(())
+}
+
 /// The messages one image is described with: the system text is the instruction followed by the
 /// fixed output contract; the user turn is the asset's `[USER]` text (the image rides beside it).
 #[cfg(native_lane)]
@@ -1203,6 +1342,12 @@ pub(crate) trait BatchDescriber: Send + Sync {
     fn decode_record(&self) -> Option<Value> {
         None
     }
+
+    /// The job record's `executionIdentity` block: what actually ran. `None` for a describer that
+    /// records none.
+    fn execution_identity(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// The Vision Captioner (Qwen3-VL) describer: a JSON-constrained decode on the resident refine-model
@@ -1917,6 +2062,13 @@ impl BatchDescriber for VisionCaptionerDescriber {
         })
     }
 
+    /// A tiered describer's executed weights folder (SW-F394): the tier's own folder, the source
+    /// its load names. The others record none.
+    fn execution_identity(&self) -> Option<Value> {
+        matches!(self.model, DescribeModel::Tiered(_))
+            .then(|| json!({"weightsDir": self.weights_dir.to_string_lossy()}))
+    }
+
     /// The text-only rewrite on the model the describe call left resident (same cache key, so no
     /// second load and no new memory admission): plain text, thinking disabled.
     fn condense(
@@ -2580,11 +2732,15 @@ fn batch_describe_result(
     result
 }
 
-/// `result` with the describer's `decode` block (SW-7204), when it records one.
+/// `result` with the describer's `decode` block (SW-7204) and `executionIdentity` (SW-F394), when
+/// it records them.
 #[cfg(native_lane)]
 fn with_decode_record(mut result: JsonObject, describer: &dyn BatchDescriber) -> JsonObject {
     if let Some(decode) = describer.decode_record() {
         result.insert("decode".to_owned(), decode);
+    }
+    if let Some(identity) = describer.execution_identity() {
+        result.insert("executionIdentity".to_owned(), identity);
     }
     result
 }

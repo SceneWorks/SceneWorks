@@ -41,12 +41,19 @@ pub(crate) fn requirements() -> gen_core::core_llm::ModelRequirements {
         .with_constraint(Constraint::Json)
 }
 
-pub(crate) async fn weights_dir(
+/// The Loop tier a job selects: its `variant`, or the default tier when it names none.
+pub(crate) fn job_tier(payload: &JsonObject) -> WorkerResult<&'static str> {
+    loop_utility::tier(payload.get("variant").and_then(Value::as_str))
+        .map_err(WorkerError::InvalidPayload)
+}
+
+/// The selected tier and its installed weights directory, read from the job's catalog row and the
+/// pinned snapshot. Checks nothing about memory.
+pub(crate) fn installed_weights(
     settings: &Settings,
     payload: &JsonObject,
-) -> WorkerResult<PathBuf> {
-    let tier = loop_utility::tier(payload.get("variant").and_then(Value::as_str))
-        .map_err(WorkerError::InvalidPayload)?;
+) -> WorkerResult<(&'static str, PathBuf)> {
+    let tier = job_tier(payload)?;
     let missing = || {
         WorkerError::InvalidPayload(format!(
         "The {tier} tier of {} is unavailable or incomplete. Download that exact tier in the Model Manager.",
@@ -66,18 +73,50 @@ pub(crate) async fn weights_dir(
     let snapshot = crate::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
         .ok_or_else(missing)?;
     let weights = weights_directory(row, &snapshot).ok_or_else(missing)?;
+    Ok((tier, weights))
+}
 
+/// The tier's memory floor on this platform's lane (`mlx` on macOS, `candle` elsewhere), from the
+/// catalog entry the API attached to the job. `None` when the entry names none.
+pub(crate) fn tier_floor_gb(payload: &JsonObject, tier: &str) -> Option<f64> {
     let backend = if cfg!(target_os = "macos") {
         "mlx"
     } else {
         "candle"
     };
-    let Some(needed) = entry
-        .get(backend)
-        .and_then(|lane| lane.get("minMemoryGbByTier"))
-        .and_then(|tiers| tiers.get(tier))
-        .and_then(Value::as_f64)
-    else {
+    manifest_entry(payload)?
+        .get(backend)?
+        .get("minMemoryGbByTier")?
+        .get(tier)?
+        .as_f64()
+}
+
+/// Refuse a tier whose floor exceeds what this worker has, with the two numbers. A missing floor or
+/// budget refuses nothing.
+pub(crate) fn fit_refusal(
+    tier: &str,
+    needed_gb: Option<f64>,
+    available_gb: Option<f64>,
+) -> WorkerResult<()> {
+    if let crate::fit_gate::FitDecision::TooBig {
+        needed_gb,
+        available_gb,
+    } = crate::fit_gate::fit_decision(needed_gb, available_gb)
+    {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
+            loop_utility::MODEL_NAME
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) async fn weights_dir(
+    settings: &Settings,
+    payload: &JsonObject,
+) -> WorkerResult<PathBuf> {
+    let (tier, weights) = installed_weights(settings, payload)?;
+    let Some(needed) = tier_floor_gb(payload, tier) else {
         return Ok(weights);
     };
     #[cfg(target_os = "macos")]
@@ -104,16 +143,7 @@ pub(crate) async fn weights_dir(
         }
         free
     };
-    if let crate::fit_gate::FitDecision::TooBig {
-        needed_gb,
-        available_gb,
-    } = crate::fit_gate::fit_decision(Some(needed), available)
-    {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
-            loop_utility::MODEL_NAME
-        )));
-    }
+    fit_refusal(tier, Some(needed), available)?;
     Ok(weights)
 }
 

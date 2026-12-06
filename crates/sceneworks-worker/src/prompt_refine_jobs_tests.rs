@@ -3208,6 +3208,12 @@ async fn both_image_tasks_run_every_tiered_describers_installed_tier() {
                         .then_some((describer, *tier)),
                     "{case}"
                 );
+                // The check before the source guard reads the same floor from the payload alone.
+                assert_eq!(
+                    vision_describer_floor_check(&job.payload),
+                    request.floor_check,
+                    "{case}"
+                );
             }
         }
     }

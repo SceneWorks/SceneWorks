@@ -1807,7 +1807,8 @@ fn a_qwen38_request_carries_its_tier_into_the_result_and_shares_the_vision_promp
 }
 
 /// SW-7204: the 27B's load names its installed block draft at the tier's precision (and the
-/// Vision Captioner's names none), and the job result carries the describer's `decode` block.
+/// Vision Captioner's names none), and the job result carries the describer's `decode` block and
+/// the tier folder it loaded (SW-F394).
 #[test]
 fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_record() {
     use crate::block_draft::BlockDraftChoice;
@@ -1859,6 +1860,8 @@ fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_recor
     assert!(result["decode"]["describe"]["draftFallback"]
         .as_str()
         .is_some_and(|reason| reason.starts_with("block draft:")));
+    // SW-F394: and names the tier folder it loaded.
+    assert_eq!(result["executionIdentity"]["weightsDir"], "/hub/q4-full");
 
     let captioner = VisionCaptionerDescriber::new(
         DescribeModel::VisionCaptioner,
@@ -1867,6 +1870,7 @@ fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_recor
     );
     let result = with_decode_record(batch_describe_result(&request, &[], false), &captioner);
     assert!(!result.contains_key("decode"));
+    assert!(!result.contains_key("executionIdentity"));
 }
 
 /// The pinned snapshot the CUDA smoke checks for each tier comes from the shipped catalog's rows:
@@ -5449,4 +5453,306 @@ fn a_fast_content_edit_narrows_the_schema_to_the_drafts_fields() {
     assert!(schema.accepts(r#"{"description":"A room.","style":""}"#));
     assert!(!schema.accepts(r#"{"description":"A room."}"#));
     assert!(!schema.accepts(r#"{"description":"A room.","style":"","pose":[]}"#));
+}
+
+/// A job of `job_type` whose payload is `payload` plus the describer's shipped catalog entry.
+fn describer_job(job_type: &str, describer: &TieredDescriber, payload: Value) -> JobSnapshot {
+    let mut payload = payload;
+    payload["modelManifestEntries"] =
+        json!([crate::test_env::shipped_catalog_entry(describer.model_id)]);
+    serde_json::from_value(json!({
+        "id": "job_fit", "type": job_type, "status": "running", "payload": payload,
+        "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+        "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+        "createdAt": "2026-12-05T00:00:00Z", "updatedAt": "2026-12-05T00:00:00Z"
+    }))
+    .unwrap()
+}
+
+/// The fit check before the source guard reads the same tier the batch handler checks, from the
+/// payload alone, and only for jobs whose handler checks one.
+#[test]
+fn the_fit_check_before_verification_reads_the_tier_its_handler_checks() {
+    use sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS;
+    let stage = bare_stage();
+    for describer in TIERED_DESCRIBERS {
+        for requested in describer
+            .tiers
+            .iter()
+            .map(|tier| json!(tier))
+            .chain([Value::Null])
+        {
+            let mut payload = payload(&stage, None);
+            payload["model"] = json!(describer.repo);
+            payload["variant"] = requested.clone();
+            let parsed =
+                parse_batch_describe_request(&stage.settings, payload.as_object().unwrap())
+                    .unwrap();
+            let DescribeModel::Tiered(handled) = parsed.model else {
+                panic!("{} is not tiered", describer.repo)
+            };
+            let expected =
+                EarlyFitCheck::Tiered(handled, parsed.tier.unwrap_or(handled.default_tier));
+            assert_eq!(
+                early_fit_check(&JobType::DatasetBatchDescribe, payload.as_object().unwrap()),
+                Some(expected),
+                "{} {requested}",
+                describer.model_id
+            );
+        }
+        let measure = json!({"model": describer.repo, "measureOnly": true});
+        assert_eq!(
+            early_fit_check(&JobType::DatasetBatchDescribe, measure.as_object().unwrap()),
+            None
+        );
+        let unreadable = json!({"model": describer.repo, "variant": 4});
+        assert_eq!(
+            early_fit_check(
+                &JobType::DatasetBatchDescribe,
+                unreadable.as_object().unwrap()
+            ),
+            None
+        );
+    }
+    let captioner = json!({"model": VISION_CAPTIONER_REPO});
+    assert_eq!(
+        early_fit_check(
+            &JobType::DatasetBatchDescribe,
+            captioner.as_object().unwrap()
+        ),
+        None
+    );
+    let qwen4 = json!({"model": QWEN4_35B_A3B_DESCRIBER.repo, "variant": "q4"});
+    assert_eq!(
+        early_fit_check(&JobType::ImageGenerate, qwen4.as_object().unwrap()),
+        None
+    );
+    // Loop: the tier its handler resolves (`crate::loop_utility::job_tier`) on each of its three
+    // entry points, and nothing for a job that loads no Loop weights.
+    use sceneworks_core::loop_utility;
+    let check = |job_type: JobType, payload: Value| {
+        early_fit_check(&job_type, payload.as_object().unwrap())
+    };
+    // Loop has no default tier: a job naming none is refused by its handler, never checked here.
+    for (requested, expected) in loop_utility::TIERS
+        .iter()
+        .map(|tier| (json!(tier), Some(EarlyFitCheck::Loop(tier))))
+        .chain([(Value::Null, None)])
+    {
+        assert_eq!(
+            check(
+                JobType::DatasetBatchDescribe,
+                json!({"model": loop_utility::MODEL_REPO, "variant": requested})
+            ),
+            expected
+        );
+        assert_eq!(
+            check(
+                JobType::PromptRefine,
+                json!({"task": "image_describe", "model": loop_utility::MODEL_REPO,
+                    "variant": requested, "imagePath": "a.png"})
+            ),
+            expected
+        );
+        assert_eq!(
+            check(
+                JobType::TrainingCaption,
+                json!({"captioner": loop_utility::CAPTIONER,
+                    "modelNameOrPath": loop_utility::MODEL_REPO, "variant": requested})
+            ),
+            expected
+        );
+    }
+    assert_eq!(
+        check(
+            JobType::DatasetBatchDescribe,
+            json!({"model": loop_utility::MODEL_REPO, "measureOnly": true})
+        ),
+        None
+    );
+    assert_eq!(
+        check(
+            JobType::TrainingCaption,
+            json!({"captioner": loop_utility::CAPTIONER,
+                "modelNameOrPath": loop_utility::MODEL_REPO, "mode": "triggerOnly"})
+        ),
+        None,
+        "a trigger-only caption loads nothing"
+    );
+    assert_eq!(
+        check(
+            JobType::TrainingCaption,
+            json!({"captioner": "joy_caption", "modelNameOrPath": loop_utility::MODEL_REPO})
+        ),
+        None
+    );
+    assert_eq!(
+        check(
+            JobType::PromptRefine,
+            json!({"task": "image_describe", "imagePath": "a.png"})
+        ),
+        None,
+        "the default refiner is not Loop"
+    );
+}
+
+/// The describer jobs the dispatcher checks before its source guard, each with a payload the
+/// guard refuses the moment it runs (an explicit-download operation on a job that is not a
+/// download): a tiered describer's batch and both "Prompt from image" tasks, and Loop's batch,
+/// prompt refinement and training caption. `(job, refusal the check makes)` per tier.
+fn guarded_describer_jobs() -> Vec<(JobSnapshot, String)> {
+    use sceneworks_core::loop_utility;
+    let tripwire = json!({"kind": "explicit_download"});
+    let describer = &QWEN4_35B_A3B_DESCRIBER;
+    let mut jobs = Vec::new();
+    for tier in describer.tiers {
+        let refusal = format!("The {tier} tier of the {} needs ", describer.display_name());
+        for (job_type, payload) in [
+            (
+                "dataset_batch_describe",
+                json!({"model": describer.repo, "variant": tier}),
+            ),
+            (
+                "prompt_refine",
+                json!({"task": "image_describe", "model": describer.repo, "variant": tier,
+                    "imagePath": "absent.png"}),
+            ),
+            (
+                "prompt_refine",
+                json!({"task": "image_caption", "model": describer.repo, "variant": tier,
+                    "imagePath": "absent.png"}),
+            ),
+        ] {
+            let mut job = describer_job(job_type, describer, payload);
+            job.payload
+                .insert("modelArtifactOperation".to_owned(), tripwire.clone());
+            jobs.push((job, refusal.clone()));
+        }
+    }
+    let loop_entry = crate::test_env::shipped_catalog_entry(loop_utility::MODEL_ID);
+    let entry = json!([loop_entry]);
+    for tier in loop_utility::TIERS {
+        let refusal = format!("{} {tier} needs ", loop_utility::MODEL_NAME);
+        for (job_type, payload) in [
+            (
+                "dataset_batch_describe",
+                json!({"model": loop_utility::MODEL_REPO, "variant": tier}),
+            ),
+            (
+                "prompt_refine",
+                json!({"task": "image_describe", "model": loop_utility::MODEL_REPO,
+                    "variant": tier, "imagePath": "absent.png"}),
+            ),
+            (
+                "training_caption",
+                json!({"captioner": loop_utility::CAPTIONER,
+                    "modelNameOrPath": loop_utility::MODEL_REPO, "variant": tier}),
+            ),
+        ] {
+            let mut job = describer_job(job_type, describer, payload);
+            job.payload
+                .insert("modelManifestEntries".to_owned(), entry.clone());
+            job.payload
+                .insert("modelArtifactOperation".to_owned(), tripwire.clone());
+            jobs.push((job, refusal.clone()));
+        }
+    }
+    jobs
+}
+
+/// Run `job` through the real utility dispatcher against a stub API; the failed post's message
+/// and error.
+fn dispatch_to_failure(settings: &Settings, job: JobSnapshot) -> String {
+    let settings = settings.clone();
+    // The full utility dispatcher embeds every handler future; give it a big stack, as the other
+    // dispatcher-level tests do.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    const STAMP: &str = "2026-12-05T00:00:00Z";
+                    let job_type = serde_json::to_value(&job.job_type).unwrap();
+                    let (url, posts) = crate::test_api_stub::smoke_api(
+                        crate::test_api_stub::smoke_job(
+                            &job.id,
+                            job_type.as_str().unwrap(),
+                            None,
+                            None,
+                            "w",
+                            STAMP,
+                        ),
+                        crate::test_api_stub::smoke_worker("w", &job.id, STAMP),
+                        None,
+                    )
+                    .await;
+                    let mut settings = settings;
+                    settings.api_url = url;
+                    let api = crate::ApiClient::new(&settings);
+                    crate::utility_dispatch::run_utility_job(
+                        &api,
+                        &settings,
+                        &reqwest::Client::new(),
+                        job,
+                        None,
+                        gen_core::CancelFlag::new(),
+                    )
+                    .await;
+                    let posts = posts.lock().unwrap();
+                    let failed = posts
+                        .iter()
+                        .find(|(_, body)| body["status"] == "failed")
+                        .map(|(_, body)| format!("{} {}", body["message"], body["error"]))
+                        .unwrap_or_else(|| panic!("the job did not fail: {posts:?}"));
+                    failed
+                })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// SW-F394 (E7, E11): through the real utility dispatcher, on a worker capped below every floor, a
+/// Qwen4 batch describe and both "Prompt from image" tasks, and Loop's batch describe, prompt
+/// refinement and training caption, all fail with their handler's memory refusal: the source
+/// guard, which would have refused each payload the moment it ran, never ran. Uncapped, the same
+/// jobs pass the check and reach the guard, which refuses them: the check refuses only what
+/// cannot fit.
+#[test]
+fn an_unfit_describer_tier_is_refused_before_the_source_guard_runs() {
+    #[cfg(target_os = "macos")]
+    let cap_env = crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV;
+    #[cfg(not(target_os = "macos"))]
+    let cap_env = crate::vram_gate::CUDA_VRAM_CAP_ENV;
+    const GUARD: &str = "explicit-download artifact operation is invalid";
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data;
+    {
+        let _cap = crate::test_env::EnvVars::set(&[(cap_env, "4")]);
+        for (job, refusal) in guarded_describer_jobs() {
+            let case = format!("{:?} {}", job.job_type, job.payload["variant"]);
+            let failed = dispatch_to_failure(&settings, job);
+            assert!(
+                failed.contains(&refusal)
+                    && failed.contains("but this worker has 4.0 GB")
+                    && !failed.contains(GUARD),
+                "{case}: {failed}"
+            );
+        }
+    }
+    {
+        let _cap = crate::test_env::EnvVars::set(&[(cap_env, "4096")]);
+        for (job, _) in guarded_describer_jobs() {
+            let case = format!("{:?} {}", job.job_type, job.payload["variant"]);
+            let failed = dispatch_to_failure(&settings, job);
+            assert!(failed.contains(GUARD), "{case}: {failed}");
+        }
+    }
 }
