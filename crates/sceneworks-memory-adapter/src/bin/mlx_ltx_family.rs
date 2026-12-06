@@ -1,5 +1,8 @@
-//! MLX ltx capture owner.
+//! Auxiliary MLX LTX-2.3 canary actions retained for SW-7069 retirement.
+//! Standard `"run"` dispatches `ltx_2_3` through the generic registered-route runner.
+#![allow(dead_code)]
 use super::*;
+include!("mlx_ltx_canary_types.rs");
 
 /// The production calibration identity `mlx-gen-ltx` mints for one `mlx:ltx_2_3` numeric tier.
 ///

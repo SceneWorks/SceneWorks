@@ -1,0 +1,434 @@
+//! Weights-free contract tests proving `memory-candle-adapter` drives every registered route in
+//! `runtime_cuda::catalog()` generically through `RouteRecord` / `ProviderRegistry` /
+//! `sceneworks_core::registry` with zero per-family dispatch arms (`SW-7068`).
+
+use super::*;
+use runtime_cuda::gen_core::{LoadShape, Modality, Quant};
+use sceneworks_memory_adapter::generic_runner::{
+    assess_registered_batch_with_env, run_probe, run_registered_route_with_env,
+};
+use sceneworks_memory_adapter::registered_route::{
+    resolve_planned_route_with_env, RouteDispatchKind, SynthesizedRequest,
+};
+
+#[allow(clippy::too_many_arguments)]
+fn synthetic_plan_request(
+    model_id: &str,
+    provider: &str,
+    tier: &str,
+    mode: &str,
+    overlay: &str,
+    width: u32,
+    height: u32,
+    frames: u32,
+    rung: &str,
+    load_shape: &str,
+    fingerprint: &str,
+) -> Value {
+    json!({
+        "action": "run",
+        "hardware": {
+            "probe": "synthetic CUDA unit test",
+            "memoryBytes": 24_u64 * 1024 * 1024 * 1024,
+        },
+        "planned": {
+            "backend": "candle",
+            "loadShape": load_shape,
+            "fixture": format!("{provider}-{tier}-seed16402-step2"),
+            "calibrationFingerprint": fingerprint,
+            "target": {
+                "modelId": model_id,
+                "provider": provider,
+                "tier": tier,
+                "mode": mode,
+                "overlay": overlay,
+                "geometry": {
+                    "width": width,
+                    "height": height,
+                    "batch": 1,
+                    "frames": frames,
+                }
+            },
+            "strategy": {
+                "rung": rung,
+                "engagedRungs": [rung],
+                "parameters": {}
+            }
+        }
+    })
+}
+
+fn empty_env(_: &str) -> Option<String> {
+    None
+}
+
+#[test]
+fn every_registered_candle_catalog_route_resolves_generically_without_family_arms() {
+    let catalog = build_catalog().expect("build live runtime_cuda catalog");
+    let view = catalog_ref(&catalog);
+    let summaries = view.registered_route_summaries();
+    assert!(
+        summaries.len() >= 20,
+        "expected a full runtime_cuda catalog, found {} routes",
+        summaries.len()
+    );
+
+    let mut saw_image = false;
+    let mut saw_video = false;
+    let mut saw_audio = false;
+    let mut saw_transform = false;
+    let mut saw_feature_route = false;
+
+    for summary in &summaries {
+        let (default_w, default_h) = view
+            .route_record(&summary.route_id)
+            .map(|(_, route)| {
+                if let Some((w, h)) = route.defaults.dimensions {
+                    (w, h)
+                } else {
+                    let lo = route.limits.min_size.max(256);
+                    let hi = if route.limits.max_size > 0 {
+                        route.limits.max_size
+                    } else {
+                        512
+                    };
+                    let edge = 512_u32.clamp(lo.min(hi), hi);
+                    (edge, edge)
+                }
+            })
+            .unwrap_or((512, 512));
+        let (mode, width, height, frames) = match summary.modality.as_str() {
+            "image" | "both" => {
+                saw_image = true;
+                ("text_to_image", default_w, default_h, 1)
+            }
+            "video" => {
+                saw_video = true;
+                ("text_to_video", default_w, default_h, 9)
+            }
+            "audio" | "audio_transform" => {
+                saw_audio = true;
+                ("text_to_audio", 0, 0, 1)
+            }
+            "vector" => ("text_to_vector", 0, 0, 1),
+            "transform" => {
+                saw_transform = true;
+                ("upscale", default_w, default_h, 1)
+            }
+            other => panic!("unexpected modality {other:?} for {}", summary.route_id),
+        };
+        if summary.dispatch_kind == RouteDispatchKind::FeatureRoute {
+            saw_feature_route = true;
+        }
+        if matches!(
+            summary.dispatch_kind,
+            RouteDispatchKind::Transform | RouteDispatchKind::AudioTransform
+        ) {
+            saw_transform = true;
+        }
+        let req = synthetic_plan_request(
+            &summary.route_id,
+            &summary.route_id,
+            "bf16",
+            mode,
+            "none",
+            width,
+            height,
+            frames,
+            "resident",
+            "eager_materialization",
+            "unit-test-fingerprint-v1",
+        );
+        let resolved =
+            resolve_planned_route_with_env(&view, &req, &empty_env).unwrap_or_else(|err| {
+                panic!(
+                    "registered Candle route {:?} ({}/{}) failed generic resolution: {err}",
+                    summary.route_id,
+                    summary.lane.as_str(),
+                    summary.dispatch_kind.as_str()
+                )
+            });
+        assert_eq!(resolved.dispatch.kind(), summary.dispatch_kind);
+        assert_eq!(resolved.dispatch.route_id(), summary.route_id);
+        match summary.dispatch_kind {
+            RouteDispatchKind::Generator | RouteDispatchKind::FeatureRoute => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::Generation(_))
+                ));
+            }
+            RouteDispatchKind::Transform => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::Transform(_))
+                ));
+            }
+            RouteDispatchKind::AudioTransform => {
+                assert!(matches!(
+                    resolved.request,
+                    Some(SynthesizedRequest::AudioTransform(_))
+                ));
+            }
+            RouteDispatchKind::UtilityUnsupported => {
+                assert!(resolved.request.is_none());
+            }
+        }
+    }
+
+    assert!(saw_image, "Candle catalog must cover image routes");
+    assert!(saw_video, "Candle catalog must cover video routes");
+    assert!(saw_audio, "Candle catalog must cover audio routes");
+    assert!(saw_transform, "Candle catalog must cover transform routes");
+    assert!(
+        saw_feature_route,
+        "Candle catalog must cover conditioned feature sub-routes"
+    );
+}
+
+#[test]
+fn resolved_candle_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
+    let catalog = build_catalog().expect("build live runtime_cuda catalog");
+    let view = catalog_ref(&catalog);
+    let req = synthetic_plan_request(
+        "krea_2_turbo",
+        "krea_2_turbo",
+        "q4",
+        "text_to_image",
+        "none",
+        1024,
+        1024,
+        1,
+        "resident",
+        "deferred_materialization",
+        "unit-test-fingerprint-v1",
+    );
+    let plan = resolve_planned_route_with_env(&view, &req, &empty_env).unwrap();
+    let spec = plan.model_spec.expect("builtin ModelSpec for krea_2_turbo");
+    assert_eq!(spec.product.id, "krea_2_turbo");
+    let expected_evidence = sceneworks_core::registry::builtin_memory_evidence("krea_2_turbo");
+    assert_eq!(
+        plan.memory_evidence, expected_evidence,
+        "evidence.json keys and payload must be preserved verbatim"
+    );
+    assert_eq!(plan.load_spec.quantize, Some(Quant::Q4));
+    assert_eq!(
+        plan.load_spec.load_shape,
+        LoadShape::DeferredMaterialization
+    );
+    assert!(
+        plan.memory_contract.is_some(),
+        "krea_2_turbo must resolve its weights-free memory contract through ProviderRegistry"
+    );
+}
+
+#[test]
+fn candle_probe_emits_hardware_and_typed_registered_routes() {
+    struct FakeProbeHooks;
+    impl BackendAdapterHooks for FakeProbeHooks {
+        fn backend_name(&self) -> &'static str {
+            "candle"
+        }
+        fn adapter_name(&self) -> &'static str {
+            "memory-candle-adapter"
+        }
+        fn probe_hardware(&self) -> Result<Value, String> {
+            Ok(json!({
+                "hardware": {
+                    "probe": "synthetic CUDA probe",
+                    "memoryBytes": 24_u64 * 1024 * 1024 * 1024,
+                    "deviceId": "0",
+                    "name": "NVIDIA RTX 4090",
+                    "computeCapability": "8.9",
+                    "driverVersion": "560.0",
+                    "runtimeVersion": "12.6",
+                }
+            }))
+        }
+        fn check_exceeded_bound(&self, _request: &Value) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn open_telemetry_session(
+            &self,
+            _request: &Value,
+        ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+            unreachable!("probe does not open telemetry")
+        }
+    }
+
+    let catalog = build_catalog().expect("build live runtime_cuda catalog");
+    let view = catalog_ref(&catalog);
+    let probed = run_probe(&FakeProbeHooks, &view).expect("probe succeeds");
+    assert!(probed["hardware"]["memoryBytes"].as_u64().unwrap() > 0);
+    let routes = probed["registeredRoutes"]
+        .as_array()
+        .expect("probe emits typed registeredRoutes array");
+    assert!(!routes.is_empty());
+    assert!(routes.iter().all(|entry| {
+        entry["routeId"].is_string()
+            && entry["modality"].is_string()
+            && entry["dispatchKind"].is_string()
+            && entry["capturable"].is_boolean()
+    }));
+}
+
+#[test]
+fn candle_preflight_gated_fragment_matches_memory_calibration_schema_properties() {
+    let closures = packaged_anchor_loader_closures().unwrap();
+    let hooks = CandleAdapterHooks {
+        store: None,
+        closures: &closures,
+    };
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let probe_req = synthetic_plan_request(
+        "krea_2_turbo",
+        "krea_2_turbo",
+        "q4",
+        "text_to_image",
+        "none",
+        1024,
+        1024,
+        1,
+        "resident",
+        "deferred_materialization",
+        "placeholder",
+    );
+    let plan = resolve_planned_route_with_env(&view, &probe_req, &empty_env).unwrap();
+    let expected_fp = plan
+        .memory_contract
+        .as_ref()
+        .and_then(|c| c.calibration.as_ref())
+        .map(|c| c.fingerprint.clone())
+        .unwrap_or_else(|| "placeholder".to_owned());
+
+    let req = synthetic_plan_request(
+        "krea_2_turbo",
+        "krea_2_turbo",
+        "q4",
+        "text_to_image",
+        "none",
+        1024,
+        1024,
+        1,
+        "resident",
+        "deferred_materialization",
+        &expected_fp,
+    );
+    let fragment = run_registered_route_with_env(&hooks, &view, &req, &empty_env)
+        .expect("missing weights returns schema-compliant gated fragment");
+    assert_eq!(fragment["status"], "gated");
+    assert_eq!(fragment["strategy"]["rung"], "resident");
+    assert!(fragment["loadShape"].is_string());
+    assert!(fragment["capturedAt"].is_string());
+    assert!(fragment["artifact"]["repository"].is_string());
+    assert!(fragment["loadability"]["result"].is_string());
+    assert!(fragment["scenarios"].is_array());
+    assert!(fragment["sweep"]["cases"].is_array());
+    assert_eq!(
+        fragment["diagnostics"]["execution"],
+        "gated_before_execution"
+    );
+
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../../packages/schemas/memory-calibration.schema.json"
+    ))
+    .unwrap();
+    let allowed = schema["$defs"]["record"]["properties"].as_object().unwrap();
+    for key in fragment.as_object().unwrap().keys() {
+        assert!(
+            allowed.contains_key(key),
+            "fragment emitted disallowed schema property {key:?}"
+        );
+    }
+}
+
+#[test]
+fn candle_refusals_reject_unknown_routes_bad_tiers_and_non_still_image_geometry() {
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+
+    let unknown = synthetic_plan_request(
+        "nonexistent_model",
+        "nonexistent_provider",
+        "q4",
+        "text_to_image",
+        "none",
+        512,
+        512,
+        1,
+        "resident",
+        "eager_materialization",
+        "fp",
+    );
+    let err = resolve_planned_route_with_env(&view, &unknown, &empty_env).unwrap_err();
+    assert!(err.contains("nonexistent_provider"), "{err}");
+
+    let first_image = view
+        .media
+        .route_records()
+        .iter()
+        .find(|r| r.modality == Modality::Image && r.bindings.generator.is_some())
+        .expect("at least one image generator route");
+    let bad_frames = synthetic_plan_request(
+        first_image.route_id,
+        first_image.route_id,
+        "bf16",
+        "text_to_image",
+        "none",
+        512,
+        512,
+        9,
+        "resident",
+        "eager_materialization",
+        "fp",
+    );
+    let err = resolve_planned_route_with_env(&view, &bad_frames, &empty_env).unwrap_err();
+    assert!(err.contains("geometry.frames == 1"), "{err}");
+
+    let bad_tier = synthetic_plan_request(
+        first_image.route_id,
+        first_image.route_id,
+        "int2_magic",
+        "text_to_image",
+        "none",
+        512,
+        512,
+        1,
+        "resident",
+        "eager_materialization",
+        "fp",
+    );
+    let err = resolve_planned_route_with_env(&view, &bad_tier, &empty_env).unwrap_err();
+    assert!(err.contains("unsupported numeric tier"), "{err}");
+}
+
+#[test]
+fn candle_assess_batch_evaluates_registered_route_load_shapes_generically() {
+    let catalog = build_catalog().unwrap();
+    let view = catalog_ref(&catalog);
+    let item = synthetic_plan_request(
+        "krea_2_turbo",
+        "krea_2_turbo",
+        "q4",
+        "text_to_image",
+        "none",
+        1024,
+        1024,
+        1,
+        "resident",
+        "deferred_materialization",
+        "fp-v1",
+    )["planned"]
+        .clone();
+    let batch_req = json!({
+        "action": "assess_batch",
+        "planned": [item],
+    });
+    let assessment =
+        assess_registered_batch_with_env(&view, &batch_req, &empty_env).expect("assess_batch");
+    assert!(matches!(
+        assessment["verdict"].as_str(),
+        Some("unable_to_amortize" | "eligible_for_measurement")
+    ));
+    assert!(assessment["calibrationIdentities"].is_array());
+}

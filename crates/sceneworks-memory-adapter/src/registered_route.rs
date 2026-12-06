@@ -1,0 +1,1792 @@
+//! Backend-agnostic registered-route resolution for the SceneWorks memory adapter (`SW-7068`).
+//!
+//! Resolves every planned calibration target against:
+//! 1. `sceneworks_core::registry` (builtin `ModelSpec` and verbatim `evidence.json` rows), and
+//! 2. the platform runtime catalog's `ProviderRegistry` / `RouteRecord` / transform registrations.
+//!
+//! Zero per-family match arms: every classification, `LoadSpec`, `GenerationRequest`,
+//! `TransformRequest`, `AudioTransformRequest`, and `MemorySelection` is derived solely from
+//! registered route metadata and the request plan.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use gen_core::{
+    AcceptedControlKinds, AdapterKind, AdapterSpec, AudioParams, AudioTarget, AudioTrack,
+    AudioTransformDescriptor, AudioTransformKind, AudioTransformRequest, ComponentPrecisionFloor,
+    Conditioning, ConditioningKind, ControlKind, GenerationRequest, Image, InputSizing, LoadShape,
+    LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
+    MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext, MemorySelection,
+    MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor, OffloadPolicy, Precision,
+    ProviderRegistry, Quant, RouteRecord, StepSupport, TargetSize, TransformDescriptor,
+    TransformRequest, TransformerComponent, VideoMode, WeightsSource,
+};
+use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
+use serde_json::{json, Map, Value};
+
+const DEFAULT_CALIBRATION_PROMPT: &str =
+    "editorial studio photograph of a ceramic vase on brushed limestone, soft daylight";
+const DEFAULT_AUDIO_PROMPT: &str = "clear calm spoken studio narration in a quiet room";
+const DEFAULT_VECTOR_PROMPT: &str = "minimalist geometric emblem of a compass rose";
+const DEFAULT_CALIBRATION_SEED: u64 = 16_402;
+const DEFAULT_VIDEO_FPS: u32 = 24;
+const DEFAULT_HEADROOM_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const DEFAULT_SYNTHETIC_AUDIO_SAMPLE_RATE: u32 = 24_000;
+const DEFAULT_SYNTHETIC_AUDIO_SECS: usize = 1;
+
+/// Which sub-registry of a platform `RuntimeCatalog` owns a resolved route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RouteLane {
+    Media,
+    Audio,
+}
+
+impl RouteLane {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Media => "media",
+            Self::Audio => "audio",
+        }
+    }
+}
+
+/// Borrowed view over a platform `RuntimeCatalog` (works with `runtime_macos`, `runtime_cuda`,
+/// and synthetic `ProviderRegistry` fixtures in weights-free unit tests).
+#[derive(Clone, Copy)]
+pub struct CatalogRef<'a> {
+    pub backend: &'a str,
+    pub platform: &'a str,
+    pub media: &'a ProviderRegistry,
+    pub audio: Option<&'a ProviderRegistry>,
+}
+
+impl<'a> CatalogRef<'a> {
+    pub fn registry(&self, lane: RouteLane) -> Option<&'a ProviderRegistry> {
+        match lane {
+            RouteLane::Media => Some(self.media),
+            RouteLane::Audio => self.audio,
+        }
+    }
+
+    pub fn route_record(&self, id: &str) -> Option<(RouteLane, &'a RouteRecord)> {
+        if let Some(route) = self.media.route_record(id) {
+            return Some((RouteLane::Media, route));
+        }
+        self.audio
+            .and_then(|audio| audio.route_record(id))
+            .map(|route| (RouteLane::Audio, route))
+    }
+
+    /// Machine-readable inventory of every registered route in this catalog, emitted by `"probe"`
+    /// as `registeredRoutes` so downstream tooling never needs to regex-parse Rust source.
+    pub fn registered_route_summaries(&self) -> Vec<RegisteredRouteSummary> {
+        let mut by_key: BTreeMap<(RouteLane, String), RegisteredRouteSummary> = BTreeMap::new();
+
+        for (lane, registry) in std::iter::once((RouteLane::Media, self.media))
+            .chain(self.audio.into_iter().map(|a| (RouteLane::Audio, a)))
+        {
+            for route in registry.route_records() {
+                let (dispatch_kind, base_route_id) = classify_route_record(registry, lane, route);
+                let has_memory_contract = route.structure.memory_contract.is_some()
+                    || registry
+                        .memory_strategy_registrations()
+                        .any(|reg| reg.provider_id == route.route_id);
+                let summary = RegisteredRouteSummary {
+                    route_id: route.route_id.to_owned(),
+                    family: route.family.to_owned(),
+                    backend: route.backend.to_owned(),
+                    lane,
+                    modality: modality_name(route.modality).to_owned(),
+                    dispatch_kind,
+                    base_route_id: base_route_id.map(str::to_owned),
+                    has_render_plan: route.bindings.render_plan.is_some()
+                        || registry.render_plan_registration(route.route_id).is_some(),
+                    has_video_plan: route.bindings.video_plan.is_some()
+                        || registry.has_video_plan(route.route_id),
+                    has_memory_contract,
+                };
+                by_key.insert((lane, route.route_id.to_owned()), summary);
+            }
+
+            for descriptor in registry.generator_descriptors() {
+                by_key
+                    .entry((lane, descriptor.id.to_owned()))
+                    .or_insert_with(|| RegisteredRouteSummary {
+                        route_id: descriptor.id.to_owned(),
+                        family: descriptor.family.to_owned(),
+                        backend: descriptor.backend.to_owned(),
+                        lane,
+                        modality: modality_name(descriptor.modality).to_owned(),
+                        dispatch_kind: RouteDispatchKind::Generator,
+                        base_route_id: None,
+                        has_render_plan: registry.render_plan_registration(descriptor.id).is_some(),
+                        has_video_plan: registry.has_video_plan(descriptor.id),
+                        has_memory_contract: registry
+                            .memory_strategy_registrations()
+                            .any(|reg| reg.provider_id == descriptor.id),
+                    });
+            }
+
+            for feature_route in registry.feature_route_registrations() {
+                by_key
+                    .entry((lane, feature_route.route_id.to_owned()))
+                    .or_insert_with(|| {
+                        let descriptor = (feature_route.descriptor)();
+                        let base_route_id = feature_route
+                            .parent_provider_id
+                            .filter(|base| registry.generator_descriptor(base).is_some());
+                        let dispatch_kind = if base_route_id.is_some() {
+                            RouteDispatchKind::FeatureRoute
+                        } else {
+                            RouteDispatchKind::UtilityUnsupported
+                        };
+                        RegisteredRouteSummary {
+                            route_id: feature_route.route_id.to_owned(),
+                            family: descriptor.family.to_owned(),
+                            backend: descriptor.backend.to_owned(),
+                            lane,
+                            modality: modality_name(descriptor.modality).to_owned(),
+                            dispatch_kind,
+                            base_route_id: base_route_id.map(str::to_owned),
+                            has_render_plan: feature_route.render_plan.is_some()
+                                || registry
+                                    .render_plan_registration(feature_route.route_id)
+                                    .is_some(),
+                            has_video_plan: registry.has_video_plan(feature_route.route_id),
+                            has_memory_contract: registry
+                                .memory_strategy_registrations()
+                                .any(|reg| reg.provider_id == feature_route.route_id),
+                        }
+                    });
+            }
+
+            for transform in registry.transforms() {
+                let descriptor = (transform.descriptor)();
+                by_key
+                    .entry((lane, descriptor.id.to_owned()))
+                    .or_insert_with(|| RegisteredRouteSummary {
+                        route_id: descriptor.id.to_owned(),
+                        family: descriptor.family.to_owned(),
+                        backend: descriptor.backend.to_owned(),
+                        lane,
+                        modality: "transform".to_owned(),
+                        dispatch_kind: RouteDispatchKind::Transform,
+                        base_route_id: None,
+                        has_render_plan: false,
+                        has_video_plan: false,
+                        has_memory_contract: false,
+                    });
+            }
+
+            for audio_transform in registry.audio_transforms() {
+                let descriptor = (audio_transform.descriptor)();
+                by_key
+                    .entry((lane, descriptor.id.to_owned()))
+                    .or_insert_with(|| RegisteredRouteSummary {
+                        route_id: descriptor.id.to_owned(),
+                        family: descriptor.family.to_owned(),
+                        backend: descriptor.backend.to_owned(),
+                        lane,
+                        modality: "audio_transform".to_owned(),
+                        dispatch_kind: RouteDispatchKind::AudioTransform,
+                        base_route_id: None,
+                        has_render_plan: false,
+                        has_video_plan: false,
+                        has_memory_contract: false,
+                    });
+            }
+        }
+
+        by_key.into_values().collect()
+    }
+}
+
+/// How the shared adapter runner executes a resolved registered route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteDispatchKind {
+    Generator,
+    FeatureRoute,
+    Transform,
+    AudioTransform,
+    UtilityUnsupported,
+}
+
+impl RouteDispatchKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Generator => "generator",
+            Self::FeatureRoute => "feature_route",
+            Self::Transform => "transform",
+            Self::AudioTransform => "audio_transform",
+            Self::UtilityUnsupported => "utility_unsupported",
+        }
+    }
+
+    pub const fn capturable(self) -> bool {
+        !matches!(self, Self::UtilityUnsupported)
+    }
+}
+
+/// Typed summary of one registered route emitted by `"probe"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisteredRouteSummary {
+    pub route_id: String,
+    pub family: String,
+    pub backend: String,
+    pub lane: RouteLane,
+    pub modality: String,
+    pub dispatch_kind: RouteDispatchKind,
+    pub base_route_id: Option<String>,
+    pub has_render_plan: bool,
+    pub has_video_plan: bool,
+    pub has_memory_contract: bool,
+}
+
+impl RegisteredRouteSummary {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "routeId": self.route_id,
+            "family": self.family,
+            "backend": self.backend,
+            "lane": self.lane.as_str(),
+            "modality": self.modality,
+            "dispatchKind": self.dispatch_kind.as_str(),
+            "baseRouteId": self.base_route_id,
+            "hasRenderPlan": self.has_render_plan,
+            "hasVideoPlan": self.has_video_plan,
+            "hasMemoryContract": self.has_memory_contract,
+            "capturable": self.dispatch_kind.capturable(),
+        })
+    }
+}
+
+/// Parsed geometry axes from `planned.target.geometry`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlannedGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub batch: u32,
+    pub frames: u32,
+    pub fps: Option<u32>,
+    pub duration_secs: Option<f32>,
+}
+
+/// Parsed planned target and strategy inputs from a `"run"` request.
+#[derive(Clone, Debug)]
+pub struct PlannedTarget {
+    pub model_id: String,
+    pub provider: String,
+    pub tier: String,
+    pub mode: String,
+    pub overlay: String,
+    pub geometry: PlannedGeometry,
+    pub strategy_rung: MemoryStrategy,
+    pub strategy_parameters: Map<String, Value>,
+    pub load_shape: LoadShape,
+    pub fixture: String,
+    pub calibration_fingerprint: String,
+    pub backend: Option<String>,
+}
+
+/// Resolved artifact source metadata for `LoadSpec` and the protocol `artifact` receipt block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedArtifactSource {
+    pub weights: WeightsSource,
+    pub repository: String,
+    pub resolved_revision: String,
+    pub text_encoder: Option<WeightsSource>,
+    pub control: Option<WeightsSource>,
+    pub components: Vec<(String, WeightsSource)>,
+    pub adapters: Vec<AdapterSpec>,
+}
+
+impl ResolvedArtifactSource {
+    pub fn weights_path(&self) -> &Path {
+        match &self.weights {
+            WeightsSource::Dir(path) | WeightsSource::File(path) => path.as_path(),
+        }
+    }
+
+    pub fn weights_exist(&self) -> bool {
+        match &self.weights {
+            WeightsSource::Dir(path) => path.is_dir(),
+            WeightsSource::File(path) => path.is_file(),
+        }
+    }
+
+    pub fn artifact_json(&self, tier: &str) -> Value {
+        json!({
+            "repository": self.repository,
+            "resolvedRevision": self.resolved_revision,
+            "variant": tier,
+        })
+    }
+
+    pub fn loadability_fingerprint(&self, tier: &str) -> String {
+        format!("{}@{}:{tier}", self.repository, self.resolved_revision)
+    }
+}
+
+/// Resolved executable dispatch target derived solely from `RouteRecord` / registry registrations.
+#[derive(Clone, Debug)]
+pub enum ResolvedDispatch {
+    Generator {
+        lane: RouteLane,
+        route_id: &'static str,
+        descriptor: Box<ModelDescriptor>,
+        has_render_plan: bool,
+        has_video_plan: bool,
+    },
+    FeatureRoute {
+        lane: RouteLane,
+        route_id: &'static str,
+        base_route_id: &'static str,
+        descriptor: Box<ModelDescriptor>,
+        has_render_plan: bool,
+        has_video_plan: bool,
+    },
+    Transform {
+        lane: RouteLane,
+        route_id: &'static str,
+        descriptor: TransformDescriptor,
+    },
+    AudioTransform {
+        lane: RouteLane,
+        route_id: &'static str,
+        descriptor: AudioTransformDescriptor,
+    },
+    UtilityUnsupported {
+        lane: RouteLane,
+        route_id: String,
+        reason: String,
+    },
+}
+
+impl ResolvedDispatch {
+    pub fn kind(&self) -> RouteDispatchKind {
+        match self {
+            Self::Generator { .. } => RouteDispatchKind::Generator,
+            Self::FeatureRoute { .. } => RouteDispatchKind::FeatureRoute,
+            Self::Transform { .. } => RouteDispatchKind::Transform,
+            Self::AudioTransform { .. } => RouteDispatchKind::AudioTransform,
+            Self::UtilityUnsupported { .. } => RouteDispatchKind::UtilityUnsupported,
+        }
+    }
+
+    pub fn lane(&self) -> RouteLane {
+        match self {
+            Self::Generator { lane, .. }
+            | Self::FeatureRoute { lane, .. }
+            | Self::Transform { lane, .. }
+            | Self::AudioTransform { lane, .. }
+            | Self::UtilityUnsupported { lane, .. } => *lane,
+        }
+    }
+
+    pub fn route_id(&self) -> &str {
+        match self {
+            Self::Generator { route_id, .. }
+            | Self::FeatureRoute { route_id, .. }
+            | Self::Transform { route_id, .. }
+            | Self::AudioTransform { route_id, .. } => route_id,
+            Self::UtilityUnsupported { route_id, .. } => route_id,
+        }
+    }
+
+    pub fn load_route_id(&self) -> Option<&'static str> {
+        match self {
+            Self::Generator { route_id, .. } => Some(*route_id),
+            Self::FeatureRoute { base_route_id, .. } => Some(*base_route_id),
+            Self::Transform { route_id, .. } | Self::AudioTransform { route_id, .. } => {
+                Some(*route_id)
+            }
+            Self::UtilityUnsupported { .. } => None,
+        }
+    }
+
+    pub fn model_descriptor(&self) -> Option<&ModelDescriptor> {
+        match self {
+            Self::Generator { descriptor, .. } | Self::FeatureRoute { descriptor, .. } => {
+                Some(descriptor)
+            }
+            Self::Transform { .. }
+            | Self::AudioTransform { .. }
+            | Self::UtilityUnsupported { .. } => None,
+        }
+    }
+}
+
+/// Typed executable request synthesized from `PlannedTarget` + `RouteRecord` / descriptor metadata.
+#[derive(Clone, Debug)]
+pub enum SynthesizedRequest {
+    Generation(Box<GenerationRequest>),
+    Transform(TransformRequest),
+    AudioTransform(AudioTransformRequest),
+}
+
+/// Complete weights-free resolution of one planned adapter operation.
+#[derive(Debug)]
+pub struct ResolvedRoutePlan<'a> {
+    pub target: PlannedTarget,
+    pub model_spec: Option<&'static ModelSpec>,
+    /// Verbatim `config/manifests/registry/evidence.json` record for `target.model_id` (ADM-5).
+    pub memory_evidence: Option<&'static Value>,
+    pub route_record: Option<&'a RouteRecord>,
+    pub dispatch: ResolvedDispatch,
+    pub artifact: ResolvedArtifactSource,
+    pub load_spec: LoadSpec,
+    pub memory_contract: Option<MemoryProviderContract>,
+    pub selection: MemorySelection,
+    pub request: Option<SynthesizedRequest>,
+}
+
+impl ResolvedRoutePlan<'_> {
+    pub fn execution_path(&self) -> String {
+        format!(
+            "registered {} {} route {} ({})",
+            self.dispatch.lane().as_str(),
+            self.dispatch.kind().as_str(),
+            self.dispatch.route_id(),
+            self.target.mode
+        )
+    }
+
+    /// Build a `MemoryRunContext` for the resolved route, selection, hardware budget, and
+    /// synthesized request.
+    pub fn build_memory_run_context(
+        &self,
+        total_bytes: u64,
+        cache_state: MemoryCacheState,
+        contract_override: Option<&MemoryProviderContract>,
+    ) -> MemoryRunContext {
+        let contract = contract_override.or(self.memory_contract.as_ref());
+        let calibration = contract.and_then(|c| c.calibration.as_ref());
+        let calibration_abi = calibration.map_or(1, |c| c.abi);
+        let calibration_fingerprint = calibration
+            .map(|c| c.fingerprint.clone())
+            .unwrap_or_else(|| self.target.calibration_fingerprint.clone());
+        let load_shape = calibration
+            .map(|c| c.load_shape)
+            .unwrap_or(self.target.load_shape);
+        let reference_count = match &self.request {
+            Some(SynthesizedRequest::Generation(req)) => count_request_references(req),
+            _ => 0,
+        };
+        let optimization_authority = if self.selection.strategy == MemoryStrategy::Resident {
+            MemoryOptimizationAuthority::Resident
+        } else {
+            MemoryOptimizationAuthority::Calibrated
+        };
+        let reserved_headroom_bytes = DEFAULT_HEADROOM_BYTES.min(total_bytes / 4);
+        let predicted_peak_bytes = total_bytes.saturating_sub(reserved_headroom_bytes).max(1);
+        MemoryRunContext {
+            selection: self.selection,
+            optimization_authority,
+            calibration_abi,
+            calibration_fingerprint,
+            load_shape,
+            mode: memory_mode_from_str(&self.target.mode),
+            has_reference: reference_count > 0,
+            use_pid: false,
+            has_phases: false,
+            geometry: MemoryGeometry {
+                width: self.target.geometry.width,
+                height: self.target.geometry.height,
+                batch: self.target.geometry.batch,
+                frames: self.target.geometry.frames,
+                reference_count,
+            },
+            reference_resources: None,
+            overlay: (self.target.overlay != "none").then(|| self.target.overlay.clone()),
+            budget: MemoryBudget {
+                total_bytes,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes,
+            },
+            predicted_peak_bytes,
+            cache_state,
+            evidence_revision: format!("sw-7068-registered-route@{}", crate::INFERENCE_PIN),
+            low_res_start: None,
+        }
+    }
+}
+
+pub const fn modality_name(modality: Modality) -> &'static str {
+    match modality {
+        Modality::Image => "image",
+        Modality::Video => "video",
+        Modality::Both => "both",
+        Modality::Audio => "audio",
+        Modality::Vector => "vector",
+    }
+}
+
+pub fn parse_tier_precision_quant(tier: &str) -> Result<(Precision, Option<Quant>), String> {
+    match tier {
+        "bf16" | "dense" | "f16" | "fp16" => Ok((Precision::Bf16, None)),
+        "f32" | "fp32" => Ok((Precision::Fp32, None)),
+        "q4" | "int4" => Ok((Precision::Bf16, Some(Quant::Q4))),
+        "q8" | "int8" => Ok((Precision::Bf16, Some(Quant::Q8))),
+        "nvfp4" => Ok((Precision::Bf16, Some(Quant::Nvfp4))),
+        "fp8" | "fp8r" | "fp8_rowwise" => Ok((Precision::Bf16, Some(Quant::Fp8Rowwise))),
+        other => Err(format!("unsupported numeric tier {other:?}")),
+    }
+}
+
+pub fn parse_load_shape(load_shape: &str) -> Result<LoadShape, String> {
+    match load_shape {
+        crate::LOAD_SHAPE_EAGER => Ok(LoadShape::EagerMaterialization),
+        crate::LOAD_SHAPE_DEFERRED => Ok(LoadShape::DeferredMaterialization),
+        other => Err(format!("unsupported planned.loadShape {other:?}")),
+    }
+}
+
+pub fn offload_policy_for_strategy(strategy: MemoryStrategy) -> OffloadPolicy {
+    match strategy {
+        MemoryStrategy::Resident => OffloadPolicy::Resident,
+        MemoryStrategy::StagedResidency
+        | MemoryStrategy::BoundedDecode
+        | MemoryStrategy::BoundedAttention
+        | MemoryStrategy::BoundedTransformerResidency => OffloadPolicy::Sequential,
+    }
+}
+
+pub fn active_component_floors(
+    declared: &'static [ComponentPrecisionFloor],
+    selected: Option<Quant>,
+) -> &'static [ComponentPrecisionFloor] {
+    match selected {
+        Some(selected)
+            if !declared.is_empty() && declared.iter().all(|floor| floor.applies_to(selected)) =>
+        {
+            declared
+        }
+        _ => &[],
+    }
+}
+
+pub fn memory_mode_from_str(mode: &str) -> MemoryMode {
+    match mode {
+        "text_to_image" => MemoryMode::TextToImage,
+        "image_to_image" => MemoryMode::ImageToImage,
+        "edit" | "edit_image" => MemoryMode::Edit,
+        other => MemoryMode::Other(other.to_owned()),
+    }
+}
+
+/// Parse the planned target fields from a `"run"` request without normalizing identities.
+pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<PlannedTarget, String> {
+    let planned = crate::planned(request)?;
+    let target = crate::plan_object(planned, "/target")?;
+    let model_id = crate::target_str(target, "modelId")?.to_owned();
+    let provider = crate::target_str(target, "provider")?.to_owned();
+    let tier = crate::target_str(target, "tier")?.to_owned();
+    let mode = crate::target_str(target, "mode")?.to_owned();
+    let overlay = crate::target_overlay(request)?;
+    let geometry_map = target
+        .get("geometry")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "planned.target.geometry must be an object".to_owned())?;
+    let width = crate::geometry_axis_u32(geometry_map, "width").unwrap_or(0);
+    let height = crate::geometry_axis_u32(geometry_map, "height").unwrap_or(0);
+    let batch = geometry_map
+        .get("batch")
+        .and_then(Value::as_u64)
+        .map(|value| {
+            u32::try_from(value)
+                .map_err(|_| "planned.target.geometry.batch must fit u32".to_owned())
+        })
+        .transpose()?
+        .unwrap_or(1);
+    let frames = geometry_map
+        .get("frames")
+        .and_then(Value::as_u64)
+        .map(|value| {
+            u32::try_from(value)
+                .map_err(|_| "planned.target.geometry.frames must fit u32".to_owned())
+        })
+        .transpose()?
+        .unwrap_or(1);
+    let fps = geometry_map
+        .get("fps")
+        .and_then(Value::as_u64)
+        .map(|value| {
+            u32::try_from(value).map_err(|_| "planned.target.geometry.fps must fit u32".to_owned())
+        })
+        .transpose()?;
+    let duration_secs = geometry_map
+        .get("durationSecs")
+        .or_else(|| geometry_map.get("duration"))
+        .and_then(Value::as_f64)
+        .map(|value| value as f32);
+
+    let strategy_rung = crate::planned_memory_strategy(request, lane_label)?;
+    let strategy_parameters = crate::strategy_parameters(request)?.clone();
+    let load_shape = parse_load_shape(crate::planned_load_shape(request)?)?;
+    let fixture = crate::planned_fixture(request)?.to_owned();
+    let calibration_fingerprint = crate::planned_calibration_fingerprint(request)?.to_owned();
+    let backend = crate::plan_optional_str(planned, "/backend").map(str::to_owned);
+
+    Ok(PlannedTarget {
+        model_id,
+        provider,
+        tier,
+        mode,
+        overlay,
+        geometry: PlannedGeometry {
+            width,
+            height,
+            batch,
+            frames,
+            fps,
+            duration_secs,
+        },
+        strategy_rung,
+        strategy_parameters,
+        load_shape,
+        fixture,
+        calibration_fingerprint,
+        backend,
+    })
+}
+
+/// Resolve a planned target against `sceneworks_core::registry` and `CatalogRef` with zero
+/// per-family match arms.
+pub fn resolve_planned_route<'a>(
+    catalog: &CatalogRef<'a>,
+    request: &Value,
+) -> Result<ResolvedRoutePlan<'a>, String> {
+    resolve_planned_route_with_env(catalog, request, &|name| std::env::var(name).ok())
+}
+
+/// Deterministic, env-injectable version of [`resolve_planned_route`] for weights-free unit tests.
+pub fn resolve_planned_route_with_env<'a>(
+    catalog: &CatalogRef<'a>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<ResolvedRoutePlan<'a>, String> {
+    let target = parse_planned_target(request, catalog.backend)?;
+    if let Some(planned_backend) = &target.backend {
+        if planned_backend != catalog.backend {
+            return Err(format!(
+                "{} adapter received a planned case for backend {planned_backend:?}",
+                catalog.backend
+            ));
+        }
+    }
+
+    let model_spec = builtin_model_spec(&target.model_id);
+    let memory_evidence = builtin_memory_evidence(&target.model_id);
+
+    let (route_record, dispatch) = resolve_dispatch(catalog, &target.provider, &target.model_id)?;
+    let (precision, quant) = parse_tier_precision_quant(&target.tier)?;
+
+    // Reject platform-disallowed quants before constructing specs or touching weights.
+    if let Some(quant) = quant {
+        let registry = catalog
+            .registry(dispatch.lane())
+            .ok_or_else(|| format!("catalog missing {:?} lane", dispatch.lane()))?;
+        if let Some((_, reason)) = registry
+            .rejected_quants()
+            .iter()
+            .find(|(rejected, _)| *rejected == quant)
+        {
+            return Err(format!(
+                "quant tier {quant:?} is not supported on {} for route {:?}: {reason}",
+                catalog.backend,
+                dispatch.route_id()
+            ));
+        }
+        if quant == Quant::Fp8Rowwise {
+            let advertised = dispatch
+                .model_descriptor()
+                .is_some_and(|desc| desc.capabilities.supported_quants.contains(&quant));
+            if !advertised {
+                return Err(format!(
+                    "route {:?} does not advertise fp8r packed quant support on {}",
+                    dispatch.route_id(),
+                    catalog.backend
+                ));
+            }
+        }
+    }
+
+    let artifact = resolve_artifact_source(request, &target, catalog.backend, model_spec, env)?;
+    let load_spec = build_load_spec(&target, &dispatch, &artifact, precision, quant);
+
+    let memory_contract = resolve_memory_contract(catalog, &dispatch, &load_spec)?;
+    let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
+    let synthesized = match &dispatch {
+        ResolvedDispatch::Generator { descriptor, .. }
+        | ResolvedDispatch::FeatureRoute { descriptor, .. } => {
+            Some(SynthesizedRequest::Generation(Box::new(
+                build_generation_request(&target, route_record, descriptor)?,
+            )))
+        }
+        ResolvedDispatch::Transform { descriptor, .. } => Some(SynthesizedRequest::Transform(
+            build_transform_request(&target, descriptor)?,
+        )),
+        ResolvedDispatch::AudioTransform { descriptor, .. } => Some(
+            SynthesizedRequest::AudioTransform(build_audio_transform_request(&target, descriptor)?),
+        ),
+        ResolvedDispatch::UtilityUnsupported { .. } => None,
+    };
+
+    Ok(ResolvedRoutePlan {
+        target,
+        model_spec,
+        memory_evidence,
+        route_record,
+        dispatch,
+        artifact,
+        load_spec,
+        memory_contract,
+        selection,
+        request: synthesized,
+    })
+}
+
+fn classify_route_record(
+    registry: &ProviderRegistry,
+    lane: RouteLane,
+    route: &RouteRecord,
+) -> (RouteDispatchKind, Option<&'static str>) {
+    if route.bindings.generator.is_some() {
+        return (RouteDispatchKind::Generator, None);
+    }
+    if let Some(feature_route) = &route.bindings.feature_route {
+        if let Some(base_id) = feature_route.parent_provider_id {
+            if registry.generator_descriptor(base_id).is_some() {
+                return (RouteDispatchKind::FeatureRoute, Some(base_id));
+            }
+        }
+    }
+    if lane == RouteLane::Media
+        && registry
+            .transforms()
+            .any(|t| (t.descriptor)().id == route.route_id)
+    {
+        return (RouteDispatchKind::Transform, None);
+    }
+    if lane == RouteLane::Audio
+        && registry
+            .audio_transforms()
+            .any(|t| (t.descriptor)().id == route.route_id)
+    {
+        return (RouteDispatchKind::AudioTransform, None);
+    }
+    (RouteDispatchKind::UtilityUnsupported, None)
+}
+
+fn resolve_dispatch<'a>(
+    catalog: &CatalogRef<'a>,
+    provider: &str,
+    model_id: &str,
+) -> Result<(Option<&'a RouteRecord>, ResolvedDispatch), String> {
+    if let Some((lane, route)) = catalog.route_record(provider) {
+        let registry = catalog
+            .registry(lane)
+            .ok_or_else(|| format!("catalog missing {:?} lane", lane))?;
+        let (kind, base_route_id) = classify_route_record(registry, lane, route);
+        let dispatch = match kind {
+            RouteDispatchKind::Generator => {
+                let descriptor = registry
+                    .generator_descriptor(route.route_id)
+                    .cloned()
+                    .unwrap_or_else(|| route.compute_descriptor());
+                ResolvedDispatch::Generator {
+                    lane,
+                    route_id: route.route_id,
+                    descriptor: Box::new(descriptor),
+                    has_render_plan: route.bindings.render_plan.is_some()
+                        || registry.render_plan_registration(route.route_id).is_some(),
+                    has_video_plan: route.bindings.video_plan.is_some()
+                        || registry.has_video_plan(route.route_id),
+                }
+            }
+            RouteDispatchKind::FeatureRoute => {
+                let base_route_id = base_route_id.expect("classified FeatureRoute has base id");
+                let descriptor = route
+                    .bindings
+                    .feature_route
+                    .map(|fr| (fr.descriptor)())
+                    .unwrap_or_else(|| route.compute_descriptor());
+                ResolvedDispatch::FeatureRoute {
+                    lane,
+                    route_id: route.route_id,
+                    base_route_id,
+                    descriptor: Box::new(descriptor),
+                    has_render_plan: route.bindings.render_plan.is_some()
+                        || registry.render_plan_registration(route.route_id).is_some(),
+                    has_video_plan: route.bindings.video_plan.is_some()
+                        || registry.has_video_plan(route.route_id),
+                }
+            }
+            RouteDispatchKind::Transform => {
+                let reg = registry
+                    .transforms()
+                    .find(|t| (t.descriptor)().id == route.route_id)
+                    .expect("classified Transform exists");
+                let descriptor = (reg.descriptor)();
+                ResolvedDispatch::Transform {
+                    lane,
+                    route_id: descriptor.id,
+                    descriptor,
+                }
+            }
+            RouteDispatchKind::AudioTransform => {
+                let reg = registry
+                    .audio_transforms()
+                    .find(|t| (t.descriptor)().id == route.route_id)
+                    .expect("classified AudioTransform exists");
+                let descriptor = (reg.descriptor)();
+                ResolvedDispatch::AudioTransform {
+                    lane,
+                    route_id: descriptor.id,
+                    descriptor,
+                }
+            }
+            RouteDispatchKind::UtilityUnsupported => ResolvedDispatch::UtilityUnsupported {
+                lane,
+                route_id: route.route_id.to_owned(),
+                reason: format!(
+                    "registered route {:?} on {} has no executable Generator, Transform, or AudioTransform binding",
+                    route.route_id, catalog.backend
+                ),
+            },
+        };
+        return Ok((Some(route), dispatch));
+    }
+
+    for (lane, registry) in std::iter::once((RouteLane::Media, catalog.media))
+        .chain(catalog.audio.into_iter().map(|a| (RouteLane::Audio, a)))
+    {
+        if let Some(descriptor) = registry.generator_descriptor(provider) {
+            return Ok((
+                None,
+                ResolvedDispatch::Generator {
+                    lane,
+                    route_id: descriptor.id,
+                    descriptor: Box::new(descriptor.clone()),
+                    has_render_plan: registry.render_plan_registration(descriptor.id).is_some(),
+                    has_video_plan: registry.has_video_plan(descriptor.id),
+                },
+            ));
+        }
+        if let Some(transform) = registry
+            .transforms()
+            .find(|t| (t.descriptor)().id == provider)
+        {
+            let descriptor = (transform.descriptor)();
+            return Ok((
+                None,
+                ResolvedDispatch::Transform {
+                    lane,
+                    route_id: descriptor.id,
+                    descriptor,
+                },
+            ));
+        }
+        if let Some(audio_transform) = registry
+            .audio_transforms()
+            .find(|t| (t.descriptor)().id == provider)
+        {
+            let descriptor = (audio_transform.descriptor)();
+            return Ok((
+                None,
+                ResolvedDispatch::AudioTransform {
+                    lane,
+                    route_id: descriptor.id,
+                    descriptor,
+                },
+            ));
+        }
+        if let Some(feature_route) = registry
+            .feature_route_registrations()
+            .find(|f| f.route_id == provider)
+        {
+            if let Some(base_route_id) = feature_route
+                .parent_provider_id
+                .filter(|base| registry.generator_descriptor(base).is_some())
+            {
+                let descriptor = (feature_route.descriptor)();
+                return Ok((
+                    None,
+                    ResolvedDispatch::FeatureRoute {
+                        lane,
+                        route_id: feature_route.route_id,
+                        base_route_id,
+                        descriptor: Box::new(descriptor),
+                        has_render_plan: feature_route.render_plan.is_some()
+                            || registry
+                                .render_plan_registration(feature_route.route_id)
+                                .is_some(),
+                        has_video_plan: registry.has_video_plan(feature_route.route_id),
+                    },
+                ));
+            }
+            return Ok((
+                None,
+                ResolvedDispatch::UtilityUnsupported {
+                    lane,
+                    route_id: feature_route.route_id.to_owned(),
+                    reason: format!(
+                        "feature route {:?} on {} has no registered base generator",
+                        feature_route.route_id, catalog.backend
+                    ),
+                },
+            ));
+        }
+    }
+
+    Err(format!(
+        "{} registered-route adapter has no registered route for provider {provider:?} (modelId {model_id:?})",
+        catalog.backend
+    ))
+}
+
+fn env_stem(id: &str) -> String {
+    id.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn first_nonempty(candidates: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty())
+}
+
+fn request_string(request: &Value, pointer: &str) -> Option<String> {
+    request
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn download_identity_from_spec(
+    model_spec: Option<&ModelSpec>,
+    backend: &str,
+    tier: &str,
+) -> Option<(String, String)> {
+    let downloads = model_spec?
+        .product
+        .fields
+        .get("downloads")
+        .and_then(Value::as_array)?;
+    let select = |require_tier: bool| {
+        downloads.iter().find_map(|entry| {
+            let repo = entry.get("repo").and_then(Value::as_str)?;
+            let revision = entry.get("revision").and_then(Value::as_str)?;
+            let variant = entry.get("variant").and_then(Value::as_str).unwrap_or("");
+            let matches_backend =
+                entry
+                    .get("platforms")
+                    .and_then(Value::as_array)
+                    .is_none_or(|platforms| {
+                        platforms.iter().any(|p| {
+                            let s = p.as_str().unwrap_or("");
+                            (backend == "mlx" && s.contains("mac"))
+                                || (backend == "candle"
+                                    && (s.contains("win") || s.contains("linux")))
+                        })
+                    });
+            let matches_tier = !require_tier
+                || variant.eq_ignore_ascii_case(tier)
+                || variant
+                    .to_ascii_lowercase()
+                    .contains(&tier.to_ascii_lowercase());
+            (matches_backend && matches_tier).then(|| (repo.to_owned(), revision.to_owned()))
+        })
+    };
+    select(true).or_else(|| select(false))
+}
+
+fn resolve_artifact_source(
+    request: &Value,
+    target: &PlannedTarget,
+    backend: &str,
+    model_spec: Option<&ModelSpec>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<ResolvedArtifactSource, String> {
+    let provider_stem = env_stem(&target.provider);
+    let model_stem = env_stem(&target.model_id);
+
+    let weights_file = first_nonempty([
+        request_string(request, "/weightsFile"),
+        request_string(request, "/artifact/file"),
+        request_string(request, "/planned/artifact/file"),
+        env("SCENEWORKS_ADAPTER_WEIGHTS_FILE"),
+        env(&format!("SCENEWORKS_{provider_stem}_FILE")),
+        env(&format!("SCENEWORKS_{model_stem}_FILE")),
+    ]);
+    let weights_dir = first_nonempty([
+        request_string(request, "/weightsRoot"),
+        request_string(request, "/artifact/root"),
+        request_string(request, "/planned/artifact/root"),
+        env("SCENEWORKS_ADAPTER_WEIGHTS_ROOT"),
+        env("SCENEWORKS_WEIGHTS_ROOT"),
+        env(&format!("SCENEWORKS_{provider_stem}_ROOT")),
+        env(&format!("SCENEWORKS_{model_stem}_ROOT")),
+    ]);
+
+    let weights = if let Some(file) = weights_file {
+        WeightsSource::File(PathBuf::from(file))
+    } else if let Some(dir) = weights_dir {
+        WeightsSource::Dir(PathBuf::from(dir))
+    } else {
+        WeightsSource::Dir(PathBuf::from(format!(
+            "/__sceneworks_unprovisioned__/{}/{}",
+            target.provider, target.tier
+        )))
+    };
+
+    let spec_download = download_identity_from_spec(model_spec, backend, &target.tier);
+    let repository = first_nonempty([
+        request_string(request, "/artifact/repository"),
+        request_string(request, "/planned/artifact/repository"),
+        env("SCENEWORKS_ADAPTER_REPOSITORY"),
+        env(&format!("SCENEWORKS_{provider_stem}_REPOSITORY")),
+        env(&format!("SCENEWORKS_{model_stem}_REPOSITORY")),
+        spec_download.as_ref().map(|(repo, _)| repo.clone()),
+    ])
+    .unwrap_or_else(|| format!("local/{}", target.model_id));
+
+    let resolved_revision = first_nonempty([
+        request_string(request, "/artifact/resolvedRevision"),
+        request_string(request, "/planned/artifact/resolvedRevision"),
+        env("SCENEWORKS_ADAPTER_REVISION"),
+        env(&format!("SCENEWORKS_{provider_stem}_REVISION")),
+        env(&format!("SCENEWORKS_{model_stem}_REVISION")),
+        spec_download.map(|(_, rev)| rev),
+    ])
+    .unwrap_or_else(|| "0".repeat(40));
+
+    let text_encoder = first_nonempty([
+        request_string(request, "/textEncoderRoot"),
+        request_string(request, "/artifact/textEncoderRoot"),
+        env("SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT"),
+        env(&format!("SCENEWORKS_{provider_stem}_TEXT_ENCODER_ROOT")),
+    ])
+    .map(|path| WeightsSource::Dir(PathBuf::from(path)));
+
+    let control = first_nonempty([
+        request_string(request, "/controlPath"),
+        request_string(request, "/artifact/controlPath"),
+        env("SCENEWORKS_ADAPTER_CONTROL_PATH"),
+        env(&format!("SCENEWORKS_{provider_stem}_CONTROL_PATH")),
+    ])
+    .map(|path| {
+        let pb = PathBuf::from(&path);
+        if pb.is_file() {
+            WeightsSource::File(pb)
+        } else {
+            WeightsSource::Dir(pb)
+        }
+    });
+
+    let mut components = Vec::new();
+    if let Some(map) = request
+        .get("components")
+        .or_else(|| request.pointer("/artifact/components"))
+        .and_then(Value::as_object)
+    {
+        for (name, value) in map {
+            let path = value
+                .as_str()
+                .ok_or_else(|| format!("components.{name} must be a path string"))?;
+            let pb = PathBuf::from(path);
+            let source = if pb.is_file() {
+                WeightsSource::File(pb)
+            } else {
+                WeightsSource::Dir(pb)
+            };
+            components.push((name.clone(), source));
+        }
+    }
+
+    let mut adapters = Vec::new();
+    if let Some(items) = request
+        .get("adapters")
+        .or_else(|| request.pointer("/artifact/adapters"))
+        .and_then(Value::as_array)
+    {
+        for item in items {
+            let path = item
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "artifact.adapters[].path must be a string".to_owned())?;
+            let scale = item.get("scale").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let kind = match item.get("kind").and_then(Value::as_str).unwrap_or("lora") {
+                "lora" => AdapterKind::Lora,
+                "lokr" => AdapterKind::Lokr,
+                other => return Err(format!("unsupported adapter kind {other:?}")),
+            };
+            adapters.push(AdapterSpec::new(PathBuf::from(path), scale, kind));
+        }
+    }
+
+    Ok(ResolvedArtifactSource {
+        weights,
+        repository,
+        resolved_revision,
+        text_encoder,
+        control,
+        components,
+        adapters,
+    })
+}
+
+fn build_load_spec(
+    target: &PlannedTarget,
+    dispatch: &ResolvedDispatch,
+    artifact: &ResolvedArtifactSource,
+    precision: Precision,
+    quant: Option<Quant>,
+) -> LoadSpec {
+    let mut spec = LoadSpec::new(artifact.weights.clone())
+        .with_offload_policy(offload_policy_for_strategy(target.strategy_rung))
+        .with_load_shape(target.load_shape);
+    spec.precision = precision;
+    if let Some(quant) = quant {
+        spec = spec.with_quant(quant);
+    }
+    if target.model_id != dispatch.route_id() {
+        spec = spec.with_resolved_route(target.model_id.clone());
+    }
+    if let Some(text_encoder) = &artifact.text_encoder {
+        spec.text_encoder = Some(text_encoder.clone());
+    }
+    if let Some(control) = &artifact.control {
+        spec.control = Some(control.clone());
+    }
+    for (name, source) in &artifact.components {
+        spec = spec.with_component(name.clone(), source.clone());
+    }
+    for adapter in &artifact.adapters {
+        spec.adapters.push(adapter.clone());
+    }
+    spec
+}
+
+fn resolve_memory_contract(
+    catalog: &CatalogRef<'_>,
+    dispatch: &ResolvedDispatch,
+    spec: &LoadSpec,
+) -> Result<Option<MemoryProviderContract>, String> {
+    let registry = match catalog.registry(dispatch.lane()) {
+        Some(registry) => registry,
+        None => return Ok(None),
+    };
+    let candidate_ids: Vec<&str> = match dispatch {
+        ResolvedDispatch::Generator { route_id, .. } => vec![*route_id],
+        ResolvedDispatch::FeatureRoute {
+            route_id,
+            base_route_id,
+            ..
+        } => vec![*route_id, *base_route_id],
+        ResolvedDispatch::Transform { .. }
+        | ResolvedDispatch::AudioTransform { .. }
+        | ResolvedDispatch::UtilityUnsupported { .. } => return Ok(None),
+    };
+
+    for &id in &candidate_ids {
+        // Weights-free derivation never opens files on disk and works in both preflight and unit
+        // tests; fall back to `memory_strategy_contract` when a route has not adopted
+        // `structure.memory_contract` yet.
+        match registry.weights_free_memory_contract(id, spec) {
+            Ok(Some(contract)) => return Ok(Some(contract)),
+            Ok(None) => {}
+            Err(error) => {
+                // If the route has no generator/composed registration under this id (e.g. a
+                // feature route whose contract lives on its base generator), try the fallback.
+                if candidate_ids.len() > 1 && id != *candidate_ids.last().unwrap() {
+                    continue;
+                }
+                return Err(format!(
+                    "resolve weights-free memory contract for {id:?}: {error}"
+                ));
+            }
+        }
+        if let Ok(Some(contract)) = registry.memory_strategy_contract(id, spec) {
+            return Ok(Some(contract));
+        }
+    }
+    Ok(None)
+}
+
+fn build_memory_selection(
+    target: &PlannedTarget,
+    dispatch: &ResolvedDispatch,
+    precision: Precision,
+    quant: Option<Quant>,
+) -> Result<MemorySelection, String> {
+    let params = &target.strategy_parameters;
+    let opt_u32 = |name: &str| -> Result<Option<u32>, String> {
+        params
+            .get(name)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .ok_or_else(|| format!("planned.strategy.parameters.{name} must be an integer"))
+                    .and_then(|v| {
+                        u32::try_from(v)
+                            .map_err(|_| format!("planned.strategy.parameters.{name} exceeds u32"))
+                    })
+            })
+            .transpose()
+    };
+    let stage_residency = params
+        .get("stageResidency")
+        .map(|value| {
+            value.as_bool().ok_or_else(|| {
+                "planned.strategy.parameters.stageResidency must be a boolean".to_owned()
+            })
+        })
+        .transpose()?;
+    let transformer_window_component = params
+        .get("transformerWindowComponent")
+        .map(|value| match value.as_str() {
+            Some("dit") => Ok(TransformerComponent::Dit),
+            Some("text_encoder") => Ok(TransformerComponent::TextEncoder),
+            Some("both") => Ok(TransformerComponent::Both),
+            _ => Err(
+                "planned.strategy.parameters.transformerWindowComponent must be dit|text_encoder|both"
+                    .to_owned(),
+            ),
+        })
+        .transpose()?;
+    let transformer_window_size = opt_u32("transformerWindowSize")?;
+
+    let declared_floors = dispatch
+        .model_descriptor()
+        .map_or(&[][..], |desc| desc.capabilities.component_precision_floors);
+
+    Ok(MemorySelection {
+        strategy: target.strategy_rung,
+        parameters: MemoryStrategyParameters {
+            stage_residency,
+            decode_tile_edge: opt_u32("decodeTileEdge")?,
+            decode_overlap: opt_u32("decodeOverlap")?,
+            attention_chunk_size: opt_u32("attentionChunkSize")?,
+            transformer_window_size,
+            transformer_window_component: transformer_window_component
+                .or_else(|| transformer_window_size.map(|_| TransformerComponent::Dit)),
+        },
+        tier: MemoryNumericTier {
+            precision,
+            quant,
+            component_precision_floors: active_component_floors(declared_floors, quant),
+        },
+    })
+}
+
+fn parse_fixture_seed_and_steps(fixture: &str) -> (u64, Option<u32>) {
+    let seed = fixture
+        .split('-')
+        .find_map(|token| {
+            token
+                .strip_prefix("seed")
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .unwrap_or(DEFAULT_CALIBRATION_SEED);
+    let steps = fixture.split('-').find_map(|token| {
+        token
+            .strip_prefix("step")
+            .and_then(|s| s.parse::<u32>().ok())
+    });
+    (seed, steps)
+}
+
+fn resolve_legal_steps(
+    fixture_steps: Option<u32>,
+    route: Option<&RouteRecord>,
+    descriptor: &ModelDescriptor,
+) -> Option<u32> {
+    let support = &descriptor.capabilities.supported_steps;
+    let route_default = route.and_then(|r| r.defaults.steps);
+    if let Some(steps) = fixture_steps {
+        if support.admits(steps) {
+            return Some(steps);
+        }
+    }
+    if let Some(default_steps) = route_default {
+        if support.admits(default_steps) {
+            return Some(default_steps);
+        }
+    }
+    match support {
+        StepSupport::Exact(allowed) => allowed.first().copied(),
+        StepSupport::Range { min, .. } => Some((*min).max(1)),
+        StepSupport::Unconstrained => Some(2),
+    }
+}
+
+fn synthetic_image(width: u32, height: u32) -> Image {
+    let w = width.max(1);
+    let h = height.max(1);
+    Image {
+        width: w,
+        height: h,
+        pixels: crate::synthetic_reference_rgb(w, h),
+    }
+}
+
+fn synthetic_mask(width: u32, height: u32) -> Image {
+    let w = width.max(1);
+    let h = height.max(1);
+    let mut pixels = vec![0_u8; (w as usize) * (h as usize) * 3];
+    for y in (h / 4)..(3 * h / 4).max(h / 4 + 1) {
+        for x in (w / 4)..(3 * w / 4).max(w / 4 + 1) {
+            let offset = ((y as usize) * (w as usize) + (x as usize)) * 3;
+            if offset + 2 < pixels.len() {
+                pixels[offset] = 255;
+                pixels[offset + 1] = 255;
+                pixels[offset + 2] = 255;
+            }
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        pixels,
+    }
+}
+
+fn synthetic_audio_track(sample_rate: u32) -> AudioTrack {
+    let rate = sample_rate.max(8_000);
+    let len = (rate as usize) * DEFAULT_SYNTHETIC_AUDIO_SECS;
+    let samples = (0..len)
+        .map(|i| {
+            let t = (i as f32) / (rate as f32);
+            (t * std::f32::consts::TAU * 220.0).sin() * 0.1
+        })
+        .collect();
+    AudioTrack {
+        samples,
+        sample_rate: rate,
+        channels: 1,
+        stems: Vec::new(),
+    }
+}
+
+fn first_control_kind(route: Option<&RouteRecord>, descriptor: &ModelDescriptor) -> ControlKind {
+    let policy = route
+        .and_then(|r| r.structure.conditioning.control_kinds.as_ref())
+        .or(descriptor.control_kinds.as_ref());
+    match policy {
+        Some(AcceptedControlKinds::Only(kinds)) => {
+            kinds.first().cloned().unwrap_or(ControlKind::Canny)
+        }
+        Some(AcceptedControlKinds::Any) | None => ControlKind::Canny,
+    }
+}
+
+fn build_generation_request(
+    target: &PlannedTarget,
+    route: Option<&RouteRecord>,
+    descriptor: &ModelDescriptor,
+) -> Result<GenerationRequest, String> {
+    let modality = descriptor.modality;
+    let caps = &descriptor.capabilities;
+    let (seed, fixture_steps) = parse_fixture_seed_and_steps(&target.fixture);
+
+    // Geometry validation driven strictly by declared Modality & Capabilities.
+    match modality {
+        Modality::Image => {
+            if target.geometry.frames != 1 {
+                return Err(format!(
+                    "image route {:?} requires geometry.frames == 1, got {}",
+                    descriptor.id, target.geometry.frames
+                ));
+            }
+            if target.geometry.batch == 0 || target.geometry.batch > caps.max_count.max(1) {
+                return Err(format!(
+                    "image route {:?} requires 1 <= geometry.batch <= {}, got {}",
+                    descriptor.id,
+                    caps.max_count.max(1),
+                    target.geometry.batch
+                ));
+            }
+            validate_spatial_bounds(descriptor, target.geometry.width, target.geometry.height)?;
+        }
+        Modality::Video => {
+            if target.geometry.batch != 1 {
+                return Err(format!(
+                    "video route {:?} requires geometry.batch == 1, got {}",
+                    descriptor.id, target.geometry.batch
+                ));
+            }
+            if target.geometry.frames == 0 {
+                return Err(format!(
+                    "video route {:?} requires positive geometry.frames",
+                    descriptor.id
+                ));
+            }
+            validate_spatial_bounds(descriptor, target.geometry.width, target.geometry.height)?;
+        }
+        Modality::Both => {
+            if target.geometry.batch == 0 || target.geometry.frames == 0 {
+                return Err(format!(
+                    "route {:?} requires positive geometry.batch and geometry.frames",
+                    descriptor.id
+                ));
+            }
+            validate_spatial_bounds(descriptor, target.geometry.width, target.geometry.height)?;
+        }
+        Modality::Audio | Modality::Vector => {}
+    }
+
+    let prompt = match modality {
+        Modality::Audio => DEFAULT_AUDIO_PROMPT.to_owned(),
+        Modality::Vector => DEFAULT_VECTOR_PROMPT.to_owned(),
+        Modality::Image | Modality::Video | Modality::Both => DEFAULT_CALIBRATION_PROMPT.to_owned(),
+    };
+
+    let mut req = GenerationRequest {
+        prompt,
+        width: target.geometry.width,
+        height: target.geometry.height,
+        count: target.geometry.batch.max(1),
+        seed: Some(seed),
+        steps: resolve_legal_steps(fixture_steps, route, descriptor),
+        guidance: caps
+            .supports_guidance
+            .then(|| route.and_then(|r| r.defaults.guidance))
+            .flatten(),
+        ..Default::default()
+    };
+
+    let accepts = |kind: ConditioningKind| caps.conditioning.contains(&kind);
+    let default_strength = route.and_then(|r| r.defaults.strength);
+
+    match modality {
+        Modality::Video => {
+            req.frames = Some(target.geometry.frames);
+            req.fps = Some(target.geometry.fps.unwrap_or(DEFAULT_VIDEO_FPS));
+            req.video_mode = Some(VideoMode::from_name(&target.mode));
+        }
+        Modality::Both if target.geometry.frames > 1 => {
+            req.frames = Some(target.geometry.frames);
+            req.fps = Some(target.geometry.fps.unwrap_or(DEFAULT_VIDEO_FPS));
+            req.video_mode = Some(VideoMode::from_name(&target.mode));
+        }
+        Modality::Audio => {
+            let voice = route
+                .and_then(|r| r.defaults.audio_voice)
+                .or_else(|| caps.audio_voices.first().copied())
+                .map(str::to_owned);
+            let sample_rate = route
+                .and_then(|r| r.defaults.audio_sample_rate)
+                .or_else(|| caps.audio_sample_rates.first().copied());
+            let language = route
+                .and_then(|r| r.defaults.audio_language)
+                .or_else(|| caps.audio_languages.first().copied())
+                .map(str::to_owned);
+            let target_duration = target.geometry.duration_secs.or_else(|| {
+                caps.max_audio_duration_secs
+                    .map(|max_secs| max_secs.min(4.0))
+            });
+            req.audio = Some(AudioParams {
+                voice,
+                language,
+                target_duration,
+                sample_rate,
+                ..Default::default()
+            });
+        }
+        Modality::Image | Modality::Both | Modality::Vector => {}
+    }
+
+    // Attach conditioning based on planned mode + overlay + RouteRecord declared conditioning kinds.
+    attach_mode_conditioning(
+        &mut req,
+        target,
+        route,
+        descriptor,
+        accepts,
+        default_strength,
+    );
+
+    Ok(req)
+}
+
+fn validate_spatial_bounds(
+    descriptor: &ModelDescriptor,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let caps = &descriptor.capabilities;
+    if width == 0 || height == 0 {
+        return Err(format!(
+            "route {:?} requires positive width/height, got {width}x{height}",
+            descriptor.id
+        ));
+    }
+    if caps.min_size > 0 && (width < caps.min_size || height < caps.min_size) {
+        return Err(format!(
+            "route {:?} requires dimensions >= {}, got {width}x{height}",
+            descriptor.id, caps.min_size
+        ));
+    }
+    if caps.max_size > 0 && (width > caps.max_size || height > caps.max_size) {
+        return Err(format!(
+            "route {:?} requires dimensions <= {}, got {width}x{height}",
+            descriptor.id, caps.max_size
+        ));
+    }
+    Ok(())
+}
+
+fn attach_mode_conditioning(
+    req: &mut GenerationRequest,
+    target: &PlannedTarget,
+    route: Option<&RouteRecord>,
+    descriptor: &ModelDescriptor,
+    accepts: impl Fn(ConditioningKind) -> bool,
+    default_strength: Option<f32>,
+) {
+    let w = target.geometry.width.max(64);
+    let h = target.geometry.height.max(64);
+
+    match target.mode.as_str() {
+        "image_to_image" | "edit_image" | "edit" | "upscale" => {
+            let image = synthetic_image(w, h);
+            if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image,
+                    strength: default_strength,
+                });
+            } else if accepts(ConditioningKind::MultiReference) {
+                req.conditioning.push(Conditioning::MultiReference {
+                    images: vec![image],
+                });
+            } else {
+                req.source_image = Some(image);
+            }
+        }
+        "inpaint" => {
+            let image = synthetic_image(w, h);
+            if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image,
+                    strength: default_strength,
+                });
+            }
+            if accepts(ConditioningKind::Mask) {
+                req.conditioning.push(Conditioning::Mask {
+                    image: synthetic_mask(w, h),
+                });
+            }
+        }
+        "control" | "control_image" if accepts(ConditioningKind::Control) => {
+            req.conditioning.push(Conditioning::Control {
+                image: synthetic_image(w, h),
+                kind: first_control_kind(route, descriptor),
+                scale: default_strength,
+            });
+        }
+        "image_to_video" => {
+            let image = synthetic_image(w, h);
+            if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image,
+                    strength: Some(1.0),
+                });
+            } else if accepts(ConditioningKind::Keyframe) {
+                req.conditioning.push(Conditioning::Keyframe {
+                    image,
+                    frame_idx: 0,
+                    strength: 1.0,
+                });
+            }
+        }
+        "first_last_frame" => {
+            let first = synthetic_image(w, h);
+            let last = synthetic_image(w, h);
+            if accepts(ConditioningKind::Keyframe) {
+                let last_idx = i32::try_from(target.geometry.frames.saturating_sub(1)).unwrap_or(0);
+                req.conditioning.push(Conditioning::Keyframe {
+                    image: first,
+                    frame_idx: 0,
+                    strength: 1.0,
+                });
+                req.conditioning.push(Conditioning::Keyframe {
+                    image: last,
+                    frame_idx: last_idx,
+                    strength: 1.0,
+                });
+            } else if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image: first,
+                    strength: Some(1.0),
+                });
+            }
+        }
+        "last_frame_to_video" | "last_only" => {
+            let last = synthetic_image(w, h);
+            if accepts(ConditioningKind::Keyframe) {
+                let last_idx = i32::try_from(target.geometry.frames.saturating_sub(1)).unwrap_or(0);
+                req.conditioning.push(Conditioning::Keyframe {
+                    image: last,
+                    frame_idx: last_idx,
+                    strength: 1.0,
+                });
+            } else if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image: last,
+                    strength: Some(1.0),
+                });
+            }
+        }
+        "reference_to_video" | "r2v" => {
+            let image = synthetic_image(w, h);
+            if accepts(ConditioningKind::MultiReference) {
+                req.conditioning.push(Conditioning::MultiReference {
+                    images: vec![image],
+                });
+            } else if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image,
+                    strength: Some(1.0),
+                });
+            }
+        }
+        "video_to_video" | "extend_clip" | "video_bridge" | "animate_character"
+        | "replace_person" => {
+            let frames = vec![synthetic_image(w, h), synthetic_image(w, h)];
+            if accepts(ConditioningKind::VideoClip) {
+                req.conditioning.push(Conditioning::VideoClip {
+                    frames,
+                    frame_idx: 0,
+                    strength: 1.0,
+                });
+            } else if accepts(ConditioningKind::ReferenceVideo) {
+                req.conditioning.push(Conditioning::ReferenceVideo {
+                    frames,
+                    fps: target.geometry.fps.unwrap_or(DEFAULT_VIDEO_FPS) as f32,
+                    audio: None,
+                });
+            } else if accepts(ConditioningKind::Reference) {
+                req.conditioning.push(Conditioning::Reference {
+                    image: frames[0].clone(),
+                    strength: Some(1.0),
+                });
+            }
+        }
+        "image_to_vector" if accepts(ConditioningKind::Reference) => {
+            req.conditioning.push(Conditioning::Reference {
+                image: synthetic_image(w, h),
+                strength: default_strength,
+            });
+        }
+        _ => {}
+    }
+
+    // If the target explicitly declares a control overlay and we haven't already attached one.
+    if target.overlay == "control"
+        && accepts(ConditioningKind::Control)
+        && !req
+            .conditioning
+            .iter()
+            .any(|c| matches!(c, Conditioning::Control { .. }))
+    {
+        req.conditioning.push(Conditioning::Control {
+            image: synthetic_image(w, h),
+            kind: first_control_kind(route, descriptor),
+            scale: default_strength,
+        });
+    }
+}
+
+fn build_transform_request(
+    target: &PlannedTarget,
+    descriptor: &TransformDescriptor,
+) -> Result<TransformRequest, String> {
+    if target.geometry.width == 0 || target.geometry.height == 0 {
+        return Err(format!(
+            "transform route {:?} requires positive width/height",
+            descriptor.id
+        ));
+    }
+    if target.geometry.frames != 1 || target.geometry.batch != 1 {
+        return Err(format!(
+            "transform route {:?} requires single-still geometry (batch=1, frames=1), got batch={} frames={}",
+            descriptor.id, target.geometry.batch, target.geometry.frames
+        ));
+    }
+    let (seed, steps) = parse_fixture_seed_and_steps(&target.fixture);
+    let scale = crate::IRIS_RESTORE_CAPTURE_SCALE.max(1);
+    let in_w = (target.geometry.width / scale).max(16);
+    let in_h = (target.geometry.height / scale).max(16);
+    Ok(TransformRequest {
+        image: synthetic_image(in_w, in_h),
+        target: TargetSize::Scale(scale as f32),
+        seed: Some(seed),
+        steps,
+        input_sizing: InputSizing::Original,
+        ..Default::default()
+    })
+}
+
+fn build_audio_transform_request(
+    target: &PlannedTarget,
+    descriptor: &AudioTransformDescriptor,
+) -> Result<AudioTransformRequest, String> {
+    let (seed, steps) = parse_fixture_seed_and_steps(&target.fixture);
+    let source = synthetic_audio_track(DEFAULT_SYNTHETIC_AUDIO_SAMPLE_RATE);
+    let target_reference = match descriptor.capabilities.kind {
+        AudioTransformKind::VoiceConversion => {
+            Some(synthetic_audio_track(DEFAULT_SYNTHETIC_AUDIO_SAMPLE_RATE))
+        }
+        AudioTransformKind::StemSeparation | AudioTransformKind::SuperResolution => None,
+    };
+    Ok(AudioTransformRequest {
+        audio: source,
+        target_reference,
+        target: AudioTarget::Preserve,
+        seed: descriptor.capabilities.is_diffusion.then_some(seed),
+        strength: None,
+        steps: descriptor
+            .capabilities
+            .is_diffusion
+            .then_some(steps)
+            .flatten(),
+        cancel: Default::default(),
+    })
+}
+
+fn count_request_references(req: &GenerationRequest) -> u32 {
+    let mut total = u32::from(req.source_image.is_some());
+    for cond in &req.conditioning {
+        total = total.saturating_add(match cond {
+            Conditioning::Reference { .. }
+            | Conditioning::ReferenceRgba { .. }
+            | Conditioning::ReferenceAudio { .. }
+            | Conditioning::ReferenceVideo { .. }
+            | Conditioning::Control { .. }
+            | Conditioning::Depth { .. }
+            | Conditioning::Mask { .. }
+            | Conditioning::Keyframe { .. }
+            | Conditioning::VideoClip { .. }
+            | Conditioning::ControlClip { .. }
+            | Conditioning::VideoSync { .. }
+            | Conditioning::VoiceEmbedding { .. }
+            | Conditioning::AudioEdit { .. }
+            | Conditioning::AudioEditRegions { .. } => 1,
+            Conditioning::MultiReference { images } => u32::try_from(images.len()).unwrap_or(1),
+            Conditioning::ReduxRefs { refs } => u32::try_from(refs.len()).unwrap_or(1),
+            _ => 0,
+        });
+    }
+    total
+}
