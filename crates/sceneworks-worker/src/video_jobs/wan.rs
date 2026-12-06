@@ -2694,6 +2694,8 @@ fn run_prepared_video_generation_with_receipts(
                     "candle"
                 },
                 predicted_peak_bytes: ctx.predicted_peak_bytes,
+                minimum_bytes: None,
+                minimum_basis: None,
             }),
         }),
         // Either channel count is the same contract violation. `ImagesRgba` (sc-24111) is
@@ -3711,11 +3713,14 @@ pub(super) async fn generate_video_using(
                 };
                 // Evidence is the preflight: an unsupported request stays direct generation without
                 // attempting a platform memory probe that could fail independently of admission.
-                let admission_runtime = if sparse_bound.is_some()
+                let resolved_minimum =
+                    crate::video_admission::resolve_video_request_minimum(&admission_inputs);
+                let packaged_or_sparse = sparse_bound.is_some()
                     || crate::video_admission::packaged_video_evidence_covers_request(
                         generator,
                         &admission_inputs,
-                    ) {
+                    );
+                let admission_runtime = if packaged_or_sparse {
                     crate::video_admission::live_video_runtime_state(
                         engine_id,
                         cache_state,
@@ -3723,6 +3728,16 @@ pub(super) async fn generate_video_using(
                         provider_resident_bytes,
                         generator.retained_weight_bytes(),
                     )?
+                } else if resolved_minimum.is_some() {
+                    crate::video_admission::live_video_runtime_state(
+                        engine_id,
+                        cache_state,
+                        load_policy,
+                        provider_resident_bytes,
+                        generator.retained_weight_bytes(),
+                    )
+                    .ok()
+                    .flatten()
                 } else {
                     None
                 };
@@ -3849,10 +3864,31 @@ pub(super) async fn generate_video_using(
                         receipt_scope,
                     )
                 };
-                let result = match &plural_fit {
+                let mut result = match &plural_fit {
                     Some(fit) => fit.with_execution(generate),
                     None => generate(),
                 };
+                if let (Ok(ref mut decoded), Some(ref min)) = (&mut result, &resolved_minimum) {
+                    match &mut decoded.memory_decision {
+                        Some(stamp) => {
+                            stamp.minimum_bytes = Some(min.minimum_bytes);
+                            stamp.minimum_basis = Some(min.basis);
+                        }
+                        None => {
+                            decoded.memory_decision = Some(super::VideoMemoryDecisionStamp {
+                                strategy: gen_core::MemoryStrategy::Resident,
+                                backend: if cfg!(target_os = "macos") {
+                                    "mlx"
+                                } else {
+                                    "candle"
+                                },
+                                predicted_peak_bytes: min.minimum_bytes,
+                                minimum_bytes: Some(min.minimum_bytes),
+                                minimum_basis: Some(min.basis),
+                            });
+                        }
+                    }
+                }
                 let mut primary_checkpoint_facts = None;
                 let mut low_checkpoint_facts = None;
                 let mut same_codec_experts = false;

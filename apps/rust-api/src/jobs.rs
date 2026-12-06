@@ -5597,4 +5597,107 @@ mod submit_minimum_warning_tests {
         .expect("lora warns on 4 GiB card");
         assert_eq!(lora_warn.minimum_bytes, base_warn.minimum_bytes + lora_size);
     }
+
+    #[test]
+    fn mma4_video_submit_warns_below_capacity_before_binding_capture_and_fits_above() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+
+        // 1. LTX-2.5 MLX bf16 (measured optimized anchor ~11.73 GB at 1280x704x145).
+        let ltx_payload: JsonObject = serde_json::from_value(json!({
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "width": 1280,
+            "height": 704,
+            "frames": 145,
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
+        }))
+        .unwrap();
+        let small_mac = Some(HostCapacity::new(BudgetDomain::UnifiedMemory, 8 * GIB, 0));
+        let mut binding_saw_warning = false;
+        let (job, order) = submit_with_order_hooks(
+            &store,
+            JobType::VideoGenerate,
+            ltx_payload.clone(),
+            "mlx",
+            small_mac,
+            |warn| {
+                binding_saw_warning = warn.is_some();
+                Ok(())
+            },
+        )
+        .expect("below-capacity video submit must be accepted with warning (E4 / D8)");
+        assert_eq!(
+            order,
+            vec!["minimum_check", "binding_capture", "job_created"]
+        );
+        assert!(binding_saw_warning);
+        let warning = job
+            .memory_warning
+            .as_ref()
+            .expect("video submit below capacity must carry submit warning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warning.basis, EvidenceBasis::Measured);
+
+        let large_mac = Some(HostCapacity::new(
+            BudgetDomain::UnifiedMemory,
+            64 * GIB,
+            8 * GIB,
+        ));
+        let (fitting_job, _) = submit_with_order_hooks(
+            &store,
+            JobType::VideoGenerate,
+            ltx_payload,
+            "mlx",
+            large_mac,
+            |warn| {
+                assert!(warn.is_none());
+                Ok(())
+            },
+        )
+        .expect("fitting video submit succeeds");
+        assert!(fitting_job.memory_warning.is_none());
+
+        // 2. SVD Candle on 16 GiB card warns at submit (never refuses at API, E4 / D8) and fits on 24 GiB.
+        let svd_payload: JsonObject = serde_json::from_value(json!({
+            "model": "svd",
+            "mode": "image_to_video",
+            "width": 1024,
+            "height": 576
+        }))
+        .unwrap();
+        let gpu_16gb = Some(HostCapacity::new(
+            BudgetDomain::DeviceVram,
+            16 * GIB,
+            2 * GIB,
+        ));
+        let svd_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::VideoGenerate,
+            &svd_payload,
+            "candle",
+            gpu_16gb,
+        )
+        .expect("16 GiB GPU must emit submit warning for SVD");
+        assert_eq!(svd_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(svd_warn.basis, EvidenceBasis::Floor);
+        assert_eq!(svd_warn.minimum_bytes, 18 * GIB);
+
+        let gpu_24gb = Some(HostCapacity::new(
+            BudgetDomain::DeviceVram,
+            24 * GIB,
+            2 * GIB,
+        ));
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::VideoGenerate,
+                &svd_payload,
+                "candle",
+                gpu_24gb,
+            )
+            .is_none(),
+            "24 GiB GPU covers 18 GiB SVD floor and must not warn"
+        );
+    }
 }

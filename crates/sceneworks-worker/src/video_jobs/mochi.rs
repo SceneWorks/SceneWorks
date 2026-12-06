@@ -231,6 +231,23 @@ pub(super) fn mochi_precheck_dir(settings: &Settings, request: &VideoRequest) ->
 /// budgets and tier layouts. Its ORDER against the `ensure_mochi_*_present` fetches — the thing that
 /// makes it worth having at all — is pinned separately, at the call site, by
 /// `generate_mochi_using_refuses_before_paying_for_the_tier_download` (sc-12318).
+#[cfg(native_lane)]
+pub(super) fn mochi_tier_label_for_dir(tier_dir: &Path) -> &'static str {
+    if let Some(name) = tier_dir.file_name().and_then(|n| n.to_str()) {
+        match name {
+            "q4" => return "q4",
+            "q8" => return "q8",
+            "bf16" => return "bf16",
+            _ => {}
+        }
+    }
+    match mochi_tier_quant(tier_dir) {
+        Some(Quant::Q4) => "q4",
+        Some(Quant::Q8) => "q8",
+        _ => "bf16",
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn mochi_precheck(
     model: &str,
@@ -246,7 +263,27 @@ pub(super) fn mochi_precheck(
     // The COERCED count — the frames the decode will really pay for, exactly as `mochi_preflight`
     // computes it. Pre-checking the raw request would gate on a length the engine never renders.
     let frames = video_frame_count(model, raw_frames);
-    crate::mlx_fit_gate::mochi_fit_check(engine_id, tier_dir, frames, width, height)
+    let tier = mochi_tier_label_for_dir(tier_dir);
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "mochi_1",
+        "mlx",
+        tier,
+        width,
+        height,
+        frames,
+        "text_to_video",
+        None,
+        None,
+        0,
+    );
+    crate::mlx_fit_gate::mochi_fit_check_with_minimum(
+        engine_id,
+        tier_dir,
+        frames,
+        width,
+        height,
+        minimum.as_ref(),
+    )
 }
 
 /// PRE-DOWNLOAD Mochi admission check for the candle lane (sc-12373) — the CUDA twin of
@@ -287,7 +324,20 @@ pub(super) fn mochi_vram_precheck(
     // The COERCED count — the frames the decode will really pay for, exactly as `mochi_vram_preflight`
     // computes it. Pre-checking the raw request would gate on a length the engine never renders.
     let frames = video_frame_count(model, raw_frames);
-    match crate::vram_gate::mochi_fit_error(
+    let tier = mochi_tier_label_for_dir(tier_dir);
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "mochi_1",
+        "candle",
+        tier,
+        width,
+        height,
+        frames,
+        "text_to_video",
+        None,
+        None,
+        0,
+    );
+    match crate::vram_gate::mochi_fit_error_with_minimum(
         engine_id,
         crate::mlx_fit_gate::mochi_resident_bytes(tier_dir),
         frames,
@@ -295,6 +345,7 @@ pub(super) fn mochi_vram_precheck(
         height,
         gpu_id,
         budget,
+        minimum.as_ref(),
     ) {
         Some(error) => Err(error),
         None => Ok(()),
@@ -571,7 +622,27 @@ pub(super) fn mochi_preflight(
     //
     // It takes the COERCED `frames` — the count the decode will actually pay for — not the raw
     // request, and not a constant.
-    crate::mlx_fit_gate::mochi_fit_check(engine_id, tier_dir, frames, width, height)?;
+    let tier = mochi_tier_label_for_dir(tier_dir);
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "mochi_1",
+        "mlx",
+        tier,
+        width,
+        height,
+        frames,
+        "text_to_video",
+        None,
+        None,
+        0,
+    );
+    crate::mlx_fit_gate::mochi_fit_check_with_minimum(
+        engine_id,
+        tier_dir,
+        frames,
+        width,
+        height,
+        minimum.as_ref(),
+    )?;
 
     Ok(MochiPreflight {
         frames,

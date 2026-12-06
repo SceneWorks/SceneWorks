@@ -79,6 +79,36 @@ pub(crate) fn mochi_fit_error(
     }
 }
 
+/// D4-aware Candle Mochi admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
+/// minimum exists and the live budget covers it, never refuse; otherwise delegate to today's
+/// Mochi refusal rule (`mochi_fit_error`, where the on-disk weight scan stays strictly as an input
+/// of today's rule only).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn mochi_fit_error_with_minimum(
+    model_label: &str,
+    weight_bytes: u64,
+    frames: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    mochi_fit_error(
+        model_label,
+        weight_bytes,
+        frames,
+        width,
+        height,
+        gpu_id,
+        budget,
+    )
+}
+
 /// Build Mochi's actionable over-budget rejection for the candle lane. Follows this module's existing
 /// reject convention — name the model, state what it needs and what the GPU has — and adds the lever
 /// that is UNIQUE to Mochi: the clip length.
@@ -171,6 +201,35 @@ pub(crate) fn svd_fit_error(
     Some(crate::admission::refusal_to_worker_error(
         refusal.with_message(message),
     ))
+}
+
+/// D4-aware Candle SVD admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
+/// minimum exists and the live budget covers it, never refuse; otherwise delegate to today's
+/// 18 GB / validated-profile refusal rule (`svd_fit_error`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn svd_fit_error_with_minimum(
+    frames: u32,
+    decode_chunk_size: u32,
+    steps: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    svd_fit_error(
+        frames,
+        decode_chunk_size,
+        steps,
+        width,
+        height,
+        gpu_id,
+        budget,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -393,6 +452,22 @@ pub(crate) fn video_weights_fit_error(
     }
 }
 
+/// D4-aware weights-floor admission (`SW-7420`, `D4`, `E5`): never refuses when an anchor-backed
+/// minimum exists and the live budget covers it.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn video_weights_fit_error_with_minimum(
+    model_label: &str,
+    weight_bytes: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    video_weights_fit_error(model_label, weight_bytes, gpu_id, budget)
+}
+
 /// The candle **video** admission decision (sc-12402): budget on the MEASURED per-tier peak
 /// (`candle.vramGbByTier[tier_key]` + [`HEADROOM_GB`], via [`predicted_peak_gb`]) when the manifest
 /// carries one, else fall back to the sc-12344 on-disk weights FLOOR ([`video_weights_fit_error`]).
@@ -488,6 +563,34 @@ pub(crate) fn wan_video_fit_error_with_adapter_bytes(
         )),
         _ => None,
     }
+}
+
+/// D4-aware Candle Wan admission (`SW-7420`, `D4`, `E5`): never refuses when an anchor-backed
+/// minimum exists and the live budget covers it.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn wan_video_fit_error_with_adapter_bytes_and_minimum(
+    model_label: &str,
+    manifest_entry: &JsonObject,
+    tier_key: &str,
+    weight_bytes: u64,
+    adapter_bytes: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    wan_video_fit_error_with_adapter_bytes(
+        model_label,
+        manifest_entry,
+        tier_key,
+        weight_bytes,
+        adapter_bytes,
+        gpu_id,
+        budget,
+    )
 }
 
 /// Archived MiniMax-H3 catalog-row regression fixture. Keep the measured baseline and its
@@ -684,6 +787,30 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
         }
         _ => None,
     }
+}
+
+/// D4-aware Candle SCAIL-2 admission (`SW-7420`, `D4`, `E5`, `AC1`): never refuses when an
+/// anchor-backed minimum exists and the live budget covers it; otherwise runs today's exact
+/// fail-closed SCAIL-2 refusal rule unchanged.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn scail2_video_fit_error_with_adapter_bytes_and_minimum(
+    manifest_entry: &JsonObject,
+    tier_key: &str,
+    adapter_bytes: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    scail2_video_fit_error_with_adapter_bytes(
+        manifest_entry,
+        tier_key,
+        adapter_bytes,
+        gpu_id,
+        budget,
+    )
 }
 
 /// Build the MEASURED-peak candle video rejection (sc-12402). The measured sibling of

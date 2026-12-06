@@ -15,28 +15,33 @@ pub mod video;
 pub use sceneworks_core::admission::{
     discover_equivalent_candidates, evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum,
     evaluate_submit_capacity_minimum, evaluate_submit_capacity_with_minimum, memory_decision_rung,
-    parse_strategy_rung_key, route_admission_profile, stamp_memory_decision,
-    stamp_memory_strategy_rung, strategy_rung_key, AdmissionDecision, AdmissionPhase,
-    AdmissionPipeline, AdmissionRefusal, AdmissionRequest, AdmissionRouteFamily, AdmittedPlan,
-    BackendBudget, BudgetDomain, BudgetUnavailable, CandidateFeature, ComputedMinimum,
-    DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit, EvidenceBasis,
-    EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity, ImageMinimumProvider,
-    IrisTrainingMinimumProvider, LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot,
-    MemoryWarning, MemoryWarningPhase, MinimumJobKind, MinimumLookupContext, MinimumProvider,
-    MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
-    PreGuardRefusalEligibility, PricedPlan, PricingError, PricingOutcome, PricingPlan,
-    RefusalRuleContext, RefusalRuleProvider, RouteAdmissionProfile, RouteFailurePolicy,
-    SubmitCapacityDecision, MEMORY_STRATEGY_KEY,
+    parse_strategy_rung_key, resolve_video_minimum_from_store, route_admission_profile,
+    stamp_memory_decision, stamp_memory_strategy_rung, stamp_memory_strategy_rung_with_minimum,
+    strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
+    AdmissionRequest, AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain,
+    BudgetUnavailable, CandidateFeature, ComputedMinimum, DiscoveredEquivalentCandidates,
+    DomainBudget, EvaluationOrder, EvictionCredit, EvidenceBasis, EvidenceCoverage, ExactReplayPin,
+    FailurePosture, HostCapacity, ImageMinimumProvider, IrisTrainingMinimumProvider,
+    LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot, MemoryWarning, MemoryWarningPhase,
+    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
+    MinimumResolution, PreGuardDecision, PreGuardRefusalEligibility, PricedPlan, PricingError,
+    PricingOutcome, PricingPlan, RefusalRuleContext, RefusalRuleProvider,
+    ResolvedVideoAnchorMinimum, RouteAdmissionProfile, RouteFailurePolicy, SubmitCapacityDecision,
+    VideoMinimumProvider, VideoMinimumQuery, MEMORY_STRATEGY_KEY,
+    SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 
-/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `E3`, `D8`, `D12`).
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7420`, `E3`, `D8`, `D12`).
 ///
-/// MMA-1 registers Iris training (`CatalogOnly`) and image jobs (`DeferredToLane`). Subsequent
-/// lane items (`MMA-3`..`MMA-7`) register their refusal-rule providers here.
+/// Registers Iris training (`CatalogOnly`), Candle SVD (`CatalogOnly`), image jobs
+/// (`DeferredToLane`), and non-SVD video jobs (`DeferredToLane`). Subsequent lane items register
+/// their refusal-rule providers here.
 pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
     vec![
         Box::new(training::IrisTrainingRefusalRuleProvider),
         Box::new(training::ImageDeferredRefusalRuleProvider),
+        Box::new(video::SvdRefusalRuleProvider),
+        Box::new(video::VideoDeferredRefusalRuleProvider),
     ]
 }
 

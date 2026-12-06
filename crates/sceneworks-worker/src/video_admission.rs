@@ -2027,6 +2027,210 @@ impl VideoAdmissionOutcome {
     }
 }
 
+/// Resolved minimum memory for a video request from the anchor store (`SW-7420` / `MMA-4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedVideoMinimum {
+    pub(crate) minimum_bytes: u64,
+    pub(crate) basis: sceneworks_core::admission::EvidenceBasis,
+    pub(crate) source_anchor_id: Option<String>,
+}
+
+/// Resolve the video request's catalog-only minimum from the active anchor store (packaged store
+/// in production, or test-injected store via [`with_injected_exceeded_bound_store`]).
+pub(crate) fn resolve_video_request_minimum(
+    request: &VideoAdmissionInputs<'_>,
+) -> Option<ResolvedVideoMinimum> {
+    if !reference_identity_is_coherent(request.reference_shape, request.reference_count) {
+        return None;
+    }
+    let store = exceeded_bound_store()?;
+    let backend = match request.lane {
+        VideoLane::Mlx => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        VideoLane::Candle => sceneworks_core::memory_anchor::AnchorBackend::Candle,
+    };
+    let query = sceneworks_core::admission::VideoMinimumQuery {
+        model_id: request.model_id,
+        backend,
+        tier: crate::mlx_fit_gate::plan_tier_key(request.tier),
+        width: request.width,
+        height: request.height,
+        frames: request.frames,
+        mode: request.mode,
+        transformer_variant: request.transformer_variant,
+        decoder: request.decoder,
+        overlay_bytes: 0,
+    };
+    let resolved = sceneworks_core::admission::resolve_video_minimum_from_store(store, &query)?;
+    Some(ResolvedVideoMinimum {
+        minimum_bytes: resolved.minimum_bytes,
+        basis: resolved.basis,
+        source_anchor_id: Some(resolved.source_anchor_id),
+    })
+}
+
+fn strategy_optimization_rank(strategy: MemoryStrategy) -> u8 {
+    match strategy {
+        MemoryStrategy::Resident => 0,
+        MemoryStrategy::StagedResidency => 1,
+        MemoryStrategy::BoundedDecode => 2,
+        MemoryStrategy::BoundedAttention => 3,
+        MemoryStrategy::BoundedTransformerResidency => 4,
+    }
+}
+
+/// Select the cell's optimized composition (deepest valid strategy with smallest bounded
+/// parameters) from `contract` (`SW-7420`, `D4`, `E5`, `E6`).
+fn optimized_video_selection(
+    contract: &MemoryProviderContract,
+    tier: MemoryNumericTier,
+) -> Option<MemorySelection> {
+    video_estimate_selections(contract, tier)
+        .into_iter()
+        .filter(|selection| contract.validate_selection(selection).is_ok())
+        .max_by_key(|selection| {
+            (
+                strategy_optimization_rank(selection.strategy),
+                std::cmp::Reverse(
+                    selection
+                        .parameters
+                        .transformer_window_size
+                        .unwrap_or(u32::MAX),
+                ),
+                std::cmp::Reverse(selection.parameters.decode_tile_edge.unwrap_or(u32::MAX)),
+                std::cmp::Reverse(
+                    selection
+                        .parameters
+                        .attention_chunk_size
+                        .unwrap_or(u32::MAX),
+                ),
+            )
+        })
+}
+
+/// Total live budget available for a loaded video job's full peak (free headroom + already-resident
+/// attributable bytes of this provider, capped by total capacity less operational reserve).
+fn effective_total_video_budget_bytes(
+    runtime: VideoRuntimeMemoryState,
+    contract: Option<&MemoryProviderContract>,
+) -> (u64, u64) {
+    let attributable_resident_bytes = contract.map_or(0, |contract| {
+        runtime
+            .provider_resident_bytes
+            .min(runtime.budget.committed_bytes)
+            .min(contract.total_resident_bytes())
+    });
+    let cap = runtime
+        .budget
+        .total_bytes
+        .saturating_sub(runtime.budget.reserved_headroom_bytes);
+    let total_budget_bytes = runtime
+        .budget
+        .effective_bytes()
+        .saturating_add(attributable_resident_bytes)
+        .min(cap);
+    (attributable_resident_bytes, total_budget_bytes)
+}
+
+/// Record the active job's memory context whenever a minimum exists (`SW-7420`, `E5`, `E12`).
+fn record_video_minimum_guard_context(
+    minimum: &ResolvedVideoMinimum,
+    runtime: Option<VideoRuntimeMemoryState>,
+    contract: Option<&MemoryProviderContract>,
+) {
+    let budget_bytes = runtime
+        .map(|rt| effective_total_video_budget_bytes(rt, contract).1)
+        .filter(|bytes| *bytes > 0);
+    crate::memory_guard::record_active_job_memory_context(
+        (minimum.minimum_bytes > 0).then_some(minimum.minimum_bytes),
+        budget_bytes,
+    );
+}
+
+/// Build an admitted [`VideoAdmissionOutcome`] selecting the provider's optimized composition
+/// when the budget covers only the minimum (`D4`) or when a fail-open request runs below its
+/// minimum (`E5`, `AC2`).
+fn build_optimized_minimum_outcome(
+    generator: &dyn gen_core::Generator,
+    request: &VideoAdmissionInputs<'_>,
+    contract: &MemoryProviderContract,
+    runtime: VideoRuntimeMemoryState,
+    minimum: &ResolvedVideoMinimum,
+) -> VideoAdmissionOutcome {
+    let (attributable_resident_bytes, total_budget_bytes) =
+        effective_total_video_budget_bytes(runtime, Some(contract));
+    crate::memory_guard::record_active_job_memory_context(
+        (minimum.minimum_bytes > 0).then_some(minimum.minimum_bytes),
+        (total_budget_bytes > 0).then_some(total_budget_bytes),
+    );
+    let Some(selection) = optimized_video_selection(contract, request.tier) else {
+        return VideoAdmissionOutcome::default();
+    };
+    let calibration = contract.calibration.as_ref();
+    let optimization_authority = if selection.strategy.is_optimized() {
+        gen_core::MemoryOptimizationAuthority::Estimated
+    } else {
+        gen_core::MemoryOptimizationAuthority::Resident
+    };
+    // `gen_core`'s `standard_memory_strategy_safety_check` rejects any context whose
+    // `predicted_peak_bytes` exceeds `budget.effective_bytes()`. On D4 (`total_budget_bytes >=
+    // minimum.minimum_bytes`), the unclipped incremental minimum fits `effective_bytes()`
+    // naturally. On D8 / AC2 fail-open below-minimum warn-and-run paths, cap the context's
+    // incremental demand to `runtime.budget.effective_bytes()` so the provider runs in its
+    // optimized composition rather than turning the warning path into an engine `Unsupported`
+    // failure, while `memory_guard` and `stamp_memory_strategy_rung_with_minimum` record the
+    // exact unclipped `minimum.minimum_bytes`.
+    let predicted_peak_bytes = minimum
+        .minimum_bytes
+        .saturating_sub(attributable_resident_bytes)
+        .min(runtime.budget.effective_bytes());
+    let mut context = MemoryRunContext {
+        selection,
+        optimization_authority,
+        calibration_abi: calibration.map_or(gen_core::MEMORY_CALIBRATION_ABI, |id| id.abi),
+        calibration_fingerprint: calibration
+            .map(|id| id.fingerprint.clone())
+            .unwrap_or_default(),
+        load_shape: contract.load_shape,
+        mode: crate::memory_strategy::memory_mode_from_mode_key(request.mode),
+        has_reference: request.reference_count > 0,
+        use_pid: false,
+        has_phases: false,
+        geometry: request.scope_geometry(),
+        reference_resources: None,
+        overlay: request.overlay.map(str::to_owned),
+        budget: runtime.budget,
+        predicted_peak_bytes,
+        cache_state: runtime.cache_state,
+        evidence_revision: format!(
+            "video-minimum:{}:{}",
+            minimum.basis.as_key(),
+            minimum.source_anchor_id.as_deref().unwrap_or("none")
+        ),
+        low_res_start: None,
+    };
+    if let Some(planned) = request.planned {
+        if context.overlay != planned.reservation.overlay {
+            return VideoAdmissionOutcome::default();
+        }
+        match generator.project_video_memory_context(
+            &planned.reservation.plan,
+            planned.request,
+            &mut context,
+        ) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => return VideoAdmissionOutcome::default(),
+        }
+    }
+    if engine_declines_advisory_context(generator, &context).is_some() {
+        return VideoAdmissionOutcome::default();
+    }
+    VideoAdmissionOutcome {
+        memory: contract.generation_memory(&selection),
+        context: Some(context),
+        refusal: None,
+    }
+}
+
 /// Route one video generation through the video gate and turn its verdict into per-request rung
 /// knobs (sc-18814). The video lane's counterpart to the image lane's
 /// `mlx_fit_gate::evaluate_request`, and deliberately at the same position: after the load, before
@@ -2378,6 +2582,7 @@ fn admit_video_generation_with_curves_and_profiles(
     if !reference_identity_is_coherent(request.reference_shape, request.reference_count) {
         return VideoAdmissionOutcome::default();
     }
+    let resolved_minimum = resolve_video_request_minimum(&request);
     let contract = generator.memory_strategy_contract();
     if require_request_evidence && !packaged_video_evidence_covers_request(generator, &request) {
         // sc-22512 (epic 22505, E8): Bernini was the ONE lane that turned missing evidence into a
@@ -2410,17 +2615,39 @@ fn admit_video_generation_with_curves_and_profiles(
                 ..VideoAdmissionOutcome::default()
             };
         }
+        // SW-7420 (MMA-4 / E5 / AC2): when a minimum exists on this fail-open branch, record the
+        // active job memory context unconditionally; if the live budget is below the minimum and
+        // the provider exposes a contract, run in the optimized composition instead of leaving the
+        // request unconfigured.
+        if let Some(ref min) = resolved_minimum {
+            record_video_minimum_guard_context(min, request.runtime, contract);
+            if let (Some(contract), Some(runtime)) = (contract, request.runtime) {
+                let (_, total_budget_bytes) =
+                    effective_total_video_budget_bytes(runtime, Some(contract));
+                if total_budget_bytes < min.minimum_bytes {
+                    return build_optimized_minimum_outcome(
+                        generator, &request, contract, runtime, min,
+                    );
+                }
+            }
+        }
         return VideoAdmissionOutcome::default();
     }
     // Provider safety requires a same-moment post-load budget snapshot. A pre-load total-only probe
     // cannot describe unrelated committed bytes or credit already-resident provider bytes exactly
     // once, so a lane without this snapshot fails open instead of forging a context.
     let Some(runtime) = request.runtime else {
+        if let Some(ref min) = resolved_minimum {
+            record_video_minimum_guard_context(min, None, contract);
+        }
         return VideoAdmissionOutcome::default();
     };
     // No provider contract ⇒ no declared rungs ⇒ nothing for the ladder to select between. Fail
     // open, exactly as `mlx_fit_gate` does when a generator publishes no contract.
     let Some(contract) = contract else {
+        if let Some(ref min) = resolved_minimum {
+            record_video_minimum_guard_context(min, Some(runtime), None);
+        }
         return VideoAdmissionOutcome::default();
     };
     let native_cuda = request.lane == VideoLane::Candle
@@ -2429,26 +2656,25 @@ fn admit_video_generation_with_curves_and_profiles(
             .as_ref()
             .and_then(|facts| facts.native_quant.as_ref())
             .is_some();
+    let (attributable_resident_bytes, total_budget_bytes) =
+        effective_total_video_budget_bytes(runtime, Some(contract));
+    let budget_covers_minimum = resolved_minimum
+        .as_ref()
+        .is_some_and(|min| total_budget_bytes >= min.minimum_bytes);
     // sc-22738: a measured lower bound this host cannot carry refuses HERE — with the contract and
     // the live budget resolved, and before a single estimate is priced. See
     // [`exceeded_bound_refusal`] for why a measurement decides ahead of the ladder rather than
-    // inside it.
-    if let Some(refusal) = exceeded_bound_refusal(contract, &request, runtime) {
-        return VideoAdmissionOutcome {
-            memory: None,
-            context: None,
-            refusal: Some(refusal),
-        };
+    // inside it. Under D4 (`SW-7420`), once a request has a minimum and the live budget covers it,
+    // admission does not refuse for memory at any phase.
+    if !budget_covers_minimum {
+        if let Some(refusal) = exceeded_bound_refusal(contract, &request, runtime) {
+            return VideoAdmissionOutcome {
+                memory: None,
+                context: None,
+                refusal: Some(refusal),
+            };
+        }
     }
-    // The request must have one fully matching fitted curve before any estimate/floor candidate is
-    // allowed into the selector. This replaces the historical exact-T2V predicate: a future mode
-    // is admitted by adding its own sealed curve, not by weakening a mode/reference/FPS `if`.
-    // The production entry already checked the packaged bundle before probing. Test seams can
-    // intentionally exercise legacy floor behavior with their own fixture bundle.
-    let attributable_resident_bytes = runtime
-        .provider_resident_bytes
-        .min(runtime.budget.committed_bytes)
-        .min(contract.total_resident_bytes());
     let mut selector = LadderVideoSelector::with_profiles(
         VideoRequestIdentity {
             model_id: request.model_id,
@@ -2514,6 +2740,14 @@ fn admit_video_generation_with_curves_and_profiles(
     match verdict {
         sceneworks_core::video_request::VideoAdmission::NotRouted
         | sceneworks_core::video_request::VideoAdmission::Undecidable => {
+            if let Some(ref min) = resolved_minimum {
+                record_video_minimum_guard_context(min, Some(runtime), Some(contract));
+                if total_budget_bytes < min.minimum_bytes {
+                    return build_optimized_minimum_outcome(
+                        generator, &request, contract, runtime, min,
+                    );
+                }
+            }
             VideoAdmissionOutcome::default()
         }
         sceneworks_core::video_request::VideoAdmission::Admitted { rung, geometry, .. } => {
@@ -2636,9 +2870,14 @@ fn admit_video_generation_with_curves_and_profiles(
                     )),
                 };
             }
-            let total_minimum_bytes = context
-                .predicted_peak_bytes
-                .saturating_add(attributable_resident_bytes);
+            let total_minimum_bytes = resolved_minimum.as_ref().map_or_else(
+                || {
+                    context
+                        .predicted_peak_bytes
+                        .saturating_add(attributable_resident_bytes)
+                },
+                |min| min.minimum_bytes,
+            );
             let total_budget_bytes = context
                 .budget
                 .effective_bytes()
@@ -2660,6 +2899,26 @@ fn admit_video_generation_with_curves_and_profiles(
             geometry,
             ..
         } => {
+            // SW-7420 (MMA-4 / D4 / E5 / E6): when a minimum exists and the live budget covers it,
+            // admission never refuses for memory at any phase; instead, select the optimized
+            // composition so the job runs within the minimum.
+            if let Some(ref min) = resolved_minimum {
+                if budget_covers_minimum {
+                    tracing::info!(
+                        event = "video_memory_admitted_at_minimum",
+                        route = request.route,
+                        backend = request.lane.as_key(),
+                        minimum_bytes = min.minimum_bytes,
+                        total_budget_bytes,
+                        basis = min.basis.as_key(),
+                        "live budget covers the resolved video minimum; selecting the optimized \
+                         composition instead of refusing (D4 / E5)"
+                    );
+                    return build_optimized_minimum_outcome(
+                        generator, &request, contract, runtime, min,
+                    );
+                }
+            }
             if native_cuda {
                 let phase = refusal_phases
                     .iter()
@@ -2721,6 +2980,16 @@ fn admit_video_generation_with_curves_and_profiles(
                      weights+headroom floor; the unwidened floor still fits, so the pre-existing \
                      load gate keeps owning refusal (sc-18814)"
                 );
+                if let Some(ref min) = resolved_minimum {
+                    record_video_minimum_guard_context(min, Some(runtime), Some(contract));
+                    if optimized_video_selection(contract, request.tier)
+                        .is_some_and(|sel| sel.strategy.is_optimized())
+                    {
+                        return build_optimized_minimum_outcome(
+                            generator, &request, contract, runtime, min,
+                        );
+                    }
+                }
                 return VideoAdmissionOutcome::default();
             }
             VideoAdmissionOutcome {

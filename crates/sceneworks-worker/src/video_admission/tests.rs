@@ -7231,4 +7231,424 @@ async fn video_admission_propagates_memory_context_from_spawn_blocking_thread() 
     );
 }
 
+#[test]
+fn mma4_d4_post_load_admits_optimized_composition_at_minimum_plus_one_and_keeps_legacy_refusal_at_minus_one(
+) {
+    // Use ltx_2_5 MLX bf16 distilled/conv, whose packaged measured optimized anchor is ~11.73 GB.
+    let anchors =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+    let opt = anchors
+        .optimized_anchor_for(&sceneworks_core::memory_anchor::ModelQuantKey::video(
+            "ltx_2_5",
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            "bf16",
+            Some(Ltx25TransformerVariant::Distilled),
+            Some(Ltx25Decoder::Conv),
+        ))
+        .expect("ltx_2_5 MLX bf16 distilled/conv optimized anchor");
+    let min_bytes = opt.measured_peak_bytes();
+
+    // Build a provider contract implementing every rung through BoundedTransformerResidency,
+    // whose resident weights (60 GiB) exceed a budget of `min_bytes + 1` so the ladder's own
+    // floor candidates all refuse — D4 must select the optimized composition instead of refusing!
+    let mut contract = with_load_shape(
+        ltx25_fixture_contract(&[
+            MemoryStrategy::StagedResidency,
+            MemoryStrategy::BoundedDecode,
+            MemoryStrategy::BoundedAttention,
+            MemoryStrategy::BoundedTransformerResidency,
+        ]),
+        LoadShape::DeferredMaterialization,
+    );
+    contract.asset_facts.base_bytes = 60 * GIB;
+    contract.asset_facts.conditioning_bytes = 4 * GIB;
+    contract.asset_facts.transformer_bytes = 56 * GIB;
+    let generator = fixture_generator(Some(contract));
+
+    let make_req = |budget_bytes: u64| {
+        let mut req = inputs(145, None, 18 * GIB);
+        req.model_id = "ltx_2_5";
+        req.model_family = "ltx-video";
+        req.route = "ltx_2_5";
+        req.tier = MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        };
+        req.transformer_variant = Some(Ltx25TransformerVariant::Distilled);
+        req.decoder = Some(Ltx25Decoder::Conv);
+        req.width = 1280;
+        req.height = 704;
+        req.frames = 145;
+        req.fps = 24;
+        req.runtime = Some(VideoRuntimeMemoryState {
+            budget: gen_core::MemoryBudget {
+                total_bytes: budget_bytes,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            cache_state: gen_core::MemoryCacheState::Cold,
+            load_policy: gen_core::OffloadPolicy::Resident,
+            provider_resident_bytes: 0,
+        });
+        req
+    };
+
+    assert!(
+        packaged_video_evidence_covers_request(&generator, &make_req(min_bytes + 1)),
+        "fixture must exercise the real ladder -> D4 override path, not fail-open"
+    );
+
+    // At minimum + 1: D4 admits with the optimized composition (zero refusal!).
+    let admitted = admit_video_generation(&generator, make_req(min_bytes + 1));
+    assert!(
+        admitted.refusal.is_none(),
+        "D4: budget at minimum + 1 must never refuse: {:?}",
+        admitted.refusal
+    );
+    let ctx = admitted
+        .context
+        .expect("admitted at minimum + 1 must carry a MemoryRunContext");
+    assert_eq!(
+        ctx.selection.strategy,
+        MemoryStrategy::BoundedTransformerResidency,
+        "when budget covers only the minimum, admission must select the optimized composition"
+    );
+    assert!(
+        admitted.memory.is_some(),
+        "optimized composition must attach GenerationMemory knobs"
+    );
+
+    // At minimum - 1: below minimum, so today's refusal rule refuses unchanged!
+    let refused = admit_video_generation(&generator, make_req(min_bytes - 1));
+    assert!(
+        refused.refusal.is_some(),
+        "below minimum where today's ladder refuses must keep refusing"
+    );
+}
+
+#[tokio::test]
+async fn mma4_ac2_wan_and_ltx_fail_open_below_minimum_record_memory_context_and_stamp_strategy() {
+    use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
+
+    struct CriticalProbe(u64);
+    impl MemoryProbe for CriticalProbe {
+        fn sample(&self) -> MemorySample {
+            MemorySample {
+                pressure: MemoryPressureLevel::Critical,
+                footprint_bytes: self.0,
+            }
+        }
+    }
+
+    // 1. LTX-2.3 MLX q8 in `image_to_video` mode hits the fail-open branch
+    //    (`video_admission.rs:2382-2423`) because packaged evidence only covers T2V.
+    let anchors =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+    let ltx_opt = anchors
+        .optimized_anchor_for(&sceneworks_core::memory_anchor::ModelQuantKey::video(
+            "ltx_2_3",
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            "q8",
+            None,
+            None,
+        ))
+        .expect("ltx_2_3 MLX q8 optimized anchor");
+
+    let mut ltx_i2v = inputs(177, None, 18 * GIB);
+    ltx_i2v.mode = "image_to_video";
+    ltx_i2v.reference_count = 1;
+    ltx_i2v.reference_shape = "image";
+    ltx_i2v.width = 704;
+    ltx_i2v.height = 1280;
+    ltx_i2v.frames = 177;
+    let ltx_min = resolve_video_request_minimum(&ltx_i2v)
+        .expect("cross-mode LTX I2V resolves minimum from model quant");
+    assert!(ltx_min.minimum_bytes >= ltx_opt.measured_peak_bytes());
+
+    ltx_i2v.runtime = Some(VideoRuntimeMemoryState {
+        budget: gen_core::MemoryBudget {
+            total_bytes: ltx_min.minimum_bytes - 1,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        },
+        cache_state: gen_core::MemoryCacheState::Cold,
+        load_policy: gen_core::OffloadPolicy::Resident,
+        provider_resident_bytes: 0,
+    });
+
+    let generator = fixture_generator(Some(fixture_contract(
+        20,
+        4,
+        &[MemoryStrategy::StagedResidency],
+    )));
+    assert!(
+        !packaged_video_evidence_covers_request(&generator, &ltx_i2v),
+        "LTX I2V must hit the fail-open branch at video_admission.rs:2382"
+    );
+
+    let session = crate::memory_guard::MlxMemoryGuardSession::start(
+        "job-ac2-ltx",
+        "mlx-worker-1",
+        crate::memory_guard::JobMemoryContext::default(),
+        std::sync::Arc::new(CriticalProbe(80 * GIB)),
+        std::time::Duration::from_millis(5),
+        None,
+    );
+    let handle = session.handle();
+    for _ in 0..40 {
+        if handle.is_oom_triggered() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let outcome = crate::memory_guard::with_active_memory_guard(Some(handle), async move {
+        admit_video_generation(&generator, ltx_i2v)
+    })
+    .await;
+    let (oom, _) = session.finish();
+    let oom = oom.expect("guard captured memory context");
+    assert_eq!(oom.minimum_bytes, Some(ltx_min.minimum_bytes));
+    assert_eq!(oom.budget_bytes, Some(ltx_min.minimum_bytes - 1));
+    assert!(
+        outcome.refusal.is_none(),
+        "AC2: fail-open LTX below minimum must never be newly refused"
+    );
+    let ctx = outcome
+        .context
+        .expect("AC2: fail-open LTX below minimum must build an optimized MemoryRunContext");
+    assert_eq!(ctx.selection.strategy, MemoryStrategy::StagedResidency);
+
+    // Verify canonical stamp writer records rung, minimumBytes, and minimumBasis.
+    let mut raw_settings = sceneworks_core::contracts::JsonObject::new();
+    sceneworks_core::admission::stamp_memory_strategy_rung_with_minimum(
+        &mut raw_settings,
+        ctx.selection.strategy,
+        "mlx",
+        None,
+        Some(ctx.predicted_peak_bytes),
+        Some(ltx_min.minimum_bytes),
+        Some(ltx_min.basis),
+    );
+    assert_eq!(
+        sceneworks_core::admission::memory_decision_rung(&raw_settings).as_deref(),
+        Some("staged_residency")
+    );
+    assert_eq!(
+        raw_settings["memoryStrategy"]["minimumBytes"].as_u64(),
+        Some(ltx_min.minimum_bytes)
+    );
+    assert_eq!(
+        raw_settings["memoryStrategy"]["minimumBasis"].as_str(),
+        Some(ltx_min.basis.as_key())
+    );
+
+    // 2. Wan 2.2 fail-open below minimum with an injected optimized anchor: runs without refusal,
+    //    records active job memory context even with no contract, and resolves minimum for stamping.
+    let mut wan_store = anchors.clone();
+    let mut wan_anchor = wan_store
+        .anchors
+        .iter()
+        .find(|a| a.geometry.frames > 1)
+        .expect("video anchor template")
+        .clone();
+    wan_anchor.id = "wan_2_2:mlx:q4:base:base:ac2-wan:imc-01".to_owned();
+    wan_anchor.model_quant_id = Some("wan_2_2:mlx:q4".to_owned());
+    wan_anchor.model_id = "wan_2_2".to_owned();
+    wan_anchor.model_family = "wan-video".to_owned();
+    wan_anchor.route = "wan2_2_ti2v_5b".to_owned();
+    wan_anchor.provider = "wan2_2_ti2v_5b".to_owned();
+    wan_anchor.backend = sceneworks_core::memory_anchor::AnchorBackend::Mlx;
+    wan_anchor.tier = "q4".to_owned();
+    wan_anchor.transformer_variant = None;
+    wan_anchor.decoder = None;
+    wan_anchor.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+    wan_anchor.mode = "text_to_video".to_owned();
+    wan_anchor.overlay = None;
+    wan_anchor.reference_count = 0;
+    wan_anchor.underived_reason = None;
+    wan_anchor.geometry = sceneworks_core::memory_anchor::AnchorGeometry {
+        width: 832,
+        height: 480,
+        frames: 121,
+        fps: None,
+    };
+    wan_anchor.phase_active_peak_bytes = sceneworks_core::memory_anchor::AnchorPhaseBytes {
+        conditioning: 10 * GIB,
+        denoise: 16 * GIB,
+        decode: 12 * GIB,
+    };
+    wan_anchor.phase_allocator_envelope_bytes = Some(wan_anchor.phase_active_peak_bytes);
+    wan_anchor.overall_allocator_envelope_bytes = 16 * GIB;
+    wan_store.anchors.push(wan_anchor);
+
+    let wan_session = crate::memory_guard::MlxMemoryGuardSession::start(
+        "job-ac2-wan",
+        "mlx-worker-1",
+        crate::memory_guard::JobMemoryContext::default(),
+        std::sync::Arc::new(CriticalProbe(30 * GIB)),
+        std::time::Duration::from_millis(5),
+        None,
+    );
+    let wan_handle = wan_session.handle();
+    for _ in 0..40 {
+        if wan_handle.is_oom_triggered() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let (wan_outcome, wan_min) =
+        crate::memory_guard::with_active_memory_guard(Some(wan_handle), async move {
+            with_injected_exceeded_bound_store(wan_store, || {
+                let mut wan_req = inputs(121, None, 18 * GIB);
+                wan_req.model_id = "wan_2_2";
+                wan_req.model_family = "wan-video";
+                wan_req.route = "wan2_2_ti2v_5b";
+                wan_req.tier = MemoryNumericTier {
+                    precision: gen_core::Precision::Bf16,
+                    quant: Some(gen_core::Quant::Q4),
+                    component_precision_floors: &[],
+                };
+                wan_req.transformer_variant = None;
+                wan_req.decoder = None;
+                wan_req.width = 832;
+                wan_req.height = 480;
+                wan_req.frames = 121;
+                wan_req.runtime = Some(VideoRuntimeMemoryState {
+                    budget: gen_core::MemoryBudget {
+                        total_bytes: 16 * GIB - 1,
+                        committed_bytes: 0,
+                        reclaimable_bytes: 0,
+                        reserved_headroom_bytes: 0,
+                    },
+                    cache_state: gen_core::MemoryCacheState::Cold,
+                    load_policy: gen_core::OffloadPolicy::Resident,
+                    provider_resident_bytes: 0,
+                });
+                let min = resolve_video_request_minimum(&wan_req).expect("Wan minimum resolves");
+                let contractless = fixture_generator(None);
+                let outcome = admit_video_generation(&contractless, wan_req);
+                (outcome, min)
+            })
+        })
+        .await;
+    let (wan_oom, _) = wan_session.finish();
+    let wan_oom = wan_oom.expect("Wan fail-open path must record active memory context");
+    assert!(wan_outcome.refusal.is_none());
+    assert_eq!(wan_oom.minimum_bytes, Some(16 * GIB));
+    assert_eq!(wan_oom.budget_bytes, Some(16 * GIB - 1));
+    assert_eq!(wan_min.minimum_bytes, 16 * GIB);
+    assert_eq!(
+        wan_min.basis,
+        sceneworks_core::admission::EvidenceBasis::Measured
+    );
+}
+
+#[test]
+fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_at_minus_one() {
+    use sceneworks_core::admission::{
+        BudgetDomain, ComputedMinimum, EvidenceBasis, MinimumJobKind, MinimumReserveRule,
+    };
+
+    // Anchor-backed Mochi minimum on MLX: even when Mochi's legacy on-disk formula
+    // (20 GiB weights + ~60 GiB untiled decode + reserve) exceeds a 32 GiB Mac, D4 admits
+    // whenever usable unified memory covers the minimum (minimum + 1 MiB) and delegates to
+    // today's on-disk refusal rule at minimum - 1 MiB (E10).
+    let reserve_bytes = crate::admission::budget::mlx_unified_reserve_bytes(32.0);
+    let mochi_min = ComputedMinimum {
+        job_kind: MinimumJobKind::Video,
+        model_id: "mochi_1".to_owned(),
+        tier: "q4".to_owned(),
+        backend: "mlx".to_owned(),
+        domain: BudgetDomain::UnifiedMemory,
+        minimum_bytes: 32 * GIB - reserve_bytes,
+        basis: EvidenceBasis::Measured,
+        source_anchor_id: Some("mochi_1:mlx:q4:fixture".to_owned()),
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    };
+    let at_plus_one = crate::mlx_fit_gate::MlxMemoryBudget {
+        total_gb: (32 * GIB + 1024 * 1024) as f64 / (GIB as f64),
+    };
+    let at_minus_one = crate::mlx_fit_gate::MlxMemoryBudget {
+        total_gb: (32 * GIB - 1024 * 1024) as f64 / (GIB as f64),
+    };
+    assert!(
+        crate::mlx_fit_gate::mochi_fit_error_with_minimum(
+            "mochi_1",
+            20 * GIB,
+            151,
+            848,
+            480,
+            Some(at_plus_one),
+            Some(&mochi_min),
+        )
+        .is_none(),
+        "D4: Mochi above anchor minimum must admit without refusal"
+    );
+    assert!(
+        crate::mlx_fit_gate::mochi_fit_error_with_minimum(
+            "mochi_1",
+            20 * GIB,
+            151,
+            848,
+            480,
+            Some(at_minus_one),
+            Some(&mochi_min),
+        )
+        .is_some(),
+        "E10: Mochi below minimum must delegate to today's on-disk refusal rule"
+    );
+
+    // Candle D4 boundary helper: anchor-backed minimum supersedes at minimum + 1 and delegates at
+    // minimum - 1; a pre-campaign `Floor` (SVD 18 GiB) never suppresses over-envelope checks.
+    let candle_min = ComputedMinimum {
+        job_kind: MinimumJobKind::Video,
+        model_id: "svd".to_owned(),
+        tier: "fp16".to_owned(),
+        backend: "candle".to_owned(),
+        domain: BudgetDomain::DeviceVram,
+        minimum_bytes: 16 * GIB,
+        basis: EvidenceBasis::Measured,
+        source_anchor_id: Some("svd:candle:fp16:fixture".to_owned()),
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    };
+    // Dedicated VRAM reserve is 2 GiB, so 18 GiB free -> 16 GiB usable.
+    assert!(crate::admission::video::video_minimum_covers_candle_budget(
+        Some(&candle_min),
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 18.0 + 1e-4,
+            total_gb: 24.0,
+        }),
+    ));
+    assert!(
+        !crate::admission::video::video_minimum_covers_candle_budget(
+            Some(&candle_min),
+            Some(crate::fit_gate::VramBudget {
+                free_gb: 18.0 - 1e-4,
+                total_gb: 24.0,
+            }),
+        )
+    );
+    let mut svd_floor = candle_min;
+    svd_floor.basis = EvidenceBasis::Floor;
+    assert!(
+        !crate::admission::video::video_minimum_covers_candle_budget(
+            Some(&svd_floor),
+            Some(crate::fit_gate::VramBudget {
+                free_gb: 30.0,
+                total_gb: 32.0,
+            }),
+        ),
+        "SVD pre-campaign Floor must never suppress over-envelope 32 GiB card validation"
+    );
+}
+
 mod carrier_contracts;

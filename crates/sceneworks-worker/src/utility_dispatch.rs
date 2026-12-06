@@ -681,6 +681,7 @@ fn pre_guard_failure_label(job_type: &JobType) -> &'static str {
         JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge => {
             "Video generation failed."
         }
+        JobType::VideoUpscale => "Video upscale failed.",
         JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
         JobType::TrainingCaption => "Training captioning failed.",
         _ => "Job admission refused.",
@@ -2731,5 +2732,501 @@ mod minimum_admission_pre_guard_tests {
             matches!(decision, PreGuardDecision::Fits { live_budget_bytes, .. } if live_budget_bytes == 9 * GIB),
             "reclaimable cached generator residency must credit live headroom without eviction, got {decision:?}"
         );
+    }
+
+    fn mma4_video_fixture_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
+        use sceneworks_core::memory_anchor::{
+            AnchorBackend, AnchorGeometry, AnchorPhaseBytes, AnchorRole, ArchitectureFacts,
+            ComponentBytes,
+        };
+        let mut store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+            .expect("packaged store")
+            .clone();
+        let template = store
+            .anchors
+            .iter()
+            .find(|a| a.geometry.frames > 1)
+            .expect("video anchor template")
+            .clone();
+        let make_anchor = |model_id: &str,
+                           family: &str,
+                           backend: AnchorBackend,
+                           tier: &str,
+                           mode: &str,
+                           w: u32,
+                           h: u32,
+                           f: u32,
+                           peak: u64| {
+            let mut a = template.clone();
+            a.id = format!(
+                "{model_id}:{}:{tier}:base:base:mma4-fixture:imc-01",
+                backend.as_key()
+            );
+            a.model_quant_id = Some(format!("{model_id}:{}:{tier}", backend.as_key()));
+            a.model_id = model_id.to_owned();
+            a.model_family = family.to_owned();
+            a.route = model_id.to_owned();
+            a.provider = model_id.to_owned();
+            a.backend = backend;
+            a.tier = tier.to_owned();
+            a.transformer_variant = None;
+            a.decoder = None;
+            a.anchor_role = Some(AnchorRole::Optimized);
+            a.mode = mode.to_owned();
+            a.overlay = None;
+            a.reference_count = 0;
+            a.underived_reason = None;
+            a.geometry = AnchorGeometry {
+                width: w,
+                height: h,
+                frames: f,
+                fps: None,
+            };
+            a.phase_active_peak_bytes = AnchorPhaseBytes {
+                conditioning: peak / 2,
+                denoise: peak,
+                decode: peak * 3 / 4,
+            };
+            a.phase_allocator_envelope_bytes = Some(a.phase_active_peak_bytes);
+            a.overall_allocator_envelope_bytes = peak;
+            a.component_bytes = Some(ComponentBytes {
+                conditioning: 4_000_000_000,
+                transformer: 10_000_000_000,
+                decoder: 1_000_000_000,
+            });
+            a.architecture_facts = Some(ArchitectureFacts {
+                attention_heads: Some(32),
+                head_dim: Some(128),
+                transformer_blocks: Some(40),
+                patch_size: Some(2),
+                latent_channels: Some(16),
+                vae_spatial_scale: Some(8),
+                vae_temporal_scale: Some(4),
+                activation_dtype_width: Some(2),
+            });
+            a
+        };
+        store.anchors.push(make_anchor(
+            "wan_2_2",
+            "wan-video",
+            AnchorBackend::Mlx,
+            "q4",
+            "text_to_video",
+            832,
+            480,
+            121,
+            16 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "wan_2_2_t2v_14b",
+            "wan-video",
+            AnchorBackend::Candle,
+            "q8",
+            "text_to_video",
+            1280,
+            720,
+            81,
+            24 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "minimax_h3",
+            "minimax_h3",
+            AnchorBackend::Candle,
+            "q4",
+            "text_to_video",
+            1344,
+            768,
+            124,
+            36 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "wan_2_2_vace_fun_14b",
+            "wan-video",
+            AnchorBackend::Candle,
+            "bf16",
+            "replace_person",
+            832,
+            480,
+            81,
+            48 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "mochi_1",
+            "mochi",
+            AnchorBackend::Mlx,
+            "q4",
+            "text_to_video",
+            848,
+            480,
+            151,
+            28 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "mochi_1",
+            "mochi",
+            AnchorBackend::Candle,
+            "q4",
+            "text_to_video",
+            848,
+            480,
+            151,
+            28 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "svd",
+            "svd",
+            AnchorBackend::Mlx,
+            "fp16",
+            "image_to_video",
+            1024,
+            576,
+            25,
+            16 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "seedvr2_upscaler",
+            "seedvr2",
+            AnchorBackend::Mlx,
+            "fp16",
+            "video_upscale",
+            1920,
+            1080,
+            64,
+            14 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "seedvr2_upscaler",
+            "seedvr2",
+            AnchorBackend::Candle,
+            "fp16",
+            "video_upscale",
+            1920,
+            1080,
+            64,
+            14 * GIB,
+        ));
+        store
+    }
+
+    fn single_domain_budget(
+        backend: &'static str,
+        domain: BudgetDomain,
+        total_bytes: u64,
+        committed_bytes: u64,
+        reserve_bytes: u64,
+    ) -> crate::admission::image::SnapshotBackendBudget {
+        crate::admission::image::SnapshotBackendBudget::single(
+            backend,
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(domain, total_bytes, committed_bytes, 0, reserve_bytes),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        )
+    }
+
+    #[test]
+    fn mma4_ac1_svd_below_minimum_refuses_before_source_guard_and_admits_above_or_when_legacy_allows(
+    ) {
+        let mut svd_job = stub_job(
+            JobType::VideoGenerate,
+            json!({
+                "model": "svd",
+                "mode": "image_to_video",
+                "width": 1024,
+                "height": 576,
+                "advanced": { "numFrames": 25, "decodeChunkSize": 8, "steps": 25 }
+            }),
+        );
+
+        // 16 GiB GPU: below SVD's 18 GiB minimum AND refused by today's SVD rule -> refused BEFORE
+        // source guard, downloader, evictor, or handler ever runs (AC1).
+        let gpu_16gb =
+            single_domain_budget("candle", BudgetDomain::DeviceVram, 16 * GIB, 0, 2 * GIB);
+        let refusal = execute_pre_guard_sequence_with_stubs(
+            &mut svd_job,
+            "candle",
+            1,
+            &gpu_16gb,
+            |_job| panic!("AC1 violation: source guard must NEVER run on SVD early refusal"),
+            |_job| panic!("AC1 violation: downloader must NEVER run on SVD early refusal"),
+            |_job| panic!("AC1 violation: evictor must NEVER run on SVD early refusal"),
+            |_job| panic!("AC1 violation: handler must NEVER run on SVD early refusal"),
+        )
+        .expect_err("16 GiB Candle SVD job must be refused before source guard");
+
+        assert_eq!(refusal.model.as_deref(), Some("svd"));
+        assert_eq!(refusal.tier.as_deref(), Some("fp16"));
+        assert_eq!(refusal.backend.as_deref(), Some("candle"));
+        assert_eq!(refusal.minimum_bytes, Some(18 * GIB));
+        assert_eq!(refusal.budget_bytes, Some(16 * GIB));
+        assert_eq!(refusal.basis, Some(EvidenceBasis::Floor));
+        assert!(refusal.message.contains("model=svd"), "{}", refusal.message);
+        assert!(refusal.message.contains("tier=fp16"), "{}", refusal.message);
+        assert!(
+            refusal.message.contains("backend=candle"),
+            "{}",
+            refusal.message
+        );
+        assert!(
+            refusal.message.contains("basis=floor"),
+            "{}",
+            refusal.message
+        );
+
+        // 24 GiB GPU busy (12 GiB free -> below 18 GiB minimum, but 24 GiB physical card is
+        // ADMITTED by today's SVD rule): D8 mandates Warn, NOT refusal!
+        let busy_24gb = single_domain_budget(
+            "candle",
+            BudgetDomain::DeviceVram,
+            24 * GIB,
+            12 * GIB,
+            2 * GIB,
+        );
+        let decision = evaluate_worker_pre_guard_minimum_with_budget(
+            &svd_job.job_type,
+            &svd_job.payload,
+            "candle",
+            1,
+            sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            &busy_24gb,
+        );
+        assert!(
+            matches!(decision, PreGuardDecision::Warn { .. }),
+            "busy 24 GiB card admitted by today's SVD rule must warn, not refuse (D8): {decision:?}"
+        );
+
+        // 1 byte above SVD minimum -> Fits (no warning, no refusal).
+        let above_min =
+            single_domain_budget("candle", BudgetDomain::DeviceVram, 18 * GIB + 1, 0, 0);
+        let fits = evaluate_worker_pre_guard_minimum_with_budget(
+            &svd_job.job_type,
+            &svd_job.payload,
+            "candle",
+            1,
+            sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            &above_min,
+        );
+        assert!(matches!(fits, PreGuardDecision::Fits { .. }), "{fits:?}");
+
+        // MLX SVD (no legacy SVD refusal rule) at minimum - 1 -> Warn, at minimum + 1 -> Fits.
+        let fixture = mma4_video_fixture_store();
+        let mlx_below =
+            single_domain_budget("mlx", BudgetDomain::UnifiedMemory, 16 * GIB - 1, 0, 0);
+        let mlx_above =
+            single_domain_budget("mlx", BudgetDomain::UnifiedMemory, 16 * GIB + 1, 0, 0);
+        assert!(matches!(
+            evaluate_worker_pre_guard_minimum_with_budget(
+                &svd_job.job_type,
+                &svd_job.payload,
+                "mlx",
+                1,
+                Some(&fixture),
+                &mlx_below,
+            ),
+            PreGuardDecision::Warn { .. }
+        ));
+        assert!(matches!(
+            evaluate_worker_pre_guard_minimum_with_budget(
+                &svd_job.job_type,
+                &svd_job.payload,
+                "mlx",
+                1,
+                Some(&fixture),
+                &mlx_above,
+            ),
+            PreGuardDecision::Fits { .. }
+        ));
+    }
+
+    #[test]
+    fn mma4_ac1_fail_closed_video_families_warn_before_source_guard_at_minus_one_and_fit_at_plus_one(
+    ) {
+        let fixture = mma4_video_fixture_store();
+        let registry = crate::admission::MinimumRegistry::default_providers();
+
+        // H3, SCAIL-2, and VACE-Fun: all three are fail-closed families whose legacy refusal reads
+        // weights/loaded contract, so pre-guard warns at minimum - 1 and fits at minimum + 1.
+        let cases = [
+            (
+                "minimax_h3",
+                json!({ "model": "minimax_h3", "mode": "text_to_video", "width": 1344, "height": 768, "frames": 124, "variant": "q4" }),
+            ),
+            (
+                "scail2_14b",
+                json!({ "model": "scail2_14b", "mode": "animate_character", "width": 832, "height": 480, "frames": 77, "variant": "q4" }),
+            ),
+            (
+                "wan_2_2_vace_fun_14b",
+                json!({ "model": "wan_2_2_vace_fun_14b", "mode": "replace_person", "width": 832, "height": 480, "frames": 81, "variant": "bf16" }),
+            ),
+        ];
+
+        for (label, payload_json) in cases {
+            let payload = payload_json.as_object().cloned().unwrap();
+            let ctx = crate::admission::MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &payload,
+                "candle",
+                Some(&fixture),
+            );
+            let min = registry
+                .compute(&ctx)
+                .resolved()
+                .unwrap_or_else(|| panic!("{label} must resolve a video minimum"))
+                .clone();
+
+            let plus_one = single_domain_budget(
+                "candle",
+                BudgetDomain::DeviceVram,
+                min.minimum_bytes + 1,
+                0,
+                0,
+            );
+            let minus_one = single_domain_budget(
+                "candle",
+                BudgetDomain::DeviceVram,
+                min.minimum_bytes - 1,
+                0,
+                0,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &JobType::VideoGenerate,
+                        &payload,
+                        "candle",
+                        1,
+                        Some(&fixture),
+                        &plus_one,
+                    ),
+                    PreGuardDecision::Fits { .. }
+                ),
+                "{label} at minimum + 1 must Fit"
+            );
+            match evaluate_worker_pre_guard_minimum_with_budget(
+                &JobType::VideoGenerate,
+                &payload,
+                "candle",
+                1,
+                Some(&fixture),
+                &minus_one,
+            ) {
+                PreGuardDecision::Warn { warning, .. } => {
+                    assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+                    assert_eq!(warning.minimum_bytes, min.minimum_bytes);
+                    assert_eq!(warning.budget_bytes, min.minimum_bytes - 1);
+                }
+                other => panic!(
+                    "{label} below minimum must Warn before source guard (never refuse pre-guard, AC1): {other:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn mma4_all_video_routes_pre_guard_boundaries_at_plus_one_and_minus_one() {
+        let fixture = mma4_video_fixture_store();
+        let registry = crate::admission::MinimumRegistry::default_providers();
+
+        let cases: [(&str, JobType, &'static str, BudgetDomain, serde_json::Value); 7] = [
+            (
+                "wan_2_2_mlx",
+                JobType::VideoGenerate,
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                json!({ "model": "wan_2_2", "mode": "text_to_video", "width": 832, "height": 480, "frames": 121, "variant": "q4" }),
+            ),
+            (
+                "ltx_2_3_mlx",
+                JobType::VideoGenerate,
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                json!({ "model": "ltx_2_3", "mode": "text_to_video", "width": 768, "height": 512, "frames": 177, "variant": "q8" }),
+            ),
+            (
+                "ltx_2_5_mlx",
+                JobType::VideoGenerate,
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                json!({ "model": "ltx_2_5", "mode": "text_to_video", "width": 768, "height": 512, "frames": 145, "variant": "bf16", "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" } }),
+            ),
+            (
+                "mochi_mlx",
+                JobType::VideoGenerate,
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                json!({ "model": "mochi_1", "mode": "text_to_video", "width": 848, "height": 480, "frames": 151, "variant": "q4" }),
+            ),
+            (
+                "comfyui_wan_candle",
+                JobType::VideoGenerate,
+                "candle",
+                BudgetDomain::DeviceVram,
+                json!({ "model": "external_base_wan_custom", "mode": "text_to_video", "width": 1280, "height": 720, "frames": 81, "variant": "q8", "modelManifestEntry": { "id": "external_base_wan_custom", "family": "wan-video", "sizeBytes": 16_000_000_000u64 } }),
+            ),
+            (
+                "video_upscale_mlx",
+                JobType::VideoUpscale,
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                json!({ "targetWidth": 1920, "targetHeight": 1080, "frames": 64 }),
+            ),
+            (
+                "video_upscale_candle",
+                JobType::VideoUpscale,
+                "candle",
+                BudgetDomain::DeviceVram,
+                json!({ "targetWidth": 1920, "targetHeight": 1080, "frames": 64 }),
+            ),
+        ];
+
+        for (label, job_type, backend, domain, payload_json) in cases {
+            let payload = payload_json.as_object().cloned().unwrap();
+            let ctx = crate::admission::MinimumLookupContext::new(
+                &job_type,
+                &payload,
+                backend,
+                Some(&fixture),
+            );
+            let min = registry
+                .compute(&ctx)
+                .resolved()
+                .unwrap_or_else(|| panic!("{label} must resolve a video minimum"))
+                .clone();
+
+            let plus_one = single_domain_budget(backend, domain, min.minimum_bytes + 1, 0, 0);
+            let minus_one = single_domain_budget(backend, domain, min.minimum_bytes - 1, 0, 0);
+
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type,
+                        &payload,
+                        backend,
+                        1,
+                        Some(&fixture),
+                        &plus_one,
+                    ),
+                    PreGuardDecision::Fits { .. }
+                ),
+                "{label} at minimum + 1 must Fit"
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type,
+                        &payload,
+                        backend,
+                        1,
+                        Some(&fixture),
+                        &minus_one,
+                    ),
+                    PreGuardDecision::Warn { .. }
+                ),
+                "{label} at minimum - 1 must Warn before source guard (never refuse pre-guard)"
+            );
+        }
     }
 }

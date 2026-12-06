@@ -27,9 +27,9 @@ pub use budget::{
     MarginPolicy, MemoryBudgetSnapshot,
 };
 pub use decision::{
-    memory_decision_rung, stamp_memory_decision, stamp_memory_strategy_rung, AdmissionDecision,
-    AdmissionRefusal, AdmissionRequest, AdmittedPlan, MemoryWarning, MemoryWarningPhase,
-    MEMORY_STRATEGY_KEY,
+    memory_decision_rung, stamp_memory_decision, stamp_memory_strategy_rung,
+    stamp_memory_strategy_rung_with_minimum, AdmissionDecision, AdmissionRefusal, AdmissionRequest,
+    AdmittedPlan, MemoryWarning, MemoryWarningPhase, MEMORY_STRATEGY_KEY,
 };
 pub use features::{
     discover_equivalent_candidates, parse_strategy_rung_key, strategy_rung_key, CandidateFeature,
@@ -37,10 +37,12 @@ pub use features::{
 };
 pub use minimum::{
     evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
-    evaluate_submit_capacity_with_minimum, ComputedMinimum, HostCapacity, ImageMinimumProvider,
-    IrisTrainingMinimumProvider, LegacyRefusalVerdict, MinimumJobKind, MinimumLookupContext,
-    MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
-    PreGuardRefusalEligibility, RefusalRuleContext, RefusalRuleProvider, SubmitCapacityDecision,
+    evaluate_submit_capacity_with_minimum, resolve_video_minimum_from_store, ComputedMinimum,
+    HostCapacity, ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict,
+    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
+    MinimumResolution, PreGuardDecision, PreGuardRefusalEligibility, RefusalRuleContext,
+    RefusalRuleProvider, ResolvedVideoAnchorMinimum, SubmitCapacityDecision, VideoMinimumProvider,
+    VideoMinimumQuery, SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{
