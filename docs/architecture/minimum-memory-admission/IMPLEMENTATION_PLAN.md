@@ -1,6 +1,6 @@
 # Minimum-memory admission: implementation plan
 
-**Status:** draft 0.7, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
+**Status:** draft 0.8, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
 Michael approves a reviewed draft, this plan becomes one SW feature written with a single `create_work`
 call, every item `ready`, with the `blocked_by` edges below.
 
@@ -294,19 +294,22 @@ optimization Michael declines as a user option is closed with his decision. A ta
 - **Goal:** on MLX, a job that exhausts memory ends as a typed out-of-memory job failure while the worker
   and the machine stay up (REQUIREMENTS E12): a derived MLX memory limit that leaves the OS reserve, a
   cache limit, an in-process guard that stops the job through its cancel flag when system memory pressure
-  turns critical, and the last-resort termination D13 decides.
+  turns critical, and the last-resort restart of the MLX worker process D13 decides (never the app or
+  the API).
 - **Acceptance:**
   - With a stubbed pressure source turning critical mid-job, the job stops at its next engine eval point,
     fails with the typed out-of-memory error naming peak footprint, minimum and budget, the worker drops
     its cached models, and the next job runs.
   - The derived default MLX limit equals unified memory less the OS reserve; a user's Settings ceiling
     still overrides it.
-  - (D13 (a)) With the stub held critical past the grace period after the cancel, the desktop app
-    terminates and restarts the worker sidecar, and the job fails with the same error.
+  - With the stub held critical past the grace period after the cancel, the desktop app terminates and
+    restarts the MLX worker process only; the API and desktop app keep their process ids, and the job fails
+    with the same error.
 - **Inherits:** E5, E10, E12.
 - **Touches:** `crates/sceneworks-worker/src/generator_cache.rs` (derived limit `:840-866`, cache limit);
   new `crates/sceneworks-worker/src/memory_guard.rs` (footprint and pressure reader, cancel); the job
-  error type and failure text; `apps/desktop/src/setup.rs` (last-resort watch, restart, failure text).
+  error type and failure text; `apps/desktop/src/setup.rs` (last-resort watch on the `mlx_worker` child, restart through the existing
+  worker supervisor, failure text).
 - **Blocked by:** none.
 - **Size:** ~900 lines.
 - **Validation:** unit tests with stubbed footprint and pressure sources; a real-weight check of the
@@ -339,7 +342,7 @@ feature branch one at a time. MMA-8, MMA-10 and MMA-11 can start at once.
 | D8 (no new refusals) | MMA-1 builds the warning path and the today's-refusal-rule seam end to end, including the app; MMA-3 to MMA-7 refuse below the minimum only where today's rule refuses, at the point REQUIREMENTS E3 names, and warn otherwise; the API never refuses on the minimum. |
 | D10 (a), made precise | MMA-3 down-tiers only to installed tiers after resolution, never below today's chooser. |
 | D11 (b), widened to speed | MMA-10 and the tasks it creates; a mirrored inference feature branch with interim pins; MMA-9 sets the final pin and re-captures model quants the tasks changed. |
-| D13 (open) | (a): MMA-11 includes the desktop last-resort termination. (b): MMA-11 drops its third criterion. |
+| D13 (a), worker only | MMA-11 terminates and restarts only the MLX worker process; never the app or the API. |
 | D12 (a) | Lanes whose refusal rule reads model files warn at submit and before the source guard, and refuse where they refuse today. |
 
 ## 5. Campaign size (MMA-9)

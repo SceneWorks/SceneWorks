@@ -1,6 +1,6 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.7, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
+**Status:** draft 0.8, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
 CodeGraph yet; items are created only after Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -226,8 +226,7 @@ LTX weights).
 Each decision lists the options and the recommendation the drafts carried. **Michael decided all eleven on
 2026-12-06:** the recommendation for D1–D6, D9 and D10; option (b) for D7; for D8 and D11 an answer outside
 the listed options, recorded under each. The requirements in §6 follow these decisions. D12, new in draft
-0.6, is decided (a). **D13 is new in draft 0.7 and open**; §6 follows its recommendation until Michael
-decides.
+0.6, is decided (a). D13, new in draft 0.7, is decided: restart the worker, never terminate the app.
 
 **D1 — Where the minimum lives.**
 - (a) *Recommended.* The checked-in anchor store `config/memory-anchors.json`. The store is packaged into the
@@ -366,6 +365,11 @@ engine eval can allocate a lot before it returns, so pressure can stay critical 
   app.
 - (b) Never terminate. Rely on the soft limit and the cooperative stop; a burst inside one eval can still
   freeze or panic the Mac.
+- **Decided: (a), worker only.** Michael: "Restart the worker, but never terminate the app." The MLX
+  worker is already its own process: the desktop app launches the API binary a second time in worker mode
+  (`SCENEWORKS_WORKER_ONLY=1`, `SCENEWORKS_GPU_ID=mlx`; `apps/desktop/src/setup.rs:84-87`, `:2300-2325`) and
+  supervises it. The last resort terminates that process only, and the supervisor restarts it. The desktop
+  app and the API sidecar are never terminated.
 
 ## 6. Requirements
 
@@ -645,7 +649,10 @@ on, as far as the author knows. So the worker bounds itself:
   point; no signal interrupts a Metal command buffer. The worker drops its cached models and the job fails
   with a typed out-of-memory error naming the peak footprint, the minimum and the budget. Pressure that is
   only elevated (swap without danger) does not stop a job.
-- **A last resort**, as D13 decides.
+- **A last resort (D13).** If pressure is still critical about 10 seconds after the cancel, the desktop
+  app terminates the MLX worker process, and only that process, and its supervisor restarts the worker.
+  The desktop app and the API sidecar keep running; the job fails with the same typed error. macOS itself
+  can still end any process under critical pressure; this guard exists to stop the job before that.
 
 This is a job failure, not a refusal: the job was admitted and ran, so ADM-7 and D8 are unaffected, and it
 is not a memory gate.
@@ -653,6 +660,8 @@ is not a memory gate.
 **Accept:**
 - With a stubbed pressure source turning critical mid-job, the job fails with the typed out-of-memory error
   at its next eval point, the worker stays up and the next job runs.
+- With the stub held critical past the grace period, the MLX worker process is terminated and restarted,
+  the API and desktop app processes keep their process ids, and the next job runs on the new worker.
 - On a CI Mac runner, a real-weight job sized above the runner's memory ends with that error and the
   runner's memory pressure returns to normal without a reboot.
 
