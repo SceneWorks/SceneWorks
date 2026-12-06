@@ -5323,10 +5323,11 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
             "rawvideo",
             "pipe:1",
         ]);
-        assert_eq!(
-            rgb,
-            vec![0; 9 * 3],
-            "A neighboring white shot must not enter the clip."
+        assert_eq!(rgb.len(), 9 * 3, "The clip must contain nine RGB frames.");
+        // FFmpeg builds can round YUV black a few levels above RGB zero.
+        assert!(
+            rgb.iter().all(|&component| component <= 4),
+            "A neighboring white shot must not enter the clip: {rgb:?}"
         );
         let pcm = decode(&["-vn", "-f", "s16le", "pipe:1"]);
         assert!(
@@ -5372,21 +5373,20 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
     let caption_path = format!("{prefix}/records/{record_id}/video-caption");
     let queue =
         json!({"expectedContentHash":hash, "model":QWEN4_35B_A3B_DESCRIBER_REPO, "variant":"q4"});
-    let route = if cfg!(target_os = "macos") {
-        TestPortableRoute::MlxMacos
+    let (route, native_capability) = if cfg!(target_os = "macos") {
+        (TestPortableRoute::MlxMacos, "mlx")
     } else if cfg!(windows) {
-        TestPortableRoute::CandleWindows
+        (TestPortableRoute::CandleWindows, "candle")
     } else {
-        TestPortableRoute::CandleLinux
+        (TestPortableRoute::CandleLinux, "candle")
     };
+    let capabilities = ["gpu", "prompt_refine", native_capability];
 
     let (status, failing) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{failing}");
     let failed_id = failing["id"].as_str().unwrap();
     let worker = "failing-motion-worker";
-    let claim =
-        claim_job_as_worker_on_route(&app, failed_id, worker, &["gpu", "prompt_refine"], route)
-            .await;
+    let claim = claim_job_as_worker_on_route(&app, failed_id, worker, &capabilities, route).await;
     let (status, failed) = request(
         app.clone(),
         "POST",
@@ -5471,9 +5471,7 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
             assert_eq!(status, StatusCode::OK, "{updated}");
         }
         let worker = format!("motion-worker-{index}");
-        let claim =
-            claim_job_as_worker_on_route(&app, job_id, &worker, &["gpu", "prompt_refine"], route)
-                .await;
+        let claim = claim_job_as_worker_on_route(&app, job_id, &worker, &capabilities, route).await;
         let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{job_id}/progress"),
             with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Caption ready.",
                 "workerId":worker,"result":{"refinedPrompt":generated}}), &claim)).await;
