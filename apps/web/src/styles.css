@@ -411,6 +411,19 @@
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
 }
 
+.catalog-review-tile {
+  display: grid;
+  align-content: start;
+  gap: var(--gap-1);
+  min-width: 0;
+}
+
+.catalog-review-tile > label {
+  align-items: center;
+  display: flex;
+  gap: var(--gap-1);
+}
+
 .catalog-thumbnail-card {
   background: var(--surface-2);
   border: 1px solid var(--border);

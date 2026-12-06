@@ -14,11 +14,15 @@ use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, Response, StatusCode};
 use axum::Json;
+use sceneworks_core::catalog_local_sources::{
+    canonical_source_directory, require_disjoint_catalog_paths, LOCAL_IMAGE_SOURCE_KIND,
+};
 use sceneworks_core::catalog_store::{
-    AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings, CatalogContractState,
-    CatalogError, CatalogFacet, CatalogProcessingControl, CatalogProcessingDesiredState,
-    CatalogProcessingLease, CatalogProcessingProgress, CatalogProcessingState, CatalogRecord,
-    CatalogRecordFilter, CatalogRecordReview, CatalogRegistry, CatalogReviewDecision,
+    AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings,
+    CatalogBulkReviewResult, CatalogContractState, CatalogError, CatalogFacet,
+    CatalogProcessingControl, CatalogProcessingDesiredState, CatalogProcessingLease,
+    CatalogProcessingProgress, CatalogProcessingState, CatalogRecord, CatalogRecordFilter,
+    CatalogRecordReview, CatalogRegistry, CatalogReviewDecision, CatalogReviewTarget,
     CatalogSavedView, CatalogSearchRequest, CatalogSourceConfig, CatalogStorageAccounting,
 };
 use sceneworks_core::contracts::{JobSnapshot, JobType};
@@ -40,6 +44,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::catalog_scan_supervisor::CatalogScanSpawn;
 use crate::{project_call, public_job_snapshot, ApiError, ApiJson, AppState};
+
+mod local_images;
+
+// Path overlap checks and registry mutations must observe one another. The
+// registry's existing disk lock still serializes its individual writes.
+static CATALOG_LOCATIONS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 const CATALOG_API_CONTRACT_VERSION: u32 = 1;
 const DEFAULT_QUERY_LIMIT: u32 = 50;
@@ -125,6 +135,15 @@ pub(crate) struct CatalogRecordReviewRequest {
     decision: CatalogReviewDecision,
     #[serde(default)]
     rejection_reason: Option<String>,
+    #[serde(default)]
+    expected_content_hash: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogBulkReviewRequest {
+    decision: CatalogReviewDecision,
+    records: Vec<CatalogReviewTarget>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +273,8 @@ pub(crate) struct CatalogCurationQueryResponse {
     contract_version: u32,
     items: Vec<CatalogRecord>,
     reviews: Vec<CatalogRecordReview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_undo_review: Option<bool>,
     next_cursor: Option<String>,
     total_count: Option<u64>,
 }
@@ -275,9 +296,56 @@ pub(crate) struct CatalogLifecycleResponse {
 }
 
 #[derive(Clone)]
-struct CatalogScanPlan {
-    source: PathBuf,
-    options: CatalogParquetScanOptions,
+enum CatalogScanPlan {
+    Parquet {
+        source: PathBuf,
+        options: CatalogParquetScanOptions,
+    },
+    LocalImages(PathBuf),
+}
+
+fn local_source(source: &CatalogSourceConfig) -> Option<&FsPath> {
+    (source.kind == LOCAL_IMAGE_SOURCE_KIND)
+        .then(|| source.paths.first().map(PathBuf::as_path))
+        .flatten()
+}
+
+fn validate_catalog_source_roots(
+    registry: &CatalogRegistry,
+    destination: &FsPath,
+    selected_source: Option<&FsPath>,
+) -> Result<(), CatalogError> {
+    let invalid = |error: std::io::Error| CatalogError::InvalidCatalog(error.to_string());
+    if let Some(source) = selected_source {
+        require_disjoint_catalog_paths(destination, source).map_err(invalid)?;
+        if let Some(config_root) = registry.registry_path().parent() {
+            require_disjoint_catalog_paths(config_root, source).map_err(invalid)?;
+        }
+    }
+    for attachment in registry.list()? {
+        if let Some(source) = selected_source {
+            require_disjoint_catalog_paths(&attachment.path, source).map_err(invalid)?;
+        }
+        if let Ok(catalog) = registry.open_attached(&attachment.id) {
+            if let Some(source) = catalog
+                .contract_state()?
+                .source_config
+                .as_ref()
+                .and_then(local_source)
+            {
+                require_disjoint_catalog_paths(destination, source).map_err(invalid)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn local_scan_pending() -> CatalogProcessingProgress {
+    CatalogProcessingProgress {
+        state: CatalogProcessingState::Running,
+        message: Some("Reading local images".to_owned()),
+        ..CatalogProcessingProgress::default()
+    }
 }
 
 pub(crate) async fn list_catalogs(
@@ -310,11 +378,27 @@ pub(crate) async fn create_catalog(
     let config_dir = state.settings.config_dir.clone();
     let scheduling_config_dir = config_dir.clone();
     let (response, scan_plan) = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.lock();
         let registry = CatalogRegistry::new(config_dir);
+        let source = request
+            .source_config
+            .as_ref()
+            .and_then(local_source)
+            .map(canonical_source_directory)
+            .transpose()
+            .map_err(|error| {
+                CatalogError::InvalidCatalog(format!("Cannot open local source folder: {error}"))
+            })?;
+        validate_catalog_source_roots(&registry, &request.path, source.as_deref())?;
         let catalog = registry.create_catalog(&request.path, request.name)?;
         let attached = registry.get(&catalog.descriptor().id)?;
         let contract_state = CatalogContractState {
             source_config: request.source_config,
+            processing: if source.is_some() {
+                local_scan_pending()
+            } else {
+                CatalogProcessingProgress::default()
+            },
             ..CatalogContractState::default()
         };
         if let Err(error) = catalog.set_contract_state(&contract_state) {
@@ -349,7 +433,17 @@ pub(crate) async fn attach_catalog(
     require_absolute_catalog_path(&request.path)?;
     let config_dir = state.settings.config_dir.clone();
     let response = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.lock();
         let registry = CatalogRegistry::new(config_dir);
+        validate_catalog_source_roots(&registry, &request.path, None)?;
+        let existing = registry.open_catalog(&request.path)?;
+        let source = existing.contract_state()?.source_config;
+        validate_catalog_source_roots(
+            &registry,
+            &request.path,
+            source.as_ref().and_then(local_source),
+        )?;
+        existing.close();
         let attached = registry.attach(request.path)?;
         let catalog = registry.open_attached(&attached.id)?;
         catalog_response(&attached, &catalog)
@@ -425,9 +519,21 @@ pub(crate) async fn curate_catalog(
             .iter()
             .map(|record| record.id.clone())
             .collect::<Vec<_>>();
+        let can_undo_review = if catalog
+            .contract_state()?
+            .source_config
+            .as_ref()
+            .and_then(local_source)
+            .is_some()
+        {
+            Some(catalog.has_local_review_undo()?)
+        } else {
+            None
+        };
         Ok(CatalogCurationQueryResponse {
             contract_version: CATALOG_API_CONTRACT_VERSION,
             reviews: catalog.record_reviews(&record_ids)?,
+            can_undo_review,
             items: page.records,
             next_cursor: page.next_cursor,
             total_count: page.total_count,
@@ -1323,10 +1429,44 @@ pub(crate) async fn review_catalog_record(
     let review = catalog_call(move || {
         CatalogRegistry::new(config_dir)
             .open_attached(&catalog_id)?
-            .set_record_review(&record_id, request.decision, request.rejection_reason)
+            .set_record_review_checked(
+                &CatalogReviewTarget {
+                    record_id,
+                    expected_content_hash: request.expected_content_hash,
+                },
+                request.decision,
+                request.rejection_reason,
+            )
     })
     .await?;
     Ok(Json(review))
+}
+
+pub(crate) async fn bulk_review_catalog_records(
+    State(state): State<AppState>,
+    Path(catalog_id): Path<String>,
+    ApiJson(request): ApiJson<CatalogBulkReviewRequest>,
+) -> Result<Json<CatalogBulkReviewResult>, ApiError> {
+    let result = catalog_call(move || {
+        CatalogRegistry::new(state.settings.config_dir.clone())
+            .open_attached(&catalog_id)?
+            .bulk_local_review(&request.records, request.decision)
+    })
+    .await?;
+    Ok(Json(result))
+}
+
+pub(crate) async fn undo_catalog_record_reviews(
+    State(state): State<AppState>,
+    Path(catalog_id): Path<String>,
+) -> Result<Json<CatalogBulkReviewResult>, ApiError> {
+    let result = catalog_call(move || {
+        CatalogRegistry::new(state.settings.config_dir.clone())
+            .open_attached(&catalog_id)?
+            .undo_local_review()
+    })
+    .await?;
+    Ok(Json(result))
 }
 
 pub(crate) async fn list_catalog_saved_views(
@@ -1399,7 +1539,7 @@ pub(crate) async fn catalog_record_thumbnail(
 ) -> Result<Response<Body>, ApiError> {
     const MAX_THUMBNAIL_BYTES: u64 = 32 * 1024 * 1024;
     let config_dir = state.settings.config_dir.clone();
-    let (bytes, content_type) = catalog_call(move || {
+    let (bytes, content_type, is_local) = catalog_call(move || {
         let catalog = CatalogRegistry::new(config_dir).open_attached(&catalog_id)?;
         let record = catalog.record_by_id(&record_id)?;
         let relative = record
@@ -1438,13 +1578,24 @@ pub(crate) async fn catalog_record_thumbnail(
             Some("gif") => "image/gif",
             _ => "application/octet-stream",
         };
-        Ok((std::fs::read(path)?, content_type))
+        let is_local = record
+            .metadata
+            .pointer("/localSource/relativePath")
+            .is_some();
+        Ok((std::fs::read(path)?, content_type, is_local))
     })
     .await?;
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "private, max-age=300")
+        .header(
+            header::CACHE_CONTROL,
+            if is_local {
+                "private, no-cache"
+            } else {
+                "private, max-age=300"
+            },
+        )
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(Body::from(bytes))
         .map_err(|error| ApiError::internal(format!("Catalog thumbnail response failed: {error}")))
@@ -1508,8 +1659,11 @@ pub(crate) async fn detach_catalog(
     Path(catalog_id): Path<String>,
 ) -> Result<Json<CatalogLifecycleResponse>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
-    let detached =
-        catalog_call(move || CatalogRegistry::new(config_dir).detach(&catalog_id)).await?;
+    let detached = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.lock();
+        CatalogRegistry::new(config_dir).detach(&catalog_id)
+    })
+    .await?;
     Ok(Json(CatalogLifecycleResponse {
         contract_version: CATALOG_API_CONTRACT_VERSION,
         id: detached.id,
@@ -1523,8 +1677,14 @@ pub(crate) async fn delete_catalog_on_disk(
     Path(catalog_id): Path<String>,
 ) -> Result<Json<CatalogLifecycleResponse>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
-    let deleted =
-        catalog_call(move || CatalogRegistry::new(config_dir).delete_on_disk(&catalog_id)).await?;
+    let deleted = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.lock();
+        let registry = CatalogRegistry::new(config_dir);
+        let attached = registry.get(&catalog_id)?;
+        validate_catalog_source_roots(&registry, &attached.path, None)?;
+        registry.delete_on_disk(&catalog_id)
+    })
+    .await?;
     Ok(Json(CatalogLifecycleResponse {
         contract_version: CATALOG_API_CONTRACT_VERSION,
         id: deleted.id,
@@ -1742,6 +1902,9 @@ async fn request_processing_state(
             }));
         }
         catalog.request_processing_control(expected_revision, desired_state)?;
+        if matches!(response_scan_plan, Some(CatalogScanPlan::LocalImages(_))) {
+            catalog.set_processing_progress(&local_scan_pending())?;
+        }
         Ok((catalog_response(&attached, &catalog)?, response_scan_plan))
     })
     .await?;
@@ -1813,6 +1976,17 @@ fn catalog_response(
     attached: &AttachedCatalog,
     catalog: &Catalog,
 ) -> Result<CatalogResponse, CatalogError> {
+    // A scheduled local scan can be waiting for a work slot. Status recovery
+    // uses the supervisor to restart interrupted work without clearing that intent.
+    if catalog
+        .contract_state()?
+        .source_config
+        .as_ref()
+        .and_then(local_source)
+        .is_some()
+    {
+        return catalog_response_unreconciled(attached, catalog, CatalogStorageMode::Exact);
+    }
     match CatalogProcessingLease::try_acquire(catalog) {
         Ok(lease) => {
             lease.reconcile_interrupted(catalog)?;
@@ -1955,7 +2129,7 @@ async fn validated_scan_plan(
         ));
     }
     let plan = scan_plan(source_config).map_err(actionable_scan_plan_error)?;
-    if let Some(validation_plan) = plan.clone() {
+    if let Some(CatalogScanPlan::Parquet { source, options }) = plan.clone() {
         #[cfg(test)]
         let admission_wait = test_duration_override(
             &state.test_hooks.catalog_scan_preflight_admission_timeout_ms,
@@ -2021,11 +2195,9 @@ async fn validated_scan_plan(
                     }
                 }
             }
-            validate_catalog_parquet_scan_plan_with_cancel(
-                &validation_plan.source,
-                &validation_plan.options,
-                || validation_cancellation.is_cancelled(),
-            )
+            validate_catalog_parquet_scan_plan_with_cancel(&source, &options, || {
+                validation_cancellation.is_cancelled()
+            })
         });
         let validation = match tokio::time::timeout(execution_timeout, &mut validation_task).await {
             Ok(joined) => joined.map_err(|error| {
@@ -2087,19 +2259,31 @@ fn scan_plan(
     let Some(source_config) = source_config else {
         return Ok(None);
     };
-    if source_config.kind != "parquet" {
-        return Err(CatalogError::InvalidCatalog(
-            "Automatic catalog processing currently supports Parquet sources only".to_owned(),
-        ));
-    }
     let [source] = source_config.paths.as_slice() else {
         return Err(CatalogError::InvalidCatalog(
-            "Parquet catalog processing requires exactly one source path".to_owned(),
+            "Catalog processing requires exactly one source path".to_owned(),
         ));
     };
     if !source.is_absolute() {
         return Err(CatalogError::InvalidCatalog(
-            "Parquet catalog source path must be absolute".to_owned(),
+            "Catalog source path must be absolute".to_owned(),
+        ));
+    }
+    if source_config.kind == LOCAL_IMAGE_SOURCE_KIND {
+        if !source_config
+            .options
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+        {
+            return Err(CatalogError::InvalidCatalog(
+                "Local image folders do not accept scanner options".to_owned(),
+            ));
+        }
+        return Ok(Some(CatalogScanPlan::LocalImages(source.clone())));
+    }
+    if source_config.kind != "parquet" {
+        return Err(CatalogError::InvalidCatalog(
+            "Catalog processing supports Parquet and local image folders".to_owned(),
         ));
     }
     let options =
@@ -2107,7 +2291,7 @@ fn scan_plan(
             .map_err(|_| {
                 CatalogError::InvalidCatalog("Parquet catalog scan options are invalid".to_owned())
             })?;
-    Ok(Some(CatalogScanPlan {
+    Ok(Some(CatalogScanPlan::Parquet {
         source: source.clone(),
         options,
     }))
@@ -2144,7 +2328,9 @@ fn prepare_catalog_scan(
     catalog_id: String,
     mut plan: CatalogScanPlan,
 ) -> PreparedCatalogScan {
-    plan.options.max_rows = Some(SCHEDULED_SCAN_PASS_ROWS);
+    if let CatalogScanPlan::Parquet { options, .. } = &mut plan {
+        options.max_rows = Some(SCHEDULED_SCAN_PASS_ROWS);
+    }
     PreparedCatalogScan {
         config_dir,
         catalog_id,
@@ -2189,14 +2375,21 @@ async fn run_catalog_scan(
     prepared: PreparedCatalogScan,
     cancellation: tokio_util::sync::CancellationToken,
 ) {
+    if matches!(prepared.plan, CatalogScanPlan::LocalImages(_)) {
+        local_images::run_local_image_scan(prepared, cancellation).await;
+        return;
+    }
     let PreparedCatalogScan {
         config_dir,
         catalog_id,
-        plan,
+        plan: CatalogScanPlan::Parquet { source, options },
         work_slots,
         #[cfg(test)]
         test_hooks,
-    } = prepared;
+    } = prepared
+    else {
+        return;
+    };
     #[cfg(test)]
     let before_start = test_hooks.catalog_scan_before_driver_start_once.clone();
     #[cfg(test)]
@@ -2398,8 +2591,8 @@ async fn run_catalog_scan(
             }
         };
         loop {
-            let pass_source = plan.source.clone();
-            let pass_options = plan.options.clone();
+            let pass_source = source.clone();
+            let pass_options = options.clone();
             let pass_cancellation = cancellation.clone();
             #[cfg(test)]
             let pass_injected_sqlite_busy_failures = injected_sqlite_busy_failures.clone();

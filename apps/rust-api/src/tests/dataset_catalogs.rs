@@ -3790,3 +3790,217 @@ async fn timed_out_preflight_cancels_remaining_validation_work() {
     );
     assert_eq!(state.catalog_scan_preflight_slots.available_permits(), 2);
 }
+
+#[tokio::test]
+async fn local_image_folder_review_rescan_and_undo_survive_restart() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("local-images");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    let first = source.join("nested/portrait.png");
+    let second = source.join("wide.png");
+    let third = source.join("square.png");
+    let caption = source.join("nested/portrait.txt");
+    let write = |path: &std::path::Path, value| {
+        image::RgbImage::from_pixel(8, 6, image::Rgb([value, 50, 80]))
+            .save(path)
+            .unwrap()
+    };
+    write(&first, 10);
+    write(&second, 20);
+    write(&third, 30);
+    let original = std::fs::read(&first).unwrap();
+    std::fs::write(&caption, b"Original caption").unwrap();
+    std::fs::write(source.join("broken.jpg"), b"corrupt").unwrap();
+    #[cfg(unix)]
+    {
+        let external = temporary.path().join("external.png");
+        write(&external, 40);
+        std::os::unix::fs::symlink(external, source.join("outside.png")).unwrap();
+    }
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let catalog_dir = temporary.path().join("local-catalog");
+    let (status, refused) = request(
+        app.clone(), "POST", "/api/v1/catalogs",
+        json!({"name":"Unsafe", "path":source.join("catalog/not-created"), "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    ).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(!source.join("catalog").exists());
+    let (status, created) = request(
+        app.clone(), "POST", "/api/v1/catalogs",
+        json!({"name":"Local images", "path":catalog_dir, "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let prefix = format!("/api/v1/catalogs/{id}");
+    let query = format!("{prefix}/curation/query");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, page) = request(app.clone(), "POST", &query, json!({"limit":20})).await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "{page}");
+    let find = |path: &str| {
+        items
+            .iter()
+            .find(|item| item["metadata"]["localSource"]["relativePath"] == path)
+            .unwrap()
+    };
+    let record = find("nested/portrait.png");
+    let a = record["id"].as_str().unwrap();
+    let b = find("wide.png")["id"].as_str().unwrap();
+    let c = find("square.png")["id"].as_str().unwrap();
+    let hash = |path| find(path)["metadata"]["acquisition"]["contentHash"].clone();
+    let a_hash = hash("nested/portrait.png");
+    let b_hash = hash("wide.png");
+    let c_hash = hash("square.png");
+    assert_eq!(
+        find("broken.jpg")["metadata"]["acquisition"]["availability"],
+        "unreadable"
+    );
+    let image_response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{a}/thumbnail"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(image_response.status(), StatusCode::OK);
+    assert_eq!(
+        image_response.headers()[axum::http::header::CONTENT_TYPE],
+        "image/jpeg"
+    );
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    assert_eq!(std::fs::read(&caption).unwrap(), b"Original caption");
+
+    let decide = |record_id, decision: &str, content_hash: &Value| {
+        let uri = format!("{prefix}/records/{record_id}/review");
+        let body = json!({ "decision":decision, "expectedContentHash":content_hash });
+        let app = app.clone();
+        async move { request(app, "PUT", &uri, body).await }
+    };
+    assert_eq!(decide(a, "include", &a_hash).await.0, StatusCode::OK);
+    assert_eq!(decide(c, "include", &c_hash).await.0, StatusCode::OK);
+    let (status, bulk) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/bulk"),
+        json!({"decision":"exclude", "records":[
+            {"recordId":a, "expectedContentHash":a_hash},
+            {"recordId":b, "expectedContentHash":b_hash}
+        ]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{bulk}");
+    assert_eq!(decide(a, "default", &a_hash).await.0, StatusCode::OK);
+
+    state.catalog_scan_supervisor.shutdown().await;
+    drop(app);
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (_, undone) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(undone["recordIds"], json!([b]));
+    assert_eq!(undone["reviews"], json!([]));
+
+    assert_eq!(
+        request(
+            app.clone(),
+            "PUT",
+            &format!("{prefix}/records/{a}/review"),
+            json!({"decision":"include", "expectedContentHash":a_hash}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    write(&first, 60);
+    std::fs::remove_file(&second).unwrap();
+    let (status, rescan) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/resume"),
+        json!({"expectedRevision":0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rescan}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, kept) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20, "filters":[{"field":"reviewDecision","values":["include"]}]
+        }),
+    )
+    .await;
+    assert_eq!(kept["reviews"].as_array().unwrap().len(), 1, "{kept}");
+    assert_eq!(kept["reviews"][0]["recordId"], c);
+    let (_, missing) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20, "filters":[{"field":"availability","values":["missing"]}]
+        }),
+    )
+    .await;
+    assert_eq!(missing["items"][0]["id"], b);
+    assert_eq!(
+        request(
+            app.clone(),
+            "PUT",
+            &format!("{prefix}/records/{a}/review"),
+            json!({"decision":"include", "expectedContentHash":a_hash}),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    let unplugged = temporary.path().join("removed-source");
+    std::fs::rename(&source, &unplugged).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":1}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, page) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20, "filters":[{"field":"availability","values":["missing"]}]
+        }),
+    )
+    .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 4, "{page}");
+    assert_eq!(
+        request(
+            app.clone(),
+            "DELETE",
+            &format!("{prefix}/on-disk"),
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(unplugged.join("nested/portrait.png").is_file());
+    assert_eq!(
+        std::fs::read(unplugged.join("nested/portrait.txt")).unwrap(),
+        b"Original caption"
+    );
+}

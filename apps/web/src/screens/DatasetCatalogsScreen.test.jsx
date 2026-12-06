@@ -801,6 +801,65 @@ describe("DatasetCatalogsScreen", () => {
     });
   });
 
+  it("reviews local thumbnails with the keyboard and filters the shared catalog by review decision", async () => {
+    catalogs = [catalog({
+      sourceConfig: { kind: "local_images", paths: ["/photos"], options: {} },
+      processing: { state: "completed", updatedAt: "2026-07-26T13:00:00Z" },
+    })];
+    const originalFetch = fetch.getMockImplementation();
+    const decisions = [];
+    const localRecord = {
+      id: "local-record",
+      thumbnailPath: "thumbnails/portrait.jpg",
+      metadata: {
+        localSource: { relativePath: "nested/portrait.png" },
+        acquisition: { availability: "available", contentHash: "verified-sha256" },
+      },
+    };
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/curation/query")) {
+        const query = JSON.parse(options.body);
+        decisions.push(query.filters.find((item) => item.field === "reviewDecision")?.values);
+        return response({ items: [localRecord], reviews: [], totalCount: 1, canUndoReview: false });
+      }
+      if (path.endsWith("/reviews/bulk")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        return response({ recordIds: ["local-record"], reviews: [{ recordId: "local-record", decision: "exclude" }], canUndo: true });
+      }
+      if (path.endsWith("/reviews/undo")) {
+        requests.push({ path });
+        return response({ recordIds: ["local-record"], reviews: [], canUndo: false });
+      }
+      return originalFetch(url, options);
+    });
+    await remountWithFakeTimers();
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    const tile = container.querySelector(".catalog-thumbnail-card");
+    expect(tile.querySelector("img").alt).toBe("nested/portrait.png");
+    await act(async () => tile.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
+    expect(requests.find((entry) => entry.path.endsWith("/local-record/review")).body)
+      .toMatchObject({ decision: "include", expectedContentHash: "verified-sha256" });
+    await act(async () => container.querySelector('input[aria-label="Select nested/portrait.png"]').click());
+    await act(async () => button("Reject selected").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/bulk")).body).toEqual({
+      decision: "exclude",
+      records: [{ recordId: "local-record", expectedContentHash: "verified-sha256" }],
+    });
+    expect(tile.className).toContain("--exclude");
+    await act(async () => button("Undo last bulk decision").click());
+    expect(requests.some((entry) => entry.path.endsWith("/reviews/undo"))).toBe(true);
+    expect(tile.className).toContain("--default");
+    const reviewFilter = [...container.querySelectorAll("select")].find((item) => item.textContent.includes("All decisions"));
+    await act(async () => {
+      reviewFilter.value = "include";
+      reviewFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(decisions.at(-1)).toEqual(["include"]);
+    expect(button("Rescan source folder")).toBeTruthy();
+  });
+
   it("creates and attaches catalogs from typed absolute browser-safe paths", async () => {
     const set = (input, value) => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, value);
@@ -819,8 +878,8 @@ describe("DatasetCatalogsScreen", () => {
       path: "C:\\catalogs\\created",
       sourceConfig: { kind: "parquet", paths: ["C:\\sources\\photos"], options: {} },
     });
-    expect(createForm.textContent).toContain("currently supports Parquet sources");
-    expect(createForm.textContent).not.toContain("Image folder");
+    expect(createForm.textContent).toContain("Parquet dataset folder");
+    expect(createForm.textContent).toContain("Local images (read-only)");
 
     const attachForm = container.querySelector("form[aria-label='Attach catalog']");
     await act(async () => set(attachForm.querySelector("input"), "C:\\catalogs\\existing"));

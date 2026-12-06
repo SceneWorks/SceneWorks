@@ -39,6 +39,8 @@ POST	/api/v1/catalogs/:catalog_id/saved-views	token
 DELETE	/api/v1/catalogs/:catalog_id/saved-views/:view_id	token
 PUT	/api/v1/catalogs/:catalog_id/saved-views/:view_id	token
 PUT	/api/v1/catalogs/:catalog_id/records/:record_id/review	token
+POST	/api/v1/catalogs/:catalog_id/reviews/bulk	token
+POST	/api/v1/catalogs/:catalog_id/reviews/undo	token
 GET	/api/v1/catalogs/:catalog_id/records/:record_id/thumbnail	token
 HEAD	/api/v1/catalogs/:catalog_id/records/:record_id/thumbnail	token
 PUT	/api/v1/catalogs/:catalog_id/analyzer-config	token

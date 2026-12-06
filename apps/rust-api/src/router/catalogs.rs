@@ -35,6 +35,14 @@ pub(super) fn routes() -> Router<AppState> {
             put(review_catalog_record),
         )
         .route(
+            "/api/v1/catalogs/:catalog_id/reviews/bulk",
+            post(bulk_review_catalog_records),
+        )
+        .route(
+            "/api/v1/catalogs/:catalog_id/reviews/undo",
+            post(undo_catalog_record_reviews),
+        )
+        .route(
             "/api/v1/catalogs/:catalog_id/records/:record_id/thumbnail",
             get(catalog_record_thumbnail),
         )
