@@ -880,16 +880,36 @@ fn a_depth_job_publishes_a_raw_npy_and_a_separate_preview_at_the_upright_size() 
     assert_eq!(depth["model"]["weightsRevision"], UPSTREAM_WEIGHTS_REVISION);
     assert_eq!(depth["model"]["computeDtype"], "bfloat16");
 
-    // The raw map is exactly the estimator's values, bit for bit, row-major <f4.
+    // SW-7063 (`LANE-4`): the worker stages `.npy` and `.preview.png` under `.staging/attempts/...`
+    // rather than writing directly into public `assets/depth/`. Promoting the staged fact lands both
+    // files at their planned public paths.
     let npy_path = run.project_path.join(fact["mediaPath"].as_str().unwrap());
+    let preview_path = run
+        .project_path
+        .join(fact["preview"]["path"].as_str().unwrap());
+    assert!(
+        !npy_path.exists() && !preview_path.exists(),
+        "public depth files must not exist before API promotion"
+    );
+    let staged_npy_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+        .as_str()
+        .expect("depth fact carries stagedMediaPath");
+    assert!(run.project_path.join(staged_npy_rel).is_file());
+    let mut promoted_fact = fact.clone();
+    sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+        &run.project_path,
+        "job-depth",
+        None,
+        &mut promoted_fact,
+    )
+    .expect("staged depth + preview companion promote cleanly");
+
+    // The raw map is exactly the estimator's values, bit for bit, row-major <f4.
     let decoded = decode_npy_f32(&std::fs::read(&npy_path).unwrap()).unwrap();
     assert_eq!((decoded.width, decoded.height), (4, 6));
     let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&decoded.values), bits(&fake_values(4, 6)));
     // The preview is a separate PNG at the same size.
-    let preview_path = run
-        .project_path
-        .join(fact["preview"]["path"].as_str().unwrap());
     assert_ne!(preview_path, npy_path);
     assert_eq!(image::open(&preview_path).unwrap().dimensions(), (4, 6));
     // Nothing staged is left behind.
@@ -903,7 +923,7 @@ fn a_depth_job_publishes_a_raw_npy_and_a_separate_preview_at_the_upright_size() 
     // without Iris and without touching the raw bytes.
     let raw = std::fs::read(&npy_path).unwrap();
     ProjectStore::new(run.data_dir.path().to_path_buf(), "api")
-        .persist_generated_asset(&run.project_id, "job-depth", "genset_any", fact)
+        .persist_generated_asset(&run.project_id, "job-depth", "genset_any", &promoted_fact)
         .unwrap();
     let reloaded = ProjectStore::new(run.data_dir.path().to_path_buf(), "restarted")
         .get_asset(&run.project_id, fact["assetId"].as_str().unwrap())
@@ -998,10 +1018,11 @@ fn an_exif_rotated_source_yields_the_reference_depth_of_its_upright_pixels() {
             "orientation {orientation}"
         );
         assert_eq!(depth["shape"], json!([height, width]));
-        let map = decode_npy_f32(
-            &std::fs::read(run.project_path.join(fact["mediaPath"].as_str().unwrap())).unwrap(),
-        )
-        .unwrap();
+        let staged_npy_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+            .as_str()
+            .expect("depth fact carries stagedMediaPath");
+        let map =
+            decode_npy_f32(&std::fs::read(run.project_path.join(staged_npy_rel)).unwrap()).unwrap();
         assert_eq!(
             (map.width, map.height),
             (width, height),
@@ -1301,8 +1322,6 @@ fn depth_asset_fact_is_infallible_and_preserves_release_and_trained_lineage() {
             );
         }
     }
-    assert!(!outputs.npy.exists());
-    assert!(!outputs.preview.exists());
-    assert!(!outputs.partial_npy.exists());
-    assert!(!outputs.partial_preview.exists());
+    assert!(!temp.path().join(&outputs.npy_rel).exists());
+    assert!(!temp.path().join(&outputs.preview_rel).exists());
 }

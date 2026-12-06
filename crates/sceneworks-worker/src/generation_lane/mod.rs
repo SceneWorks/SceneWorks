@@ -157,6 +157,11 @@ impl WatchdogPolicy {
         self.progress_tick_interval = Some(interval);
         self
     }
+
+    pub(crate) fn with_cancel_poll_min_interval(mut self, interval: Duration) -> Self {
+        self.cancel_poll_min_interval = interval;
+        self
+    }
 }
 
 /// Typed outputs produced by a generation run (`PIPE-12`).

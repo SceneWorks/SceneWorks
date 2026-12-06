@@ -92,6 +92,16 @@ fn validate_square_mask_len(grid: usize, len: usize) -> WorkerResult<()> {
 /// a whole dataset of stills. Mirrors the SAM2 predictor cache + poison-recovery idiom.
 static WEIGHTS: OnceLock<Mutex<Option<Weights>>> = OnceLock::new();
 
+/// Evict the resident parsed SAM3 checkpoint cache (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_weights() -> bool {
+    let Some(cell) = WEIGHTS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
+
 /// Run `f` with the process-wide cached SAM3 checkpoint (parsed on first use), holding its lock for
 /// the duration — the one place both the per-clip and the per-image-batch paths acquire it.
 fn with_sam3_weights<R>(

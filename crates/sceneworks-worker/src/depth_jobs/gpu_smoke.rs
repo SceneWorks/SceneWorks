@@ -179,6 +179,14 @@ async fn iris_worker_gpu_smoke_depth() {
         (Some(768), Some(1024))
     );
 
+    let mut promoted_fact = fact.clone();
+    sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+        &project_path,
+        &job.id,
+        None,
+        &mut promoted_fact,
+    )
+    .expect("staged depth + preview promote cleanly");
     let npy_path = project_path.join(fact["mediaPath"].as_str().unwrap());
     let map = decode_npy_f32(&std::fs::read(&npy_path).unwrap()).unwrap();
     assert_eq!((map.width, map.height), (768, 1024));

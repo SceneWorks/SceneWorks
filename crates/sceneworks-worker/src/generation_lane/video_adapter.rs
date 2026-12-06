@@ -299,3 +299,65 @@ pub(crate) async fn commit_staged_generation_outcome<P: AttemptPublisher + ?Size
     }
     Ok(GenerationOutcome::Completed(Box::new(receipt)))
 }
+
+/// Commit a staged asset-producing `LaneHooks` job (`ImageDepth`, `ImageSegment`, `ImageDlss5`)
+/// through [`StagedAssetAttemptPublisher`] (`SW-7063` / `LANE-4` / `M11`): verifies and hashes
+/// every staged primary and companion file before network POST, posts terminal `Completed` via
+/// [`crate::progress::update_job_terminal_with_redelivery`], handles 409 `cancel_requested`
+/// conflicts cleanly, cleans staging on definite 4xx/pre-commit errors, and preserves staging on
+/// ambiguous 5xx/transport errors for server recovery.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn commit_staged_lane_hooks_result(
+    api: &ApiClient,
+    job_id: &str,
+    backend: Option<&str>,
+    cancel_message: &str,
+    message: String,
+    result_payload: JsonObject,
+    stager: SharedAttemptStager,
+) -> WorkerResult<()> {
+    let asset_writes = result_payload
+        .get("assetWrites")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut publisher = StagedAssetAttemptPublisher::new(
+        api,
+        job_id,
+        backend,
+        cancel_message,
+        Some(result_payload),
+        Some(stager),
+    );
+    let execution_receipt = match publisher.build_execution_receipt(&asset_writes).await {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            let reason = AttemptAbortReason::Failed {
+                error: err.to_string(),
+            };
+            publisher.on_abort(&reason).await;
+            return Err(err);
+        }
+    };
+    let receipt = TerminalReceipt {
+        job_id: job_id.to_owned(),
+        attempt_id: publisher.attempt_id(),
+        message,
+        warnings: Vec::new(),
+        asset_writes: asset_writes.clone(),
+        execution_receipt,
+        report: GenerationExecutionReport {
+            asset_writes,
+            ..Default::default()
+        },
+        stages: Vec::new(),
+    };
+    if let Err(err) = publisher.commit_completed(&receipt).await {
+        let reason = AttemptAbortReason::Failed {
+            error: err.to_string(),
+        };
+        publisher.on_abort(&reason).await;
+        return Err(err);
+    }
+    Ok(())
+}

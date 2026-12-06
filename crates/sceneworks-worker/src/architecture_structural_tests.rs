@@ -4100,3 +4100,259 @@ fn sw7062_lane4_and_pipe16_video_sensenova_upscale_staging_and_terminal_chunk() 
         "SW-7062 / LANE-4 violation: Seedvr2OutputGuard must remain deleted from video_jobs/seedvr2.rs"
     );
 }
+
+#[test]
+fn sw7063_lane3_zero_note_loaded_peak_anywhere_in_worker_src() {
+    // Negative control: AST ident check trips on a real note_loaded_peak call or import.
+    assert!(ast_mentions_ident(
+        "fn bad() { crate::admission::budget::note_loaded_peak(\"0\", 8.0); }",
+        "note_loaded_peak"
+    ));
+    assert!(!ast_mentions_ident(
+        "fn ok() { /* note_loaded_peak */ let _ = \"note_loaded_peak\"; }",
+        "note_loaded_peak"
+    ));
+
+    let worker_src = root().join("crates/sceneworks-worker/src");
+    let mut hits = Vec::new();
+    for path in rust_sources(&worker_src) {
+        if path.ends_with("architecture_structural_tests.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        if ast_mentions_ident(&src, "note_loaded_peak")
+            || ast_mentions_ident(&src, "reclaimable_pool_store")
+        {
+            hits.push(path);
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "SW-7063 / LANE-3 violation: note_loaded_peak and reclaimable_pool_store must be completely deleted from sceneworks-worker/src/: {hits:?}"
+    );
+}
+
+#[test]
+fn sw7063_audio_and_lane_hooks_supervision_resolver_and_staging_wiring() {
+    let repo_root = root();
+
+    // 1. DataDrivenAudioRouteResolver implements RouteResolver in modality_resolvers.rs.
+    let resolver_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/generation_lane/modality_resolvers.rs"),
+    )
+    .unwrap();
+    let resolver_file = parse(&resolver_src);
+    let has_audio_resolver_impl = resolver_file.items.iter().any(|item| match item {
+        Item::Impl(imp) => {
+            let trait_matches = imp.trait_.as_ref().is_some_and(|(_, path, _)| {
+                path.segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "RouteResolver")
+            });
+            let self_ty_matches = imp
+                .self_ty
+                .to_token_stream()
+                .to_string()
+                .contains("DataDrivenAudioRouteResolver");
+            trait_matches && self_ty_matches
+        }
+        _ => false,
+    });
+    assert!(
+        has_audio_resolver_impl,
+        "SW-7063 / LANE-2 violation: DataDrivenAudioRouteResolver must implement RouteResolver"
+    );
+
+    // 2. Audio + YuE2 + transcription + depth + segment carry zero bespoke watch pumps,
+    //    zero run_blocking_with_heartbeat*, zero CancelJoinGuard, and zero tokio::select!.
+    for (rel, required_symbols) in [
+        (
+            "crates/sceneworks-worker/src/audio_jobs.rs",
+            &[
+                "GenerationLane",
+                "DataDrivenAudioRouteResolver",
+                "consume_stream_events",
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/yue2_jobs.rs",
+            &[
+                "GenerationLane",
+                "DataDrivenAudioRouteResolver",
+                "consume_stream_events",
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/yue2_transcription.rs",
+            &["consume_stream_events"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/depth_jobs.rs",
+            &[
+                "consume_stream_events",
+                "AttemptOutputStager",
+                "commit_staged_lane_hooks_result",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/segment_jobs.rs",
+            &[
+                "consume_stream_events",
+                "AttemptOutputStager",
+                "commit_staged_lane_hooks_result",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/dlss5_jobs.rs",
+            &["AttemptOutputStager", "commit_staged_lane_hooks_result"][..],
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        for &sym in required_symbols {
+            assert!(
+                ast_mentions_ident(&src, sym),
+                "SW-7063 violation: {rel} must wire {sym}"
+            );
+        }
+        if rel != "crates/sceneworks-worker/src/dlss5_jobs.rs" {
+            assert!(
+                !ast_has_select_macro(&src),
+                "SW-7063 violation: {rel} must not carry a bespoke tokio::select! loop"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "CancelJoinGuard"),
+                "SW-7063 violation: {rel} must not use CancelJoinGuard"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "run_blocking_with_heartbeat"),
+                "SW-7063 violation: {rel} must use StreamSupervisor/consume_stream_events, not run_blocking_with_heartbeat"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "run_blocking_with_heartbeat_keeping_ok"),
+                "SW-7063 violation: {rel} must use StreamSupervisor/consume_stream_events with keep_ok_on_late_cancel"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "watch"),
+                "SW-7063 violation: {rel} must not use bespoke tokio::sync::watch progress pumps"
+            );
+        }
+    }
+}
+
+#[test]
+fn sw7063_utility_dispatch_matches_job_classification_table_exhaustively() {
+    use sceneworks_core::contracts::JobType;
+    use sceneworks_core::job_classification::{classify_job_type, JOB_CLASSIFICATION_TABLE};
+
+    let dispatch_src =
+        std::fs::read_to_string(root().join("crates/sceneworks-worker/src/utility_dispatch.rs"))
+            .unwrap();
+    let dispatch_file = parse(&dispatch_src);
+
+    // Collect every `JobType::<Variant>` pattern matched in a given function's body.
+    fn collect_matched_job_types(
+        file: &syn::File,
+        fn_name: &str,
+    ) -> std::collections::BTreeSet<String> {
+        struct PatCollector(std::collections::BTreeSet<String>);
+        impl<'ast> Visit<'ast> for PatCollector {
+            fn visit_pat(&mut self, node: &'ast syn::Pat) {
+                match node {
+                    syn::Pat::Path(pat_path) => {
+                        let segs: Vec<String> = pat_path
+                            .path
+                            .segments
+                            .iter()
+                            .map(|seg| seg.ident.to_string())
+                            .collect();
+                        if segs.len() >= 2 && segs[segs.len() - 2] == "JobType" {
+                            self.0.insert(segs[segs.len() - 1].clone());
+                        }
+                    }
+                    syn::Pat::TupleStruct(ts) => {
+                        let segs: Vec<String> = ts
+                            .path
+                            .segments
+                            .iter()
+                            .map(|seg| seg.ident.to_string())
+                            .collect();
+                        if segs.len() >= 2 && segs[segs.len() - 2] == "JobType" {
+                            self.0.insert(segs[segs.len() - 1].clone());
+                        }
+                    }
+                    _ => {}
+                }
+                visit::visit_pat(self, node);
+            }
+        }
+        let target_fn = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Fn(f) if f.sig.ident == fn_name => Some(f),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("function {fn_name} not found in utility_dispatch.rs"));
+        let mut collector = PatCollector(std::collections::BTreeSet::new());
+        collector.visit_item_fn(target_fn);
+        collector.0
+    }
+
+    let expected_variants: std::collections::BTreeSet<String> = JobType::known_values()
+        .iter()
+        .map(|wire| {
+            wire.split('_')
+                .map(|part| {
+                    let mut chars = part.chars();
+                    match chars.next() {
+                        Some(first) => {
+                            let mut s = first.to_ascii_uppercase().to_string();
+                            s.push_str(chars.as_str());
+                            s
+                        }
+                        None => String::new(),
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect();
+    assert_eq!(expected_variants.len(), 44);
+
+    let dispatch_variants = collect_matched_job_types(&dispatch_file, "dispatch_utility_job");
+    assert_eq!(
+        dispatch_variants, expected_variants,
+        "SW-7063 violation: dispatch_utility_job must explicitly match all 44 concrete JobType variants"
+    );
+
+    let mut binding_variants = collect_matched_job_types(&dispatch_file, "dispatch_binding");
+    assert!(
+        binding_variants.remove("Unknown"),
+        "SW-7063 violation: dispatch_binding must explicitly match JobType::Unknown(_)"
+    );
+    assert_eq!(
+        binding_variants, expected_variants,
+        "SW-7063 violation: dispatch_binding must explicitly match all 44 concrete JobType variants"
+    );
+
+    // 100% runtime parity across all 44 known variants + Unknown(_).
+    for &(wire, table_entry) in JOB_CLASSIFICATION_TABLE {
+        let jt: JobType =
+            serde_json::from_value(serde_json::Value::String(wire.to_owned())).unwrap();
+        let binding = crate::utility_dispatch::dispatch_binding(&jt);
+        assert_eq!(
+            binding.classification(),
+            table_entry,
+            "utility_dispatch::dispatch_binding disagrees with JOB_CLASSIFICATION_TABLE for {wire}"
+        );
+    }
+    let unknown = JobType::Unknown("sw7063_unknown_probe".into());
+    assert_eq!(
+        crate::utility_dispatch::dispatch_binding(&unknown).classification(),
+        classify_job_type(&unknown)
+    );
+}

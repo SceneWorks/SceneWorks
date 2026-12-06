@@ -56,6 +56,16 @@ const SEG_REVISION: &str = "fbc86db0dceb8c744e5fc95feadc37572107be69";
 /// the first track is propagated. Like the YOLO detector cache and Python's lazy model load.
 static PREDICTOR: OnceLock<Mutex<Option<Sam2VideoPredictor>>> = OnceLock::new();
 
+/// Evict the resident SAM2 video predictor (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_predictor() -> bool {
+    let Some(cell) = PREDICTOR.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
+
 /// Minimum fraction of a propagated mask's foreground that must fall inside the frame's
 /// ByteTrack box for a detected frame to count as "on the person". Below this the propagation
 /// has drifted off the tracked person, so that frame is re-prompted with its box (2nd pass).
