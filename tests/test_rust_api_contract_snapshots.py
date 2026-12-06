@@ -2115,9 +2115,19 @@ def test_job_state_transition_contracts(contract_runtimes):
                 "progress": 1,
                 "message": "Worker canceled the job before completion.",
                 "workerId": "parity-worker",
+                **(
+                    {
+                        "attemptId": claimed.body["attemptId"],
+                        "attemptToken": claimed.body["attemptToken"],
+                    }
+                    if isinstance(claimed.body, dict)
+                    and claimed.body.get("attemptId")
+                    and claimed.body.get("attemptToken")
+                    else {}
+                ),
             },
         )
-        for runtime in contract_runtimes
+        for runtime, claimed in zip(contract_runtimes, claimed_jobs)
     ]
     assert_response_contract("job terminal progress response", baseline_runtime, candidate_runtime, canceled_jobs[0], canceled_jobs[1], expected_status=200, snapshot=True)
 
