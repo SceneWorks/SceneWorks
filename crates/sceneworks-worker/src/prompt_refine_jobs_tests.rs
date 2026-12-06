@@ -3290,7 +3290,7 @@ async fn describe_then_prompt_from_image_on_one_tier_loads_it_once() {
 /// SW-F394: the Vision Captioner and Loop load once across batch describe and the other features
 /// that load them: "Prompt from image", Ideogram's caption, and (for Loop) training caption. Stub
 /// models, no weights.
-#[cfg(native_lane)]
+#[cfg(all(test, native_lane))]
 #[tokio::test]
 async fn the_vision_captioner_and_loop_load_once_across_features() {
     use crate::batch_describe_jobs::{DescribeModel, VisionCaptionerDescriber};
