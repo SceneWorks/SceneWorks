@@ -4,11 +4,10 @@
 // own lazy chunks.
 
 import { MINIMAX_H3_IMAGE_PE_MODEL_ID } from "./constants.js";
-import { QWEN38_DESCRIBER } from "./tieredDescribers.js";
 import { putUiPreferences } from "./uiPreferences.js";
 
 // The models the expander can run. Mirrors `sceneworks_core::contracts::MINIMAX_H3_IMAGE_EXPANDER_MODEL_IDS`.
-export const H3_EXPANDER_DESCRIBER_MODEL_ID = QWEN38_DESCRIBER.id;
+export const H3_EXPANDER_DESCRIBER_MODEL_ID = "vision_describe_qwen3_8_27b";
 export const H3_EXPANDER_MODEL_IDS = Object.freeze([MINIMAX_H3_IMAGE_PE_MODEL_ID, H3_EXPANDER_DESCRIBER_MODEL_ID]);
 
 const STORAGE_KEY = "sceneworks-h3-image-expander-model";

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DESCRIBE_MODELS } from "./components/DatasetPromptBatchDialog.jsx";
+import { H3_EXPANDER_DESCRIBER_MODEL_ID } from "./h3ExpanderModelStore.js";
 import { describerChoice, parseDescriberChoice, QWEN38_DESCRIBER, TIERED_DESCRIBERS } from "./tieredDescribers.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,11 @@ function coreDescribers() {
 }
 
 describe("describers with tiers", () => {
+  // h3ExpanderModelStore keeps the id as a literal so the describer table stays out of the first-paint bundle.
+  it("the MiniMax-H3 expander names the Qwen3.8 describer by its catalog id", () => {
+    expect(H3_EXPANDER_DESCRIBER_MODEL_ID).toBe(QWEN38_DESCRIBER.id);
+  });
+
   it("match sceneworks-core's table", () => {
     expect(TIERED_DESCRIBERS.map(({ id, repo, tiers }) => ({
       id, repo, tiers: tiers.map(([tier]) => tier), defaultTier: tiers[0][0],
