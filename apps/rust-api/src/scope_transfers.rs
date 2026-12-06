@@ -393,7 +393,9 @@ pub(crate) async fn promote_lora(
     let mut approved_sources = vec![
         data.clone(),
         project.join("loras"),
-        sceneworks_core::hf_home::huggingface_hub_cache_dir(&data),
+        sceneworks_core::hf_home::model_source_library(&data)
+            .root()
+            .to_path_buf(),
     ];
     approved_sources.extend(state.settings.external_model_roots.clone());
     #[cfg(test)]
