@@ -2997,6 +2997,54 @@ mod minimum_admission_pre_guard_tests {
             "busy 24 GiB card admitted by today's SVD rule must warn, not refuse (D8): {decision:?}"
         );
 
+        // Non-64-aligned SVD payload (1040x580) normalizes to 1024x576 identically to
+        // `svd_vram_preflight` (VideoRequest::from_payload): on a busy 24 GiB card, pre-guard
+        // MUST emit Warn, never a new refusal (D8/E3).
+        let unaligned_svd_payload = json!({
+            "model": "svd",
+            "mode": "image_to_video",
+            "width": 1040,
+            "height": 580,
+            "numFrames": 25,
+            "decodeChunkSize": 8
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let unaligned_decision = evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::VideoGenerate,
+            &unaligned_svd_payload,
+            "candle",
+            1,
+            sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            &busy_24gb,
+        );
+        assert!(
+            matches!(unaligned_decision, PreGuardDecision::Warn { .. }),
+            "1040x580 SVD on busy 24 GiB card must normalize to 1024x576 and Warn, not Refuse: {unaligned_decision:?}"
+        );
+        let mut unaligned_with_manifest = unaligned_svd_payload.clone();
+        unaligned_with_manifest.insert(
+            "modelManifestEntry".to_owned(),
+            serde_json::Value::Object(
+                sceneworks_core::builtin_manifests::builtin_model_entry("svd")
+                    .expect("svd builtin manifest")
+                    .clone(),
+            ),
+        );
+        let unaligned_manifest_decision = evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::VideoGenerate,
+            &unaligned_with_manifest,
+            "candle",
+            1,
+            sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            &busy_24gb,
+        );
+        assert!(
+            matches!(unaligned_manifest_decision, PreGuardDecision::Warn { .. }),
+            "1040x580 SVD with builtin manifest on busy 24 GiB card must Warn, not Refuse: {unaligned_manifest_decision:?}"
+        );
+
         // 1 byte above SVD minimum -> Fits (no warning, no refusal).
         let above_min =
             single_domain_budget("candle", BudgetDomain::DeviceVram, 18 * GIB + 1, 0, 0);

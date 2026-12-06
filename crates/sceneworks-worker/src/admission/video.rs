@@ -457,19 +457,43 @@ fn svd_payload_steps(payload: &JsonObject) -> u32 {
 }
 
 fn svd_payload_dimensions(payload: &JsonObject) -> (u32, u32) {
-    let width = payload
-        .get("width")
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(1024);
-    let height = payload
-        .get("height")
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(576);
-    (width, height)
+    let has_manifest_multiple = payload
+        .get("modelManifestEntry")
+        .and_then(Value::as_object)
+        .and_then(|entry| entry.get("limits"))
+        .and_then(Value::as_object)
+        .and_then(|limits| limits.get("requiresDimensionsMultipleOf"))
+        .is_some();
+    let request = if has_manifest_multiple {
+        sceneworks_core::video_request::VideoRequest::from_payload(payload)
+    } else {
+        let mut normalized_payload = payload.clone();
+        if let Some(builtin) = sceneworks_core::builtin_manifests::builtin_model_entry("svd") {
+            let mut merged = builtin.clone();
+            if let Some(existing) = normalized_payload
+                .get("modelManifestEntry")
+                .and_then(Value::as_object)
+            {
+                for (key, value) in existing {
+                    if key == "limits" {
+                        if let (Some(builtin_limits), Some(existing_limits)) = (
+                            merged.get_mut("limits").and_then(Value::as_object_mut),
+                            value.as_object(),
+                        ) {
+                            for (lk, lv) in existing_limits {
+                                builtin_limits.insert(lk.clone(), lv.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    merged.insert(key.clone(), value.clone());
+                }
+            }
+            normalized_payload.insert("modelManifestEntry".to_owned(), Value::Object(merged));
+        }
+        sceneworks_core::video_request::VideoRequest::from_payload(&normalized_payload)
+    };
+    (request.width, request.height)
 }
 
 /// Today's-refusal-rule provider for Stable Video Diffusion (`SW-7420` / `MMA-4`, `E3`, `E10`).
@@ -607,6 +631,7 @@ pub fn compute_video_minimum_from_store(
     transformer_variant: Option<Ltx25TransformerVariant>,
     decoder: Option<Ltx25Decoder>,
     overlay_bytes: u64,
+    exact_replay_pinned: bool,
 ) -> Option<ComputedMinimum> {
     let store = store?;
     let (anchor_backend, domain) = if backend == "mlx" {
@@ -637,7 +662,7 @@ pub fn compute_video_minimum_from_store(
         basis: resolved.basis,
         source_anchor_id: Some(resolved.source_anchor_id),
         reserve_rule: MinimumReserveRule::BackendDefault,
-        exact_replay_pinned: false,
+        exact_replay_pinned,
         unpriced_overlay: false,
     })
 }
@@ -659,6 +684,7 @@ pub fn compute_video_minimum_for_request(
     transformer_variant: Option<Ltx25TransformerVariant>,
     decoder: Option<Ltx25Decoder>,
     overlay_bytes: u64,
+    exact_replay_pinned: bool,
 ) -> Option<ComputedMinimum> {
     compute_video_minimum_from_store(
         packaged_memory_anchors(),
@@ -672,6 +698,7 @@ pub fn compute_video_minimum_for_request(
         transformer_variant,
         decoder,
         overlay_bytes,
+        exact_replay_pinned,
     )
 }
 
@@ -696,8 +723,9 @@ pub fn compute_video_minimum_for_payload(
 ///
 /// Only anchor-backed minimums (`Measured` / `AnchorDerived`) supersede legacy pre-load refusals:
 /// a pre-campaign `Floor` (such as SVD's 18 GB default-profile floor) never suppresses an
-/// over-envelope refusal. Live budget applies SW-F352's dedicated-VRAM allocator slack
-/// (`candle_vram_reserve_bytes`) consistently with pre-guard admission.
+/// over-envelope refusal, and exact-replay-pinned requests (`E5`) keep today's refusal behavior.
+/// Live budget applies SW-F352's dedicated-VRAM allocator slack (`candle_vram_reserve_bytes`)
+/// consistently with pre-guard admission.
 #[cfg_attr(
     any(target_os = "macos", not(feature = "backend-candle")),
     allow(dead_code)
@@ -709,7 +737,7 @@ pub(crate) fn video_minimum_covers_candle_budget(
     let (Some(min), Some(budget)) = (minimum, budget) else {
         return false;
     };
-    if min.basis == EvidenceBasis::Floor {
+    if min.basis == EvidenceBasis::Floor || min.exact_replay_pinned {
         return false;
     }
     let reserve_bytes = min
@@ -728,7 +756,7 @@ pub(crate) fn video_minimum_covers_mlx_budget(
     let (Some(min), Some(budget)) = (minimum, budget) else {
         return false;
     };
-    if min.basis == EvidenceBasis::Floor {
+    if min.basis == EvidenceBasis::Floor || min.exact_replay_pinned {
         return false;
     }
     let default_reserve = mlx_unified_reserve_bytes(budget.total_gb);

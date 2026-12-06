@@ -248,7 +248,7 @@ pub(super) fn mochi_tier_label_for_dir(tier_dir: &Path) -> &'static str {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(super) fn mochi_precheck(
     model: &str,
     engine_id: &str,
@@ -256,6 +256,19 @@ pub(super) fn mochi_precheck(
     raw_frames: u32,
     width: u32,
     height: u32,
+) -> WorkerResult<()> {
+    mochi_precheck_with_replay_pin(model, engine_id, tier_dir, raw_frames, width, height, false)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn mochi_precheck_with_replay_pin(
+    model: &str,
+    engine_id: &str,
+    tier_dir: Option<&Path>,
+    raw_frames: u32,
+    width: u32,
+    height: u32,
+    exact_replay_pinned: bool,
 ) -> WorkerResult<()> {
     let Some(tier_dir) = tier_dir else {
         return Ok(());
@@ -275,6 +288,7 @@ pub(super) fn mochi_precheck(
         None,
         None,
         0,
+        exact_replay_pinned,
     );
     crate::mlx_fit_gate::mochi_fit_check_with_minimum(
         engine_id,
@@ -306,7 +320,7 @@ pub(super) fn mochi_precheck(
 /// Its ORDER against the fetches — the entire point — is pinned at the call site by
 /// `generate_candle_video_using_refuses_before_paying_for_the_tier_download`, not by this function's
 /// existence: clippy's dead-code pass proves the call exists, never that it runs first.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mochi_vram_precheck(
     model: &str,
@@ -317,6 +331,24 @@ pub(super) fn mochi_vram_precheck(
     height: u32,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
+) -> WorkerResult<()> {
+    mochi_vram_precheck_with_replay_pin(
+        model, engine_id, tier_dir, raw_frames, width, height, gpu_id, budget, false,
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mochi_vram_precheck_with_replay_pin(
+    model: &str,
+    engine_id: &str,
+    tier_dir: Option<&Path>,
+    raw_frames: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<crate::vram_gate::VramBudget>,
+    exact_replay_pinned: bool,
 ) -> WorkerResult<()> {
     let Some(tier_dir) = tier_dir else {
         return Ok(());
@@ -336,6 +368,7 @@ pub(super) fn mochi_vram_precheck(
         None,
         None,
         0,
+        exact_replay_pinned,
     );
     match crate::vram_gate::mochi_fit_error_with_minimum(
         engine_id,
@@ -596,7 +629,7 @@ pub(super) struct MochiPreflight {
 /// *only* coverable here.
 ///
 /// `Ok(MochiPreflight)` admits; `Err` is the actionable pre-crash rejection.
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(super) fn mochi_preflight(
     model: &str,
     engine_id: &str,
@@ -604,6 +637,19 @@ pub(super) fn mochi_preflight(
     raw_frames: u32,
     width: u32,
     height: u32,
+) -> WorkerResult<MochiPreflight> {
+    mochi_preflight_with_replay_pin(model, engine_id, tier_dir, raw_frames, width, height, false)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn mochi_preflight_with_replay_pin(
+    model: &str,
+    engine_id: &str,
+    tier_dir: &Path,
+    raw_frames: u32,
+    width: u32,
+    height: u32,
+    exact_replay_pinned: bool,
 ) -> WorkerResult<MochiPreflight> {
     // The shared stride ladder, dispatched BY MODEL — so Mochi lands on `mochi_frame_count`'s 6k+1
     // lattice and never on Wan's 4k+1 stride. NOT `wan_frame_count` (see `video_frame_count`): the
@@ -634,6 +680,7 @@ pub(super) fn mochi_preflight(
         None,
         None,
         0,
+        exact_replay_pinned,
     );
     crate::mlx_fit_gate::mochi_fit_check_with_minimum(
         engine_id,
@@ -708,31 +755,35 @@ pub(super) async fn generate_mochi_using(
         + Send
         + 'static,
 ) -> WorkerResult<(DecodedVideo, Value)> {
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
     // Refuse a job that cannot possibly fit BEFORE paying for its tier download (sc-12322). Runs on a
     // weights FLOOR (the already-present shared co-requisites), so it only ever refuses when the full
     // gate below would too — see `mochi_precheck`. MUST stay ahead of the fetches below: that ordering
     // is the whole point, and `generate_mochi_using_refuses_before_paying_for_the_tier_download` is
     // what holds it there.
-    mochi_precheck(
+    mochi_precheck_with_replay_pin(
         &request.model,
         engine_id,
         mochi_precheck_dir(settings, request).as_deref(),
         request.raw_frame_count(),
         request.width,
         request.height,
+        exact_replay_pinned,
     )?;
     // A tier the job toggled but never downloaded is fetched before any compute (no-op otherwise).
     ensure_mochi_q8_present(api, settings, job, request).await?;
     ensure_mochi_bf16_present(api, settings, job, request).await?;
     let model_dir = resolve_mochi_model_dir(settings, request)?;
     // Frame lattice + fit gate + tier quant, as one gated unit — see `mochi_preflight`.
-    let MochiPreflight { frames, quant } = mochi_preflight(
+    let MochiPreflight { frames, quant } = mochi_preflight_with_replay_pin(
         &request.model,
         engine_id,
         &model_dir,
         request.raw_frame_count(),
         request.width,
         request.height,
+        exact_replay_pinned,
     )?;
 
     let input = VideoGenInput {

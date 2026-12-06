@@ -3765,6 +3765,9 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                                 provider_resident_bytes: 0,
                             }),
                             headroom_bytes: GIB,
+                            overlay_bytes: 0,
+                            manifest_entry: None,
+                            exact_replay_pinned: false,
                         };
                         admit_video_generation(&generator, request)
                     };
@@ -4013,6 +4016,9 @@ fn adm7_video_admission_consumer_decision_diff_including_minimax_h3() {
                             provider_resident_bytes: 0,
                         }),
                         headroom_bytes: 2 * GIB,
+                        overlay_bytes: 0,
+                        manifest_entry: None,
+                        exact_replay_pinned: false,
                     },
                 )
             };

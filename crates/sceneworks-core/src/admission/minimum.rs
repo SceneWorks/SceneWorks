@@ -546,6 +546,49 @@ pub fn resolve_video_minimum_from_store(
     None
 }
 
+/// Resolve a video cell's minimum from `store`, falling back to the `wan_2_2_t2v_14b` family cell
+/// adjusted by the import record's weight delta for ComfyUI / external Wan checkpoints (`E2`).
+///
+/// Shared by pre-guard (`VideoMinimumProvider`) and post-load (`video_admission`) so both phases
+/// resolve identical minimums for built-in and external Wan checkpoints.
+pub fn resolve_video_minimum_from_store_with_manifest(
+    store: &MemoryAnchorStore,
+    query: &VideoMinimumQuery<'_>,
+    manifest_entry: Option<&JsonObject>,
+) -> Option<ResolvedVideoAnchorMinimum> {
+    if let Some(resolved) = resolve_video_minimum_from_store(store, query) {
+        return Some(resolved);
+    }
+    if is_external_wan_video_checkpoint_entry(query.model_id, manifest_entry) {
+        let family_query = VideoMinimumQuery {
+            model_id: "wan_2_2_t2v_14b",
+            backend: query.backend,
+            tier: query.tier,
+            width: query.width,
+            height: query.height,
+            frames: query.frames,
+            mode: query.mode,
+            transformer_variant: None,
+            decoder: None,
+            overlay_bytes: query.overlay_bytes,
+        };
+        if let Some(resolved) = resolve_video_minimum_from_store(store, &family_query) {
+            let adjusted = adjust_external_video_minimum_bytes_for_entry(
+                resolved.minimum_bytes,
+                resolved.source_component_total_bytes,
+                manifest_entry,
+            );
+            return Some(ResolvedVideoAnchorMinimum {
+                minimum_bytes: adjusted,
+                basis: EvidenceBasis::AnchorDerived,
+                source_anchor_id: resolved.source_anchor_id,
+                source_component_total_bytes: resolved.source_component_total_bytes,
+            });
+        }
+    }
+    None
+}
+
 /// Video-lane [`MinimumProvider`] (`SW-7420` / `MMA-4`, `E1`, `E2`, `D5`, `E7`, `E10`).
 ///
 /// Covers every video route (`VideoGenerate`, `VideoExtend`, `VideoBridge`, `VideoUpscale`) —
@@ -599,6 +642,10 @@ impl MinimumProvider for VideoMinimumProvider {
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
 
         if let Some(store) = ctx.store {
+            let manifest_entry = ctx
+                .payload
+                .get("modelManifestEntry")
+                .and_then(Value::as_object);
             let query = VideoMinimumQuery {
                 model_id: &model_id,
                 backend: anchor_backend,
@@ -611,7 +658,9 @@ impl MinimumProvider for VideoMinimumProvider {
                 decoder,
                 overlay_bytes,
             };
-            if let Some(resolved) = resolve_video_minimum_from_store(store, &query) {
+            if let Some(resolved) =
+                resolve_video_minimum_from_store_with_manifest(store, &query, manifest_entry)
+            {
                 return Some(MinimumResolution::Resolved(ComputedMinimum {
                     job_kind: MinimumJobKind::Video,
                     model_id,
@@ -625,43 +674,6 @@ impl MinimumProvider for VideoMinimumProvider {
                     exact_replay_pinned,
                     unpriced_overlay,
                 }));
-            }
-
-            // ComfyUI / external Wan checkpoints use the `wan_2_2_t2v_14b` family cell at the same
-            // tier, adjusted by the import record's weight delta when recorded (`E2`).
-            if is_external_wan_video_checkpoint(&model_id, ctx.payload) {
-                let family_query = VideoMinimumQuery {
-                    model_id: "wan_2_2_t2v_14b",
-                    backend: anchor_backend,
-                    tier: &tier,
-                    width,
-                    height,
-                    frames,
-                    mode: &mode,
-                    transformer_variant: None,
-                    decoder: None,
-                    overlay_bytes,
-                };
-                if let Some(resolved) = resolve_video_minimum_from_store(store, &family_query) {
-                    let adjusted = adjust_external_video_minimum_bytes(
-                        resolved.minimum_bytes,
-                        resolved.source_component_total_bytes,
-                        ctx.payload,
-                    );
-                    return Some(MinimumResolution::Resolved(ComputedMinimum {
-                        job_kind: MinimumJobKind::Video,
-                        model_id,
-                        tier,
-                        backend: backend_key.to_owned(),
-                        domain,
-                        minimum_bytes: adjusted,
-                        basis: EvidenceBasis::AnchorDerived,
-                        source_anchor_id: Some(resolved.source_anchor_id),
-                        reserve_rule: MinimumReserveRule::BackendDefault,
-                        exact_replay_pinned,
-                        unpriced_overlay,
-                    }));
-                }
             }
         }
 
@@ -698,20 +710,32 @@ impl MinimumProvider for VideoMinimumProvider {
 
 fn canonical_video_anchor_mode<'a>(model_id: &str, mode: &'a str) -> &'a str {
     let trimmed = mode.trim();
-    if model_id == "scail2_14b" && trimmed == "animate_character" {
-        return "animation";
+    if model_id == "scail2_14b" {
+        return match trimmed {
+            "animate_character" => "animation",
+            "replace_person" => "replacement",
+            _ => trimmed,
+        };
     }
     trimmed
 }
 
 fn extract_video_model_id(job_type: &JobType, payload: &JsonObject) -> Option<String> {
-    if let Some(id) = extract_image_model_id(payload) {
-        return Some(id);
-    }
+    let extracted = extract_image_model_id(payload);
     if matches!(job_type, JobType::VideoUpscale) {
-        return Some("seedvr2_upscaler".to_owned());
+        return match extracted {
+            None => Some("seedvr2_upscaler".to_owned()),
+            Some(ref id)
+                if id.eq_ignore_ascii_case("seedvr2")
+                    || id.eq_ignore_ascii_case("seedvr2_3b")
+                    || id.eq_ignore_ascii_case("seedvr2_upscaler") =>
+            {
+                Some("seedvr2_upscaler".to_owned())
+            }
+            Some(other) => Some(other),
+        };
     }
-    None
+    extracted
 }
 
 fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
@@ -760,7 +784,7 @@ fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
         }
     }
     match model_id {
-        "svd" | "seedvr2_upscaler" => "fp16".to_owned(),
+        "svd" | "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
         "wan_2_2_vace_fun_14b" | "wan_vace" => "bf16".to_owned(),
         _ => "q4".to_owned(),
     }
@@ -797,7 +821,8 @@ fn extract_video_dimensions(
             return (long_edge, target_res);
         }
         let scale = payload
-            .get("scale")
+            .get("factor")
+            .or_else(|| payload.get("scale"))
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(2.0);
@@ -1010,16 +1035,11 @@ fn extract_ltx25_axes(
     (Some(variant), Some(decoder))
 }
 
-fn is_external_wan_video_checkpoint(model_id: &str, payload: &JsonObject) -> bool {
-    let entry = payload.get("modelManifestEntry");
-    let is_wan_family =
-        entry.and_then(|e| e.get("family")).and_then(Value::as_str) == Some("wan-video");
+fn is_external_wan_video_checkpoint_entry(model_id: &str, entry: Option<&JsonObject>) -> bool {
+    let family = entry.and_then(|e| e.get("family")).and_then(Value::as_str);
+    let is_wan_family = family == Some("wan-video");
     if model_id.starts_with("external_base_") {
-        return is_wan_family
-            || entry
-                .and_then(|e| e.get("family"))
-                .and_then(Value::as_str)
-                .is_none();
+        return is_wan_family || family.is_none();
     }
     let has_external_layout = entry.is_some_and(|e| {
         e.get("components").and_then(Value::as_array).is_some() || e.get("checkpointPlan").is_some()
@@ -1032,20 +1052,19 @@ fn is_external_wan_video_checkpoint(model_id: &str, payload: &JsonObject) -> boo
         )
 }
 
-fn adjust_external_video_minimum_bytes(
+fn adjust_external_video_minimum_bytes_for_entry(
     family_minimum_bytes: u64,
     family_component_total_bytes: Option<u64>,
-    payload: &JsonObject,
+    entry: Option<&JsonObject>,
 ) -> u64 {
     let Some(family_bytes) = family_component_total_bytes.filter(|&b| b > 0) else {
         return family_minimum_bytes;
     };
-    let entry = payload.get("modelManifestEntry");
     let direct_bytes = entry
         .and_then(|e| {
             e.get("sizeBytes")
                 .or_else(|| e.get("fileSizeBytes"))
-                .or_else(|| e.pointer("/checkpointPlan/totalBytes"))
+                .or_else(|| e.get("checkpointPlan").and_then(|cp| cp.get("totalBytes")))
         })
         .and_then(Value::as_u64)
         .filter(|&b| b > 0);
@@ -1692,12 +1711,24 @@ fn extract_image_overlay_bytes(payload: &JsonObject) -> (u64, bool) {
     (total, unpriced)
 }
 
+/// Extract recorded LoRA/overlay byte size from a job payload (`E2`, catalog-only).
+pub fn extract_payload_overlay_bytes(payload: &JsonObject) -> u64 {
+    extract_image_overlay_bytes(payload).0
+}
+
 fn has_exact_replay_memory_pin(payload: &JsonObject) -> bool {
     let facts = RouteOptionFacts::from_payload_syntax(payload);
     matches!(
         facts.memory_strategy,
         RouteField::Valid(ref strategy) if strategy.exact_replay_pin().is_some()
     )
+}
+
+/// Whether `payload` carries an exact-replay rung pin (`advanced.memoryStrategy` bound as
+/// `exact_replay_memory_pin`, `E5`). Replay-pinned requests keep today's refusal and composition
+/// behavior.
+pub fn payload_has_exact_replay_memory_pin(payload: &JsonObject) -> bool {
+    has_exact_replay_memory_pin(payload)
 }
 
 #[cfg(test)]
@@ -2912,5 +2943,118 @@ mod tests {
             svd_measured.reserve_rule,
             MinimumReserveRule::BackendDefault
         );
+
+        // Real VideoUpscalePanel payload shape ("model": "seedvr2_3b", "engine": "seedvr2",
+        // "factor": 4) resolves "seedvr2_upscaler" at "fp16" with factor-scaled dimensions.
+        let panel_2x = json_obj(json!({
+            "sourceAssetId": "vid_1",
+            "model": "seedvr2_3b",
+            "engine": "seedvr2",
+            "factor": 2,
+            "sourceWidth": 960,
+            "sourceHeight": 540,
+            "frames": 64,
+            "softness": 0
+        }));
+        let panel_2x_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &panel_2x,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("VideoUpscalePanel 2x resolves seedvr2_upscaler fp16")
+            .clone();
+        assert_eq!(panel_2x_min.model_id, "seedvr2_upscaler");
+        assert_eq!(panel_2x_min.tier, "fp16");
+        assert_eq!(panel_2x_min.basis, EvidenceBasis::Measured);
+        assert_eq!(panel_2x_min.minimum_bytes, 14 * BYTES_PER_GIB);
+
+        let panel_4x = json_obj(json!({
+            "sourceAssetId": "vid_1",
+            "model": "seedvr2_3b",
+            "engine": "seedvr2",
+            "factor": 4,
+            "sourceWidth": 960,
+            "sourceHeight": 540,
+            "frames": 64,
+            "softness": 0
+        }));
+        let panel_4x_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &panel_4x,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("VideoUpscalePanel 4x resolves seedvr2_upscaler fp16")
+            .clone();
+        assert_eq!(panel_4x_min.model_id, "seedvr2_upscaler");
+        assert_eq!(panel_4x_min.tier, "fp16");
+        assert_eq!(panel_4x_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            panel_4x_min.minimum_bytes > panel_2x_min.minimum_bytes,
+            "factor=4 (3840x2160) must scale above factor=2 (1920x1080): {} vs {}",
+            panel_4x_min.minimum_bytes,
+            panel_2x_min.minimum_bytes
+        );
+
+        let seedvr2_alias = json_obj(json!({
+            "model": "seedvr2",
+            "targetWidth": 1920,
+            "targetHeight": 1080,
+            "frames": 64
+        }));
+        let seedvr2_alias_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &seedvr2_alias,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("seedvr2 alias resolves seedvr2_upscaler fp16")
+            .clone();
+        assert_eq!(seedvr2_alias_min.model_id, "seedvr2_upscaler");
+        assert_eq!(seedvr2_alias_min.tier, "fp16");
+
+        // SCAIL-2 replace_person maps to canonical anchor mode "replacement".
+        fixture_store.anchors.retain(|a| {
+            !(a.model_id == "scail2_14b" && a.backend == AnchorBackend::Candle && a.tier == "q4")
+        });
+        fixture_store.anchors.push(synthetic_video_optimized_anchor(
+            &template,
+            "scail2_14b",
+            "scail2",
+            AnchorBackend::Candle,
+            "q4",
+            "replacement",
+            832,
+            480,
+            77,
+            20 * BYTES_PER_GIB,
+        ));
+        let scail_replace = json_obj(json!({
+            "model": "scail2_14b",
+            "mode": "replace_person",
+            "width": 832,
+            "height": 480,
+            "frames": 77,
+            "variant": "q4"
+        }));
+        let scail_replace_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &scail_replace,
+                "candle",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("scail2_14b replace_person resolves against replacement anchor")
+            .clone();
+        assert_eq!(scail_replace_min.basis, EvidenceBasis::Measured);
+        assert_eq!(scail_replace_min.minimum_bytes, 20 * BYTES_PER_GIB);
     }
 }

@@ -12,8 +12,8 @@ use super::{
     },
     mochi::{
         ensure_mochi_bf16_present, ensure_mochi_q8_present, mochi_precheck_dir,
-        mochi_tier_label_for_dir, mochi_tier_quant, mochi_vram_precheck, resolve_mochi_model_dir,
-        validate_mochi_mode, MOCHI_REPO,
+        mochi_tier_label_for_dir, mochi_tier_quant, mochi_vram_precheck_with_replay_pin,
+        resolve_mochi_model_dir, validate_mochi_mode, MOCHI_REPO,
     },
     scail2::{scail2_engine_video_mode, scail2_raw_settings, SCAIL2_REPO, SCAIL2_REVISION},
     svd::{resolved_svd_f32, resolved_svd_i32, svd_raw_settings, svd_steps, SVD_REPO},
@@ -642,6 +642,13 @@ pub(super) fn svd_vram_preflight(
     let decode_chunk_size =
         resolved_svd_i32(request, "decodeChunkSize", "decodeChunkSize", 8, 1, 64) as u32;
     let steps = svd_steps(request);
+    let mut pin_payload = sceneworks_core::contracts::JsonObject::new();
+    pin_payload.insert(
+        "advanced".to_owned(),
+        Value::Object(request.advanced.clone()),
+    );
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&pin_payload);
     let minimum = crate::admission::video::compute_video_minimum_for_request(
         "svd",
         "candle",
@@ -653,6 +660,7 @@ pub(super) fn svd_vram_preflight(
         None,
         None,
         0,
+        exact_replay_pinned,
     );
     match crate::vram_gate::svd_fit_error_with_minimum(
         frames,
@@ -742,7 +750,7 @@ pub(super) struct MochiVramPreflight {
 ///
 /// `budget` arrives resolved so this stays free of the GPU probe and is unit-testable without CUDA. No
 /// budget signal ⇒ admits. `Err` is the actionable pre-denoise rejection.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn mochi_vram_preflight(
     model_label: &str,
     tier_dir: &Path,
@@ -751,6 +759,30 @@ pub(super) fn mochi_vram_preflight(
     height: u32,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
+) -> WorkerResult<MochiVramPreflight> {
+    mochi_vram_preflight_with_replay_pin(
+        model_label,
+        tier_dir,
+        frames,
+        width,
+        height,
+        gpu_id,
+        budget,
+        false,
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mochi_vram_preflight_with_replay_pin(
+    model_label: &str,
+    tier_dir: &Path,
+    frames: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<crate::vram_gate::VramBudget>,
+    exact_replay_pinned: bool,
 ) -> WorkerResult<MochiVramPreflight> {
     let tier = mochi_tier_label_for_dir(tier_dir);
     let minimum = crate::admission::video::compute_video_minimum_for_request(
@@ -764,6 +796,7 @@ pub(super) fn mochi_vram_preflight(
         None,
         None,
         0,
+        exact_replay_pinned,
     );
     match crate::vram_gate::mochi_fit_error_with_minimum(
         model_label,
@@ -1312,7 +1345,9 @@ pub(super) async fn prepare_candle_video_route(
         // MUST stay ahead of the fetches: that ordering IS the story. Below this point the user has
         // already paid ~13-20 GiB for an answer that was knowable here. Pinned by
         // `generate_candle_video_using_refuses_before_paying_for_the_tier_download`.
-        mochi_vram_precheck(
+        let exact_replay_pinned =
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
+        mochi_vram_precheck_with_replay_pin(
             &request.model,
             engine_id,
             mochi_precheck_dir(settings, request).as_deref(),
@@ -1321,6 +1356,7 @@ pub(super) async fn prepare_candle_video_route(
             request.height,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?;
         ensure_mochi_q8_present(api, settings, job, request).await?;
         ensure_mochi_bf16_present(api, settings, job, request).await?;
@@ -1410,11 +1446,13 @@ pub(super) async fn prepare_candle_video_route(
             request.model
         )));
     }
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
     let (model_dir, wan_quant) = if is_mochi {
         // `resolve_mochi_model_dir` already returned the TIER dir. The VRAM fit gate (sc-12306) runs
         // here, and the quant marker comes back OUT of it — see `mochi_vram_preflight` for why the
         // marker is bundled into the gated return rather than read alongside a free-standing check.
-        let MochiVramPreflight { quant } = mochi_vram_preflight(
+        let MochiVramPreflight { quant } = mochi_vram_preflight_with_replay_pin(
             engine_id,
             &snapshot_dir,
             frames,
@@ -1422,6 +1460,7 @@ pub(super) async fn prepare_candle_video_route(
             request.height,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?;
         (snapshot_dir, quant)
     } else if let Some((dir, quant)) = ltx_tier {
@@ -1451,6 +1490,7 @@ pub(super) async fn prepare_candle_video_route(
             None,
             None,
             0,
+            exact_replay_pinned,
         );
         let dir = wan_vram_preflight_with_adapter_bytes(
             engine_id,
@@ -1658,6 +1698,7 @@ async fn execute_candle_registry_video_route(
                 None,
                 None,
                 user_adapter_bytes,
+                exact_replay_pinned,
             );
             // Final pre-load gate: keep the early base-only check above so a hopeless card still avoids
             // downloads, then re-read live VRAM after adapters resolve and charge their exact residual.
@@ -1770,6 +1811,7 @@ async fn execute_candle_registry_video_route(
             input.memory_transformer_variant,
             input.memory_decoder,
             0,
+            exact_replay_pinned,
         );
         admit_candle_ltx(
             input.engine_id,
@@ -2739,6 +2781,7 @@ pub(super) async fn generate_candle_scail2(
         None,
         None,
         adapter_bytes,
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
     );
     let Scail2ColdLoadPlan {
         model_dir,
@@ -2942,6 +2985,7 @@ pub(super) async fn generate_candle_scail2_replace(
         None,
         None,
         adapter_bytes,
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
     );
     let Scail2ColdLoadPlan {
         model_dir,
@@ -3139,6 +3183,7 @@ async fn generate_candle_wan_vace_engine(
     )?;
     let negative_prompt = non_empty_negative_prompt(request);
     let cold_load_admission = if engine_id == "wan2_2_vace_fun_14b" {
+        let adapter_stage_bytes = vace_fun_adapter_stage_bytes(&adapters)?;
         let vace_minimum = crate::admission::video::compute_video_minimum_for_request(
             &request.model,
             "candle",
@@ -3149,7 +3194,8 @@ async fn generate_candle_wan_vace_engine(
             &request.mode,
             None,
             None,
-            0,
+            adapter_stage_bytes,
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
         );
         Some(vace_fun_cold_load_admission(
             model_dir.clone(),
