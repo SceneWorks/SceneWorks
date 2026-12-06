@@ -540,7 +540,7 @@ pub(super) async fn exercise_video_motion(
         )
         .await?;
     require(manual["manual"] == MANUAL, "manual caption was not saved")?;
-    receipt["install"] = install(api, worker, root, TIER, hub).await?;
+    receipt["install"] = install(api, worker, root, TIER, hub, HF).await?;
     save(root, "receipt.json", receipt)?;
     let (status, job) = send(
         api,
@@ -706,23 +706,27 @@ async fn install(
     root: &Path,
     tier: &str,
     hub: &Path,
+    publisher: &str,
 ) -> Result<Value> {
     let entry = model_entry(MODEL_ID)?;
     let job = enqueue_install(api, tier, hub).await?;
+    let mut downloader = worker.clone();
+    downloader.huggingface_base_url = publisher.into();
     let mut ran = Vec::new();
     for _ in 0..4 {
-        let Some((utility, claimed)) = claim_download(api, worker).await? else {
+        let Some((utility, claimed)) = claim_download(api, &downloader).await? else {
             break;
         };
         let claimed_job = &claimed["job"];
         let id = field(claimed_job, "id")?.to_owned();
         let snapshot = serde_json::from_value(claimed_job.clone()).map_err(|e| e.to_string())?;
-        native::run_acceptance_utility_job(
+        native::run_acceptance_utility_job_with_attempt(
             &utility,
             snapshot,
             claimed["executionClaimCapability"]
                 .as_str()
                 .map(str::to_owned),
+            Some(crate::tests::support::extract_attempt_claim(&claimed)),
         )
         .await;
         let done = api
@@ -731,7 +735,10 @@ async fn install(
         save(root, &format!("install-job-{}.json", ran.len()), &done)?;
         require(
             done["status"] == "completed",
-            format!("download {id} did not complete: {}", done["message"]),
+            format!(
+                "download {id} did not complete: {} {}",
+                done["message"], done["error"]
+            ),
         )?;
         ran.push(json!({"id":id,"repo":done["payload"]["repo"],"variant":done["payload"]["variant"],"files":done["payload"]["files"]}));
     }
@@ -788,9 +795,7 @@ async fn claim_download(
     api: &Api,
     worker: &sceneworks_worker::Settings,
 ) -> Result<Option<(sceneworks_worker::Settings, Value)>> {
-    let mut downloader = worker.clone();
-    downloader.huggingface_base_url = HF.into();
-    let (utility, _) = native::register_acceptance_cpu_utility_worker(&downloader)
+    let (utility, _) = native::register_acceptance_cpu_utility_worker(worker)
         .await
         .map_err(|e| e.to_string())?;
     // The registered utility worker is keyed, so its claim presents the key the worker sends.
@@ -1215,7 +1220,7 @@ pub(super) async fn exercise(
         return setup(api, state, worker, root, project, tier, hub, receipt).await;
     }
     // Install first: nothing else is queued, so the utility worker claims only the downloads.
-    receipt["install"] = install(api, worker, root, tier, hub).await?;
+    receipt["install"] = install(api, worker, root, tier, hub, HF).await?;
     save(root, "receipt.json", receipt)?;
     let inputs = inputs(api, root, project).await?;
     receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, tier).await?;
@@ -1326,6 +1331,131 @@ fn the_hub_inventory_reads_snapshot_files_of_each_repository() {
             BTreeSet::from([("abc".to_owned(), "q4/config.json".to_owned())])
         )])
     );
+}
+
+#[tokio::test]
+async fn the_q4_install_keeps_each_attempt_through_worker_completion() {
+    use axum::{routing::get, Json, Router};
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut settings = test_settings(&temp);
+    settings.host_os = os().into();
+    seed_acceptance_manifests(&settings).unwrap();
+    let (_guard, hub) = fresh_qwen4_hub(&settings);
+
+    // Serve only invented bytes for the shipped q4 and draft selectors. Never load a model.
+    let mut publisher = Router::new();
+    let mut publisher_ledger = PublisherLedger::new();
+    let model = model_entry(MODEL_ID).unwrap();
+    for row in platform_rows(&model)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row["variant"] == "q4" || row["coRequisite"] == true)
+    {
+        let repo = field(&row, "repo").unwrap();
+        let revision = field(&row, "revision").unwrap();
+        let mut files = Vec::new();
+        let mut tree = Vec::new();
+        for selector in patterns(&row).unwrap() {
+            let path = selector.replace('*', "fixture");
+            let bytes = if path.ends_with(".safetensors.index.json") {
+                br#"{"weight_map":{"w":"model-fixture.safetensors"}}"#.to_vec()
+            } else if path.ends_with(".safetensors") {
+                test_safetensors_bytes_with_keys(&[path.clone()])
+            } else {
+                serde_json::to_vec(&json!({"fixture": path})).unwrap()
+            };
+            let digest = sha(&bytes);
+            tree.push(
+                json!({"type":"file", "path":path, "size":bytes.len(), "lfs":{"oid":digest}}),
+            );
+            files.push(PortableArtifactFile {
+                relative_path: path.clone().into(),
+                size_bytes: bytes.len() as u64,
+                sha256: format!("sha256:{digest}"),
+            });
+            let commit = revision.to_owned();
+            publisher = publisher.route(
+                &format!("/{repo}/resolve/{revision}/{path}"),
+                get(move || async move { ([("etag", digest), ("x-repo-commit", commit)], bytes) }),
+            );
+        }
+        publisher_ledger.insert((repo.into(), revision.into()), files);
+        publisher = publisher.route(
+            &format!("/api/models/{repo}/tree/{revision}"),
+            get(move || async move { Json(tree) }),
+        );
+    }
+    let publisher_socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let publisher_url = format!("http://{}", publisher_socket.local_addr().unwrap());
+    let (publisher_stop, publisher_stopped) = tokio::sync::oneshot::channel();
+    let publisher_server = tokio::spawn(serve_acceptance_app(
+        publisher_socket,
+        publisher,
+        publisher_stopped,
+    ));
+
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    *state
+        .test_hooks
+        .model_size_estimate_disabled_override
+        .lock() = Some(true);
+    configure_metadata(&state, publisher_ledger);
+    let ledger = HttpLedger::default();
+    let tap = ledger.clone();
+    let app = app.layer(axum::middleware::from_fn(move |request, next| {
+        record_http(tap.clone(), request, next)
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_acceptance_app(listener, app, stopped));
+    let worker = super::super::moss_training_acceptance::worker_settings(
+        url.clone(),
+        &settings,
+        "cpu".into(),
+    );
+    let api = Api {
+        client: reqwest::Client::builder().no_proxy().build().unwrap(),
+        url,
+    };
+    let outcome = install(&api, &worker, temp.path(), "q4", &hub, &publisher_url).await;
+    stop.send(()).unwrap();
+    publisher_stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    publisher_server.await.unwrap().unwrap();
+
+    let install = outcome.unwrap();
+    let jobs = install["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{install}");
+    let events = ledger.rows.lock().unwrap();
+    for job in jobs {
+        let id = field(job, "id").unwrap();
+        let claim = events
+            .iter()
+            .find(|event| {
+                event["route"] == "/api/v1/jobs/claim" && event["response"]["job"]["id"] == id
+            })
+            .unwrap();
+        let attempt = field(&claim["response"], "attemptId").unwrap();
+        let path = format!("/api/v1/jobs/{id}/progress");
+        let progress: Vec<_> = events
+            .iter()
+            .filter(|event| event["route"] == path)
+            .collect();
+        assert!(progress
+            .iter()
+            .any(|event| event["request"]["status"] == "downloading"));
+        assert!(progress
+            .iter()
+            .any(|event| event["request"]["status"] == "completed"));
+        assert!(
+            progress.iter().all(|event| {
+                event["httpStatus"] == 200 && event["request"]["attemptId"] == attempt
+            }),
+            "{progress:?}"
+        );
+    }
 }
 
 /// The enqueue-time checks of (c) and (d) against the real routes on an empty hub with one staged
