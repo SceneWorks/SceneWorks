@@ -3,6 +3,32 @@
 use super::*;
 
 impl ProjectStore {
+    /// Keep both workspace locks in a stable order across the filesystem and index update.
+    pub fn move_training_dataset(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        destination_project_id: &str,
+        expected_version: u32,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        if project_id == destination_project_id {
+            return Err(ProjectStoreError::BadRequest(
+                "Choose another workspace".to_owned(),
+            ));
+        }
+        let source = self.find_project_path(project_id)?;
+        let destination = self.find_project_path(destination_project_id)?;
+        let (_first_guard, _second_guard) =
+            crate::store_util::lock_two_project_files(&source, &destination);
+        TrainingDatasetStore::new(source).move_dataset(
+            project_id,
+            dataset_id,
+            &destination,
+            destination_project_id,
+            expected_version,
+        )
+    }
+
     pub fn list_training_datasets(
         &self,
         project_id: &str,

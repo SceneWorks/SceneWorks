@@ -12,6 +12,8 @@ export const lorasApi = {
     apiFetch(`/api/v1/loras/${encodeURIComponent(loraId)}/embedded-tags${querySuffix}`, token, options),
   import: (token, options = {}) =>
     apiFetch(`/api/v1/loras/import`, token, options),
+  promote: (loraId, querySuffix, token, options = {}) =>
+    apiFetch(`/api/v1/loras/${encodeURIComponent(loraId)}/promote${querySuffix}`, token, options),
   download: (loraId, token, options = {}) =>
     apiFetch(`/api/v1/loras/${encodeURIComponent(loraId)}/download`, token, options),
 };

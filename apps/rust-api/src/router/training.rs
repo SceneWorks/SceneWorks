@@ -53,6 +53,10 @@ pub(super) fn routes() -> Router<AppState> {
                 .delete(delete_training_dataset),
         )
         .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/move",
+            post(crate::scope_transfers::move_dataset),
+        )
+        .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness",
             get(get_training_dataset_readiness),
         )

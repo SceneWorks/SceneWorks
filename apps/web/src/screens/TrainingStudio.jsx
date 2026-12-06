@@ -424,6 +424,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const [irisResumeSources, setIrisResumeSources] = useState([]);
   const {
     activeProject,
+    projects = [],
     token,
     authenticated = true,
     assets = [],
@@ -449,6 +450,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     updateTrainingDataset,
     batchRenameTrainingDataset,
     deleteTrainingDataset,
+    moveTrainingDataset,
     createTrainingDatasetCaptionJob,
     createTrainingDatasetParquetImportJob,
     createTrainingDatasetUpscaleJob,
@@ -526,6 +528,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
     health, dirty, dirtyRef, activeDatasetIdRef, hasUnsavedDatasetDraft, saveValidity, canSave,
     removeUnavailableAsset, clearDatasetDraft, discardDraft, setItemReferences, updateCaption
   } = useDatasetDraft({ activeProject, assets });
+  const [movingDataset, setMovingDataset] = useState(false);
+  const moveDatasetGuardRef = useRef(false);
+  const destinationWorkspaces = useMemo(() => projects.filter((project) => project.id !== activeProject?.id), [projects, activeProject?.id]);
   const [importingAssets, setImportingAssets] = useState(false);
   const [importProgress, setImportProgress] = useState("");
   function cancelDatasetImport() {
@@ -1329,6 +1334,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // (sc-11970). Resolves true (proceed) when there's nothing unsaved or the user confirms.
   // Uses appConfirm (a real Modal) — window.confirm silently no-ops in the Tauri WebView.
   function confirmDiscardUnsavedDraft() {
+    if (moveDatasetGuardRef.current) return Promise.resolve(false);
     if (!hasUnsavedDatasetDraftRef.current) {
       return Promise.resolve(true);
     }
@@ -1437,6 +1443,35 @@ export function TrainingStudio({ mode = "training" } = {}) {
     await openDataset(refreshDatasetId, { preserveCurrentDraft: true });
   }
 
+  async function handleMoveDataset(destinationProjectId) {
+    if (!activeDataset || dirty || savingDataset || deletingDataset || moveDatasetGuardRef.current || !moveTrainingDataset) return;
+    const dataset = activeDataset;
+    const projectId = activeProject?.id;
+    const destination = destinationWorkspaces.find((project) => project.id === destinationProjectId);
+    if (!destination) return;
+    const generation = datasetLoadGenerationRef.current;
+    moveDatasetGuardRef.current = true;
+    try {
+      const proceed = await appConfirm({
+        title: "Move dataset to another workspace?",
+        message: `Move “${dataset.name}” to “${destination.name}”? Its images, captions, and analysis data will move with it. Its character association will be cleared.`,
+        confirmLabel: "Move dataset", cancelLabel: "Cancel",
+      });
+      if (!proceed || generation !== datasetLoadGenerationRef.current || activeDatasetIdRef.current !== dataset.id || dirtyRef.current) return;
+      setMovingDataset(true);
+      setDatasetError("");
+      await moveTrainingDataset(dataset.id, destinationProjectId, dataset.version, projectId);
+      if (generation !== datasetLoadGenerationRef.current || activeDatasetIdRef.current !== dataset.id) return;
+      clearDatasetDraft();
+      setDatasetMessage(`Dataset moved to ${destination.name}`);
+    } catch (error) {
+      if (generation === datasetLoadGenerationRef.current) setDatasetError(error.message);
+    } finally {
+      moveDatasetGuardRef.current = false;
+      setMovingDataset(false);
+    }
+  }
+
   // Permanently delete the OPEN dataset — the backend wipes its on-disk root (images,
   // caption sidecars, embedding/face sidecars, manifest) and the SQLite index row. A
   // danger confirm gates it (window.confirm no-ops in the Tauri WebView); if any caption/
@@ -1445,7 +1480,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // open-nothing branch of openDataset, and the hook's refresh drops it from the picker.
   async function handleDeleteDataset() {
     const dataset = activeDataset;
-    if (!dataset?.id || deleteDatasetGuardRef.current || typeof deleteTrainingDataset !== "function") {
+    if (!dataset?.id || moveDatasetGuardRef.current || deleteDatasetGuardRef.current || typeof deleteTrainingDataset !== "function") {
       return;
     }
     const itemCount = (dataset.items ?? []).length;
@@ -2028,7 +2063,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }
 
   async function saveDataset() {
-    if (!canSave) {
+    if (!canSave || moveDatasetGuardRef.current) {
       return;
     }
     setSavingDataset(true);
@@ -2479,7 +2514,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const sessionHandlers = useLatestHandlers({
     onRefreshDatasets, startNewDataset, openDataset, setDraftName, discardDraft,
     setAddDialogOpen, setRenamePrefix, applyOrderedNames, setCaptionDialog, saveDataset,
-    removeUnavailableAsset, importParquetDataset, handleDeleteDataset, setItemReferences, addItemReferences,
+    removeUnavailableAsset, importParquetDataset, handleDeleteDataset, handleMoveDataset, setItemReferences, addItemReferences,
     importItemReferences, setEditPairsMode, onPreview, updateCaption, addAssets, handleImport,
     updateCaptionSetting, runCaptionJob, toggleCaptionExtraOption, toggleItemQualityAck, setActiveView,
     cancelDatasetImport, uploadPreparedBundle, generateSubjectMasks, uploadSubjectMask,
@@ -2495,9 +2530,10 @@ export function TrainingStudio({ mode = "training" } = {}) {
     renaming, memberAssets, applyOrderedNames: sessionHandlers.applyOrderedNames, setCaptionDialog: sessionHandlers.setCaptionDialog, health,
     canSave, saveValidity, saveDataset: sessionHandlers.saveDataset, savingDataset, unavailableAssetIds, removeUnavailableAsset: sessionHandlers.removeUnavailableAsset, onImportParquet: sessionHandlers.importParquetDataset,
     onDeleteDataset: sessionHandlers.handleDeleteDataset, deletingDataset,
+    onMoveDataset: moveTrainingDataset ? sessionHandlers.handleMoveDataset : undefined, movingDataset, destinationWorkspaces,
   }), [loadingDatasets, sessionHandlers, busyDatasetId, datasetThumbAsset, datasets, activeDataset, selectedDatasetId,
   datasetsError, datasetError, datasetMessage, draftName, dirty, renamePrefix, renaming, memberAssets, health,
-  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset]);
+  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset, moveTrainingDataset, movingDataset, destinationWorkspaces]);
   const editPairSession = useMemo(() => ({
     referenceCap: datasetReferenceLimit, referenceDraftById, setItemReferences: sessionHandlers.setItemReferences, addItemReferences: sessionHandlers.addItemReferences, importItemReferences: sessionHandlers.importItemReferences, editPairsMode, setEditPairsMode: sessionHandlers.setEditPairsMode,
   }), [datasetReferenceLimit, referenceDraftById, sessionHandlers, editPairsMode]);

@@ -1179,6 +1179,7 @@ describe("ModelManagerScreen type-grouped layout", () => {
     createModelDownloadJob = () => {},
     createLoraDownloadJob = () => {},
     updateLora,
+    promoteLora,
   } = {}) {
     const value = {
       activeProject: null,
@@ -1186,6 +1187,7 @@ describe("ModelManagerScreen type-grouped layout", () => {
       loras,
       models,
       updateLora,
+      promoteLora,
       presets: [],
       workersById: new Map(),
       visibleWorkers: [],
@@ -1466,6 +1468,29 @@ describe("ModelManagerScreen type-grouped layout", () => {
       (group) => group.querySelector("h3")?.textContent === "Built-In LoRAs",
     );
   }
+
+  it("confirms promotion and reports failures without removing the project LoRA", async () => {
+    const lora = { id: "project-style", name: "Project Style", scope: "project", family: "flux", installState: "installed" };
+    const promoteLora = vi.fn().mockRejectedValueOnce(new Error("A global LoRA already uses this ID"));
+    await render({ loras: [lora], promoteLora });
+    await selectTab(container, "LoRAs");
+    const button = [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Promote to global");
+    appConfirmMock.mockResolvedValueOnce(false);
+    await click(button);
+    await flushConfirm();
+    expect(promoteLora).not.toHaveBeenCalled();
+    appConfirmMock.mockResolvedValue(true);
+    await click(button);
+    await flushConfirm();
+    expect(appConfirmMock).toHaveBeenLastCalledWith(expect.objectContaining({ confirmLabel: "Promote to global" }));
+    expect(promoteLora).toHaveBeenCalledWith(lora);
+    expect(container.textContent).toContain("A global LoRA already uses this ID");
+    expect(container.textContent).toContain("Project Style");
+    promoteLora.mockResolvedValueOnce({ ...lora, scope: "global" });
+    await click(button);
+    await flushConfirm();
+    expect(container.textContent).toContain("LoRA promoted to global");
+  });
 
   it("groups user LoRAs by family with a heading per family", async () => {
     await render({

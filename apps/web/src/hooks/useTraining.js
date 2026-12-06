@@ -202,6 +202,21 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
   // (images, caption sidecars, embedding/face sidecars, manifest) AND the SQLite index
   // row in one cascade. Like create/update, refresh the list afterward so the removed
   // dataset drops out of the picker.
+  const moveTrainingDataset = useCallback(
+    async (datasetId, destinationProjectId, expectedVersion, projectId = activeProject?.id) => {
+      if (!projectId || !datasetId || !destinationProjectId || destinationProjectId === projectId) {
+        throw new Error("Choose another workspace for this dataset.");
+      }
+      const result = await trainingApi.moveDataset(projectId, datasetId, token, {
+        method: "POST",
+        body: JSON.stringify({ destinationProjectId, expectedVersion }),
+      });
+      if (isCurrentTrainingRequest(projectId)) await refreshTrainingDatasets(projectId);
+      return result;
+    },
+    [token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets],
+  );
+
   const deleteTrainingDataset = useCallback(
     async (datasetId, projectId = activeProject?.id) => {
       if (!projectId || !datasetId) {
@@ -426,6 +441,7 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     uploadLtxPreparedBundle,
     updateTrainingDataset,
     batchRenameTrainingDataset,
+    moveTrainingDataset,
     deleteTrainingDataset,
     writeTrainingDatasetCaptionSidecars,
     createTrainingDatasetCaptionJob,

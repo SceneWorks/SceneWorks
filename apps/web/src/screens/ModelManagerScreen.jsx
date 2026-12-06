@@ -602,6 +602,7 @@ export function ModelManagerScreen() {
     createModelConvertJob,
     createLoraImportJob,
     updateLora,
+    promoteLora: promoteLoraAction,
     fetchLoraEmbeddedTags,
     createModelImportJob,
     presets: recipePresets = [],
@@ -673,6 +674,8 @@ export function ModelManagerScreen() {
   const [loraEditError, setLoraEditError] = useState("");
   const [deletingItem, setDeletingItem] = useState("");
   const [deleteMessage, setDeleteMessage] = useState({ tone: "neutral", text: "" });
+  const [promotingLora, setPromotingLora] = useState("");
+  const promotionGuardRef = useRef(false);
   // Resolved-model hot cache (epic 19703, sc-19711). ONE status read backs every card's local-copy
   // block: on mount, after each keep/remove, and — only while the store is still working on an
   // entry — on a bounded cadence, so a copy in flight visibly converges instead of freezing at
@@ -1349,6 +1352,8 @@ export function ModelManagerScreen() {
       onDownloadLora={onDownloadLora}
       onOpenQueue={stable.onOpenQueue}
       onUpdateLora={onUpdateLora}
+      onPromoteLora={promoteLoraAction ? stable.promoteLora : undefined}
+      promoting={promotingLora === loraEditKey(lora)}
       saveEditLora={stable.saveEditLora}
       savingLora={isEditing && savingLora}
       setLoraEditDraft={setLoraEditDraft}
@@ -1358,10 +1363,30 @@ export function ModelManagerScreen() {
     />;
   }
 
+  async function promoteLora(lora) {
+    if (!promoteLoraAction || promotionGuardRef.current) return;
+    promotionGuardRef.current = true;
+    try {
+      if (!(await appConfirm({
+        title: "Promote LoRA to global?",
+        message: `Make “${lora.name ?? lora.id}” available in every workspace? Its adapter files will be copied to the global library.`,
+        confirmLabel: "Promote to global", cancelLabel: "Cancel",
+      }))) return;
+      setPromotingLora(loraEditKey(lora));
+      await promoteLoraAction(lora);
+      setDeleteMessage({ tone: "success", text: "LoRA promoted to global. It is now available in every workspace." });
+    } catch (error) {
+      setDeleteMessage({ tone: "error", text: error.message });
+    } finally {
+      promotionGuardRef.current = false;
+      setPromotingLora("");
+    }
+  }
+
   const stable = useStableActions({
     onCancelJob, onResumeDownloadJob, onFreshDownloadJob, onDownloadVariant, onOpenQueue,
     deleteModel, deleteModelVariant, deleteLora, handleUpdateModel, relinkLinkedModel, rescanLinkedModel,
-    removeLocalCopy, toggleKeepLocalCopy, startEditLora, cancelEditLora, saveEditLora, importLora,
+    removeLocalCopy, toggleKeepLocalCopy, startEditLora, cancelEditLora, saveEditLora, importLora, promoteLora,
   });
 
   // --- Tabbed interface derivation (epic 10309) ---
