@@ -234,9 +234,10 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // keys; every other row is unchanged.
 // SW-F384 removes eleven retired listings; the integrated native-tier listing has 182 keys.
 // SW-F385 adds the Detectra and Thermostatic CPU detector listings, bringing the census to 184.
+// SW-F394 adds the Qwen4-35B-A3B upstream and tier listings (187 keys).
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "30042b67d6ed3f8f4d581c4bd7fa88f654a28cd504883f01131366c703f5593c";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "6c2e4ec5fa60eb1ed521bbde8621892b962b970af4b717e1b15eeb513ef4b20e";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

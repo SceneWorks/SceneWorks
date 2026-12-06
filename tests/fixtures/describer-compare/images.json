@@ -2,7 +2,7 @@
   "_comment": [
     "The 20 images the Qwen4 / Qwen3.8-27B describer comparison describes (SW-F394 AT2, AT3).",
     "Each image is a SceneWorks or SceneWorks/inference model output, a reference photo or a rendered score, with its provenance (path, commit and, for renders, the prompt) in `source`.",
-    "The inference images are copied here from SceneWorks/inference origin/main c254600cc6; mage-dog.jpg is MIT-licensed (mage-dog.LICENSE).",
+    "The inference images are copied here from SceneWorks/inference origin/main c254600cc6; mage-dog.jpg is MIT-licensed (mage-dog.LICENSE.txt).",
     "No image is downloaded. The comparison checks each file's sha256 before describing it."
   ],
   "schemaVersion": 1,
@@ -35,7 +35,7 @@
       "id": "mage-dog",
       "path": "tests/fixtures/describer-compare/mage-dog.jpg",
       "sha256": "164d8dfe707fb854e288ad2eea65c2db87e90af11f689c85502860eeaf3f4794",
-      "source": "Microsoft Mage sample photo assets/dog.jpg (vendored tree 6b3e1ad4), MIT licence, notice in mage-dog.LICENSE; copied from SceneWorks/inference origin/main c254600cc6:tests/fixtures/iris/dog.jpg (added in 75db5d0c0)"
+      "source": "Microsoft Mage sample photo assets/dog.jpg (vendored tree 6b3e1ad4), MIT licence, notice in mage-dog.LICENSE.txt; copied from SceneWorks/inference origin/main c254600cc6:tests/fixtures/iris/dog.jpg (added in 75db5d0c0)"
     },
     {
       "id": "veda-ref-fox",
