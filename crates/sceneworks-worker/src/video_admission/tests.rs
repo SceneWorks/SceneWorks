@@ -4796,6 +4796,7 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
         llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     }
 }
@@ -5208,6 +5209,7 @@ fn bernini_bound_store(
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
         llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
             id: "exceeded:bernini:mlx:q8:base:base:fp:exc-0".to_owned(),
             model_id: "bernini".to_owned(),

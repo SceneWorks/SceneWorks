@@ -253,9 +253,7 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
         }
         JobType::ImageSegment => JobClassification::new(
             LaneHooks,
-            NoAdmission {
-                reason: "SAM3 segmentation utility with no memory admission gate",
-            },
+            SharedPipeline(F::Sam3Segmentation),
             C::LaneManaged,
         ),
         JobType::ImageDlss5 => {
@@ -309,7 +307,6 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
         ),
         JobType::ModelDownload
         | JobType::ModelImport
-        | JobType::ModelConvert
         | JobType::LoraImport
         | JobType::LoraDownload
         | JobType::RefModImport
@@ -320,6 +317,9 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
             },
             C::None,
         ),
+        JobType::ModelConvert => {
+            JobClassification::new(Utility, SharedPipeline(F::ModelConvert), C::None)
+        }
         JobType::ImageAiAnalysis | JobType::DatasetAnalysis => JobClassification::new(
             Utility,
             NoAdmission {
@@ -334,20 +334,12 @@ pub const fn classify_job_type(job_type: &JobType) -> JobClassification {
             },
             C::SharedRefineModelCache,
         ),
-        JobType::DatasetUpscale => JobClassification::new(
-            Utility,
-            NoAdmission {
-                reason: "Real-ESRGAN dataset upscaler utility with no memory admission gate",
-            },
-            C::LaneManaged,
-        ),
-        JobType::DatasetSubjectMask => JobClassification::new(
-            Utility,
-            NoAdmission {
-                reason: "SAM3 segmentation utility with no memory admission gate",
-            },
-            C::LaneManaged,
-        ),
+        JobType::DatasetUpscale => {
+            JobClassification::new(Utility, SharedPipeline(F::DatasetUpscale), C::LaneManaged)
+        }
+        JobType::DatasetSubjectMask => {
+            JobClassification::new(Utility, SharedPipeline(F::Sam3Segmentation), C::LaneManaged)
+        }
         JobType::Unknown(_) => JobClassification::new(
             Utility,
             NoAdmission {

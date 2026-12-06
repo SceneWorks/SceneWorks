@@ -468,6 +468,12 @@ pub enum AdmissionRouteFamily {
     DatasetBatchDescribeQwen38,
     /// RefMod Create & Batch extraction (pricing failure refuses; host + device domains separated).
     RefModExtractAndBatch,
+    /// SAM3 segmentation (`image_segment`, `dataset_subject_mask`, `SW-7423` / `MMA-7`).
+    Sam3Segmentation,
+    /// Real-ESRGAN dataset upscaling (`dataset_upscale`, `SW-7423` / `MMA-7`).
+    DatasetUpscale,
+    /// Model weight conversion routed on host memory (`model_convert`, `SW-7423` / `MMA-7`, `D9 a`).
+    ModelConvert,
 }
 
 impl AdmissionRouteFamily {
@@ -497,6 +503,9 @@ impl AdmissionRouteFamily {
         Self::VectorStarVector,
         Self::DatasetBatchDescribeQwen38,
         Self::RefModExtractAndBatch,
+        Self::Sam3Segmentation,
+        Self::DatasetUpscale,
+        Self::ModelConvert,
     ];
 
     pub const fn as_key(self) -> &'static str {
@@ -526,6 +535,9 @@ impl AdmissionRouteFamily {
             Self::VectorStarVector => "vector_starvector",
             Self::DatasetBatchDescribeQwen38 => "dataset_batch_describe_qwen38",
             Self::RefModExtractAndBatch => "refmod_extract_and_batch",
+            Self::Sam3Segmentation => "sam3_segmentation",
+            Self::DatasetUpscale => "dataset_upscale",
+            Self::ModelConvert => "model_convert",
         }
     }
 
@@ -805,6 +817,15 @@ pub fn route_admission_profile(family: AdmissionRouteFamily) -> RouteAdmissionPr
             // unavailable host RAM (matching `refmod_engine::{admission_decision,host_admission_decision}`).
             failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
             host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
+        },
+        AdmissionRouteFamily::Sam3Segmentation
+        | AdmissionRouteFamily::DatasetUpscale
+        | AdmissionRouteFamily::ModelConvert => RouteAdmissionProfile {
+            family,
+            evaluation_order: EvaluationOrder::FloorFirst,
+            separates_host_and_device: false,
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
         },
     }
 }

@@ -21,27 +21,29 @@ pub use sceneworks_core::admission::{
     payload_has_exact_replay_memory_pin, resolve_llm_vlm_target, resolve_video_minimum_from_store,
     resolve_video_minimum_from_store_with_manifest, route_admission_profile, stamp_memory_decision,
     stamp_memory_strategy_rung, stamp_memory_strategy_rung_with_minimum, strategy_rung_key,
-    AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
-    AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
-    CandidateFeature, ComputedMinimum, DiscoveredEquivalentCandidates, DomainBudget,
-    EvaluationOrder, EvictionCredit, EvidenceBasis, EvidenceCoverage, ExactReplayPin,
-    FailurePosture, HostCapacity, ImageMinimumProvider, IrisTrainingMinimumProvider,
-    LegacyRefusalVerdict, LlmVlmMinimumProvider, LlmVlmTarget, MarginPolicy, MemoryBudgetSnapshot,
-    MemoryWarning, MemoryWarningPhase, MinimumJobKind, MinimumLookupContext, MinimumProvider,
-    MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
-    PreGuardRefusalEligibility, PricedPlan, PricingError, PricingOutcome, PricingPlan,
-    RefusalRuleContext, RefusalRuleProvider, ResolvedVideoAnchorMinimum, RouteAdmissionProfile,
-    RouteFailurePolicy, SubmitCapacityDecision, TrainingMinimumProvider, VideoMinimumProvider,
-    VideoMinimumQuery, MEMORY_STRATEGY_KEY, SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
+    yue2_anchor_mode, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
+    AdmissionRequest, AdmissionRouteFamily, AdmittedPlan, AudioMinimumProvider, BackendBudget,
+    BudgetDomain, BudgetUnavailable, CandidateFeature, ComputedMinimum,
+    DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit, EvidenceBasis,
+    EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity, ImageMinimumProvider,
+    IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider, LlmVlmTarget,
+    MarginPolicy, MemoryBudgetSnapshot, MemoryWarning, MemoryWarningPhase, MinimumJobKind,
+    MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution,
+    OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility, PricedPlan,
+    PricingError, PricingOutcome, PricingPlan, RefusalRuleContext, RefusalRuleProvider,
+    ResolvedVideoAnchorMinimum, RouteAdmissionProfile, RouteFailurePolicy, SubmitCapacityDecision,
+    TrainingMinimumProvider, VideoMinimumProvider, VideoMinimumQuery, MEMORY_STRATEGY_KEY,
+    SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 
-/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7420`, `SW-7421`, `SW-7422`, `E3`, `D8`, `D12`).
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7420`, `SW-7421`, `SW-7422`, `SW-7423`, `E3`, `D8`, `D12`).
 ///
 /// Registers Iris training (`CatalogOnly`), non-Iris training (`DeferredToLane`: LoRA across
 /// every trainable family, full fine-tune, and ControlNet), Candle SVD (`CatalogOnly`), image
-/// jobs (`DeferredToLane`), non-SVD video jobs (`DeferredToLane`), and LLM/VLM lanes
-/// (`CatalogOnly` for tiered describers, Loop, and SenseNova; `DeferredToLane` for all other
-/// LLM/VLM lanes).
+/// jobs (`DeferredToLane`), non-SVD video jobs (`DeferredToLane`), LLM/VLM lanes (`CatalogOnly`
+/// for tiered describers, Loop, and SenseNova; `DeferredToLane` for all other LLM/VLM lanes),
+/// audio (`AudioRefusalRuleProvider`), RefMod (`RefModDeferredRefusalRuleProvider`), and SAM3 /
+/// dataset upscale / model convert (`UtilityMinimumDeferredRefusalRuleProvider`).
 pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
     vec![
         Box::new(training::IrisTrainingRefusalRuleProvider),
@@ -50,6 +52,9 @@ pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
         Box::new(utility::LlmVlmRefusalRuleProvider),
         Box::new(video::SvdRefusalRuleProvider),
         Box::new(video::VideoDeferredRefusalRuleProvider),
+        Box::new(audio::AudioRefusalRuleProvider),
+        Box::new(utility::RefModDeferredRefusalRuleProvider),
+        Box::new(utility::UtilityMinimumDeferredRefusalRuleProvider),
     ]
 }
 
@@ -350,6 +355,9 @@ pub const CANONICAL_ROUTE_INVENTORY: &[(&str, AdmissionRouteFamily)] = &[
         "refmod_extract_and_batch",
         AdmissionRouteFamily::RefModExtractAndBatch,
     ),
+    ("sam3_segmentation", AdmissionRouteFamily::Sam3Segmentation),
+    ("dataset_upscale", AdmissionRouteFamily::DatasetUpscale),
+    ("model_convert", AdmissionRouteFamily::ModelConvert),
 ];
 
 /// Exhaustively classify every [`JobType`] dispatched by the worker (`ADM-6`).
@@ -398,27 +406,23 @@ pub const fn classify_job_type_admission(job_type: &JobType) -> RouteAdmissionDi
                 reason: "small SCRFD/ArcFace face utility with no memory admission gate",
             }
         }
-        JobType::ImageSegment | JobType::DatasetSubjectMask => NotRouted {
-            reason: "SAM3 segmentation utility with no memory admission gate",
-        },
+        JobType::ImageSegment | JobType::DatasetSubjectMask => Routed(F::Sam3Segmentation),
         JobType::VideoUpscale => NotRouted {
             reason: "SeedVR2/Real-ESRGAN video upscaler utility with no memory admission gate",
         },
-        JobType::DatasetUpscale => NotRouted {
-            reason: "Real-ESRGAN dataset upscaler utility with no memory admission gate",
-        },
+        JobType::DatasetUpscale => Routed(F::DatasetUpscale),
         JobType::FrameExtract | JobType::TimelineExport => NotRouted {
             reason: "CPU/ffmpeg media I/O job with no model load",
         },
         JobType::ModelDownload
         | JobType::ModelImport
-        | JobType::ModelConvert
         | JobType::LoraImport
         | JobType::LoraDownload
         | JobType::RefModImport
         | JobType::DatasetParquetImport => NotRouted {
             reason: "disk/network artifact transfer or import job with no GPU model load",
         },
+        JobType::ModelConvert => Routed(F::ModelConvert),
         JobType::ControlTraining => NotRouted {
             reason: "dedicated ControlNet training job (no Iris floor table)",
         },

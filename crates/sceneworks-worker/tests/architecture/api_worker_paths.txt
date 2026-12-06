@@ -37,6 +37,12 @@ apps/rust-api/src/iris_training.rs sceneworks_worker::check_restore_degradation
 apps/rust-api/src/iris_training.rs sceneworks_worker::iris_checkpoint_root
 apps/rust-api/src/iris_training.rs sceneworks_worker::iris_data_walk_report
 apps/rust-api/src/iris_training.rs sceneworks_worker::iris_run_checkpoint_dirs
+apps/rust-api/src/jobs.rs sceneworks_worker::admission::budget::candle_vram_reserve_bytes
+apps/rust-api/src/jobs.rs sceneworks_worker::admission::budget::cuda_vram_cap_gb
+apps/rust-api/src/jobs.rs sceneworks_worker::admission::budget::gib_to_bytes_rounded
+apps/rust-api/src/jobs.rs sceneworks_worker::admission::budget::mlx_unified_reserve_bytes
+apps/rust-api/src/jobs.rs sceneworks_worker::admission::budget::probe_local_host_ram_total_capacity
+apps/rust-api/src/jobs.rs sceneworks_worker::admission::budget::probe_mlx_total_unified_capacity
 apps/rust-api/src/jobs.rs sceneworks_worker::latest_moss_training_resume_step
 apps/rust-api/src/jobs.rs sceneworks_worker::latest_training_resume_step
 apps/rust-api/src/jobs.rs sceneworks_worker::minimax_h3_image_installed_render_tier

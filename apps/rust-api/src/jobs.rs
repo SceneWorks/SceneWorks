@@ -4956,7 +4956,7 @@ pub(crate) async fn evaluate_submit_memory_warning(
     else {
         return Ok(None);
     };
-    let capacity = resolve_submit_host_capacity(state, backend).await?;
+    let capacity = resolve_submit_host_capacity_for_domain(state, backend, minimum.domain).await?;
     Ok(
         sceneworks_core::admission::evaluate_submit_capacity_with_minimum(minimum, capacity)
             .into_warning(),
@@ -5005,6 +5005,22 @@ fn candle_submit_host_capacity(total_bytes: u64) -> sceneworks_core::admission::
         total_bytes,
         sceneworks_worker::admission::budget::candle_vram_reserve_bytes(),
     )
+}
+
+/// Resolve host capacity for the specific [`BudgetDomain`] required by the computed minimum
+/// (`SW-7423`, `D9 a`, `E4`): host-memory jobs (`ModelConvert`, off-Mac transcription) compare
+/// against local host RAM capacity rather than GPU VRAM.
+async fn resolve_submit_host_capacity_for_domain(
+    state: &AppState,
+    backend: &str,
+    domain: sceneworks_core::admission::BudgetDomain,
+) -> Result<Option<sceneworks_core::admission::HostCapacity>, ApiError> {
+    if domain == sceneworks_core::admission::BudgetDomain::HostRam {
+        return Ok(
+            sceneworks_worker::admission::budget::probe_local_host_ram_total_capacity().ok(),
+        );
+    }
+    resolve_submit_host_capacity(state, backend).await
 }
 
 /// Resolve the target machine's usable memory capacity for submit-time admission (`E4`).
@@ -5520,6 +5536,126 @@ mod submit_minimum_warning_tests {
             .is_none(),
             "TrainingCaption at capacity == minimum must not warn"
         );
+    }
+
+    #[test]
+    fn sw7423_submit_warnings_cover_audio_refmod_sam3_dataset_upscale_and_model_convert_host_ram() {
+        let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        let cases: Vec<(JobType, serde_json::Value, &str, BudgetDomain)> = vec![
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue_en_cot",
+                    "quantTier": "q4",
+                    "segments": 2,
+                    "maxNewTokensPerSegment": 3000,
+                    "prompt": "pop",
+                    "lyrics": "[verse]\na\n[chorus]\nb"
+                }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue2",
+                    "yue2": {
+                        "kind": "create",
+                        "tier": "q4",
+                        "planning": "off",
+                        "cfgScale": 1.0,
+                        "lyrics": "[verse]\nhello",
+                        "semanticSampling": { "maxTokens": 4000 }
+                    }
+                }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue2",
+                    "yue2": {
+                        "kind": "transcribe",
+                        "sourceAudioAssetId": "rec-1",
+                        "transcription": { "maxSeconds": 120.0 }
+                    }
+                }),
+                "candle",
+                BudgetDomain::HostRam,
+            ),
+            (
+                JobType::RefModCreate,
+                json!({ "projectId": "p1", "refModId": "rm-1" }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::ImageSegment,
+                json!({ "sourceAssetId": "a1", "box": [0, 0, 100, 100] }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::DatasetUpscale,
+                json!({ "datasetId": "ds1", "factor": 4 }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::ModelConvert,
+                json!({
+                    "modelId": "ltx_2_3_eros",
+                    "converter": "ltx_video",
+                    "quantizeBits": 4
+                }),
+                "mlx",
+                BudgetDomain::HostRam,
+            ),
+        ];
+
+        for (job_type, payload, backend, domain) in cases {
+            let payload_obj = payload.as_object().cloned().unwrap();
+            let min = registry
+                .compute(&sceneworks_core::admission::MinimumLookupContext::new(
+                    &job_type,
+                    &payload_obj,
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("resolved minimum")
+                .clone();
+            assert_eq!(min.domain, domain);
+
+            // At exact minimum -> no warning.
+            let fits_cap = HostCapacity::new(domain, min.minimum_bytes, 0);
+            assert!(
+                evaluate_submit_memory_warning_with_capacity(
+                    &job_type,
+                    &payload_obj,
+                    backend,
+                    Some(fits_cap),
+                )
+                .is_none(),
+                "{job_type:?} ({backend}) must not warn at capacity == minimum"
+            );
+
+            // 1 byte below minimum -> Submit warning, never refusal.
+            let small_cap = HostCapacity::new(domain, min.minimum_bytes - 1, 0);
+            let warn = evaluate_submit_memory_warning_with_capacity(
+                &job_type,
+                &payload_obj,
+                backend,
+                Some(small_cap),
+            )
+            .expect("must emit submit warning 1 byte below minimum");
+            assert_eq!(warn.phase, MemoryWarningPhase::Submit);
+            assert_eq!(warn.minimum_bytes, min.minimum_bytes);
+            assert_eq!(warn.budget_bytes, min.minimum_bytes - 1);
+        }
     }
 
     #[test]

@@ -3124,3 +3124,22 @@ fn tiered_describer_admissions_record_their_own_route_labels() {
         assert_eq!(plan.binding_stage_id, stage_id);
     }
 }
+
+#[test]
+fn sw7423_parse_windows_kib_output_handles_valid_and_invalid_inputs() {
+    assert_eq!(
+        budget::parse_windows_kib_output("67108864\r\n"),
+        Some(64 * GIB)
+    );
+    assert_eq!(
+        budget::parse_windows_kib_output("  33554432 \n"),
+        Some(32 * GIB)
+    );
+    assert_eq!(budget::parse_windows_kib_output(""), None);
+    assert_eq!(budget::parse_windows_kib_output("0\r\n"), None);
+    assert_eq!(budget::parse_windows_kib_output("not-a-number"), None);
+    assert_eq!(
+        budget::parse_windows_kib_output(&u64::MAX.to_string()),
+        None
+    );
+}

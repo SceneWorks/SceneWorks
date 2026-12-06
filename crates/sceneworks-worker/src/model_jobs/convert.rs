@@ -1297,6 +1297,16 @@ pub(crate) async fn run_model_convert_job(
             }
         };
 
+    // SW-7423 (MMA-7 / D9 a): route model conversion through AdmissionPipeline on host memory
+    // (zero new refusals: warns below host-RAM minimum and continues).
+    if let Some(crate::admission::utility::UtilityMinimumOutcome::AdmitWithWarning {
+        warning,
+        ..
+    }) = crate::admission::utility::check_model_convert_admission(settings, job).await
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+
     // Convert into a unique temp sibling and only promote it on success, so a
     // canceled/failed conversion never leaves a partial directory that the catalog
     // and adapter would treat as a ready model (convert tools write config.json

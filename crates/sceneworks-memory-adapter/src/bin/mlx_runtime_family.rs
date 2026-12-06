@@ -964,6 +964,7 @@ pub(super) fn exceeded_bound_capture_refusal_in(
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
         llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: store
             .exceeded_bounds
             .iter()

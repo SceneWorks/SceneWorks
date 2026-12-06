@@ -1099,19 +1099,16 @@ impl HostRamBudget {
                         )
                         .with_source("windows:Win32_OperatingSystem"));
                     }
-                    String::from_utf8_lossy(&output.stdout)
-                        .trim()
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|kib| kib.checked_mul(1024))
-                        .ok_or_else(|| {
+                    parse_windows_kib_output(&String::from_utf8_lossy(&output.stdout)).ok_or_else(
+                        || {
                             BudgetUnavailable::new(
                                 BudgetDomain::HostRam,
                                 "windows_host_probe_parse_failed",
                                 "FreePhysicalMemory output could not be parsed as KiB",
                             )
                             .with_source("windows:Win32_OperatingSystem")
-                        })
+                        },
+                    )
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -1457,6 +1454,136 @@ pub(crate) async fn probe_candle_pre_guard_snapshot(
             .await
     })
     .await
+}
+
+/// Non-evicting host-RAM snapshot for worker claim-time pre-guard checks (`SW-7423`, `D9 a`, `E3`).
+///
+/// Used by host-memory-routed jobs such as `ModelConvert` (and off-Mac SheetSage2 transcription).
+/// Honours `SCENEWORKS_MLX_MEMORY_CAP_GB` on macOS unified-memory hosts so small-Mac emulation
+/// caps apply uniformly.
+pub(crate) async fn probe_host_ram_pre_guard_snapshot(
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    let raw_avail_bytes = HostRamBudget::available_physical()
+        .probe_available_bytes()
+        .await?;
+    #[cfg(target_os = "macos")]
+    let avail_bytes = mlx_memory_cap_gb()
+        .map(|cap_gb| raw_avail_bytes.min(gib_to_bytes_rounded(cap_gb)))
+        .unwrap_or(raw_avail_bytes);
+    #[cfg(not(target_os = "macos"))]
+    let avail_bytes = raw_avail_bytes;
+    Ok(MemoryBudgetSnapshot::single_domain(
+        DomainBudget::new(BudgetDomain::HostRam, avail_bytes, 0, 0, 0),
+        MemoryCacheState::Cold,
+    ))
+}
+
+/// Parse a Windows `Win32_OperatingSystem` KiB output (`FreePhysicalMemory` or
+/// `TotalVisibleMemorySize`) into bytes. Returns `None` on empty, zero, non-numeric, or
+/// overflowing input.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_windows_kib_output(text: &str) -> Option<u64> {
+    text.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&kib| kib > 0)
+        .and_then(|kib| kib.checked_mul(1024))
+}
+
+/// Probe the co-located host's total physical host-RAM capacity for API submit-time checks on
+/// [`BudgetDomain::HostRam`] jobs (`SW-7423`, `D9 a`, `E4`).
+pub fn probe_local_host_ram_total_capacity(
+) -> Result<sceneworks_core::admission::HostCapacity, BudgetUnavailable> {
+    #[cfg(target_os = "macos")]
+    {
+        let total_bytes = probe_mlx_total_unified_bytes()?;
+        Ok(sceneworks_core::admission::HostCapacity::new(
+            BudgetDomain::HostRam,
+            total_bytes,
+            0,
+        ))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").map_err(|error| {
+            BudgetUnavailable::new(
+                BudgetDomain::HostRam,
+                "proc_meminfo_unreadable",
+                format!("failed to read /proc/meminfo: {error}"),
+            )
+            .with_source("linux:/proc/meminfo")
+        })?;
+        let total_bytes = meminfo
+            .lines()
+            .find_map(|line| {
+                let rest = line.strip_prefix("MemTotal:")?;
+                let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
+                kib.checked_mul(1024)
+            })
+            .ok_or_else(|| {
+                BudgetUnavailable::new(
+                    BudgetDomain::HostRam,
+                    "proc_meminfo_missing_total",
+                    "/proc/meminfo did not contain a parseable MemTotal entry",
+                )
+                .with_source("linux:/proc/meminfo")
+            })?;
+        Ok(sceneworks_core::admission::HostCapacity::new(
+            BudgetDomain::HostRam,
+            total_bytes,
+            0,
+        ))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize",
+            ])
+            .output()
+            .map_err(|error| {
+                BudgetUnavailable::new(
+                    BudgetDomain::HostRam,
+                    "windows_host_total_probe_failed",
+                    format!("TotalVisibleMemorySize probe failed: {error}"),
+                )
+                .with_source("windows:Win32_OperatingSystem")
+            })?;
+        if !output.status.success() {
+            return Err(BudgetUnavailable::new(
+                BudgetDomain::HostRam,
+                "windows_host_total_probe_nonzero",
+                "TotalVisibleMemorySize PowerShell probe exited non-zero",
+            )
+            .with_source("windows:Win32_OperatingSystem"));
+        }
+        let total_bytes = parse_windows_kib_output(&String::from_utf8_lossy(&output.stdout))
+            .ok_or_else(|| {
+                BudgetUnavailable::new(
+                    BudgetDomain::HostRam,
+                    "windows_host_total_probe_parse_failed",
+                    "TotalVisibleMemorySize output could not be parsed as KiB",
+                )
+                .with_source("windows:Win32_OperatingSystem")
+            })?;
+        Ok(sceneworks_core::admission::HostCapacity::new(
+            BudgetDomain::HostRam,
+            total_bytes,
+            0,
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        Err(BudgetUnavailable::new(
+            BudgetDomain::HostRam,
+            "host_ram_total_capacity_unavailable",
+            "synchronous total host RAM probe is not available on this OS",
+        )
+        .with_source("host:total"))
+    }
 }
 
 /// Metal recommended working-set ceiling in bytes on macOS (`None` if zero or unavailable).

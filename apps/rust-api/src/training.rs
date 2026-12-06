@@ -1562,6 +1562,12 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         &mut job_payload,
     )
     .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetSubjectMask,
+        &job_payload,
+    )
+    .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::DatasetSubjectMask,
@@ -1581,7 +1587,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
-                memory_warning: None,
+                memory_warning,
             },
             None,
             None,
@@ -2261,6 +2267,9 @@ pub(crate) async fn create_training_dataset_upscale_job(
         &mut job_payload,
     )
     .await?;
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(&state, &JobType::DatasetUpscale, &job_payload)
+            .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::DatasetUpscale,
@@ -2280,7 +2289,7 @@ pub(crate) async fn create_training_dataset_upscale_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
-                memory_warning: None,
+                memory_warning,
             },
             None,
             None,

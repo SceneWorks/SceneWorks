@@ -333,13 +333,14 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
         WorkerError::InvalidPayload(format!("yue2: {} is not a YuE2 tier", load.tier.as_str()))
     })?;
     let pins = admission_pins(&spec)?;
-    let admitted = crate::yue2_admission::check(
+    let admitted = crate::yue2_admission::check_with_kind(
         contract::MODEL_ID,
         &entry,
         &request,
         crate::yue2_admission::Yue2LoadFacts::of(tier, &load.spec),
         Some(pins),
         &settings.gpu_id,
+        Some(spec.kind),
     )
     .await?;
     request.memory = Some(admitted.memory);
