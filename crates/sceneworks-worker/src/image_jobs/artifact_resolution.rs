@@ -1028,7 +1028,7 @@ pub(super) fn completed_image_metrics_use_candle_flux1_exact_resolution(model: &
 /// selected their production weights. The cfg around the Candle call is intentional: a shared
 /// metrics helper must never make the off-Mac Candle route part of a macOS build.
 #[cfg(native_lane)]
-pub(super) fn resolve_completed_image_metrics_tier_dir(
+pub(crate) fn resolve_completed_image_metrics_tier_dir(
     request: &ImageRequest,
     settings: &Settings,
 ) -> Option<PathBuf> {

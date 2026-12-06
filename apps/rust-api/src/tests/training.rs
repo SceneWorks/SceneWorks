@@ -25,13 +25,13 @@ async fn training_continuation_creates_independent_linked_outputs_and_keeps_sour
         StatusCode::BAD_REQUEST,
         "queued runs cannot be continued"
     );
-    claim_training_job(&app, &id).await;
+    let claim = claim_training_job(&app, &id).await;
     std::fs::create_dir_all(&directory).unwrap();
     write_test_safetensors(&adapter);
-    let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), json!({
+    let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), with_attempt_claim(json!({
         "status":"completed", "stage":"completed", "progress":1, "message":"Training completed.", "workerId":TEST_TRAINING_WORKER_ID,
         "result":{"outputPath":adapter.display().to_string()}
-    })).await;
+    }), &claim)).await;
     assert_eq!(status, StatusCode::OK, "{completed}");
     let (_, original_snapshot) = request(
         app.clone(),
@@ -175,13 +175,13 @@ async fn training_continuation_creates_independent_linked_outputs_and_keeps_sour
     assert_eq!(std::fs::read(&manifest).unwrap(), manifest_before);
     // Registering the continued export must add an adapter, preserving the parent's entry.
     let first = &continued_ids[0];
-    claim_training_job(&app, first).await;
+    let first_claim = claim_training_job(&app, first).await;
     let new_adapter = outputs[0].join(adapter.file_name().unwrap());
     write_test_safetensors(&new_adapter);
-    let (status, finished) = request(app.clone(), "POST", &format!("/api/v1/jobs/{first}/progress"), json!({
+    let (status, finished) = request(app.clone(), "POST", &format!("/api/v1/jobs/{first}/progress"), with_attempt_claim(json!({
         "status":"completed", "stage":"completed", "progress":1, "message":"Continued LoRA saved.",
         "workerId":TEST_TRAINING_WORKER_ID, "result":{"outputPath":new_adapter.display().to_string()}
-    })).await;
+    }), &first_claim)).await;
     assert_eq!(status, StatusCode::OK, "{finished}");
     assert_eq!(finished["result"]["loraRegistered"], true, "{finished}");
     let (_, first_page) = request(app.clone(), "GET", &runs_path, Value::Null).await;
@@ -3938,7 +3938,7 @@ async fn canceled_non_iris_training_job_registers_nothing_even_when_marked_expor
     let project_id = project["id"].as_str().expect("project id").to_owned();
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
     std::fs::create_dir_all(&output_dir).expect("output dir creates");
     write_test_safetensors(&adapter_path);
 
@@ -3946,17 +3946,20 @@ async fn canceled_non_iris_training_job_registers_nothing_even_when_marked_expor
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "canceled",
-            "stage": "canceled",
-            "progress": 1,
-            "message": "canceled",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {
-                "outputPath": adapter_path.display().to_string(),
-                "trainedArtifactExported": true
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "canceled",
+                "stage": "canceled",
+                "progress": 1,
+                "message": "canceled",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": {
+                    "outputPath": adapter_path.display().to_string(),
+                    "trainedArtifactExported": true
+                }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{canceled}");
@@ -3983,7 +3986,7 @@ async fn completed_training_job_registers_lora_with_provenance() {
 
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     // The worker writes the final adapter into the resolved output dir before
     // it reports completion, alongside step checkpoints it does not clean up.
@@ -4005,14 +4008,17 @@ async fn completed_training_job_registers_lora_with_provenance() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained LoRA saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": adapter_path.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained LoRA saved.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": adapter_path.display().to_string() }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4148,18 +4154,21 @@ async fn completed_moss_lokr_registers_exact_provenance_for_library_selection() 
             .as_str()
             .expect("output file"),
     );
-    claim_training_job_as_mlx_worker(&app, &job_id).await;
+    let claim = claim_training_job_as_mlx_worker(&app, &job_id).await;
     std::fs::create_dir_all(&output_dir).expect("output dir creates");
     write_test_safetensors(&adapter_path);
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed", "stage": "completed", "progress": 1,
-            "message": "MOSS LoKr saved.", "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": adapter_path.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed", "stage": "completed", "progress": 1,
+                "message": "MOSS LoKr saved.", "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": adapter_path.display().to_string() }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{completed}");
@@ -4240,7 +4249,10 @@ fn seed_installed_wan_i2v_a14b_training_base(data_dir: &std::path::Path) {
     }
 }
 
-async fn claim_wan_i2v_a14b_training_job(app: &axum::Router, job_id: &str) {
+async fn claim_wan_i2v_a14b_training_job(
+    app: &axum::Router,
+    job_id: &str,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     #[cfg(target_os = "macos")]
     let route = TestPortableRoute::MlxMacos;
     #[cfg(not(target_os = "macos"))]
@@ -4249,7 +4261,7 @@ async fn claim_wan_i2v_a14b_training_job(app: &axum::Router, job_id: &str) {
     let capabilities = &["gpu", "lora_train", "lora_train_execute"][..];
     #[cfg(not(target_os = "macos"))]
     let capabilities = &["gpu", "candle", "lora_train", "lora_train_execute"][..];
-    claim_job_as_worker_on_route(app, job_id, TEST_TRAINING_WORKER_ID, capabilities, route).await;
+    claim_job_as_worker_on_route(app, job_id, TEST_TRAINING_WORKER_ID, capabilities, route).await
 }
 
 #[tokio::test]
@@ -4311,7 +4323,7 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{missing_job}");
     let missing_job_id = missing_job["id"].as_str().expect("missing job id");
-    claim_wan_i2v_a14b_training_job(&app, missing_job_id).await;
+    let missing_claim = claim_wan_i2v_a14b_training_job(&app, missing_job_id).await;
     let missing_output_dir = private_training_output_dir(&settings.data_dir, missing_job_id);
     std::fs::create_dir_all(&missing_output_dir).expect("missing output dir creates");
     write_test_safetensors(&missing_output_dir.join("wan_missing.high_noise.safetensors"));
@@ -4319,16 +4331,19 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{missing_job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Only one Wan expert was written.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {
-                "outputPath": missing_output_dir.join("wan_missing.high_noise.safetensors").display().to_string()
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Only one Wan expert was written.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": {
+                    "outputPath": missing_output_dir.join("wan_missing.high_noise.safetensors").display().to_string()
+                }
+            }),
+            &missing_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4360,7 +4375,7 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
     );
 
     let job_id = job["id"].as_str().expect("job id");
-    claim_wan_i2v_a14b_training_job(&app, job_id).await;
+    let claim = claim_wan_i2v_a14b_training_job(&app, job_id).await;
     let output_dir = private_training_output_dir(&settings.data_dir, job_id);
     std::fs::create_dir_all(&output_dir).expect("output dir creates");
     for name in [
@@ -4373,16 +4388,19 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained both Wan experts.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {
-                "outputPath": output_dir.join("wan_pair.high_noise.safetensors").display().to_string()
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained both Wan experts.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": {
+                    "outputPath": output_dir.join("wan_pair.high_noise.safetensors").display().to_string()
+                }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4446,19 +4464,22 @@ async fn failed_or_unwritten_training_job_registers_no_lora() {
     // A failed job never registers, even though a manifest entry was staged.
     let (failed_job_id, _output_dir, _adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &failed_job_id).await;
+    let failed_claim = claim_training_job(&app, &failed_job_id).await;
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{failed_job_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Training failed.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "CUDA out of memory"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Training failed.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "CUDA out of memory"
+            }),
+            &failed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4467,18 +4488,21 @@ async fn failed_or_unwritten_training_job_registers_no_lora() {
     // broken registry entry either, and the failure is surfaced in the result.
     let (completed_no_weights_id, _, _) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &completed_no_weights_id).await;
+    let completed_claim = claim_training_job(&app, &completed_no_weights_id).await;
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{completed_no_weights_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Reported complete without weights.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Reported complete without weights.",
+                "workerId": TEST_TRAINING_WORKER_ID
+            }),
+            &completed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4595,26 +4619,30 @@ async fn racing_terminal_training_report_loses_before_lora_side_effects() {
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
     stage_trained_adapter(&output_dir, &adapter_path);
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
     *state.test_hooks.progress_before_accept_once.lock() = Some(barrier.clone());
     let completing_app = app.clone();
     let completing_job_id = job_id.clone();
     let completing_adapter_path = adapter_path.display().to_string();
+    let completing_claim = claim.clone();
     let completing = tokio::spawn(async move {
         request(
             completing_app,
             "POST",
             &format!("/api/v1/jobs/{completing_job_id}/progress"),
-            json!({
-                "status": "completed",
-                "stage": "completed",
-                "progress": 1,
-                "message": "Trained LoRA saved.",
-                "workerId": TEST_TRAINING_WORKER_ID,
-                "result": { "outputPath": completing_adapter_path }
-            }),
+            with_attempt_claim(
+                json!({
+                    "status": "completed",
+                    "stage": "completed",
+                    "progress": 1,
+                    "message": "Trained LoRA saved.",
+                    "workerId": TEST_TRAINING_WORKER_ID,
+                    "result": { "outputPath": completing_adapter_path }
+                }),
+                &completing_claim,
+            ),
         )
         .await
     });
@@ -4626,14 +4654,17 @@ async fn racing_terminal_training_report_loses_before_lora_side_effects() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Competing terminal report won.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "training failed"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Competing terminal report won.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "training failed"
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(failed_status, StatusCode::OK);
@@ -4698,16 +4729,19 @@ async fn startup_drain_recovers_accepted_terminal_side_effect_failure_without_su
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
     stage_trained_adapter(&output_dir, &adapter_path);
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
-    let completion = json!({
-        "status": "completed",
-        "stage": "completed",
-        "progress": 1,
-        "message": "Trained LoRA saved.",
-        "workerId": TEST_TRAINING_WORKER_ID,
-        "result": { "outputPath": adapter_path.display().to_string() }
-    });
+    let completion = with_attempt_claim(
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1,
+            "message": "Trained LoRA saved.",
+            "workerId": TEST_TRAINING_WORKER_ID,
+            "result": { "outputPath": adapter_path.display().to_string() }
+        }),
+        &claim,
+    );
     let mut failure_events = state.events.subscribe();
     *state.test_hooks.progress_side_effects_fail_once.lock() = true;
     let (first_status, _) = request(
@@ -5254,21 +5288,24 @@ async fn winning_completed_report_still_registers_lora() {
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
     stage_trained_adapter(&output_dir, &adapter_path);
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     // The claimed worker's completion wins the race and registers normally.
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained LoRA saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": adapter_path.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained LoRA saved.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": adapter_path.display().to_string() }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -7218,7 +7255,7 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(error.to_string().contains("queue entry"), "{error}");
         let id = job["id"].as_str().unwrap();
-        claim_training_job_as_mlx_worker(&app, id).await;
+        let claim = claim_training_job_as_mlx_worker(&app, id).await;
         // Declared synthetic host checkpoint: no real model/training claim is made by this API
         // filename-discovery fixture. The worker test covers native identity/admission separately.
         let output = private_training_output_dir(&settings.data_dir, id);
@@ -7228,17 +7265,20 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
         let checkpoint = output.join(format!("{stem}-step000100.resume.safetensors"));
         write_test_safetensors(&checkpoint);
         let checkpoint_bytes = std::fs::read(&checkpoint).unwrap();
-        let (status, progress) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), json!({"status":"running","stage":"training","progress":0.1,"message":"Synthetic checkpoint saved","workerId":TEST_TRAINING_WORKER_ID,"result":{"resumeCheckpointStep":100}})).await;
+        let (status, progress) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), with_attempt_claim(json!({"status":"running","stage":"training","progress":0.1,"message":"Synthetic checkpoint saved","workerId":TEST_TRAINING_WORKER_ID,"result":{"resumeCheckpointStep":100}}), &claim)).await;
         assert_eq!(status, StatusCode::OK, "{progress}");
         let active_duplicate = duplicate_isolated(&app, &settings.data_dir, id, &checkpoint).await;
         let (status, _) = request(
             app.clone(),
             "POST",
             &format!("/api/v1/jobs/{id}/progress"),
-            json!({
-                "status":"canceled", "stage":"canceled", "progress":1,
-                "workerId":TEST_TRAINING_WORKER_ID, "message":"Synthetic stopped run"
-            }),
+            with_attempt_claim(
+                json!({
+                    "status":"canceled", "stage":"canceled", "progress":1,
+                    "workerId":TEST_TRAINING_WORKER_ID, "message":"Synthetic stopped run"
+                }),
+                &claim,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -7937,7 +7977,7 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
         Value::Null,
     )
     .await;
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     let stem = adapter_path
         .file_stem()
@@ -7958,14 +7998,17 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
             app.clone(),
             "POST",
             &format!("/api/v1/jobs/{job_id}/progress"),
-            json!({
-                "status": "running",
-                "stage": "training",
-                "progress": 0.5,
-                "message": "Training step 101 of 200 (loss 0.1000).",
-                "workerId": TEST_TRAINING_WORKER_ID,
-                "result": result
-            }),
+            with_attempt_claim(
+                json!({
+                    "status": "running",
+                    "stage": "training",
+                    "progress": 0.5,
+                    "message": "Training step 101 of 200 (loss 0.1000).",
+                    "workerId": TEST_TRAINING_WORKER_ID,
+                    "result": result
+                }),
+                &claim,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -7974,13 +8017,16 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "canceled",
-            "stage": "canceled",
-            "progress": 1,
-            "message": "LoRA training canceled by user.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "canceled",
+                "stage": "canceled",
+                "progress": 1,
+                "message": "LoRA training canceled by user.",
+                "workerId": TEST_TRAINING_WORKER_ID
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8024,19 +8070,22 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
 
     // The resumed run fails; restarting it must turn resume back off.
     let resumed_id = resumed["id"].as_str().expect("resumed id").to_owned();
-    claim_training_job(&app, &resumed_id).await;
+    let resumed_claim = claim_training_job(&app, &resumed_id).await;
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{resumed_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Training failed.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "out of memory"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Training failed.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "out of memory"
+            }),
+            &resumed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8072,21 +8121,24 @@ async fn training_retry_resume_is_refused_when_there_is_nothing_to_resume() {
 
     let (failed_id, failed_dir, _) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &failed_id).await;
+    let failed_claim = claim_training_job(&app, &failed_id).await;
     std::fs::create_dir_all(&failed_dir).expect("output dir creates");
     write_test_safetensors(&failed_dir.join("another-run-step000500.resume.safetensors"));
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{failed_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Training failed.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "out of memory"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Training failed.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "out of memory"
+            }),
+            &failed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8106,7 +8158,7 @@ async fn training_retry_resume_is_refused_when_there_is_nothing_to_resume() {
     // A completed run is not resumable even with its own bundle on disk.
     let (completed_id, completed_dir, completed_adapter) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &completed_id).await;
+    let completed_claim = claim_training_job(&app, &completed_id).await;
     stage_trained_adapter(&completed_dir, &completed_adapter);
     let stem = completed_adapter
         .file_stem()
@@ -8117,14 +8169,17 @@ async fn training_retry_resume_is_refused_when_there_is_nothing_to_resume() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{completed_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained LoRA saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": completed_adapter.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained LoRA saved.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": completed_adapter.display().to_string() }
+            }),
+            &completed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

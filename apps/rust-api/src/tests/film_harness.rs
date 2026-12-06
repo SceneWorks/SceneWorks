@@ -1204,11 +1204,13 @@ fn spawn_fake_worker(
             };
             let job_id = job["id"].as_str().expect("job id").to_owned();
             let job_type = job["type"].as_str().expect("job type").to_owned();
+            let attempt_id = claim["attemptId"].as_str().map(str::to_owned);
+            let attempt_token = claim["attemptToken"].as_str().map(str::to_owned);
             script
                 .lock()
                 .claimed
                 .push((job_type.clone(), job_id.clone(), job["payload"].clone()));
-            let work = async {
+            let work = FAKE_WORKER_ATTEMPT.scope((attempt_id, attempt_token), async {
                 match job_type.as_str() {
                     "video_generate" => run_fake_video_job(&app, &script, &job_id, &job).await,
                     "timeline_export" => run_fake_export_job(&app, &script, &job_id, &job).await,
@@ -1227,7 +1229,7 @@ fn spawn_fake_worker(
                     "image_generate" => run_fake_image_job(&app, &script, &job_id, &job).await,
                     other => panic!("fake worker claimed an unexpected job type {other}"),
                 }
-            };
+            });
             tokio::pin!(work);
             let mut heartbeat = tokio::time::interval(Duration::from_secs(1));
             heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1257,7 +1259,21 @@ async fn fake_worker_heartbeat(app: &axum::Router, job_id: Option<&str>) {
     assert_eq!(status, axum::http::StatusCode::OK, "heartbeat: {body}");
 }
 
-async fn post_progress(app: &axum::Router, job_id: &str, body: Value) -> Value {
+tokio::task_local! {
+    static FAKE_WORKER_ATTEMPT: (Option<String>, Option<String>);
+}
+
+async fn post_progress(app: &axum::Router, job_id: &str, mut body: Value) -> Value {
+    if let Ok((attempt_id, attempt_token)) = FAKE_WORKER_ATTEMPT.try_with(Clone::clone) {
+        if let Some(obj) = body.as_object_mut() {
+            if let Some(id) = attempt_id {
+                obj.entry("attemptId").or_insert_with(|| json!(id));
+            }
+            if let Some(token) = attempt_token {
+                obj.entry("attemptToken").or_insert_with(|| json!(token));
+            }
+        }
+    }
     let (status, response) = request(
         app.clone(),
         "POST",

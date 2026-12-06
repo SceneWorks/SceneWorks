@@ -1574,6 +1574,8 @@
       "job": null
     },
     {
+      "attemptId": "att_fixture",
+      "attemptToken": "<attempt-token>",
       "job": {
         "assignedGpu": "0",
         "attempts": 1,
@@ -2611,6 +2613,8 @@
     "workerId": "parity-worker"
   },
   "job claim response": {
+    "attemptId": "att_fixture",
+    "attemptToken": "<attempt-token>",
     "job": {
       "assignedGpu": "0",
       "attempts": 1,

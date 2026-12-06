@@ -1849,7 +1849,7 @@ async fn vector_route_validates_and_stamps_typed_image_to_svg_request() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(wrong_claim["job"].is_null());
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &app,
         created["id"].as_str().expect("job id"),
         "image-vector-worker",
@@ -1863,13 +1863,16 @@ async fn vector_route_validates_and_stamps_typed_image_to_svg_request() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{}/progress", created["id"].as_str().unwrap()),
-        json!({
-            "workerId":"image-vector-worker",
-            "status":"completed",
-            "stage":"completed",
-            "progress":1.0,
-            "message":"image vector fixture completed"
-        }),
+        with_attempt_claim(
+            json!({
+                "workerId":"image-vector-worker",
+                "status":"completed",
+                "stage":"completed",
+                "progress":1.0,
+                "message":"image vector fixture completed"
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{completed}");
@@ -1963,7 +1966,7 @@ async fn vector_worker_fact_publishes_through_the_api_sidecar_contract() {
     let (status, legacy_job) = create(app.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{legacy_job}");
     let legacy_job_id = legacy_job["id"].as_str().expect("legacy job id");
-    claim_job_as_worker_on_route(
+    let legacy_claim = claim_job_as_worker_on_route(
         &app,
         legacy_job_id,
         "legacy-vector-worker",
@@ -1995,11 +1998,14 @@ async fn vector_worker_fact_publishes_through_the_api_sidecar_contract() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{legacy_job_id}/progress"),
-        json!({
-            "status": "completed", "stage": "completed", "progress": 1,
-            "message": "Done", "workerId": "legacy-vector-worker",
-            "result": { "generationSetId": "genset_vector_legacy", "assetWrites": [legacy_fact] }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed", "stage": "completed", "progress": 1,
+                "message": "Done", "workerId": "legacy-vector-worker",
+                "result": { "generationSetId": "genset_vector_legacy", "assetWrites": [legacy_fact] }
+            }),
+            &legacy_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
@@ -2010,7 +2016,7 @@ async fn vector_worker_fact_publishes_through_the_api_sidecar_contract() {
     let (status, generated_job) = create(app.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{generated_job}");
     let generated_job_id = generated_job["id"].as_str().expect("generated job id");
-    claim_job_as_worker_on_route(
+    let generated_claim = claim_job_as_worker_on_route(
         &app,
         generated_job_id,
         "fixed-vector-worker",
@@ -2038,11 +2044,14 @@ async fn vector_worker_fact_publishes_through_the_api_sidecar_contract() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{generated_job_id}/progress"),
-        json!({
-            "status": "completed", "stage": "completed", "progress": 1,
-            "message": "Done", "workerId": "fixed-vector-worker",
-            "result": { "generationSetId": "genset_vector_fixed", "assetWrites": [generated_fact] }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed", "stage": "completed", "progress": 1,
+                "message": "Done", "workerId": "fixed-vector-worker",
+                "result": { "generationSetId": "genset_vector_fixed", "assetWrites": [generated_fact] }
+            }),
+            &generated_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{completed}");
@@ -4875,6 +4884,7 @@ async fn public_job_boundaries_hide_selected_text_encoder_path_but_worker_claim_
         "the worker claim must retain the server-private exact source"
     );
     let claimed_id = claimed["job"]["id"].as_str().expect("claimed id");
+    let attempt_claim = extract_attempt_claim(&claimed);
     while tokio::time::timeout(Duration::from_millis(25), events.next())
         .await
         .is_ok()
@@ -4883,13 +4893,16 @@ async fn public_job_boundaries_hide_selected_text_encoder_path_but_worker_claim_
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{claimed_id}/progress"),
-        json!({
-            "status": "running",
-            "stage": "running",
-            "progress": 0.5,
-            "message": "halfway",
-            "workerId": "worker-1"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "running",
+                "stage": "running",
+                "progress": 0.5,
+                "message": "halfway",
+                "workerId": "worker-1"
+            }),
+            &attempt_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{progress}");
@@ -4928,15 +4941,18 @@ async fn public_job_boundaries_hide_selected_text_encoder_path_but_worker_claim_
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{claimed_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": format!("Selected encoder failed at {}", selected.display()),
-            "error": private_error,
-            "result": private_result,
-            "workerId": "worker-1"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": format!("Selected encoder failed at {}", selected.display()),
+                "error": private_error,
+                "result": private_result,
+                "workerId": "worker-1"
+            }),
+            &attempt_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{failed}");
@@ -9970,18 +9986,22 @@ async fn worker_can_register_claim_and_complete_job_through_http() {
     assert_eq!(claimed["job"]["status"], "preparing");
 
     let job_id = created["id"].as_str().expect("job id is string");
+    let claim = extract_attempt_claim(&claimed);
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Done",
-            "workerId": "worker-1",
-            "result": { "assetIds": ["asset-1"] }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Done",
+                "workerId": "worker-1",
+                "result": { "assetIds": ["asset-1"] }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -10017,7 +10037,7 @@ async fn in_flight_running_progress_cannot_resurrect_a_canceled_job() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let job_id = created["id"].as_str().expect("job id").to_owned();
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &app,
         &job_id,
         "stream-worker",
@@ -10030,18 +10050,22 @@ async fn in_flight_running_progress_cannot_resurrect_a_canceled_job() {
     *state.test_hooks.progress_before_accept_once.lock() = Some(barrier.clone());
     let progress_app = app.clone();
     let progress_job_id = job_id.clone();
+    let progress_claim = claim.clone();
     let progress = tokio::spawn(async move {
         request(
             progress_app,
             "POST",
             &format!("/api/v1/jobs/{progress_job_id}/progress"),
-            json!({
-                "status": "running",
-                "stage": "generating",
-                "progress": 0.5,
-                "message": "Streaming audio…",
-                "workerId": "stream-worker"
-            }),
+            with_attempt_claim(
+                json!({
+                    "status": "running",
+                    "stage": "generating",
+                    "progress": 0.5,
+                    "message": "Streaming audio…",
+                    "workerId": "stream-worker"
+                }),
+                &progress_claim,
+            ),
         )
         .await
     });
@@ -10051,13 +10075,16 @@ async fn in_flight_running_progress_cannot_resurrect_a_canceled_job() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "canceled",
-            "stage": "canceled",
-            "progress": 1,
-            "message": "Canceled by user.",
-            "workerId": "stream-worker"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "canceled",
+                "stage": "canceled",
+                "progress": 1,
+                "message": "Canceled by user.",
+                "workerId": "stream-worker"
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(cancel_status, StatusCode::OK);
@@ -10169,19 +10196,23 @@ async fn progress_ticks_only_republish_queue_on_status_change() {
     )
     .await;
     let job_id = created["id"].as_str().expect("job id is string").to_owned();
-    request(
+    let (_, claimed) = request(
         app.clone(),
         "POST",
         "/api/v1/jobs/claim",
         portable_test_worker_claim("worker-1", TestPortableRoute::MlxMacos),
     )
     .await;
+    let claim = extract_attempt_claim(&claimed);
     // Move the job into `running` (a transition from `preparing`).
     request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({ "status": "running", "stage": "running", "progress": 0.2, "message": "step", "workerId": "worker-1" }),
+        with_attempt_claim(
+            json!({ "status": "running", "stage": "running", "progress": 0.2, "message": "step", "workerId": "worker-1" }),
+            &claim,
+        ),
     )
     .await;
 
@@ -10193,7 +10224,10 @@ async fn progress_ticks_only_republish_queue_on_status_change() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({ "status": "running", "stage": "running", "progress": 0.6, "message": "step", "workerId": "worker-1" }),
+        with_attempt_claim(
+            json!({ "status": "running", "stage": "running", "progress": 0.6, "message": "step", "workerId": "worker-1" }),
+            &claim,
+        ),
     )
     .await;
     let tick_events = drain_event_names(&mut events).await;
@@ -10211,7 +10245,10 @@ async fn progress_ticks_only_republish_queue_on_status_change() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({ "status": "completed", "stage": "completed", "progress": 1, "message": "done", "workerId": "worker-1" }),
+        with_attempt_claim(
+            json!({ "status": "completed", "stage": "completed", "progress": 1, "message": "done", "workerId": "worker-1" }),
+            &claim,
+        ),
     )
     .await;
     let done_events = drain_event_names(&mut events).await;
@@ -10261,13 +10298,14 @@ async fn live_job_events_drop_result_assets_on_running_ticks_but_not_terminal() 
     )
     .await;
     let job_id = created["id"].as_str().expect("job id is string").to_owned();
-    request(
+    let (_, claimed) = request(
         app.clone(),
         "POST",
         "/api/v1/jobs/claim",
         portable_test_worker_claim("worker-1", TestPortableRoute::MlxMacos),
     )
     .await;
+    let claim = extract_attempt_claim(&claimed);
 
     let mut events = state.events.subscribe();
     // A running tick whose result carries BOTH `assets` and `assetIds` (the worker's
@@ -10276,17 +10314,20 @@ async fn live_job_events_drop_result_assets_on_running_ticks_but_not_terminal() 
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "running",
-            "stage": "running",
-            "progress": 0.5,
-            "message": "halfway",
-            "workerId": "worker-1",
-            "result": {
-                "assetIds": ["asset-1"],
-                "assets": [{ "id": "asset-1", "type": "image" }]
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "running",
+                "stage": "running",
+                "progress": 0.5,
+                "message": "halfway",
+                "workerId": "worker-1",
+                "result": {
+                    "assetIds": ["asset-1"],
+                    "assets": [{ "id": "asset-1", "type": "image" }]
+                }
+            }),
+            &claim,
+        ),
     )
     .await;
     let tick = tokio::time::timeout(Duration::from_secs(1), events.next())
@@ -10313,17 +10354,20 @@ async fn live_job_events_drop_result_assets_on_running_ticks_but_not_terminal() 
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "done",
-            "workerId": "worker-1",
-            "result": {
-                "assetIds": ["asset-1"],
-                "assets": [{ "id": "asset-1", "type": "image" }]
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "done",
+                "workerId": "worker-1",
+                "result": {
+                    "assetIds": ["asset-1"],
+                    "assets": [{ "id": "asset-1", "type": "image" }]
+                }
+            }),
+            &claim,
+        ),
     )
     .await;
     // The terminal transition keeps the FULL assets on its `job.updated` event. The
@@ -10382,21 +10426,25 @@ async fn cleared_terminal_noop_retry_is_owner_checked_and_emits_no_events() {
     )
     .await;
     let job_id = created["id"].as_str().expect("job id").to_owned();
-    request(
+    let (_, claimed) = request(
         app.clone(),
         "POST",
         "/api/v1/jobs/claim",
         portable_test_worker_claim("worker-1", TestPortableRoute::MlxMacos),
     )
     .await;
-    let terminal_payload = json!({
-        "status": "completed",
-        "stage": "completed",
-        "progress": 1,
-        "message": "done",
-        "result": {},
-        "workerId": "worker-1"
-    });
+    let claim = extract_attempt_claim(&claimed);
+    let terminal_payload = with_attempt_claim(
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1,
+            "message": "done",
+            "result": {},
+            "workerId": "worker-1"
+        }),
+        &claim,
+    );
     let (status, completed) = request(
         app.clone(),
         "POST",
@@ -10434,13 +10482,16 @@ async fn cleared_terminal_noop_retry_is_owner_checked_and_emits_no_events() {
         app,
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "stale retry",
-            "workerId": "worker-2"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "stale retry",
+                "workerId": "worker-2"
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -11589,7 +11640,7 @@ async fn ideogram_plain_text_job_degrades_to_original_prompt_when_expansion_fail
 
     let refine_id = wait_for_prompt_refine_job(&app).await;
     const WORKER_ID: &str = "test-prompt-refine-worker";
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &app,
         &refine_id,
         WORKER_ID,
@@ -11601,14 +11652,17 @@ async fn ideogram_plain_text_job_degrades_to_original_prompt_when_expansion_fail
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{refine_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 0,
-            "message": "Expansion failed.",
-            "error": "prompt-refine model not staged",
-            "workerId": WORKER_ID
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 0,
+                "message": "Expansion failed.",
+                "error": "prompt-refine model not staged",
+                "workerId": WORKER_ID
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -20962,7 +21016,7 @@ async fn image_depth_route_queues_a_typed_job_and_publishes_a_depth_asset() {
 
     // The worker reports the depth fact; the API persists it as a depth asset with its raw map, its
     // separate preview and its reload contract.
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &app,
         &job_id,
         "depth-worker",
@@ -20993,11 +21047,14 @@ async fn image_depth_route_queues_a_typed_job_and_publishes_a_depth_asset() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed", "stage": "completed", "progress": 1,
-            "message": "Depth map ready.", "workerId": "depth-worker",
-            "result": { "generationSetId": "genset_dapi", "assetWrites": [fact] }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed", "stage": "completed", "progress": 1,
+                "message": "Depth map ready.", "workerId": "depth-worker",
+                "result": { "generationSetId": "genset_dapi", "assetWrites": [fact] }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{completed}");
@@ -21614,7 +21671,7 @@ async fn image_dlss5_job_is_queued_without_a_model_and_publishes_an_image() {
     assert!(status.is_success(), "{status} {job}");
     let job_id = job["id"].as_str().unwrap().to_owned();
 
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &app,
         &job_id,
         "dlss5-worker",
@@ -21629,17 +21686,20 @@ async fn image_dlss5_job_is_queued_without_a_model_and_publishes_an_image() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed", "stage": "completed", "progress": 1,
-            "message": "DLSS 5 complete.", "workerId": "dlss5-worker",
-            "result": { "generationSetId": "genset_dlss5", "assetWrites": [{
-                "assetId": "asset_dlss5", "type": "image", "mediaPath": media,
-                "mimeType": "image/png", "width": 2, "height": 2, "count": 1, "seed": 0,
-                "displayName": "photo (DLSS 5)", "createdAt": "2026-12-04T00:00:00Z",
-                "mode": "image_dlss5", "model": "dlss5", "adapter": "video2dlssnr",
-                "prompt": "", "loras": [], "parents": ["asset_src"],
-            }] }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed", "stage": "completed", "progress": 1,
+                "message": "DLSS 5 complete.", "workerId": "dlss5-worker",
+                "result": { "generationSetId": "genset_dlss5", "assetWrites": [{
+                    "assetId": "asset_dlss5", "type": "image", "mediaPath": media,
+                    "mimeType": "image/png", "width": 2, "height": 2, "count": 1, "seed": 0,
+                    "displayName": "photo (DLSS 5)", "createdAt": "2026-12-04T00:00:00Z",
+                    "mode": "image_dlss5", "model": "dlss5", "adapter": "video2dlssnr",
+                    "prompt": "", "loras": [], "parents": ["asset_src"],
+                }] }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{completed}");

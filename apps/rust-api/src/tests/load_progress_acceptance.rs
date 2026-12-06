@@ -93,9 +93,11 @@ async fn record_http(
         request.remove("portableProofKey");
         request.remove("capability");
         request.remove("executionClaimCapability");
+        request.remove("attemptToken");
     }
     if let Some(response) = response_value.as_object_mut() {
         response.remove("executionClaimCapability");
+        response.remove("attemptToken");
     }
     ledger.rows.lock().expect("HTTP ledger").push(json!({"sequence":sequence,"receivedUnixMs":received,"completedUnixMs":now(),"method":method,"route":route,"request":request_value,"requestBodySha256":sha(&bytes),"response":response_value,"responseBodySha256":sha(&output),"httpStatus":parts.status.as_u16()}));
     // Issue the user cancel after the selected worker POST commits and before its handler continues.
@@ -1009,12 +1011,13 @@ async fn run(case: &str) {
         require(claimed["job"]["id"] == id, "claim selected another job")?;
         let job = serde_json::from_value(claimed["job"].clone()).map_err(|e| e.to_string())?;
         // Await normal dispatcher teardown even on failure. No timeout drops a live native task.
-        native::run_acceptance_utility_job(
+        native::run_acceptance_utility_job_with_attempt(
             &worker,
             job,
             claimed["executionClaimCapability"]
                 .as_str()
                 .map(str::to_owned),
+            Some(crate::tests::support::extract_attempt_claim(&claimed)),
         )
         .await;
         let completed = api

@@ -1,4 +1,3 @@
-use super::emit_moss_advanced_outputs;
 use super::huggingface_pinned_snapshot_dir;
 use super::lane_controls;
 use super::moss_admit;
@@ -38,6 +37,7 @@ use super::PathBuf;
 use super::Progress;
 use super::ProjectStore;
 use super::Settings;
+use super::{emit_moss_advanced_outputs, emit_moss_advanced_outputs_with_stager};
 use super::{moss_fitting_batch, moss_text_chunk};
 
 use super::Value;
@@ -2432,6 +2432,204 @@ async fn moss_real_native_product_worker_campaign() {
         .unwrap();
     std::fs::write(output.join("case-summary.json"),serde_json::to_vec_pretty(&json!({"protocol":"sc-26325-product-worker-v1","backend":if cfg!(target_os="macos"){"mlx"}else{"candle"},"cases":rows})).unwrap()).unwrap();
 }
+/// SW-7059: MOSS-Image sampled latents and their workflow companions MUST stage under the active
+/// attempt's private staging directory with `STAGED_MEDIA_PATH_KEY` + `STAGED_COMPANIONS_KEY`,
+/// never leaking to public `assets/tensors/` before terminal promotion, and cleaning cleanly on
+/// abort/cancel/409.
+#[tokio::test]
+async fn staged_moss_latents_stage_npy_and_companion_promote_and_clean_on_abort() {
+    use sceneworks_core::attempt_staging::{
+        promote_asset_write_staged_files, StagedCompanionFile, STAGED_COMPANIONS_KEY,
+        STAGED_MEDIA_PATH_KEY,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let project_path = temp.path().to_path_buf();
+    let payload = json!({
+        "model": "moss_image_sft",
+        "mode": "edit_image",
+        "prompt": "edit latents",
+        "referenceAssetIds": ["rgb"],
+        "width": 16,
+        "height": 16,
+        "count": 1
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let plan = ImagePlan::with_count_and_adapter(
+        &resolved_request(&payload),
+        1,
+        "mlx_moss_image_sft",
+        Some(Arc::new(payload)),
+    );
+    let native = gen_core_moss_image::moss_image_edit::edit_request(&GenerationRequest {
+        prompt: "edit latents".into(),
+        width: 16,
+        height: 16,
+        seed: Some(42),
+        ..Default::default()
+    })
+    .unwrap();
+    let references = [Image {
+        width: 16,
+        height: 16,
+        pixels: vec![0; 768],
+    }];
+    let (_, facts) = moss_edit_render(
+        &Probe::new(),
+        &native,
+        &references,
+        sceneworks_core::moss_image::EditOptions::default(),
+        MossImageAdvancedInputs::default(),
+        &[],
+        &mut |_| {},
+    )
+    .unwrap();
+    let latent_values = vec![0.5f32; 128];
+    let latent_shape = [1, 128, 1, 1];
+
+    // 1. Staged emission + abort cleanup leaves zero public files.
+    let abort_stager = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::generation_lane::staging::AttemptOutputStager::new(
+            project_path.clone(),
+            "job_moss_latent_abort",
+            "att_abort_1",
+            "worker-1",
+            "fin_abort_1",
+        ),
+    ));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let plan_abort = plan.clone();
+    let project_abort = project_path.clone();
+    let facts_abort = facts.clone();
+    let native_abort = native.clone();
+    let latent_abort = gen_core_moss_image::moss_image::MossImageAdvancedOutput::Latents {
+        values: latent_values.clone(),
+        shape: latent_shape,
+    };
+    crate::progress::with_active_attempt_stager(Some(abort_stager.clone()), async move {
+        let active = crate::progress::current_attempt_stager();
+        assert!(active.is_some());
+        tokio::task::spawn_blocking(move || {
+            emit_moss_advanced_outputs_with_stager(
+                &tx,
+                &plan_abort,
+                &project_abort,
+                latent_abort,
+                &facts_abort,
+                JsonObject::from_iter([("referenceAssetIds".into(), json!(["rgb"]))]),
+                &native_abort,
+                active.as_ref(),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    })
+    .await;
+    let GenEvent::AssetWritten {
+        fact: abort_fact, ..
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("expected staged AssetWritten");
+    };
+    let staged_media = abort_fact[STAGED_MEDIA_PATH_KEY]
+        .as_str()
+        .expect("stagedMediaPath set")
+        .to_owned();
+    let staged_companions: Vec<StagedCompanionFile> =
+        serde_json::from_value(abort_fact[STAGED_COMPANIONS_KEY].clone())
+            .expect("stagedCompanions set");
+    assert_eq!(staged_companions.len(), 1);
+    assert!(staged_media.starts_with(".staging/attempts/job_moss_latent_abort/att_abort_1/"));
+    assert!(staged_companions[0]
+        .staged_path
+        .starts_with(".staging/attempts/job_moss_latent_abort/att_abort_1/"));
+    assert!(project_path.join(&staged_media).is_file());
+    assert!(project_path
+        .join(&staged_companions[0].staged_path)
+        .is_file());
+    assert!(
+        !project_path.join("assets/tensors").exists(),
+        "public assets/tensors/ must remain untouched before terminal promotion"
+    );
+    // Manifest verification succeeds on the staged tensor + companion.
+    let verified = abort_stager
+        .lock()
+        .unwrap()
+        .verify_and_hash_manifest(&[Value::Object(abort_fact)])
+        .unwrap();
+    assert_eq!(verified.len(), 1);
+    // Abort cleanup deletes staged files with zero public leak.
+    abort_stager.lock().unwrap().cleanup().unwrap();
+    assert!(!project_path.join(&staged_media).exists());
+    assert!(!project_path
+        .join(&staged_companions[0].staged_path)
+        .exists());
+    assert!(!project_path.join("assets/tensors").exists());
+
+    // 2. Staged emission + API promotion atomically publishes both `.npy` and `.sceneworks-workflow.json`.
+    let commit_stager = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::generation_lane::staging::AttemptOutputStager::new(
+            project_path.clone(),
+            "job_moss_latent_commit",
+            "att_commit_1",
+            "worker-1",
+            "fin_commit_1",
+        ),
+    ));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let plan_commit = plan.clone();
+    let project_commit = project_path.clone();
+    let latent_commit = gen_core_moss_image::moss_image::MossImageAdvancedOutput::Latents {
+        values: latent_values,
+        shape: latent_shape,
+    };
+    crate::progress::with_active_attempt_stager(Some(commit_stager.clone()), async move {
+        let active = crate::progress::current_attempt_stager();
+        tokio::task::spawn_blocking(move || {
+            emit_moss_advanced_outputs_with_stager(
+                &tx,
+                &plan_commit,
+                &project_commit,
+                latent_commit,
+                &facts,
+                JsonObject::from_iter([("referenceAssetIds".into(), json!(["rgb"]))]),
+                &native,
+                active.as_ref(),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    })
+    .await;
+    commit_stager.lock().unwrap().mark_committed();
+    let GenEvent::AssetWritten { fact, .. } = rx.try_recv().unwrap() else {
+        panic!("expected staged AssetWritten");
+    };
+    let mut fact_val = Value::Object(fact);
+    let media_rel = fact_val["mediaPath"].as_str().unwrap().to_owned();
+    let companion_rel = fact_val["extra"]["workflowCompanion"]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!project_path.join(&media_rel).exists());
+    assert!(!project_path.join(&companion_rel).exists());
+    let promoted = promote_asset_write_staged_files(
+        &project_path,
+        "job_moss_latent_commit",
+        Some("att_commit_1"),
+        &mut fact_val,
+    )
+    .unwrap();
+    assert_eq!(promoted.as_deref(), Some("att_commit_1"));
+    assert!(fact_val.get(STAGED_MEDIA_PATH_KEY).is_none());
+    assert!(fact_val.get(STAGED_COMPANIONS_KEY).is_none());
+    assert!(project_path.join(&media_rel).is_file());
+    assert!(project_path.join(&companion_rel).is_file());
+}
+
 #[cfg(test)]
 #[path = "moss_dispatch_tests.rs"]
 mod dispatch_transaction_tests;

@@ -1564,9 +1564,10 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
     let candle_w4a8 = candle_src
         .find("refuse_w4a8_block_streaming(")
         .expect("Candle image stream W4A8 check");
-    let candle_note_peak = candle_src
-        .find("vram_gate::note_loaded_peak(")
-        .expect("Candle image stream note_loaded_peak");
+    assert!(
+        !candle_src.contains("note_loaded_peak("),
+        "SW-7060 / LANE-3: image_jobs/candle.rs must delegate residency recording to generator_cache"
+    );
     let candle_cache = candle_src
         .find("start_cached_gen_stream_with_request_state_using_prepared(")
         .expect("Candle image stream cache entry");
@@ -1596,15 +1597,14 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
         .expect("Candle image stream must stamp canonical memoryStrategy receipt");
     assert!(
         candle_plan < candle_w4a8
-            && candle_w4a8 < candle_note_peak
-            && candle_note_peak < candle_cache
+            && candle_w4a8 < candle_cache
             && candle_cache < candle_live_probe
             && candle_live_probe < candle_run
             && candle_run < candle_sync
             && candle_sync < candle_first_pass_sync
             && candle_first_pass_sync < candle_first_pass_ctx_sync
             && candle_first_pass_ctx_sync < candle_stamp,
-        "Candle stream must order Plan -> w4a8 check -> note_loaded_peak -> cache -> live probe -> Run -> sync (both passes) -> stamp"
+        "Candle stream must order Plan -> w4a8 check -> cache -> live probe -> Run -> sync (both passes) -> stamp"
     );
 }
 
@@ -2155,6 +2155,7 @@ fn sw7053_candle_budget_helpers_preserve_cap_clipping_host_separation_and_typed_
     assert!((back.free_gb - 14.0).abs() < 1e-6);
     assert!((retained_credit_gb(Some(raw_vram), 20.0) - 16.0).abs() < 1e-6);
 
+    let _residency_guard = super::budget::cached_residency_test_lock();
     let unique_gpu = "sw7053-test-gpu-unique";
     note_loaded_peak(unique_gpu, 11.5);
     note_loaded_peak(unique_gpu, 9.0);
@@ -2338,6 +2339,76 @@ fn sw7053_probe_with_evict_reclaim_runs_evict_once_only_when_reclaim_improves_de
     assert_eq!(out.decision, GateResult::Reject);
     assert!(!out.evicted);
     assert_eq!(evict_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn sw7060_candle_vram_evict_reclaim_and_cache_owned_residency_pool() {
+    use super::budget::{
+        cached_generator_residency_bytes, cached_residency_test_lock,
+        probe_candle_vram_budget_fresh, probe_candle_vram_with_evict_reclaim, reclaimable_pool_gb,
+        record_cached_generator_residency_bytes, BYTES_PER_GIB_U64,
+    };
+    use crate::fit_gate::VramBudget;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let _residency_guard = cached_residency_test_lock();
+
+    // Exact current-resident tracking (never monotonic high-water):
+    // Cold (0) -> load Large (24 GiB) -> replace with Small (6 GiB) -> evict (0).
+    let fresh_gpu = "sw7060-fresh-cache-owned-gpu";
+    assert_eq!(cached_generator_residency_bytes(), 0);
+    assert_eq!(reclaimable_pool_gb(fresh_gpu), 0.0);
+
+    record_cached_generator_residency_bytes(24 * BYTES_PER_GIB_U64);
+    assert_eq!(cached_generator_residency_bytes(), 24 * BYTES_PER_GIB_U64);
+    assert!((reclaimable_pool_gb(fresh_gpu) - 24.0).abs() < 1e-6);
+
+    // Replacing a Large resident with a Small resident lowers reclaimable VRAM immediately.
+    record_cached_generator_residency_bytes(6 * BYTES_PER_GIB_U64);
+    assert_eq!(cached_generator_residency_bytes(), 6 * BYTES_PER_GIB_U64);
+    assert!((reclaimable_pool_gb(fresh_gpu) - 6.0).abs() < 1e-6);
+
+    // Eviction resets to 0 so admission never credits phantom VRAM from an evicted model.
+    record_cached_generator_residency_bytes(0);
+    assert_eq!(cached_generator_residency_bytes(), 0);
+    assert_eq!(reclaimable_pool_gb(fresh_gpu), 0.0);
+
+    // probe_candle_vram_with_evict_reclaim evicts once only when reclaiming improves the decision,
+    // and once eviction clears the residency pool, a follow-up check sees zero phantom credit.
+    let gpu_with_pool = "sw7060-evict-reclaim-gpu";
+    record_cached_generator_residency_bytes(10 * BYTES_PER_GIB_U64);
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let evictions = Arc::new(AtomicUsize::new(0));
+    let evictions_c = evictions.clone();
+    let raw = VramBudget {
+        free_gb: 8.0,
+        total_gb: 24.0,
+    };
+    let (admitted, resolved) = rt
+        .block_on(probe_candle_vram_with_evict_reclaim(
+            gpu_with_pool,
+            Some(raw),
+            |budget| budget.is_some_and(|b| b.free_gb >= 14.0),
+            |before, after| !*before && *after,
+            move || {
+                evictions_c.fetch_add(1, Ordering::SeqCst);
+                record_cached_generator_residency_bytes(0);
+                async { Ok(true) }
+            },
+        ))
+        .expect("reclaim succeeds");
+    assert!(admitted);
+    assert_eq!(evictions.load(Ordering::SeqCst), 1);
+    assert!(resolved.expect("resolved budget").free_gb >= 14.0);
+    assert_eq!(
+        reclaimable_pool_gb(gpu_with_pool),
+        0.0,
+        "after eviction clears residency, no phantom reclaimable pool remains"
+    );
+
+    // Exercise the fresh post-evict probe helper under test compilation as well.
+    let _ = rt.block_on(probe_candle_vram_budget_fresh(gpu_with_pool));
 }
 
 #[cfg(target_os = "macos")]

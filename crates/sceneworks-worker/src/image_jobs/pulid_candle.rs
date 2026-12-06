@@ -649,6 +649,9 @@ pub(super) async fn generate_candle_pulid_stream(
         .await?;
     }
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to `PulidFluxGenerator`,
+    // execute through `PulidFlux::load_with_memory_context_spec` + `generate_with_memory_context*`.
     let (cancel, rx, blocking) = start_gen_stream_with_cancel(
         job.id.clone(),
         "pulid_flux",

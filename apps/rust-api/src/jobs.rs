@@ -418,6 +418,11 @@ pub(crate) async fn claim_job(
                 .map(|claimed| store.execution_claim_capability(&claimed.id, &payload.worker_id))
                 .transpose()?
                 .flatten();
+            let active_attempt = job
+                .as_ref()
+                .map(|claimed| store.active_attempt_claim(&claimed.id, &payload.worker_id))
+                .transpose()?
+                .flatten();
             let exact_replay_expected = job
                 .as_ref()
                 .map(|claimed| {
@@ -430,6 +435,7 @@ pub(crate) async fn claim_job(
                 decision,
                 portable_binding,
                 execution_claim_capability,
+                active_attempt,
                 exact_replay_expected,
                 stranded,
                 unsupported,
@@ -447,6 +453,7 @@ pub(crate) async fn claim_job(
         decision,
         portable_binding,
         execution_claim_capability,
+        active_attempt,
         exact_replay_expected,
         stranded,
         unsupported,
@@ -535,10 +542,16 @@ pub(crate) async fn claim_job(
         // the stale jobs) yet still cost a blocking round-trip.
         request_queue_publish_skip_sweep(&state);
     }
+    let (attempt_id, attempt_token) = match active_attempt {
+        Some(claim) => (Some(claim.attempt_id), Some(claim.attempt_token)),
+        None => (None, None),
+    };
     Ok(Json(ClaimResponse {
         job: response,
         portable_model_binding,
         execution_claim_capability,
+        attempt_id,
+        attempt_token,
         exact_replay_expected,
         extra: Default::default(),
     }))
@@ -3491,10 +3504,12 @@ pub(crate) async fn update_job_progress(
         optional_number_to_f64(payload.peak_gpu_load_pct.as_ref(), "peakGpuLoadPct")?;
     let submitted_result = payload.result;
     if submitted_result.as_ref().is_some_and(|result| {
-        result.contains_key("executionReceipt") || result.contains_key("executionClaimCapability")
+        result.contains_key("executionReceipt")
+            || result.contains_key("executionClaimCapability")
+            || result.contains_key(sceneworks_core::attempt_staging::ATTEMPT_TOKEN_KEY)
     }) {
         return Err(ApiError::bad_request(
-            "Execution receipts use the private terminal report field",
+            "Execution receipts and attempt tokens use the private terminal report fields",
         ));
     }
     let submitted_execution_receipt = payload
@@ -3507,6 +3522,21 @@ pub(crate) async fn update_job_progress(
     let execution_claim_capability = payload
         .extra
         .get("executionClaimCapability")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let submitted_attempt_id = payload
+        .extra
+        .get(sceneworks_core::attempt_staging::ATTEMPT_ID_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let submitted_attempt_token = payload
+        .extra
+        .get(sceneworks_core::attempt_staging::ATTEMPT_TOKEN_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let submitted_finalization_key = payload
+        .extra
+        .get(sceneworks_core::attempt_staging::FINALIZATION_KEY_KEY)
         .and_then(Value::as_str)
         .map(str::to_owned);
 
@@ -3536,8 +3566,16 @@ pub(crate) async fn update_job_progress(
         let backend = payload.backend.clone();
         let receipt = submitted_execution_receipt.clone();
         let capability = execution_claim_capability.clone();
+        let attempt_id = submitted_attempt_id.clone();
+        let attempt_token = submitted_attempt_token.clone();
+        let finalization_key = submitted_finalization_key.clone();
         move |store, _timeout| {
-            store.update_job_progress_with_execution_receipt(
+            let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
+                attempt_id: attempt_id.as_deref(),
+                attempt_token: attempt_token.as_deref(),
+                finalization_key: finalization_key.as_deref(),
+            };
+            store.update_job_progress_with_attempt(
                 &job_id,
                 ProgressUpdate {
                     status,
@@ -3552,6 +3590,7 @@ pub(crate) async fn update_job_progress(
                     backend,
                     worker_id,
                 },
+                Some(&attempt),
                 receipt.as_ref(),
                 capability.as_deref(),
             )
@@ -3560,8 +3599,9 @@ pub(crate) async fn update_job_progress(
     .await?;
     let status_changed = accepted.previous_status != accepted.job.status;
     let terminal_side_effects_pending = accepted.side_effects_pending;
+    let defer_completion_event = accepted.completion_event_pending;
     let accepted_job = accepted.job.clone();
-    let mut publish_job_update = accepted.applied;
+    let mut publish_job_update = accepted.applied && !defer_completion_event;
     let mut job = accepted.job;
 
     // Model workers mutate install receipts, imported manifests, or converted
@@ -3596,34 +3636,42 @@ pub(crate) async fn update_job_progress(
                 .await?
             }
             Err(error) => {
-                // Terminal acceptance already committed before the fallible
-                // catalog/project writes. Publish that authoritative transition
-                // even though the request returns 500, otherwise the UI retains
-                // the previous active job and queue counts until an unrelated
-                // transition occurs. A later retry/recovery has no status change,
-                // so it publishes only the augmented job snapshot below.
-                if status_changed {
+                // For generation-lane completions (`defer_completion_event == true`, SW-7059 / §4.4),
+                // NEVER emit a premature terminal `"job.updated"` if promotion/indexing fails:
+                // both `progress_side_effects_pending` and `completion_event_pending` remain durable
+                // until recovery completes promotion + indexing.
+                // For non-generation jobs (e.g. `LoraTrain`), preserve existing behavior so
+                // training tests observing immediate terminal transitions remain green.
+                if !defer_completion_event && status_changed {
                     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
                     request_queue_publish(&state);
                 }
                 return Err(error);
             }
         };
-        publish_job_update |= job != accepted_job;
+        if !defer_completion_event {
+            publish_job_update |= job != accepted_job;
+        }
     } else if accepted.applied {
         job = apply_progress_side_effects(&state, job, false).await?;
     }
-    if publish_job_update {
-        publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-    }
-    // sc-4203 (F-API-5): workers POST progress per inference step. The queue summary
-    // is a full SQLite aggregation plus a stale-worker sweep, serialized and
-    // broadcast to every SSE subscriber — but the queue composition only changes when
-    // a job's status transitions (queued/running/terminal), not on a percentage tick.
-    // Skip the refresh on pure ticks; the stale sweep still runs on worker heartbeats
-    // and on every status transition.
-    if status_changed {
-        request_queue_publish(&state);
+    if defer_completion_event {
+        if let Some(published_job) = publish_pending_completion_event(&state, &job_id).await? {
+            job = published_job;
+        }
+    } else {
+        if publish_job_update {
+            publish(&state, "job.updated", &public_job_snapshot(job.clone()));
+        }
+        // sc-4203 (F-API-5): workers POST progress per inference step. The queue summary
+        // is a full SQLite aggregation plus a stale-worker sweep, serialized and
+        // broadcast to every SSE subscriber — but the queue composition only changes when
+        // a job's status transitions (queued/running/terminal), not on a percentage tick.
+        // Skip the refresh on pure ticks; the stale sweep still runs on worker heartbeats
+        // and on every status transition.
+        if status_changed {
+            request_queue_publish(&state);
+        }
     }
     Ok(Json(public_job_snapshot(job)))
 }
@@ -3742,9 +3790,17 @@ async fn apply_progress_side_effects(
         ));
     }
     // Persist any generated assets the worker reported as `assetWrites` facts and
-    // re-inject the built sidecars into the result so the UI keeps streaming them
-    // (story 1656 — Rust is the single project-store writer).
-    persist_reported_assets(state, &job_id, &mut result).await?;
+    // re-inject the built sidecars into the result (story 1656 — Rust is the single
+    // project-store writer).
+    // SW-7059 (§4.4): generation-lane jobs NEVER promote or index assets during
+    // `Running`, `Canceled`, or `Failed`; publication is strictly bound to terminal
+    // `Completed` acceptance.
+    let is_generation_lane = sceneworks_core::job_classification::classify_job_type(&job.job_type)
+        .execution_class
+        == sceneworks_core::job_classification::JobExecutionClass::GenerationLane;
+    if !is_generation_lane || matches!(job.status, JobStatus::Completed) {
+        persist_reported_assets(state, &job_id, &mut result).await?;
+    }
     // YuE2 (sc-22999): a finished plan becomes a score version; a score-version render — completed
     // or failed — is recorded against its version. Idempotent per job for the recovery sweep.
     crate::yue2_jobs::apply_yue2_side_effects(state, &job, &mut result).await?;
@@ -3765,6 +3821,38 @@ async fn apply_progress_side_effects(
         )
     })
     .await
+}
+
+/// Atomically drain a job's deferred completion notification outbox (`completion_event_pending`:
+/// `1 -> 0`) once side effects have finished, ensuring strictly post-promotion/indexing ordering
+/// and exactly-once `"job.updated"` emission across redelivery and recovery (`SW-7059` / §4.4).
+async fn publish_pending_completion_event(
+    state: &AppState,
+    job_id: &str,
+) -> Result<Option<JobSnapshot>, ApiError> {
+    let _guard = state.progress_side_effects_lock.lock().await;
+    #[cfg(test)]
+    if std::mem::take(
+        &mut *state
+            .test_hooks
+            .progress_before_completion_notify_fail_once
+            .lock(),
+    ) {
+        return Err(ApiError::internal(
+            "injected post-commit pre-notify failure",
+        ));
+    }
+    let published = store_call(state.clone(), {
+        let job_id = job_id.to_owned();
+        move |store, _timeout| store.claim_completion_event_publication(&job_id)
+    })
+    .await?;
+    if let Some(job) = published {
+        publish(state, "job.updated", &public_job_snapshot(job.clone()));
+        request_queue_publish(state);
+        return Ok(Some(job));
+    }
+    Ok(None)
 }
 
 /// Claim one durable terminal handoff under the process-wide serializer,
@@ -3827,12 +3915,33 @@ pub(crate) async fn recover_pending_terminal_progress_side_effects_as_of(
     .await?;
     let mut recovered = 0;
     for job_id in ids {
-        match process_pending_terminal_progress_side_effects(state, &job_id).await {
-            Ok(Some(job)) => {
+        let had_deferred_event = store_call(state.clone(), {
+            let job_id = job_id.clone();
+            move |store, _timeout| store.completion_event_pending(&job_id)
+        })
+        .await
+        .unwrap_or(false);
+        let outcome: Result<bool, ApiError> = async {
+            let side_effect_job =
+                process_pending_terminal_progress_side_effects(state, &job_id).await?;
+            if had_deferred_event {
+                let notified = publish_pending_completion_event(state, &job_id)
+                    .await?
+                    .is_some();
+                Ok(side_effect_job.is_some() || notified)
+            } else if let Some(job) = side_effect_job {
                 publish(state, "job.updated", &public_job_snapshot(job.clone()));
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+        .await;
+        match outcome {
+            Ok(true) => {
                 recovered += 1;
             }
-            Ok(None) => {}
+            Ok(false) => {}
             Err(error) => {
                 let deferred = store_call(state.clone(), {
                     let job_id = job_id.clone();
@@ -3866,6 +3975,45 @@ pub(crate) async fn recover_pending_terminal_progress_side_effects_as_of(
     Ok(recovered)
 }
 
+/// Reclaim orphaned per-attempt staging trees across all projects at server startup (`SW-7059`).
+/// Any `(job_id, attempt_id)` belonging to a non-terminal job or a terminal job with pending side
+/// effects or pending completion notification is preserved intact. Before deleting any candidate
+/// staging directory not present in the initial live snapshot, re-verifies point-in-time liveness
+/// against `jobs_store` (failing closed on read error) so a live claim can never have its staging
+/// removed out from under it.
+pub(crate) async fn reclaim_orphaned_attempt_staging_once(
+    state: &AppState,
+) -> Result<usize, ApiError> {
+    let live_keys = store_call(state.clone(), move |store, _timeout| {
+        store.live_attempt_staging_keys()
+    })
+    .await?;
+    let jobs_store = state.jobs_store.clone();
+    project_call(state.clone(), move |store| {
+        let projects = store.list_projects_read_only()?;
+        let mut reclaimed = 0usize;
+        for project in projects {
+            let project_path = PathBuf::from(&project.path);
+            reclaimed +=
+                sceneworks_core::attempt_staging::reclaim_orphaned_attempt_staging_in_project(
+                    &project_path,
+                    |job_id, attempt_id, _| {
+                        if live_keys.contains(&(job_id.to_owned(), attempt_id.to_owned())) {
+                            return true;
+                        }
+                        // Point-in-time re-verification against `jobs_store` right before deleting:
+                        // fail closed (`true`) on any DB read error so a live attempt is never deleted.
+                        jobs_store
+                            .is_attempt_staging_live(job_id, attempt_id)
+                            .unwrap_or(true)
+                    },
+                )?;
+        }
+        Ok(reclaimed)
+    })
+    .await
+}
+
 /// Production lifecycle task: run immediately on API startup, then continue at
 /// a short cadence so a post-acceptance 500 recovers even while the process and
 /// worker remain alive. The durable DB bit survives a crash/restart.
@@ -3888,11 +4036,12 @@ pub(crate) fn spawn_terminal_progress_side_effect_recovery(
 }
 
 /// Persist the generated assets a worker reports as `assetWrites` facts in its
-/// progress result, then re-inject the built sidecars into `result.assets` /
-/// `result.assetIds` so ImageStudio's live preview and the library refresh keep
-/// streaming (story 1656). Idempotent: re-applied progress updates upsert the
-/// same rows/files. No-op when there are no `assetWrites` (status-only updates,
-/// or job types that still write their own assets).
+/// progress result, promoting any attempt-private staged files (`stagedMediaPath`
+/// and `stagedCompanions`) to their public paths BEFORE indexing `project.db`,
+/// then re-inject the built sidecars into `result.assets` / `result.assetIds`
+/// (story 1656, SW-7059). Idempotent: re-applied progress updates or recovery
+/// sweeps skip already-promoted files and upsert the same rows/files, removing
+/// empty attempt staging dirs after promotion.
 pub(crate) async fn persist_reported_assets(
     state: &AppState,
     job_id: &str,
@@ -3917,9 +4066,15 @@ pub(crate) async fn persist_reported_assets(
     // Only a server-canonical admission can freeze source authority. Historical payload carriers
     // may be client-authored, malformed, or belong to another real import; NULL remains unknown.
     // In particular, finishing an old job must not reconstruct provenance or retry forever.
-    let (job, model_provenance) = store_call(state.clone(), {
+    let (job, model_provenance, expected_attempt_id) = store_call(state.clone(), {
         let job_id = job_id.to_owned();
-        move |store, _timeout| Ok((store.get_job(&job_id)?, store.model_provenance(&job_id)?))
+        move |store, _timeout| {
+            Ok((
+                store.get_job(&job_id)?,
+                store.model_provenance(&job_id)?,
+                store.job_attempt_id(&job_id)?,
+            ))
+        }
     })
     .await?;
     sceneworks_core::model_artifacts::provenance::stamp_asset_provenance(
@@ -3961,6 +4116,63 @@ pub(crate) async fn persist_reported_assets(
     let job_id_owned = job_id.to_owned();
     let provenance_data_dir = state.settings.data_dir.clone();
     let built = project_call(state.clone(), move |store| {
+        let project = store.get_project(&project_id)?;
+        let project_path = PathBuf::from(&project.path);
+        // SW-7059 (§4.4): validate EVERY staged source and generated-output target across the
+        // entire batch before promoting any file, then promote attempt-private staged files
+        // (`stagedMediaPath` and `stagedCompanions`) into their public targets BEFORE writing
+        // generation sets, sidecars, or `project.db` index rows. Promotion is idempotent across
+        // crash recovery.
+        sceneworks_core::attempt_staging::validate_asset_writes_staging(
+            &asset_writes,
+            &job_id_owned,
+            expected_attempt_id.as_deref(),
+        )
+        .map_err(|error| match error {
+            sceneworks_core::attempt_staging::AttemptStagingError::InvalidPath(detail) => {
+                ProjectStoreError::BadRequest(detail)
+            }
+            sceneworks_core::attempt_staging::AttemptStagingError::MissingStagedFile {
+                staged_path,
+                target_path,
+            } => ProjectStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Staged output '{staged_path}' missing and '{target_path}' not promoted"),
+            )),
+            sceneworks_core::attempt_staging::AttemptStagingError::Io(io_err) => {
+                ProjectStoreError::Io(io_err)
+            }
+        })?;
+        let mut promoted_attempts = std::collections::BTreeSet::new();
+        for fact in &mut asset_writes {
+            if let Some(attempt_id) =
+                sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+                    &project_path,
+                    &job_id_owned,
+                    expected_attempt_id.as_deref(),
+                    fact,
+                )
+                .map_err(|error| match error {
+                    sceneworks_core::attempt_staging::AttemptStagingError::InvalidPath(detail) => {
+                        ProjectStoreError::BadRequest(detail)
+                    }
+                    sceneworks_core::attempt_staging::AttemptStagingError::MissingStagedFile {
+                        staged_path,
+                        target_path,
+                    } => ProjectStoreError::Io(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!(
+                            "Staged output '{staged_path}' missing and '{target_path}' not promoted"
+                        ),
+                    )),
+                    sceneworks_core::attempt_staging::AttemptStagingError::Io(io_err) => {
+                        ProjectStoreError::Io(io_err)
+                    }
+                })?
+            {
+                promoted_attempts.insert(attempt_id);
+            }
+        }
         // An asset derived from a policy-bearing input inherits its usage policy (sc-22999).
         crate::yue2_jobs::inherit_usage_policies(&store, &project_id, &mut asset_writes)?;
         sceneworks_core::model_artifacts::provenance::verify_asset_derivative_provenance(
@@ -3984,6 +4196,13 @@ pub(crate) async fn persist_reported_assets(
                 &generation_set_id,
                 fact,
             )?);
+        }
+        for attempt_id in promoted_attempts {
+            let _ = sceneworks_core::attempt_staging::cleanup_empty_attempt_staging_after_promotion(
+                &project_path,
+                &job_id_owned,
+                &attempt_id,
+            );
         }
         Ok(built)
     })

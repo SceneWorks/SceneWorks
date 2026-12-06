@@ -506,7 +506,7 @@ pub(super) fn verified_only_memory_family_label(engine_id: &str) -> Option<&'sta
 /// like a hung render (sc-16104). This is deliberately presentation-small: the worker folds the note
 /// into its ordinary progress message rather than creating a dialog, toast, or separate UI surface.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct AutoTierStreamingDisclosure {
+pub(crate) struct AutoTierStreamingDisclosure {
     pub(super) tier: String,
     pub(super) measured_materialization_ms_per_block: Option<f64>,
     pub(super) measured_materialization_ms_per_step: Option<u64>,
@@ -550,7 +550,7 @@ impl AutoTierStreamingDisclosure {
     }
 }
 
-pub(super) fn progress_with_auto_tier_streaming(
+pub(crate) fn progress_with_auto_tier_streaming(
     progress: &str,
     disclosure: Option<&AutoTierStreamingDisclosure>,
 ) -> String {
@@ -1024,73 +1024,6 @@ pub(super) fn candle_quant_for_resolved_tier(
         "q8" => (Some(Quant::Q8), Some(8)),
         _ => unreachable!("resolved bits above accepts only bf16/q4/q8"),
     }
-}
-
-/// sc-13960 — the evict-then-reclaim gate driver the bespoke (non-cache-evicting) candle image lanes
-/// (`qwen_edit_candle` / `krea_control_candle`) share. Runs the lane's PURE `gate(budget)` against a
-/// **two-pass** budget and returns the plan to act on plus the budget it was resolved against:
-///
-///  1. **Raw pass.** Gate against raw live free VRAM (no reclaim). Correct as-is: a resident txt2img
-///     generator stays live and co-resident with the bespoke load, so its cudarc pool pages are NOT
-///     free — crediting them would over-admit an OOM (sc-13588's documented reason these lanes budget
-///     raw). If nothing is reclaimable (cold pool) — or the plan the raw budget yields already stands
-///     after folding the pool — return it here, and **the warm txt2img generator cache is preserved**
-///     (the deliberate tradeoff: we do NOT evict on every render, only when it changes the outcome).
-///  2. **Reclaim pass.** Otherwise gate again against `free + reclaimable_pool` and, when that yields a
-///     BETTER plan (`reclaim_improves` — the budget only ever grows, so a changed plan is always a
-///     higher residency / an admit-instead-of-reject), EVICT the single-slot generator cache so the
-///     resident generator's pages become genuinely free, making the reclaim credit honest, then act on
-///     the reclaimed plan. This is the missing half of sc-11023 for the bespoke lanes: a second
-///     edit/control render in the same worker no longer sees the first render's dropped-but-pooled
-///     pages as unavailable.
-///
-/// `reclaim_improves(&raw, &reclaimed)` returns whether the reclaimed plan is worth an evict — `false`
-/// when it is the same action as raw (including two rejects that differ only in their reported
-/// free-VRAM number, which must NOT trigger a pointless evict). Mirrors the candle video comfyui lane's
-/// `generator_cache::with_uncached_generator` precedent (evict, then reclaim) — see that function and
-/// `video_jobs::candle_video_vram_budget`.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) async fn gate_with_evict_reclaim<D>(
-    gpu_id: &str,
-    raw_budget: Option<crate::vram_gate::VramBudget>,
-    gate: impl Fn(Option<crate::vram_gate::VramBudget>) -> D,
-    reclaim_improves: impl Fn(&D, &D) -> bool,
-) -> WorkerResult<(D, Option<crate::vram_gate::VramBudget>)> {
-    let reclaimable = crate::admission::budget::reclaimable_pool_gb(gpu_id);
-    let reclaimable_bytes = crate::admission::budget::gib_to_bytes_rounded(reclaimable);
-    let raw_domain = raw_budget
-        .map(|budget| crate::admission::budget::vram_budget_to_domain_budget(budget, 0.0));
-    let outcome = crate::admission::budget::probe_with_evict_reclaim(
-        raw_domain,
-        reclaimable_bytes,
-        "candle_reclaimable_pool",
-        |domain| {
-            let budget = match (raw_budget, domain) {
-                (Some(raw), Some(d)) if d.reclaimable_bytes == 0 => Some(raw),
-                (_, Some(d)) => Some(crate::admission::budget::domain_budget_to_vram_budget(d)),
-                _ => None,
-            };
-            gate(budget)
-        },
-        reclaim_improves,
-        crate::generator_cache::evict_cached_generator,
-    )
-    .await?;
-    if outcome.reclaimed_bytes > 0 {
-        tracing::info!(
-            gpu_id,
-            evicted = outcome.evicted,
-            reclaimable_gb = reclaimable,
-            "candle bespoke-lane VRAM gate: evicted the resident generator to reclaim its cudarc pool so \
-             this render admits at a higher residency (sc-13960)"
-        );
-    }
-    let resolved_budget = match (raw_budget, outcome.budget) {
-        (Some(raw), Some(d)) if d.reclaimable_bytes == 0 => Some(raw),
-        (_, Some(d)) => Some(crate::admission::budget::domain_budget_to_vram_budget(d)),
-        _ => None,
-    };
-    Ok((outcome.decision, resolved_budget))
 }
 
 #[cfg(native_lane)]

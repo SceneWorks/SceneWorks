@@ -30,14 +30,12 @@ use super::ImageRequest;
 use super::PromptEnhance;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 pub(super) fn flux2_edit_adapter_source_bytes(
     adapters: &[gen_core::AdapterSpec],
@@ -249,32 +247,6 @@ pub(super) fn flux2_edit_candle_reference_ids(request: &ImageRequest) -> Vec<Str
 // arm rides `gen_core::imageops::contain_box`, so an off-aspect Image-Edit source letterboxes with
 // exactly the geometry any outpaint mask would, with no per-lane rounding drift.
 
-/// Flat telemetry recorded on candle FLUX.2 edit assets (parity with the macOS FLUX.2 edit recipe keys).
-fn flux2_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    quant_bits: Option<i64>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(FLUX2_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Load the FLUX.2 edit reference set: the `N ∈ [1, 5]` reference images (plural `referenceAssetIds`,
 /// else the single `sourceAssetId` — [`flux2_edit_candle_reference_ids`]), each pre-fit to the render
 /// W×H (crop / pad / outpaint→pad; `stretch` keeps the legacy non-aspect resize). The provider
@@ -421,7 +393,9 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         attach_manifest_text_encoder(unattached_strategy_spec, memory_provider, request, settings)?;
     let strategy_spec = attached_strategy_spec.into_load_spec();
     let mut generation_memory = gen_core::GenerationMemory::default();
-    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+    // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+    // resident generator, so bypass the 1s `nvidia-smi` heartbeat cache.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
         .await
         .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
@@ -489,13 +463,14 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     let repo = flux2_edit_candle_repo(request);
     // `pid_weights`/`use_pid`/`width`/`height` were resolved above (ahead of the reference fit) so the
     // PiD output tier (sc-10054) could size the effective base; `use_pid`/`with_pid` stay in lockstep.
-    let mut raw_settings = flux2_edit_candle_raw_settings(
+    let mut raw_settings = super::sampling::edit_raw_settings(
         request,
         &repo,
         steps,
-        guidance,
-        quant_bits,
-        references.len(),
+        Some(guidance),
+        Some(quant_bits),
+        FLUX2_EDIT_CANDLE_ENGINE,
+        Some(references.len()),
     );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));
@@ -514,6 +489,9 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     let total = work.len();
     let negative = request.negative_prompt.clone();
     let enhance = PromptEnhance::from_resolved(request)?;
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to `Flux2EditGenerator`,
+    // execute through `Flux2Edit::load_with_memory_context` + `generate_with_memory_context*`.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "flux2_edit",

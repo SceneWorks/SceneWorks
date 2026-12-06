@@ -1021,6 +1021,77 @@ pub(crate) fn portable_test_worker_claim(worker_id: &str, route: TestPortableRou
     })
 }
 
+fn test_attempt_claims() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, sceneworks_core::attempt_staging::AttemptClaim>,
+> {
+    static CLAIMS: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, sceneworks_core::attempt_staging::AttemptClaim>,
+        >,
+    > = std::sync::OnceLock::new();
+    CLAIMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(crate) fn remember_attempt_claim(
+    job_id: &str,
+    claim: &sceneworks_core::attempt_staging::AttemptClaim,
+) {
+    test_attempt_claims()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(job_id.to_owned(), claim.clone());
+}
+
+pub(crate) fn attempt_claim_for(
+    job_id: &str,
+) -> Option<sceneworks_core::attempt_staging::AttemptClaim> {
+    test_attempt_claims()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(job_id)
+        .cloned()
+}
+
+pub(crate) fn extract_attempt_claim(
+    claimed: &Value,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
+    let claim = sceneworks_core::attempt_staging::AttemptClaim {
+        attempt_id: claimed["attemptId"]
+            .as_str()
+            .expect("claim response includes attemptId")
+            .to_owned(),
+        attempt_token: claimed["attemptToken"]
+            .as_str()
+            .expect("claim response includes attemptToken")
+            .to_owned(),
+    };
+    if let Some(job_id) = claimed["job"]["id"].as_str() {
+        remember_attempt_claim(job_id, &claim);
+    }
+    claim
+}
+
+pub(crate) fn with_attempt_claim(
+    mut body: Value,
+    claim: &sceneworks_core::attempt_staging::AttemptClaim,
+) -> Value {
+    if let Some(obj) = body.as_object_mut() {
+        obj.entry("attemptId")
+            .or_insert_with(|| json!(claim.attempt_id));
+        obj.entry("attemptToken")
+            .or_insert_with(|| json!(claim.attempt_token));
+    }
+    body
+}
+
+pub(crate) fn with_remembered_attempt_claim(body: Value, job_id: &str) -> Value {
+    if let Some(claim) = attempt_claim_for(job_id) {
+        with_attempt_claim(body, &claim)
+    } else {
+        body
+    }
+}
+
 /// Register a production-shaped worker and claim the expected portable job.
 pub(crate) async fn claim_job_as_worker_on_route(
     app: &axum::Router,
@@ -1028,7 +1099,7 @@ pub(crate) async fn claim_job_as_worker_on_route(
     worker_id: &str,
     capabilities: &[&str],
     route: TestPortableRoute,
-) {
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     let (status, _) = request(
         app.clone(),
         "POST",
@@ -1046,6 +1117,7 @@ pub(crate) async fn claim_job_as_worker_on_route(
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(claimed["job"]["id"], job_id, "{claimed}");
+    extract_attempt_claim(&claimed)
 }
 
 /// For tests that insert a job directly into JobsStore (a legacy unbound carrier): install a
@@ -1059,14 +1131,14 @@ pub(crate) async fn claim_job_as_worker(
     job_id: &str,
     worker_id: &str,
     capabilities: &[&str],
-) {
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     let route = if cfg!(target_os = "macos") {
         TestPortableRoute::MlxMacos
     } else {
         TestPortableRoute::CandleLinux
     };
     bind_inserted_test_job(state, job_id, route);
-    claim_job_as_worker_on_route(app, job_id, worker_id, capabilities, route).await;
+    claim_job_as_worker_on_route(app, job_id, worker_id, capabilities, route).await
 }
 
 /// Install a pinned-revision portable binding for one directly inserted (unbound) job on `route`
@@ -1132,7 +1204,10 @@ pub(crate) fn bind_inserted_test_job(
 
 pub(crate) const TEST_TRAINING_WORKER_ID: &str = "test-training-worker";
 
-pub(crate) async fn claim_training_job(app: &axum::Router, job_id: &str) {
+pub(crate) async fn claim_training_job(
+    app: &axum::Router,
+    job_id: &str,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     claim_job_as_worker_on_route(
         app,
         job_id,
@@ -1140,14 +1215,17 @@ pub(crate) async fn claim_training_job(app: &axum::Router, job_id: &str) {
         &["gpu", "lora_train", "lora_train_execute"],
         TestPortableRoute::MlxMacos,
     )
-    .await;
+    .await
 }
 
 /// Claim a training job as the **mlx** worker (sc-15036). A Mage training kernel is MLX-only and
 /// MLX-routed, so a generic `test-gpu` worker correctly defers it — the gpu id is what marks the
 /// worker as the MLX lane, exactly as `register_gpu_worker(&store, "worker-mlx", "mlx", …)` does in
 /// the jobs-store suite.
-pub(crate) async fn claim_training_job_as_mlx_worker(app: &axum::Router, job_id: &str) {
+pub(crate) async fn claim_training_job_as_mlx_worker(
+    app: &axum::Router,
+    job_id: &str,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     let (status, _) = request(
         app.clone(),
         "POST",
@@ -1169,13 +1247,14 @@ pub(crate) async fn claim_training_job_as_mlx_worker(app: &axum::Router, job_id:
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(claimed["job"]["id"], job_id);
+    extract_attempt_claim(&claimed)
 }
 
 /// Complete a magic-prompt job through the same claim + worker-owned progress
 /// shape production uses; `result` carries the model reply.
 pub(crate) async fn complete_prompt_refine_job(app: &axum::Router, job_id: &str, result: Value) {
     const WORKER_ID: &str = "test-prompt-refine-worker";
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         app,
         job_id,
         WORKER_ID,
@@ -1187,14 +1266,17 @@ pub(crate) async fn complete_prompt_refine_job(app: &axum::Router, job_id: &str,
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Caption ready.",
-            "workerId": WORKER_ID,
-            "result": result
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Caption ready.",
+                "workerId": WORKER_ID,
+                "result": result
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

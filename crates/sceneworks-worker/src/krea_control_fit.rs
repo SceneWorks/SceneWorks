@@ -588,6 +588,7 @@ pub(crate) fn incurred_peak_gb(
 }
 
 /// Reclaimable peak for an admitted adapter-aware control load.
+#[cfg(any(test, doc))]
 pub(crate) fn incurred_peak_gb_with_adapter_bytes(
     fit: &KreaControlFit,
     manifest_entry: &JsonObject,

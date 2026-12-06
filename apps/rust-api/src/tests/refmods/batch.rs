@@ -293,7 +293,7 @@ async fn each_finished_item_registers_as_it_is_recorded_and_survives_a_cancel() 
     } else {
         "candle"
     };
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &fixture.app,
         &job_id,
         WORKER,
@@ -385,8 +385,11 @@ async fn each_finished_item_registers_as_it_is_recorded_and_survives_a_cancel() 
         fixture.app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({"workerId": WORKER, "status": "canceled", "stage": "canceled", "progress": 1.0,
-               "message": "RefMod batch canceled."}),
+        with_attempt_claim(
+            json!({"workerId": WORKER, "status": "canceled", "stage": "canceled", "progress": 1.0,
+                   "message": "RefMod batch canceled."}),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -497,7 +500,7 @@ async fn registrations_are_undone_when_their_records_are_refused() {
     } else {
         (TestPortableRoute::CandleLinux, "candle")
     };
-    claim_job_as_worker_on_route(
+    let _ = claim_job_as_worker_on_route(
         &fixture.app,
         &job_id,
         WORKER,
@@ -574,7 +577,7 @@ async fn staged_re_extractions_replace_the_artifact_only_after_the_record_is_sto
     } else {
         (TestPortableRoute::CandleLinux, "candle")
     };
-    claim_job_as_worker_on_route(
+    let _ = claim_job_as_worker_on_route(
         &fixture.app,
         &job_id,
         WORKER,

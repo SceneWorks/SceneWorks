@@ -55,8 +55,8 @@ pub(crate) fn apply_vram_cap(real: Option<VramBudget>, cap: Option<f64>) -> Opti
 }
 
 /// Record the peak VRAM (GB) an admitted load will occupy on `gpu_id`, as a monotonic high-water
-/// (sc-11023). Called only after the fit-gate ADMITS a load, so it reflects a real allocation attempt.
-/// A non-positive peak is ignored.
+/// (test/smoke compatibility alias; production residency is owned by `generator_cache`).
+#[cfg(test)]
 pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
     crate::admission::budget::note_loaded_peak(gpu_id, peak_gb)
 }
@@ -76,7 +76,7 @@ pub(crate) fn retained_credit_gb(budget: Option<VramBudget>, retained_gb: f64) -
     crate::admission::budget::retained_credit_gb(budget, retained_gb)
 }
 
-/// The reclaimable in-process VRAM pool (GB) for `gpu_id` — the [`note_loaded_peak`] high-water, or
+/// The reclaimable in-process VRAM pool (GB) for `gpu_id` — the cache-owned residency high-water, or
 /// `0.0` when nothing has loaded on this card yet (so [`with_reclaimable`] is a no-op on a cold start).
 pub(crate) fn reclaimable_pool_gb(gpu_id: &str) -> f64 {
     crate::admission::budget::reclaimable_pool_gb(gpu_id)

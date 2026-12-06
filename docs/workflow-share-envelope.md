@@ -907,10 +907,10 @@ deferred.
 
 | File | Function | What it does about the chunk |
 | --- | --- | --- |
-| `crates/sceneworks-worker/src/image_jobs.rs` | `write_image_asset` | Embeds — the one funnel every generated image is written through, for both `/image/jobs` and `/image/interleave/jobs`. |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `write_image_asset_staged` | Embeds — the one funnel every generated image is written through, for both `/image/jobs` and `/image/interleave/jobs`. |
 | `crates/sceneworks-worker/src/image_jobs/moss.rs` | `write_moss_tensor_companion` | Embeds — writes the bounded portable workflow companion for each MOSS sampled-latent output. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `upscaled_workflow_share` | Embeds — the inline-upscale sub-step's envelope: the generation payload with the applied pass overlaid. |
-| `crates/sceneworks-worker/src/image_jobs.rs` | `write_upscaled_asset` | Embeds — the inline-upscaled variant's own PNG. |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `write_upscaled_asset_staged` | Embeds — the inline-upscaled variant's own PNG. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `attach_render_reports_to_share` | Inert — updates the existing envelope with sanitized PAG, NAG, and low-resolution start facts for this output. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `detail_workflow_share` | Embeds — the standalone detail pass's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_upscale_workflow_share` | Embeds — the standalone upscale job's envelope. |

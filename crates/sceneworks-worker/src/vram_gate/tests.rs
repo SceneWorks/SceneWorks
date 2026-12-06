@@ -3444,6 +3444,7 @@ fn reclaim_flips_a_warm_edit_gate_back_to_resident() {
 
 #[test]
 fn reclaimable_pool_is_a_per_gpu_monotonic_high_water() {
+    let _residency_guard = crate::admission::budget::cached_residency_test_lock();
     // Distinct gpu_ids so this test can't race the process-global against other tests.
     let gpu = "test-reclaimable-gpu-a";
     let other = "test-reclaimable-gpu-b";

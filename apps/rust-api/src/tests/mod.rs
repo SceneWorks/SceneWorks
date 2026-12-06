@@ -3,6 +3,7 @@
 
 mod asset_list_bench;
 mod asset_listing;
+mod attempt_publication;
 mod auth;
 mod browser_fixture;
 pub(crate) mod catalog;

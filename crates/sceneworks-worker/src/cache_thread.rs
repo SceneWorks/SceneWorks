@@ -157,6 +157,25 @@ impl Fingerprint {
     }
 }
 
+/// Observer attached to a [`CacheThread`] to mirror exact current resident bytes into an
+/// admission budget owner (`SW-7060` / `LANE-3`).
+///
+/// Every entry install or in-place reconfiguration reports `measure(&model)`; every eviction,
+/// discard, poison, or cache teardown reports `0`.
+pub(crate) struct ResidencyObserver<M> {
+    measure: fn(&M) -> u64,
+    report: Box<dyn Fn(u64) + Send>,
+}
+
+impl<M> ResidencyObserver<M> {
+    pub(crate) fn new(measure: fn(&M) -> u64, report: impl Fn(u64) + Send + 'static) -> Self {
+        Self {
+            measure,
+            report: Box::new(report),
+        }
+    }
+}
+
 /// A single-resident model cache. Holds at most one loaded model (`M`) keyed by `K`; a lookup for a
 /// different key is a miss that drops the resident model and loads the new one.
 pub(crate) struct CacheThread<K, M> {
@@ -169,11 +188,38 @@ pub(crate) struct CacheThread<K, M> {
     /// historical per-request panic containment until they explicitly opt into process retirement.
     fatal_panics: bool,
     poisoned: bool,
+    residency_observer: Option<ResidencyObserver<M>>,
 }
 
 struct Entry<K, M> {
     key: K,
     model: M,
+}
+
+impl<K, M> CacheThread<K, M> {
+    fn report_residency(&self, bytes: u64) {
+        if let Some(observer) = self.residency_observer.as_ref() {
+            (observer.report)(bytes);
+        }
+    }
+
+    fn sync_residency(&self) {
+        if let Some(observer) = self.residency_observer.as_ref() {
+            let bytes = self
+                .entry
+                .as_ref()
+                .map_or(0, |entry| (observer.measure)(&entry.model));
+            (observer.report)(bytes);
+        }
+    }
+}
+
+impl<K, M> Drop for CacheThread<K, M> {
+    fn drop(&mut self) {
+        if self.entry.is_some() {
+            self.report_residency(0);
+        }
+    }
 }
 
 /// Whether the current cache run loaded a new entry or reused the resident one.
@@ -197,11 +243,22 @@ where
             evict_before_load,
             fatal_panics: false,
             poisoned: false,
+            residency_observer: None,
         }
+    }
+
+    pub(crate) fn with_residency_observer(
+        evict_before_load: bool,
+        residency_observer: Option<ResidencyObserver<M>>,
+    ) -> Self {
+        let mut cache = Self::new(evict_before_load);
+        cache.residency_observer = residency_observer;
+        cache
     }
 
     fn mark_poisoned(&mut self) {
         self.poisoned = true;
+        self.report_residency(0);
     }
 
     fn mark_poisoned_with_error(&mut self, _error: &WorkerError) {
@@ -215,10 +272,12 @@ where
     /// Drop the resident model so the next job reloads from scratch. Returns the evicted key (for the
     /// idle-eviction log), or `None` when nothing was resident.
     pub(crate) fn evict(&mut self) -> Option<K> {
-        self.entry.take().map(|Entry { key, model }| {
+        let evicted = self.entry.take().map(|Entry { key, model }| {
             crate::release_or_forget(model);
             key
-        })
+        });
+        self.report_residency(0);
+        evicted
     }
 
     /// Drop the resident entry (if any) under the device-cleanup gate: once a typed fault was
@@ -228,6 +287,7 @@ where
         if let Some(entry) = self.entry.take() {
             crate::release_or_forget(entry);
         }
+        self.report_residency(0);
     }
 
     /// The resident model, if any (read-only; the YuE2 admission reads what it would free).
@@ -308,18 +368,21 @@ where
         run: impl FnOnce(&M, CacheAccess) -> WorkerResult<R>,
         entry_missing_msg: &str,
     ) -> WorkerResult<R> {
-        let reused = if let Some(entry) = self.entry.as_mut() {
+        let (reused, reconfigured) = if let Some(entry) = self.entry.as_mut() {
             if entry.key == key {
-                true
+                (true, false)
             } else if try_reuse(&entry.key, &mut entry.model)? {
                 entry.key = key.clone();
-                true
+                (true, true)
             } else {
-                false
+                (false, false)
             }
         } else {
-            false
+            (false, false)
         };
+        if reconfigured {
+            self.sync_residency();
+        }
         let access = if reused {
             CacheAccess::Warm
         } else {
@@ -333,6 +396,7 @@ where
                 key: key.clone(),
                 model,
             });
+            self.sync_residency();
             CacheAccess::Cold
         };
 
@@ -389,6 +453,7 @@ where
                 key: key.clone(),
                 model,
             });
+            self.sync_residency();
             CacheAccess::Cold
         };
 
@@ -424,6 +489,7 @@ where
     #[cfg(test)]
     pub(crate) fn install(&mut self, key: K, model: M) {
         self.entry = Some(Entry { key, model });
+        self.sync_residency();
     }
 }
 
@@ -491,7 +557,28 @@ pub(crate) fn run_cache_worker_with_panic_policy<K, M>(
 ) where
     K: Clone + PartialEq,
 {
-    let mut cache = CacheThread::<K, M>::new(evict_before_load);
+    run_cache_worker_with_panic_policy_and_residency(
+        rx,
+        idle_timeout,
+        evict_before_load,
+        fatal_panics,
+        None,
+        log_idle_evict,
+    )
+}
+
+pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    evict_before_load: bool,
+    fatal_panics: bool,
+    residency_observer: Option<ResidencyObserver<M>>,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
+    let mut cache =
+        CacheThread::<K, M>::with_residency_observer(evict_before_load, residency_observer);
     cache.fatal_panics = fatal_panics;
     loop {
         let job = match recv_job(&rx, idle_timeout) {
@@ -522,6 +609,7 @@ pub(crate) fn run_cache_worker_with_panic_policy<K, M>(
             }
         }
         if cache.poisoned || !crate::owner_device_cleanup_allowed() {
+            cache.report_residency(0);
             // A backend destructor may itself submit to the poisoned device — this owner's, or one
             // another thread already quarantined the process for. Abandon this process's resident
             // object; OS process retirement releases it without another GPU operation.

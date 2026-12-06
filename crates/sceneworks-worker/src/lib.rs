@@ -435,6 +435,7 @@ mod gpu;
 // say so.
 pub mod admission;
 mod checkpoint_weight_facts_host;
+pub(crate) mod generation_lane;
 pub mod memory_route_registry;
 use gpu::*;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1956,6 +1957,8 @@ struct ClaimedJob {
     job: JobSnapshot,
     portable_model_binding: Option<PortableRouteBinding>,
     execution_claim_capability: Option<String>,
+    attempt_id: Option<String>,
+    attempt_token: Option<String>,
     exact_replay_expected: Option<sceneworks_core::execution_receipt::TrustedExecutionReceipt>,
 }
 
@@ -1998,9 +2001,16 @@ async fn run_job_with_shutdown(
     claimed: ClaimedJob,
 ) -> JobOutcome {
     let capability = claimed.execution_claim_capability.clone();
-    with_execution_claim_capability(
-        capability,
-        run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+    let attempt = crate::generation_lane::staging::AttemptContext::from_claim(
+        claimed.attempt_id.clone(),
+        claimed.attempt_token.clone(),
+    );
+    progress::with_active_attempt(
+        Some(attempt),
+        with_execution_claim_capability(
+            capability,
+            run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+        ),
     )
     .await
 }
@@ -2178,6 +2188,8 @@ async fn poll_once(
         job,
         portable_model_binding: claim.portable_model_binding,
         execution_claim_capability: claim.execution_claim_capability,
+        attempt_id: claim.attempt_id,
+        attempt_token: claim.attempt_token,
         exact_replay_expected: claim.exact_replay_expected,
     }))
 }
@@ -2489,13 +2501,6 @@ mod manifest_pins;
 
 #[cfg(test)]
 mod architecture_tests;
-
-// Source-level drift guard for the bespoke candle preview wiring (epic 16948, sc-16962). Deliberately
-// NOT cfg-gated to `backend-candle`: the lanes it guards are, and both candle CI lanes are
-// dispatch-only, so a compiled test over them would never run on an ordinary PR — exactly when the
-// "make it compile with `preview: Default::default()`" regression lands.
-#[cfg(test)]
-mod candle_preview_wiring_tests;
 
 // The epic-17625 regression gate (sc-17637, AC9): no new job-time download, no new
 // `<data_dir>/cache` weight destination. Deliberately NOT cfg-gated for the same reason as the guard

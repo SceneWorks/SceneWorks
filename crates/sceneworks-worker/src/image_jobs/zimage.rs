@@ -52,7 +52,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 /// The engine registry id for the Z-Image Fun-Controlnet-Union variant. The default control repo is
 /// the `STRICT_CONTROL_ENGINES` table row for this id (resolved via `strict_control_default_repo`),
 /// so the resolver, error message, and download hint stay in lockstep on a table repoint (sc-2257
@@ -588,35 +587,6 @@ pub(super) fn zimage_base_control_generate_one(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn zimage_base_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    // The base is the full-CFG foundation model — record the real guidance scale.
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(ZIMAGE_BASE_CONTROL_ENGINE_ID.to_owned()),
-    );
-    raw
-}
-
 /// Real **base** Z-Image strict-control generation (sc-8251): one image per pose, each conditioned on
 /// a DWPose skeleton (or — when `advanced.controlMode` is canny/depth — an auto-derived control map
 /// over the threaded input image) + locked by the base Fun-Controlnet-Union branch. The base mirror of
@@ -681,14 +651,15 @@ pub(super) async fn generate_zimage_base_control_stream(
     };
     let poses = execution.poses().to_vec();
     let count = poses.len();
-    let raw_settings = zimage_base_control_raw_settings(
+    let raw_settings = tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
-        quant_bits,
-        guidance,
         control_scale,
         count,
+        tier_resolver::ControlBackend::Mlx(quant_bits),
+        Some(guidance),
+        Some(ZIMAGE_BASE_CONTROL_ENGINE_ID),
     );
     // Strict control shares one seed across the set so noise-derived attributes stay constant
     // while only the per-pose skeleton changes (Python parity).

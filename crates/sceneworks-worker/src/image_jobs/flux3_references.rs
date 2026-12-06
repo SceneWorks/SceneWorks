@@ -38,15 +38,12 @@ pub(crate) fn caller_raw_settings(
 
 /// The shared image-event persistence seam independently scrubs legacy/replayed settings, then
 /// admits only the current render's worker-authored facts. No-reference renders leave no record.
+#[cfg(test)]
 pub(crate) fn merge_image_facts(
     raw: &mut serde_json::Map<String, serde_json::Value>,
     trusted_facts: Option<serde_json::Map<String, serde_json::Value>>,
 ) {
-    raw.remove(FACT_KEY);
-    raw.remove("flux3Layout");
-    if let Some(facts) = trusted_facts {
-        raw.extend(facts);
-    }
+    crate::generation_lane::scrub_and_merge_item_raw_settings(raw, trusted_facts, None);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

@@ -917,7 +917,6 @@ use crate::Settings;
 use crate::Sha256;
 use crate::Value;
 use crate::WorkerError;
-#[cfg(native_lane)]
 use crate::WorkerResult;
 use crate::INSTALL_MARKER;
 #[cfg(native_lane)]
@@ -6279,9 +6278,10 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
         "the shared selector must exclusively grant Qwen residency; the legacy gate may not select"
     );
     assert!(
-        qwen_stream.contains("QwenEdit::load_with_memory_context(")
-            && qwen_stream.contains("&provider_load_spec,")
-            && qwen_stream.contains("model.generate_with_memory_context_with_execution_report("),
+        qwen_stream.contains("start_cached_gen_stream_prepared(")
+            && qwen_stream.contains("provider_load_spec,")
+            && qwen_stream.contains("execute_planned_or_direct_single_image(")
+            && qwen_stream.contains("Some(&memory_context)"),
         "Qwen admission context and its exact tier/load receipt must remain provider-owned across load and generation"
     );
     let qwen_adapter_setup = between(
@@ -6310,8 +6310,8 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     );
     let start_args = between(
         qwen_stream,
-        "let (cancel, rx, blocking) = start_gen_stream(",
-        "move || {",
+        "let (cancel, rx, blocking) = start_cached_gen_stream_prepared(",
+        "move |planning_cancel| {",
     );
     assert!(
         start_args.contains("adapter_count,"),
@@ -18591,10 +18591,13 @@ fn sdxl_control_bespoke_load_applies_fit_and_flash_state_before_allocation() {
         .find("apply_sdxl_control_flash_attn(flash_attn);")
         .expect("the bespoke Candle route applies per-request flash attention");
     let load = source
-        .find("crate::inference_runtime::load(SDXL_CONTROL_ENGINE_ID, &spec)")
-        .expect("the provider load remains explicit");
+        .find("start_cached_gen_stream_prepared(")
+        .expect("the cached provider stream remains explicit");
+    let drive = source
+        .find("drive_gen_items(")
+        .expect("generation items are driven after the prepare hook");
     assert!(finalized < mlx_gate && finalized < candle_gate);
-    assert!(mlx_gate < load && candle_gate < load && flash < load);
+    assert!(mlx_gate < load && candle_gate < load && load < flash && flash < drive);
 }
 
 /// `requested_control_kind`: default Pose (no `controlMode` → byte-preserved pose path); parse
@@ -20533,11 +20536,10 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
 /// epic 16948 / sc-16962: the two preview-wired bespoke strict-control lanes put the job's **live**
 /// sink on their request, not the inert default.
 ///
-/// This is the compiled half of the guard (the source-level half is
-/// [`crate::candle_preview_wiring_tests`], which runs on every platform because both candle CI lanes
-/// are dispatch-only). It builds each provider's request through the same `control_request` the
-/// driver calls, hands it a recording sink, and proves a frame emitted on that request reaches the
-/// closure — the property `preview: Default::default()` silently destroys.
+/// This is the compiled guard for live preview sink delivery (replacing the retired source-level
+/// scan deleted in SW-7060). It builds each provider's request through the same `control_request`
+/// the driver calls, hands it a recording sink, and proves a frame emitted on that request reaches
+/// the closure — the property `preview: Default::default()` silently destroys.
 ///
 /// Deliberately asserts on DELIVERY rather than `is_active()` alone: an active-but-wrong sink (say,
 /// a second sink built locally) would still pass an `is_active()` check.
@@ -24038,6 +24040,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "start_gen_stream(",
             "start_gen_stream_with_cancel(",
             "start_cached_gen_stream(",
+            "start_cached_gen_stream_prepared(",
             "start_cached_gen_stream_with_request_state(",
             "start_cached_gen_stream_after_cold_admission(",
             "start_cached_gen_stream_after_cold_admission_with_placement(",
@@ -24286,15 +24289,20 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         .split_once("pub(super) async fn run_candle_strict_control")
         .expect("the shared strict-control driver")
         .1;
+    let gate_pos = preamble
+        .find("admit_conditioning_overlay(")
+        .expect("the gate call is inside the driver");
     assert!(
-        preamble
-            .find("admit_conditioning_overlay(")
-            .expect("the gate call is inside the driver")
+        gate_pos
             < preamble
-                .find("start_gen_stream_with_cancel(")
-                .expect("the driver starts a generation stream"),
-        "the conditioning gate must run BEFORE the load stream starts, or it is not a PRE-flight check \
-         (sc-16069)"
+                .find("start_cached_gen_stream_prepared(")
+                .expect("the driver starts cached strict-control streams")
+            && gate_pos
+                < preamble
+                    .find("start_gen_stream_with_cancel(")
+                    .expect("the driver starts admitted strict-control streams"),
+        "the conditioning gate must run BEFORE either load stream starts, or it is not a PRE-flight \
+         check (sc-16069)"
     );
     // The trait method carries no default, so a new strict-control lane cannot compile without
     // declaring how it is admitted. Pin that: a `{` after the signature would be a default body, which is
@@ -24370,6 +24378,8 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         let handoff = [
             "start_gen_stream(",
             "start_gen_stream_with_cancel(",
+            "start_cached_gen_stream(",
+            "start_cached_gen_stream_prepared(",
             "run_candle_strict_control(",
         ]
         .iter()
@@ -24596,6 +24606,9 @@ mod preview_stream_tests {
             GenEvent::ImageFacts { .. } => "ImageFacts",
             GenEvent::AssetWritten { .. } => "AssetWritten",
             GenEvent::Image { .. } => "Image",
+            GenEvent::StageProgress { .. } => "StageProgress",
+            GenEvent::Warning { .. } => "Warning",
+            GenEvent::TypedOutput { .. } => "TypedOutput",
         }
     }
 
@@ -24654,63 +24667,229 @@ mod preview_stream_tests {
 
 /// The event ORDER the UI's placeholder bound depends on (sc-16965, epic 16948).
 ///
-/// `GenEvent::Preview` deliberately does not POST — the frame rides the *next* `Step`/`Decoding`
-/// update, so previews add zero requests to the existing per-step cadence. Combined with the
-/// sampler's own ordering (`candle-gen/src/sampler.rs` `run_curated_sampler` calls
+/// `StreamEvent::Preview` (`GenEvent::Preview`) deliberately does not POST — the frame rides the
+/// *next* `Step` update, so previews add zero requests to the existing per-step cadence. Combined
+/// with the sampler's own ordering (`candle-gen/src/sampler.rs` `run_curated_sampler` calls
 /// `on_progress(Progress::Step { … })` and only THEN `hook.emit(…)`, both delivered down the single
-/// `GenEvent` channel), that means **the first `generating` POST is always frame-less**: frame 1
-/// lands on the step-2 update.
+/// stream channel), that means **the first `generating` POST is always frame-less**: frame 1 lands
+/// on the step-2 update, while `Image` posts the full (non-slim) result with no stale preview.
 ///
 /// `apps/web/src/previewSupport.js` holds its "Preview starting…" placeholder across the first
-/// denoise step because of exactly this — without it the card blinks pending → supported → live. If
-/// someone makes the Preview arm post its own update, the frame arrives a step earlier, that bound
-/// becomes a one-step over-hold, and the comment there becomes a lie. Pin the property next to the
-/// code that owns it.
+/// denoise step because of exactly this — without it the card blinks pending → supported → live.
 ///
-/// Deliberately OUTSIDE `preview_stream_tests`: this reads source text and needs none of the
-/// engine-gated types, so it runs on every lane rather than only on macOS / `backend-candle`.
-#[test]
-fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
-    // Architecture tripwire retained: this is an event-loop/UI cadence invariant spanning the worker
-    // and web placeholder contract; no helper exposes the arm's deliberate absence of a post.
-    let base = include_str!("events.rs");
-    let arm_start = base
-        .find("GenEvent::Preview { index, frame } => {")
-        .expect("the Preview arm of consume_gen_events");
-    let arm_end = arm_start
-        + base[arm_start..]
-            .find("\n            GenEvent::")
-            .expect("the Preview arm is followed by another event arm");
-    let arm = &base[arm_start..arm_end];
+/// Deliberately OUTSIDE `preview_stream_tests`: drives the cross-platform shared consumer
+/// (`crate::generation_lane::consumer::consume_stream_events`) directly with a recording
+/// `OutputSink`, so it runs behaviorally on every lane rather than only on macOS / `backend-candle`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
+    use crate::generation_lane::consumer::{
+        consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
+    };
+    use crate::generation_lane::{
+        BoxFuture, OutputSink, ProgressUpdate, StagedOutputArtifact, StagedOutputInput,
+        TypedGenerationOutput, WatchdogPolicy,
+    };
+    use crate::mlx_worker_recovery::MlxWorkerRecovery;
+    use crate::stream_supervision::StreamControl;
+
+    struct NoopControl;
+    impl StreamControl for NoopControl {
+        fn heartbeat(&mut self) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn cancel_requested(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingSink {
+        updates: Vec<ProgressUpdate>,
+        asset_writes: Vec<Value>,
+    }
+    impl OutputSink for RecordingSink {
+        fn on_progress(&mut self, update: ProgressUpdate) -> BoxFuture<'_, WorkerResult<()>> {
+            self.updates.push(update);
+            Box::pin(async { Ok(()) })
+        }
+        fn stage_output(
+            &mut self,
+            input: StagedOutputInput,
+        ) -> BoxFuture<'_, WorkerResult<StagedOutputArtifact>> {
+            let (index, width, height) = match input {
+                StagedOutputInput::ImagePixels {
+                    index,
+                    width,
+                    height,
+                    ..
+                } => (index, width, height),
+                StagedOutputInput::PrewrittenAsset { index, .. } => (index, 0, 0),
+            };
+            let fact =
+                json!({ "assetId": format!("asset-{index}"), "width": width, "height": height });
+            self.asset_writes.push(fact.clone());
+            Box::pin(async move {
+                Ok(StagedOutputArtifact {
+                    index,
+                    fact,
+                    output: TypedGenerationOutput::Images {
+                        count: 1,
+                        width,
+                        height,
+                    },
+                })
+            })
+        }
+        fn on_cancel_detected(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+        fn on_canceled(&mut self, _message: &str) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn asset_writes(&self) -> &[Value] {
+            self.asset_writes.as_slice()
+        }
+    }
+
+    let make_preview = |current: u32, total: u32| gen_core::PreviewFrame {
+        current,
+        total,
+        image: gen_core::Image {
+            width: 4,
+            height: 4,
+            pixels: vec![96u8; 4 * 4 * 3],
+        },
+    };
+
+    let watchdog = WatchdogPolicy {
+        heartbeat_interval: std::time::Duration::from_secs(60),
+        progress_tick_interval: None,
+        cancel_poll_min_interval: std::time::Duration::from_secs(60),
+        stall_timeout: None,
+    };
+    let config = StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, watchdog);
+    let cancel = gen_core::CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let producer = tokio::spawn(async move {
+        // Step 1 arrives before Preview 1 (matching sampler ordering).
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 1,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Preview 1 must NOT post; it parks for Step 2.
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(1, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 2,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Two back-to-back Previews must neither post nor queue: latest-wins slot parks frame 3.
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(2, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(3, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 3,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Completed Image clears the parked preview and posts the full (non-slim) result.
+        tx.send(StreamEvent::Image {
+            index: 0,
+            seed: Some(42),
+            width: 4,
+            height: 4,
+            pixels: vec![180u8; 4 * 4 * 3],
+            face_likeness: None,
+        })
+        .await
+        .unwrap();
+        Ok(())
+    });
+
+    let mut control = NoopControl;
+    let mut sink = RecordingSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("preview/step/image stream completes cleanly");
+    assert!(matches!(outcome, StreamConsumeOutcome::Completed(_)));
+
+    // Exactly 4 progress updates: Step 1, Step 2, Step 3, Image 0 — ZERO updates from the 3 Preview events.
+    assert_eq!(
+        sink.updates.len(),
+        4,
+        "Preview must NEVER post its own progress update; got updates: {:?}",
+        sink.updates
+    );
+
+    // Step 1: slim step, frameless.
+    assert!(sink.updates[0].slim_step);
     assert!(
-        !arm.contains("update_job("),
-        "GenEvent::Preview must NOT post — the frame rides the next Step update, which is \
-         why the first `generating` POST carries no previewFrame and why previewSupport.js holds \
-         its placeholder across denoise step 1. Arm:\n{arm}"
+        sink.updates[0].preview.is_none(),
+        "the first generating POST must carry no previewFrame"
+    );
+
+    // Step 2: slim step, carries Preview 1.
+    assert!(sink.updates[1].slim_step);
+    let step2_preview = sink.updates[1]
+        .preview
+        .as_ref()
+        .expect("frame 1 must ride the Step 2 update");
+    assert_eq!(step2_preview.item_index, 0);
+    assert_eq!(step2_preview.current, 1);
+    assert_eq!(step2_preview.total, 4);
+    assert!(step2_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+
+    // Step 3: slim step, latest-wins slot carries Preview 3 (superseding Preview 2).
+    assert!(sink.updates[2].slim_step);
+    let step3_preview = sink.updates[2]
+        .preview
+        .as_ref()
+        .expect("latest-wins frame 3 must ride the Step 3 update");
+    assert_eq!(step3_preview.current, 3);
+    assert_eq!(step3_preview.total, 4);
+
+    // Image 0: FULL result post (slim_step == false) with cleared preview slot.
+    assert!(
+        !sink.updates[3].slim_step,
+        "the Image arm must post the FULL result (slim_step == false)"
     );
     assert!(
-        arm.contains("latest_preview = Some(slot)"),
-        "the Preview arm must park the frame in the single latest-wins slot for the next POST"
+        sink.updates[3].preview.is_none(),
+        "the completed Image update must not carry a stale interim preview"
     );
-    // The counterpart: the Step arm is what actually posts, and it attaches whatever is parked
-    // on the SLIM step result (sc-8953 follow-through — no accumulated fact sets per step).
-    let step_start = base
-        .find("GenEvent::Step {")
-        .expect("the Step arm of consume_gen_events");
-    let step_arm = &base[step_start..(step_start + 2600).min(base.len())];
-    assert!(
-        step_arm.contains("update_job(") && step_arm.contains("slim_step_result_with_preview("),
-        "the Step arm is the POST that carries the parked frame on the slim step result"
-    );
-    // And the full fact set streams on the arms where it can actually change.
-    let image_start = base
-        .find("GenEvent::Image {")
-        .expect("the Image arm of consume_gen_events");
-    let image_arm = &base[image_start..(image_start + 6000).min(base.len())];
-    assert!(
-        image_arm.contains("streaming_result(plan, asset_writes)"),
-        "the Image arm must post the FULL result (the fact set just grew by this image)"
-    );
+    assert_eq!(sink.asset_writes.len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------

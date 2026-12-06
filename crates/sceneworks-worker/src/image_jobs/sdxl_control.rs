@@ -11,11 +11,12 @@ use super::load_spec::attach_required_components;
 use super::mlx_model;
 use super::quantization::resolve_quant;
 use super::quantization::tier_key_from_resolved_dir;
+use super::render::execute_planned_or_direct_single_image;
 use super::resolve_seed;
 use super::sampling::mlx_raw_settings;
 use super::sampling::resolve_negative_prompt;
 use super::stream::drive_gen_items;
-use super::stream::start_gen_stream;
+use super::stream::start_cached_gen_stream_prepared;
 use super::strict_control::build_control_conditioning;
 use super::strict_control::preprocess_control_entry;
 use super::strict_control::strict_control_default_repo;
@@ -26,7 +27,6 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::ImagePlan;
@@ -553,7 +553,7 @@ fn sdxl_control_generate_one(
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<(u32, u32, Vec<u8>, gen_core::generator::ExecutionIdentity)> {
-    let request = GenerationRequest {
+    let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
         width,
@@ -569,20 +569,15 @@ fn sdxl_control_generate_one(
         cancel: cancel.clone(),
         ..Default::default()
     };
-    let completed = generator
-        .generate_with_execution_report(&request, on_progress)
-        .map_err(|error| crate::generation_error("SDXL pose-control generation failed", error))?;
-    match completed.generation.output {
-        Some(GenerationOutput::Images(mut images)) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("SDXL pose-control generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels, completed.execution))
-        }
-        _ => Err(WorkerError::Engine(
-            "SDXL pose-control generator returned non-image output".to_owned(),
-        )),
-    }
+    let (image, execution, _pag) = execute_planned_or_direct_single_image(
+        generator,
+        &mut request,
+        None,
+        None,
+        "SDXL pose-control",
+        on_progress,
+    )?;
+    Ok((image.width, image.height, image.pixels, execution))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -706,22 +701,25 @@ pub(super) async fn generate_sdxl_control_stream(
     let total = poses.len();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let flash_attn = sdxl_control_flash_attn(request);
-    let (cancel, rx, blocking) = start_gen_stream(
+    let cached_engine_id: &'static str = if cfg!(target_os = "macos") {
+        SDXL_CONTROL_ENGINE_ID
+    } else {
+        "sdxl_control"
+    };
+    let (cancel, rx, blocking) = start_cached_gen_stream_prepared(
         job.id.clone(),
-        SDXL_CONTROL_ENGINE_ID,
+        cached_engine_id,
         adapter_count,
-        move || {
-            // The registered txt2img route applies this process-global setting before load, but this
-            // bespoke ControlNet route bypasses that seam. Set it for every job (including `false`)
+        spec,
+        "SDXL pose-control load failed".to_owned(),
+        move |_cancel| {
+            // Set the process-global Candle FlashAttention-2 toggle on the cache owner thread
             // immediately before load so a previous job's value can never leak into this pipeline.
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             apply_sdxl_control_flash_attn(flash_attn);
-            crate::inference_runtime::load(SDXL_CONTROL_ENGINE_ID, &spec)
-                .map_err(|error| crate::generation_error("SDXL pose-control load failed", error))
+            Ok(())
         },
-        move |generator, tx, cancel| {
-            // A typed fault classified mid-run must not let the model destructor touch the device.
-            let generator = crate::DeviceOwned::new(generator);
+        move |generator, (), tx, cancel| {
             drive_gen_items(
                 tx.clone(),
                 poses,
@@ -739,7 +737,7 @@ pub(super) async fn generate_sdxl_control_stream(
                     let conditioning =
                         build_control_conditioning(control, ControlKind::Pose, control_scale, None);
                     let (out_w, out_h, pixels, execution) = sdxl_control_generate_one(
-                        generator.as_ref(),
+                        generator,
                         &prompt,
                         negative_prompt.clone(),
                         width,

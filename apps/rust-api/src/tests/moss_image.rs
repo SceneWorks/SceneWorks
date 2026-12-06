@@ -1381,7 +1381,7 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         requested_gpu: "auto".into(), source_job_id: None, duplicate_of_job_id: None,
         attempts: 1, initial_status: None,
     }).unwrap();
-    claim_job_as_worker(
+    let claim = claim_job_as_worker(
         &app,
         &state,
         &job.id,
@@ -1422,7 +1422,10 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         decoded.save(root.join(&relative)).unwrap();
         facts.push(json!({"assetId":format!("policy-output-{index}"), "displayName":"MOSS edit", "type":"image", "createdAt":"2026-10-24T00:00:00Z", "mimeType":"image/png", "mediaPath":relative, "parents":[parent["id"]], "model":"moss_image_sft", "mode":"edit_image", "seed":index, "width":16, "height":16}));
     }
-    let completion = json!({"status":"completed", "stage":"completed", "progress":1, "message":"Done", "workerId":"policy-publisher", "result":{"generationSetId":set, "expectedCount":2, "generationSet":{"id":set, "model":"moss_image_sft", "mode":"edit_image", "count":2}, "assetWrites":facts}});
+    let completion = with_attempt_claim(
+        json!({"status":"completed", "stage":"completed", "progress":1, "message":"Done", "workerId":"policy-publisher", "result":{"generationSetId":set, "expectedCount":2, "generationSet":{"id":set, "model":"moss_image_sft", "mode":"edit_image", "count":2}, "assetWrites":facts}}),
+        &claim,
+    );
     let (status, response) = request(
         app.clone(),
         "POST",
@@ -1976,7 +1979,7 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
             initial_status: None,
         })
         .unwrap();
-    claim_job_as_worker(
+    let claim = claim_job_as_worker(
         &app,
         &state,
         &job.id,
@@ -2003,19 +2006,34 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
         "createdAt":"2026-10-28T00:00:00Z","mimeType":"image/png","mediaPath":second_relative,"width":16,"height":16
     }));
     let progress = |status: &str| {
-        json!({"status":status,"stage":if status=="completed"{"completed"}else{"generating"},"progress":1,
-        "message":"Literal output published","workerId":"terminal-publisher","result":if status=="running"{&first_result}else{&result}})
+        with_attempt_claim(
+            json!({"status":status,"stage":if status=="completed"{"completed"}else{"generating"},"progress":1,
+            "message":"Literal output published","workerId":"terminal-publisher","result":if status=="running"{&first_result}else{&result}}),
+            &claim,
+        )
     };
     let endpoint = format!("/api/v1/jobs/{}/progress", job.id);
+    // SW-7059 (§4.4): generation-lane jobs NEVER persist or expose `assets`/`assetIds`
+    // during `Running`; outputs publish only on authoritative terminal `Completed` acceptance.
     let (status, running) = request(app.clone(), "POST", &endpoint, progress("running")).await;
     assert_eq!(status, StatusCode::OK, "{running}");
-    let assets = running["result"]["assets"].clone();
-    let ids = running["result"]["assetIds"].clone();
-    assert_eq!(ids, json!(["published-output"]));
-    assert_eq!(assets.as_array().unwrap().len(), 1);
+    assert!(
+        running["result"].get("assets").is_none(),
+        "running generation progress must not eagerly persist assets: {running}"
+    );
+    assert!(
+        running["result"].get("assetIds").is_none(),
+        "running generation progress must not eagerly expose assetIds: {running}"
+    );
+    let mut completion_events = state.events.subscribe();
     *state.test_hooks.progress_side_effects_fail_once.lock() = true;
     let (status, failed) = request(app.clone(), "POST", &endpoint, progress("completed")).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+    let premature = drain_event_names(&mut completion_events).await;
+    assert!(
+        !premature.iter().any(|name| name == "job.updated"),
+        "generation completion must not emit premature job.updated before promotion/indexing: {premature:?}"
+    );
     let (status, pending) = request(
         app.clone(),
         "GET",
@@ -2025,11 +2043,6 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(pending["status"], "completed");
-    assert_eq!(
-        pending["result"]["assets"], assets,
-        "accepted terminal handoff must never retract published assets"
-    );
-    assert_eq!(pending["result"]["assetIds"], ids);
     assert_eq!(
         pending["result"]["assetWrites"].as_array().unwrap().len(),
         2
@@ -2046,11 +2059,23 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
             .unwrap(),
         1
     );
+    let recovered_events = drain_event_names(&mut completion_events).await;
+    assert_eq!(
+        recovered_events
+            .iter()
+            .filter(|name| name.as_str() == "job.updated")
+            .count(),
+        1,
+        "recovery must emit exactly one terminal job.updated after indexing: {recovered_events:?}"
+    );
     let (status, retry) = request(app.clone(), "POST", &endpoint, progress("completed")).await;
     assert_eq!(status, StatusCode::OK, "{retry}");
     let recovered_assets = retry["result"]["assets"].as_array().unwrap();
     assert_eq!(recovered_assets.len(), 2);
-    assert_eq!(recovered_assets[0], assets[0]);
+    assert_eq!(
+        recovered_assets[0]["recipe"]["rawAdapterSettings"]["literalProviderWitness"],
+        "retained"
+    );
     assert_eq!(
         retry["result"]["assetIds"],
         json!(["published-output", "published-output-2"])
@@ -2060,6 +2085,11 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
     assert_eq!(repeated["result"]["assets"], retry["result"]["assets"]);
     assert_eq!(repeated["result"]["assetIds"], retry["result"]["assetIds"]);
     assert!(retry["result"].get("assetWrites").is_none());
+    let duplicate_events = drain_event_names(&mut completion_events).await;
+    assert!(
+        !duplicate_events.iter().any(|name| name == "job.updated"),
+        "idempotent redelivery must not emit duplicate terminal job.updated: {duplicate_events:?}"
+    );
     let saved = state.jobs_store.get_job(&job.id).unwrap();
     assert!(state
         .jobs_store

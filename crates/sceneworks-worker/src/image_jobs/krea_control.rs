@@ -7,7 +7,6 @@ use super::conditioning::stage_likeness;
 use super::events::consume_gen_events;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::attach_selected_decoder;
-use super::metrics::lora_label;
 use super::quantization::resolve_quant;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_u32;
@@ -433,18 +432,7 @@ fn krea_control_raw_settings(
         "controlEngine".to_owned(),
         Value::String(KREA_CONTROL_ENGINE_ID.to_owned()),
     );
-    // User LoRA labels applied on top of the pose control branch (mlx-gen sc-11720) — mirrors the candle
-    // twin's `loras` field so the control-lane asset records what rode alongside the pose lock. Omitted
-    // when no LoRA was requested (the sc-4408 omit-when-absent contract).
-    let loras: Vec<Value> = request
-        .loras
-        .iter()
-        .filter_map(lora_label)
-        .map(Value::String)
-        .collect();
-    if !loras.is_empty() {
-        raw.insert("loras".to_owned(), Value::Array(loras));
-    }
+    super::sampling::attach_lora_labels(request, &mut raw);
     raw
 }
 

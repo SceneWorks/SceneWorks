@@ -33,13 +33,11 @@ use super::ImageRequest;
 use super::Progress;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 // ---------------------------------------------------------------------------
 // Krea 2 image-edit (macOS, epic 10871): the Kontext-style dual-conditioned edit
 // surface. Routed here from `ImageRoute::KreaEdit` — an `edit_image` job on
@@ -103,35 +101,6 @@ pub(super) fn krea_edit_available(request: &ImageRequest, settings: &Settings) -
         && request.mode == "edit_image"
         && !edit_reference_ids(request).is_empty()
         && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
-}
-
-/// Flat telemetry for a Krea edit generation (parity with `flux2_edit_raw_settings`).
-fn krea_edit_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: Option<f32>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(krea_edit_engine_id(&request.model).to_owned()),
-    );
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw
 }
 
 /// Generate one Krea edit image conditioned on `conditioning` (the source `Reference`). Full-CFG: passes
@@ -297,8 +266,15 @@ pub(super) async fn generate_krea_edit_stream(
         .map(|index| (resolve_seed(request, index), request.prompt.clone()))
         .collect();
     let total = work.len();
-    let raw_settings =
-        krea_edit_raw_settings(request, &repo, steps, quant_bits, guidance, reference_count);
+    let raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        Some(quant_bits),
+        engine_id,
+        Some(reference_count),
+    );
 
     let adapter_count = adapters.len();
     // Raw → `krea_2_edit` (full-CFG); Turbo → `krea_2_turbo_edit` (CFG-free distilled, sc-11640).

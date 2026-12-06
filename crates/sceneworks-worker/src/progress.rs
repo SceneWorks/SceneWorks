@@ -625,6 +625,69 @@ tokio::task_local! {
     pub(crate) static EXACT_REPLAY_EXPECTED: Option<sceneworks_core::execution_receipt::TrustedExecutionReceipt>;
     /// Project root resolved by the worker rather than an output fact.
     pub(crate) static EXECUTION_PROJECT_ROOT: Option<PathBuf>;
+    /// Active server-minted attempt identity, private token, and idempotent finalization key
+    /// (`SW-7059` / APP-5 / §4.4). Scoped to one claimed job future.
+    pub(crate) static ACTIVE_ATTEMPT: Option<crate::generation_lane::staging::AttemptContext>;
+    /// Active attempt-owned output stager scoped across one generation job (`SW-7059`).
+    pub(crate) static ACTIVE_ATTEMPT_STAGER: Option<crate::generation_lane::staging::SharedAttemptStager>;
+}
+
+thread_local! {
+    /// Per-poll / blocking-thread fallback for [`ACTIVE_ATTEMPT`], installed by
+    /// [`crate::load_progress::Context::install`] so spawned forwarders and blocking helpers retain
+    /// the claiming attempt's `(attemptId, attemptToken)` credentials alongside the load observer.
+    static THREAD_ACTIVE_ATTEMPT: std::cell::RefCell<Option<crate::generation_lane::staging::AttemptContext>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct ThreadActiveAttemptGuard {
+    previous: Option<crate::generation_lane::staging::AttemptContext>,
+}
+
+impl Drop for ThreadActiveAttemptGuard {
+    fn drop(&mut self) {
+        THREAD_ACTIVE_ATTEMPT.with(|slot| *slot.borrow_mut() = self.previous.take());
+    }
+}
+
+pub(crate) fn install_thread_active_attempt(
+    attempt: Option<crate::generation_lane::staging::AttemptContext>,
+) -> ThreadActiveAttemptGuard {
+    ThreadActiveAttemptGuard {
+        previous: THREAD_ACTIVE_ATTEMPT.with(|slot| slot.replace(attempt)),
+    }
+}
+
+pub(crate) async fn with_active_attempt<F>(
+    attempt: Option<crate::generation_lane::staging::AttemptContext>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    ACTIVE_ATTEMPT.scope(attempt, future).await
+}
+
+pub(crate) fn current_attempt_context() -> Option<crate::generation_lane::staging::AttemptContext> {
+    match ACTIVE_ATTEMPT.try_with(Clone::clone) {
+        Ok(attempt) => attempt,
+        Err(_) => THREAD_ACTIVE_ATTEMPT.with(|slot| slot.borrow().clone()),
+    }
+}
+
+pub(crate) async fn with_active_attempt_stager<F>(
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    ACTIVE_ATTEMPT_STAGER.scope(stager, future).await
+}
+
+pub(crate) fn current_attempt_stager(
+) -> Option<crate::generation_lane::staging::SharedAttemptStager> {
+    ACTIVE_ATTEMPT_STAGER.try_with(Clone::clone).ok().flatten()
 }
 
 pub(crate) async fn with_execution_project_root<F>(root: Option<PathBuf>, future: F) -> F::Output
@@ -688,6 +751,20 @@ pub(crate) async fn update_job(
     post_job_progress(api, job_id, payload).await
 }
 
+/// Commit a terminal progress report with idempotent redelivery over transient transport / 5xx /
+/// lost-ack failures using the active attempt's `(attempt_id, attempt_token, finalization_key)`
+/// (`SW-7059` / AC2). Serializes behind `load_progress::Session` when active.
+pub(crate) async fn update_job_terminal_with_redelivery(
+    api: &ApiClient,
+    job_id: &str,
+    payload: ProgressRequest,
+) -> WorkerResult<JobSnapshot> {
+    if let Some(session) = crate::load_progress::current(job_id) {
+        return session.post_terminal(api, payload).await;
+    }
+    post_job_terminal_with_redelivery(api, job_id, payload).await
+}
+
 /// Post a nonterminal cancellation acknowledgement with precedence over later phase reports.
 /// The explicit control channel avoids inferring cancellation from a UI message or shared stage.
 #[cfg(any(test, native_lane))]
@@ -702,17 +779,20 @@ pub(crate) async fn update_job_cancelling(
     post_job_progress(api, job_id, payload).await
 }
 
-pub(crate) async fn post_job_progress(
+async fn prepare_job_progress_payload(
     api: &ApiClient,
-    job_id: &str,
     mut payload: ProgressRequest,
-) -> WorkerResult<JobSnapshot> {
+) -> WorkerResult<ProgressRequest> {
     // Stamp the reporting worker so the server can reject the write if this
     // worker no longer owns the job (swept stale / canceled / reclaimed). The
     // resulting 409 propagates as WorkerError::Api and aborts the local job
     // handling — i.e. the worker abandons the job (sc-4172).
     payload.worker_id = Some(api.worker_id.clone());
-    if JobStatus::terminal_statuses().contains(&payload.status.as_str()) {
+    let is_terminal = JobStatus::terminal_statuses().contains(&payload.status.as_str());
+    if let Some(attempt) = current_attempt_context() {
+        attempt.stamp_progress_request(&mut payload, is_terminal);
+    }
+    if is_terminal {
         if let Some(capability) = EXECUTION_CLAIM_CAPABILITY
             .try_with(Clone::clone)
             .ok()
@@ -739,8 +819,37 @@ pub(crate) async fn post_job_progress(
             }
         }
     }
+    Ok(payload)
+}
+
+pub(crate) async fn post_job_progress(
+    api: &ApiClient,
+    job_id: &str,
+    payload: ProgressRequest,
+) -> WorkerResult<JobSnapshot> {
+    let payload = prepare_job_progress_payload(api, payload).await?;
     api.post_json(&format!("/api/v1/jobs/{job_id}/progress"), &payload)
         .await
+}
+
+pub(crate) async fn post_job_terminal_with_redelivery(
+    api: &ApiClient,
+    job_id: &str,
+    payload: ProgressRequest,
+) -> WorkerResult<JobSnapshot> {
+    let payload = prepare_job_progress_payload(api, payload).await?;
+    let attempt = current_attempt_context();
+    let transport = crate::generation_lane::staging::ApiTerminalTransport::new(api);
+    crate::generation_lane::staging::commit_terminal_with_redelivery(
+        &transport,
+        job_id,
+        payload,
+        attempt.as_ref().map(|a| a.attempt_id.as_str()),
+        attempt.as_ref().and_then(|a| a.attempt_token.as_deref()),
+        attempt.as_ref().map(|a| a.finalization_key.as_str()),
+        crate::generation_lane::staging::TerminalCommitPolicy::default(),
+    )
+    .await
 }
 
 /// A completed route without the provider's report still records its claimed
@@ -827,7 +936,11 @@ fn unavailable_completed_receipt(
                 }
                 output.stages = stages;
             }
-            if let Some(relative) = fact.get("mediaPath").and_then(Value::as_str) {
+            if let Some(relative) = fact
+                .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+                .or_else(|| fact.get("mediaPath"))
+                .and_then(Value::as_str)
+            {
                 let root = confined_root.as_ref().ok_or_else(|| {
                     WorkerError::InvalidPayload("completed media has no project root".into())
                 })?;

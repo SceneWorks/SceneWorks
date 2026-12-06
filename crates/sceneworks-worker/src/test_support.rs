@@ -153,27 +153,51 @@ fn acceptance_download_client() -> reqwest::Client {
 /// Full production utility dispatcher, including source guard, import/image
 /// routing, terminal reconciliation and metrics. Unit return is NOT success:
 /// callers must read and validate the actual API terminal job snapshot.
-pub async fn run_acceptance_utility_job(
+pub fn run_acceptance_utility_job(
     settings: &Settings,
     job: JobSnapshot,
     execution_claim_capability: Option<String>,
+) -> impl std::future::Future<Output = ()> + '_ {
+    run_acceptance_utility_job_with_attempt(settings, job, execution_claim_capability, None)
+}
+
+/// Same as [`run_acceptance_utility_job`], forwarding the server-minted
+/// `AttemptClaim` (`attemptId` + `attemptToken`) into the worker's `ACTIVE_ATTEMPT` scope.
+pub async fn run_acceptance_utility_job_with_attempt(
+    settings: &Settings,
+    job: JobSnapshot,
+    execution_claim_capability: Option<String>,
+    attempt: Option<sceneworks_core::attempt_staging::AttemptClaim>,
 ) {
-    let api = ApiClient::new(settings);
-    let downloads = acceptance_download_client();
-    // Keep the production dispatcher out of the enclosing acceptance future
-    // layouts. Directly await the same job; no task, controller or teardown is
-    // detached, and the production worker's dispatch/stack contract is unchanged.
-    crate::progress::with_execution_claim_capability(
-        execution_claim_capability,
-        Box::pin(crate::run_utility_job(
-            &api,
-            settings,
-            &downloads,
-            job,
-            None,
-            gen_core::CancelFlag::new(),
-        )),
-    )
+    // Keep the production dispatcher and task-local scopes out of the enclosing
+    // acceptance future layouts. Directly await the same job; no task,
+    // controller or teardown is detached, and the production worker's
+    // dispatch/stack contract is unchanged.
+    Box::pin(async move {
+        let api = ApiClient::new(settings);
+        let downloads = acceptance_download_client();
+        let attempt_ctx = attempt.map(|claim| {
+            crate::generation_lane::staging::AttemptContext::from_claim(
+                Some(claim.attempt_id),
+                Some(claim.attempt_token),
+            )
+        });
+        crate::progress::with_active_attempt(
+            attempt_ctx,
+            crate::progress::with_execution_claim_capability(
+                execution_claim_capability,
+                crate::run_utility_job(
+                    &api,
+                    settings,
+                    &downloads,
+                    job,
+                    None,
+                    gen_core::CancelFlag::new(),
+                ),
+            ),
+        )
+        .await;
+    })
     .await;
 }
 
@@ -214,6 +238,26 @@ pub async fn with_acceptance_execution_claim<F: std::future::Future>(
     future: F,
 ) -> F::Output {
     crate::progress::with_execution_claim_capability(capability, future).await
+}
+
+/// Match the production worker's private terminal-claim AND attempt-credential scopes in direct
+/// acceptance runs (`SW-7059`).
+pub async fn with_acceptance_execution_claim_and_attempt<F: std::future::Future>(
+    capability: Option<String>,
+    attempt: Option<sceneworks_core::attempt_staging::AttemptClaim>,
+    future: F,
+) -> F::Output {
+    let attempt_ctx = attempt.map(|claim| {
+        crate::generation_lane::staging::AttemptContext::from_claim(
+            Some(claim.attempt_id),
+            Some(claim.attempt_token),
+        )
+    });
+    crate::progress::with_active_attempt(
+        attempt_ctx,
+        crate::progress::with_execution_claim_capability(capability, future),
+    )
+    .await
 }
 
 /// Measure the actual unpolled dispatcher and acceptance-wrapper future layouts.

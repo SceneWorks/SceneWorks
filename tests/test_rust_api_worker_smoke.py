@@ -136,19 +136,26 @@ def portable_lora_source_claim(lora_id: str, path: Path) -> dict:
     }
 
 
-def claim_job(base_url: str, worker_id: str) -> dict:
-    """POST /api/v1/jobs/claim — returns the claimed job envelope's `job`.
+def claim_job(base_url: str, worker_id: str) -> tuple[dict, dict[str, str]]:
+    """POST /api/v1/jobs/claim — returns `(job, attempt_credentials)`.
 
     Carries the same portable route envelope a production worker sends, or the API
     returns `{"job": null}` for every bound job (SW-7030) and the caller asserts
-    against `None`."""
+    against `None`. Also preserves `attemptId` / `attemptToken` (SW-7059) so
+    subsequent `/progress` reports authenticate as the claiming attempt."""
     response = httpx.post(
         f"{base_url}/api/v1/jobs/claim",
         json=portable_claim_envelope(worker_id),
         timeout=5,
     )
     response.raise_for_status()
-    return response.json()["job"]
+    envelope = response.json()
+    attempt: dict[str, str] = {}
+    if envelope.get("attemptId"):
+        attempt["attemptId"] = envelope["attemptId"]
+    if envelope.get("attemptToken"):
+        attempt["attemptToken"] = envelope["attemptToken"]
+    return envelope["job"], attempt
 
 # sc-8861 (F-059): these e2e tests used to drive the live Rust API via
 # `scene_worker.runtime.ApiClient` and run the image pipeline with the in-process
@@ -183,11 +190,18 @@ def job_cancel_requested(base_url: str, job_id: str) -> bool:
     return bool(response.json()["cancelRequested"])
 
 
-def report_progress(base_url: str, worker_id: str, job_id: str, payload: dict) -> dict:
-    """POST /api/v1/jobs/{id}/progress, stamping the reporting worker id like the
-    worker's `update_job` did (the server 409s if this worker no longer owns the
-    job — sc-4172)."""
-    body = {"workerId": worker_id, **payload}
+def report_progress(
+    base_url: str,
+    worker_id: str,
+    job_id: str,
+    payload: dict,
+    *,
+    attempt: dict[str, str] | None = None,
+) -> dict:
+    """POST /api/v1/jobs/{id}/progress, stamping the reporting worker id and
+    attempt credentials like the worker's `update_job` does (the server 409s if
+    this worker/attempt no longer owns the job — sc-4172, SW-7059)."""
+    body = {"workerId": worker_id, **(attempt or {}), **payload}
     response = httpx.post(f"{base_url}/api/v1/jobs/{job_id}/progress", json=body, timeout=5)
     response.raise_for_status()
     return response.json()
@@ -251,6 +265,7 @@ def complete_image_job(
     job: dict,
     *,
     project_path: Path,
+    attempt: dict[str, str] | None = None,
     loras: list[dict] | None = None,
 ) -> dict:
     """Play the worker's procedural image path over HTTP: emit the flat asset
@@ -283,6 +298,7 @@ def complete_image_job(
         worker_id,
         job["id"],
         {"status": "completed", "stage": "completed", "progress": 1, "message": "Image generation assets saved.", "result": result},
+        attempt=attempt,
     )
 
 
@@ -395,7 +411,7 @@ def test_python_worker_protocol_round_trips_against_rust_api_binary(rust_api):
     created.raise_for_status()
     job = created.json()
 
-    claimed = claim_job(rust_api, worker_id)
+    claimed, attempt = claim_job(rust_api, worker_id)
     assert claimed["id"] == job["id"]
     assert claimed["workerId"] == worker_id
     assert claimed["assignedGpu"] == "gpu-0"
@@ -419,6 +435,7 @@ def test_python_worker_protocol_round_trips_against_rust_api_binary(rust_api):
             "progress": 1,
             "message": "Worker canceled the job before completion.",
         },
+        attempt=attempt,
     )
     assert completed["status"] == "canceled"
     assert completed["cancelRequested"] is True
@@ -464,12 +481,12 @@ def test_python_worker_completes_procedural_image_job_against_rust_api_binary(ru
     job = created.json()
     assert job["type"] == "image_generate"
 
-    claimed = claim_job(rust_api, worker_id)
+    claimed, attempt = claim_job(rust_api, worker_id)
     assert claimed["id"] == job["id"]
     assert claimed["type"] == "image_generate"
     assert claimed["payload"]["projectId"] == project_id
 
-    complete_image_job(rust_api, worker_id, claimed, project_path=project_path)
+    complete_image_job(rust_api, worker_id, claimed, project_path=project_path, attempt=attempt)
 
     completed = httpx.get(f"{rust_api}/api/v1/jobs/{job['id']}", timeout=5).json()
     assert completed["status"] == "completed"
@@ -592,7 +609,7 @@ def test_character_image_angle_and_pose_sets_carry_loras_through_worker(rust_api
         assert created.status_code == 201, (kind, created.status_code, created.text)
         job = created.json()
 
-        claimed = claim_job(rust_api, worker_id)
+        claimed, attempt = claim_job(rust_api, worker_id)
         assert claimed["id"] == job["id"], kind
         # The Rust API persisted + served the (normalized) loras on the claimed payload —
         # exactly the spec the worker reads into request.loras (the sc-2226 boundary).
@@ -602,7 +619,14 @@ def test_character_image_angle_and_pose_sets_carry_loras_through_worker(rust_api
 
         # Complete over HTTP, echoing the claimed loras into the asset facts as the worker
         # would, so the API rebuilds recipe.loras and we verify the round-trip.
-        complete_image_job(rust_api, worker_id, claimed, project_path=project_path, loras=claimed_loras)
+        complete_image_job(
+            rust_api,
+            worker_id,
+            claimed,
+            project_path=project_path,
+            attempt=attempt,
+            loras=claimed_loras,
+        )
 
         completed = httpx.get(f"{rust_api}/api/v1/jobs/{job['id']}", timeout=5).json()
         assert completed["status"] == "completed", (kind, completed)

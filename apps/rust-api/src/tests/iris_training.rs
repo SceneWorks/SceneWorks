@@ -471,14 +471,17 @@ pub(super) async fn complete(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": status,
-            "stage": status,
-            "progress": 1,
-            "message": "done",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": result
-        }),
+        with_remembered_attempt_claim(
+            json!({
+                "status": status,
+                "stage": status,
+                "progress": 1,
+                "message": "done",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": result
+            }),
+            job_id,
+        ),
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{body}");

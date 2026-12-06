@@ -1,6 +1,9 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
-use super::candle_strict_control::completed_control_image;
+use super::candle_strict_control::{
+    completed_control_image, start_admitted_strict_control_stream, AdmittedCandleStrictControl,
+    StrictControlStreamContext,
+};
 use super::load_policy::apply_candle_image_load_shape;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::candle_certified_artifact_path;
@@ -32,14 +35,12 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 pub(super) fn flux2_control_adapter_source_bytes(
     adapters: &[gen_core::AdapterSpec],
@@ -302,36 +303,6 @@ async fn ensure_flux2_control_candle_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle FLUX.2-dev control assets (parity with the MLX
-/// `flux2_control_raw_settings`).
-#[allow(clippy::too_many_arguments)]
-fn flux2_control_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    quant_bits: Option<i64>,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX2_CONTROL_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// The per-lane half of the candle FLUX.2-dev strict-control [`CandleStrictControl`] driver (sc-8304):
 /// the resolved base + control weight paths, the Q4 quant policy, and the request numerics. dev keeps its
 /// embedded guidance (no true-CFG / negative pass). Moved onto the blocking thread, loaded once (Q4
@@ -381,8 +352,6 @@ pub(super) fn flux2_strict_control_test_fixture(path: PathBuf) -> Flux2StrictCon
 }
 
 impl CandleStrictControl for Flux2StrictControl {
-    type Model = Flux2Control;
-
     fn engine_id(&self) -> &'static str {
         FLUX2_CONTROL_CANDLE_ENGINE_ID
     }
@@ -430,6 +399,23 @@ impl CandleStrictControl for Flux2StrictControl {
             &overlays,
         ))
     }
+
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_admitted_strict_control_stream(self, ctx)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge pending `inference` adding `memory_strategy_contract()`
+// / admitted `load_with_memory_context` to `Flux2ControlGenerator` (`SW-7058`).
+impl AdmittedCandleStrictControl for Flux2StrictControl {
+    type Model = Flux2Control;
 
     fn load(&self) -> WorkerResult<Self::Model> {
         let paths = Flux2ControlPaths {
@@ -659,14 +645,19 @@ pub(super) async fn generate_candle_flux2_control_stream(
     let memory_context = memory_evaluation
         .as_ref()
         .map(|evaluation| evaluation.context.clone());
-    let mut raw_settings = flux2_control_candle_raw_settings(
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
-        guidance,
-        quant_bits,
         control_scale,
         pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(FLUX2_CONTROL_CANDLE_ENGINE),
+    );
+    raw_settings.insert(
+        "mlxQuantize".to_owned(),
+        quant_bits.map(Value::from).unwrap_or(Value::Null),
     );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));

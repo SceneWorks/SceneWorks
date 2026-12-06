@@ -3516,3 +3516,431 @@ fn adm6_pat9_exhaustive_route_inventory_and_structural_coverage() {
         }
     }
 }
+
+#[test]
+fn sw7057_lane1_job_type_classification_is_exhaustive_and_matches_admission() {
+    let repo_root = root();
+    let contracts_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-core/src/contracts.rs")).unwrap();
+    let classification_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-core/src/job_classification.rs"))
+            .unwrap();
+
+    // 1. Every declared JobType variant is explicitly matched in classify_job_type with no `_` arm.
+    let declared_job_types: BTreeSet<String> = enum_variants(&contracts_src, "JobType")
+        .into_keys()
+        .collect();
+    let classified_job_types =
+        collect_matched_enum_variants(&classification_src, "classify_job_type", "JobType");
+    let missing = missing_route_variants(&declared_job_types, &classified_job_types);
+    assert!(
+        missing.is_empty(),
+        "LANE-1 violation: classify_job_type is missing JobType variants: {missing:?}"
+    );
+
+    // Verify no wildcard `_` arm hides future variants in classify_job_type.
+    let classify_fn = function(&classification_src, "classify_job_type");
+    struct WildcardFinder(bool);
+    impl<'ast> Visit<'ast> for WildcardFinder {
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            if matches!(arm.pat, Pat::Wild(_)) {
+                self.0 = true;
+            }
+            visit::visit_arm(self, arm);
+        }
+    }
+    let mut wildcard = WildcardFinder(false);
+    wildcard.visit_item_fn(&classify_fn);
+    assert!(
+        !wildcard.0,
+        "LANE-1 violation: classify_job_type must be exhaustive with no wildcard `_` arm"
+    );
+
+    // 2. Runtime parity with JobType::known_values() and classify_job_type_admission.
+    let known = sceneworks_core::contracts::JobType::known_values();
+    assert_eq!(
+        sceneworks_core::job_classification::JOB_CLASSIFICATION_TABLE.len(),
+        known.len(),
+        "JOB_CLASSIFICATION_TABLE length must equal JobType::known_values()"
+    );
+    for &wire in known {
+        let job_type: sceneworks_core::contracts::JobType =
+            serde_json::from_value(serde_json::Value::String(wire.to_owned()))
+                .unwrap_or_else(|err| panic!("failed to parse JobType {wire:?}: {err}"));
+        let core_entry = sceneworks_core::job_classification::classify_job_type(&job_type);
+        let worker_admission = crate::admission::classify_job_type_admission(&job_type);
+        assert_eq!(
+            core_entry
+                .admission_owner
+                .route_family_for_backend(cfg!(target_os = "macos")),
+            worker_admission.family(),
+            "LANE-1 / ADM-6 admission parity mismatch for JobType::{job_type:?}"
+        );
+    }
+
+    // Unknown parity.
+    let unknown = sceneworks_core::contracts::JobType::Unknown("future_unrecognized".to_owned());
+    let core_unknown = sceneworks_core::job_classification::classify_job_type(&unknown);
+    let worker_unknown = crate::admission::classify_job_type_admission(&unknown);
+    assert_eq!(
+        core_unknown
+            .admission_owner
+            .route_family_for_backend(cfg!(target_os = "macos")),
+        worker_unknown.family()
+    );
+
+    // Cache-ownership parity for worker handlers audited in SW-7057.
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::VectorGenerate
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::SharedGeneratorCache
+    );
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::ImageDepth
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::LaneManaged
+    );
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::ImageUpscale
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::RouteDependent
+    );
+    assert_eq!(
+        sceneworks_core::job_classification::classify_job_type(
+            &sceneworks_core::contracts::JobType::TrainingCaption
+        )
+        .cache_owner,
+        sceneworks_core::job_classification::CacheOwner::RouteDependent
+    );
+
+    // 3. image_jobs/events.rs no longer carries a bespoke tokio::select! / CancelJoinGuard loop.
+    let events_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/image_jobs/events.rs"),
+    )
+    .unwrap();
+    assert!(
+        !events_src.contains("tokio::select!"),
+        "LANE-4 violation: image_jobs/events.rs must delegate to StreamSupervisor-backed consumer"
+    );
+    assert!(
+        !events_src.contains("CancelJoinGuard"),
+        "LANE-4 violation: image_jobs/events.rs must use StreamSupervisor teardown, not CancelJoinGuard"
+    );
+}
+
+/// AST helper returning whether `source` contains any Rust identifier reference, function
+/// definition, `use` item, or macro path whose final segment equals `target` (ignoring comments
+/// and string literals, and inspecting inactive `#[cfg(...)]` blocks).
+fn ast_mentions_ident(source: &str, target: &str) -> bool {
+    struct IdentFinder<'a> {
+        target: &'a str,
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for IdentFinder<'_> {
+        fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+            if node.sig.ident == self.target {
+                self.found = true;
+            }
+            visit::visit_item_fn(self, node);
+        }
+        fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+            if node.sig.ident == self.target {
+                self.found = true;
+            }
+            visit::visit_impl_item_fn(self, node);
+        }
+        fn visit_path(&mut self, node: &'ast syn::Path) {
+            if node.segments.iter().any(|seg| seg.ident == self.target) {
+                self.found = true;
+            }
+            visit::visit_path(self, node);
+        }
+        fn visit_use_name(&mut self, node: &'ast syn::UseName) {
+            if node.ident == self.target {
+                self.found = true;
+            }
+            visit::visit_use_name(self, node);
+        }
+        fn visit_use_rename(&mut self, node: &'ast syn::UseRename) {
+            if node.ident == self.target || node.rename == self.target {
+                self.found = true;
+            }
+            visit::visit_use_rename(self, node);
+        }
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            if node.method == self.target {
+                self.found = true;
+            }
+            visit::visit_expr_method_call(self, node);
+        }
+        fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            if node
+                .path
+                .segments
+                .iter()
+                .any(|seg| seg.ident == self.target)
+            {
+                self.found = true;
+            }
+            visit::visit_macro(self, node);
+        }
+    }
+    let file = parse(source);
+    let mut finder = IdentFinder {
+        target,
+        found: false,
+    };
+    finder.visit_file(&file);
+    finder.found
+}
+
+/// AST helper returning whether `source` invokes a `select!` or `tokio::select!` macro.
+fn ast_has_select_macro(source: &str) -> bool {
+    struct SelectFinder(bool);
+    impl<'ast> Visit<'ast> for SelectFinder {
+        fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            if node
+                .path
+                .segments
+                .last()
+                .is_some_and(|seg| seg.ident == "select")
+            {
+                self.0 = true;
+            }
+            visit::visit_macro(self, node);
+        }
+    }
+    let file = parse(source);
+    let mut finder = SelectFinder(false);
+    finder.visit_file(&file);
+    finder.0
+}
+
+#[test]
+fn sw7060_lane1_zero_bespoke_select_loops_in_migrated_image_detail_vector_lanes() {
+    // Self-verifying negative controls: real AST macros/paths trip the guard; comments/strings do not.
+    assert!(ast_has_select_macro(
+        "async fn bad() { tokio::select! { _ = a() => {} } }"
+    ));
+    assert!(!ast_has_select_macro(
+        "async fn ok() { /* tokio::select! {} */ let _ = \"tokio::select!\"; }"
+    ));
+    assert!(ast_mentions_ident(
+        "fn bad() { let _ = CancelJoinGuard::new(c, t); }",
+        "CancelJoinGuard"
+    ));
+    assert!(!ast_mentions_ident(
+        "fn ok() { /* CancelJoinGuard */ let _ = \"CancelJoinGuard\"; }",
+        "CancelJoinGuard"
+    ));
+
+    let repo_root = root();
+    for (rel, required_consumer_fn) in [
+        (
+            "crates/sceneworks-worker/src/image_jobs/events.rs",
+            "consume_image_gen_events",
+        ),
+        (
+            "crates/sceneworks-worker/src/image_jobs/detail.rs",
+            "consume_stream_events",
+        ),
+        (
+            "crates/sceneworks-worker/src/vector_jobs.rs",
+            "consume_stream_events",
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        assert!(
+            !ast_has_select_macro(&src),
+            "LANE-1/LANE-4 violation: {rel} must not carry a bespoke tokio::select! event loop"
+        );
+        assert!(
+            !ast_mentions_ident(&src, "CancelJoinGuard"),
+            "LANE-1/LANE-4 violation: {rel} must delegate teardown to StreamSupervisor, not CancelJoinGuard"
+        );
+        assert!(
+            ast_mentions_ident(&src, required_consumer_fn),
+            "LANE-1/LANE-4 violation: {rel} must route stream consumption through {required_consumer_fn}"
+        );
+    }
+}
+
+#[test]
+fn sw7060_lane2_data_driven_image_route_resolver_is_wired_for_image_and_detail() {
+    // Negative control: comment-only mention does not satisfy wiring.
+    assert!(!ast_mentions_ident(
+        "fn stub() { /* DataDrivenImageRouteResolver */ let _ = \"DataDrivenImageRouteResolver\"; }",
+        "DataDrivenImageRouteResolver"
+    ));
+    assert!(ast_mentions_ident(
+        "fn wired() { let _ = DataDrivenImageRouteResolver::for_runtime(); }",
+        "DataDrivenImageRouteResolver"
+    ));
+
+    let repo_root = root();
+    // 1. Route resolver trait implementation exists on DataDrivenImageRouteResolver.
+    let resolver_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/generation_lane/route_resolver.rs"),
+    )
+    .unwrap();
+    let resolver_file = parse(&resolver_src);
+    let has_trait_impl = resolver_file.items.iter().any(|item| match item {
+        Item::Impl(imp) => {
+            let trait_matches = imp.trait_.as_ref().is_some_and(|(_, path, _)| {
+                path.segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "RouteResolver")
+            });
+            let self_ty_matches = imp
+                .self_ty
+                .to_token_stream()
+                .to_string()
+                .contains("DataDrivenImageRouteResolver");
+            trait_matches && self_ty_matches
+        }
+        _ => false,
+    });
+    assert!(
+        has_trait_impl,
+        "LANE-2 violation: DataDrivenImageRouteResolver must implement RouteResolver"
+    );
+
+    // 2. Active image, detail, routing, and adapter entrypoints wire DataDrivenImageRouteResolver.
+    for rel in [
+        "crates/sceneworks-worker/src/image_jobs.rs",
+        "crates/sceneworks-worker/src/image_jobs/detail.rs",
+        "crates/sceneworks-worker/src/image_jobs/routing.rs",
+        "crates/sceneworks-worker/src/generation_lane/image_adapter.rs",
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        assert!(
+            ast_mentions_ident(&src, "DataDrivenImageRouteResolver"),
+            "LANE-2 violation: {rel} must wire DataDrivenImageRouteResolver"
+        );
+    }
+}
+
+#[test]
+fn sw7060_lane3_deleted_preview_scan_and_manual_pool_bookkeeping() {
+    // Self-verifying negative controls for AST ident checks.
+    assert!(ast_mentions_ident(
+        "async fn gate_with_evict_reclaim() {}",
+        "gate_with_evict_reclaim"
+    ));
+    assert!(ast_mentions_ident(
+        "#[cfg(feature = \"backend-candle\")] fn bad() { crate::vram_gate::note_loaded_peak(\"0\", 4.0); }",
+        "note_loaded_peak"
+    ));
+    assert!(!ast_mentions_ident(
+        "fn ok() { /* gate_with_evict_reclaim note_loaded_peak */ let _ = \"note_loaded_peak\"; }",
+        "note_loaded_peak"
+    ));
+
+    let repo_root = root();
+    let worker_src = repo_root.join("crates/sceneworks-worker/src");
+
+    // 1. Retired source-scan preview guard file is deleted and removed from lib.rs AST.
+    assert!(
+        !worker_src.join("candle_preview_wiring_tests.rs").exists(),
+        "LANE-3 violation: candle_preview_wiring_tests.rs must remain deleted"
+    );
+    let lib_src = std::fs::read_to_string(worker_src.join("lib.rs")).unwrap();
+    let lib_file = parse(&lib_src);
+    let has_retired_mod = lib_file
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Mod(m) if m.ident == "candle_preview_wiring_tests"));
+    assert!(
+        !has_retired_mod,
+        "LANE-3 violation: lib.rs must not declare mod candle_preview_wiring_tests"
+    );
+
+    // 2. Zero gate_with_evict_reclaim definitions/calls/imports anywhere in sceneworks-worker/src/.
+    let mut evict_reclaim_hits = Vec::new();
+    for path in rust_sources(&worker_src) {
+        let src = std::fs::read_to_string(&path).unwrap();
+        if ast_mentions_ident(&src, "gate_with_evict_reclaim") {
+            evict_reclaim_hits.push(path);
+        }
+    }
+    assert!(
+        evict_reclaim_hits.is_empty(),
+        "LANE-3 violation: gate_with_evict_reclaim must be deleted from sceneworks-worker/src/: {evict_reclaim_hits:?}"
+    );
+
+    // 3. Zero note_loaded_peak calls/imports anywhere in sceneworks-worker/src/image_jobs/.
+    let mut note_peak_hits = Vec::new();
+    for path in rust_sources(&worker_src.join("image_jobs")) {
+        let src = std::fs::read_to_string(&path).unwrap();
+        if ast_mentions_ident(&src, "note_loaded_peak") {
+            note_peak_hits.push(path);
+        }
+    }
+    assert!(
+        note_peak_hits.is_empty(),
+        "LANE-3 violation: image_jobs/ must not call manual note_loaded_peak: {note_peak_hits:?}"
+    );
+
+    // 4. Shared residency owner lives in generator_cache.rs + admission/budget.rs.
+    let cache_src = std::fs::read_to_string(worker_src.join("generator_cache.rs")).unwrap();
+    assert!(
+        ast_mentions_ident(&cache_src, "record_cached_generator_residency_bytes"),
+        "LANE-3 violation: generator_cache.rs must own residency high-water recording"
+    );
+    let budget_src = std::fs::read_to_string(worker_src.join("admission/budget.rs")).unwrap();
+    assert!(
+        ast_mentions_ident(&budget_src, "probe_with_evict_reclaim")
+            && ast_mentions_ident(&budget_src, "record_cached_generator_residency_bytes"),
+        "LANE-3 violation: admission/budget.rs must own probe_with_evict_reclaim and cache residency tracking"
+    );
+}
+
+#[test]
+fn sw7060_lane4_migrated_writers_use_attempt_owned_staging() {
+    // Negative control: unstaged writer fails the AST staging symbol check.
+    assert!(!ast_mentions_ident(
+        "fn write_direct(p: &Path) { std::fs::write(p, b\"png\").unwrap(); }",
+        "AttemptOutputStager"
+    ));
+
+    let repo_root = root();
+    for (rel, required_symbols) in [
+        (
+            "crates/sceneworks-worker/src/image_jobs.rs",
+            &["AttemptOutputStager", "write_image_asset_staged"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/image_jobs/detail.rs",
+            &["AttemptOutputStager", "prepare_staged_target"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/vector_jobs.rs",
+            &["AttemptOutputStager", "prepare_staged_target"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/image_jobs/moss.rs",
+            &["prepare_staged_target", "STAGED_MEDIA_PATH_KEY"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/generation_lane/image_adapter.rs",
+            &["STAGED_MEDIA_PATH_KEY", "write_image_asset_staged"][..],
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        for &sym in required_symbols {
+            assert!(
+                ast_mentions_ident(&src, sym),
+                "LANE-4 violation: migrated writer {rel} must route outputs through attempt-owned staging ({sym})"
+            );
+        }
+    }
+}

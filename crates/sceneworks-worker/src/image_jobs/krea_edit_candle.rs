@@ -30,13 +30,11 @@ use super::ImagePlan;
 use super::ImageRequest;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 // Candle (Windows/CUDA) Krea 2 image-edit route (epic 10871) — the Kontext-style dual-conditioned edit
 // surface off-Mac through the registered `krea_2_edit` / `krea_2_turbo_edit` generators.
@@ -285,27 +283,6 @@ fn krea_edit_candle_generate_one(
     }
 }
 
-/// Flat telemetry recorded on candle Krea edit assets (parity with the macOS `krea_edit_raw_settings`).
-fn krea_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(KREA_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Real candle Krea 2 edit generation: resolve the Raw weights + source references on the async side,
 /// pre-fit each to the render geometry, then load the exact registered edit generator once and render
 /// each image through its request-scope lifecycle — `request.count` edits of the same reference set,
@@ -461,10 +438,20 @@ pub(super) async fn generate_candle_krea_edit_stream(
 
     let references =
         load_krea_edit_candle_references(request, project_path, settings, width, height)?;
-    let raw_settings =
-        krea_edit_candle_raw_settings(request, &repo, steps, guidance, references.len());
+    let raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        Some(guidance),
+        None,
+        KREA_EDIT_CANDLE_ENGINE,
+        Some(references.len()),
+    );
 
-    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+    // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+    // resident generator and cleared `reclaimable_pool_gb` to `0`, so bypass the 1s `nvidia-smi`
+    // heartbeat cache to observe the actual reclaimed free VRAM.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
         .await
         .ok();
     let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);

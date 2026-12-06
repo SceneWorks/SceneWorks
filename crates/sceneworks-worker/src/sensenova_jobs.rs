@@ -1219,6 +1219,14 @@ pub(crate) async fn run_interleave_job(
     // than letting the seconds-long write finish.
     let job_owned = job.clone();
     let workflow_source = crate::image_jobs::workflow_source(settings, &job.payload);
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let stager_for_write = attempt_stager.clone();
     let write_task = crate::load_progress::spawn_blocking(move || {
         write_interleaved_document(
             request,
@@ -1239,6 +1247,7 @@ pub(crate) async fn run_interleave_job(
             think_mode,
             &generated_text,
             images,
+            Some(&stager_for_write),
         )
     });
     let mut result = run_blocking_with_heartbeat(
@@ -1260,8 +1269,19 @@ pub(crate) async fn run_interleave_job(
             }
         }
     }
+    if let Some(writes) = result.get("assetWrites").and_then(Value::as_array).cloned() {
+        let stager_for_verify = attempt_stager.clone();
+        crate::load_progress::spawn_blocking(move || {
+            stager_for_verify
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .verify_and_hash_manifest(&writes)
+        })
+        .await
+        .map_err(|error| crate::task_join_error("verify staged interleave manifest", error))??;
+    }
 
-    update_job(
+    match crate::progress::update_job_terminal_with_redelivery(
         api,
         &job.id,
         image_progress(
@@ -1273,8 +1293,39 @@ pub(crate) async fn run_interleave_job(
             &backend,
         ),
     )
-    .await?;
-    Ok(())
+    .await
+    {
+        Ok(_) => {
+            attempt_stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .mark_committed();
+            Ok(())
+        }
+        Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
+            crate::generation_lane::staging::finalize_cancel_barrier_conflict(
+                api,
+                &job.id,
+                Some(&attempt_stager),
+                image_progress(
+                    JobStatus::Canceled,
+                    ProgressStage::Canceled,
+                    1.0,
+                    "Interleaved generation canceled by user.",
+                    None,
+                    &backend,
+                ),
+            )
+            .await;
+            Err(WorkerError::Canceled(
+                "Interleaved generation canceled by user.".to_owned(),
+            ))
+        }
+        Err(err) => {
+            crate::generation_lane::staging::handle_terminal_commit_error(&attempt_stager, &err);
+            Err(err)
+        }
+    }
 }
 
 /// macOS (MLX) interleave seam: the blocking load → preprocess → `interleave_gen` → decode body run
@@ -1542,6 +1593,7 @@ fn write_interleaved_document(
     think_mode: bool,
     generated_text: &str,
     images: Vec<Image>,
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<JsonObject> {
     let resolution = format!("{width}x{height}");
     // Flat telemetry mirroring the Python `raw_settings` (advanced overlay + resolved knobs).
@@ -1566,7 +1618,7 @@ fn write_interleaved_document(
     image_raw_settings.insert("interleaved".to_owned(), Value::Bool(true));
     let mut image_writes: Vec<Value> = Vec::with_capacity(images.len());
     for (index, image) in images.into_iter().enumerate() {
-        let fact = write_image_asset(
+        let fact = crate::image_jobs::write_image_asset_staged(
             &plan,
             index,
             seed,
@@ -1576,6 +1628,7 @@ fn write_interleaved_document(
             SENSENOVA_ADAPTER,
             image_raw_settings.clone(),
             &project_path,
+            stager,
         )?;
         image_writes.push(Value::Object(fact));
     }
@@ -1600,12 +1653,20 @@ fn write_interleaved_document(
         "createdAt": created_at,
         "segments": segments,
     });
-    let media_path = project_path.join(&media_rel);
-    sceneworks_core::fsutil::write_atomic(
-        &media_path,
-        &serde_json::to_vec_pretty(&document_body)
-            .map_err(|error| WorkerError::InvalidPayload(format!("serialize document: {error}")))?,
-    )?;
+    let document_bytes = serde_json::to_vec_pretty(&document_body)
+        .map_err(|error| WorkerError::InvalidPayload(format!("serialize document: {error}")))?;
+    let staged_doc_rel = if let Some(stager) = stager {
+        let (staged_rel, staged_abs) = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&media_rel)?;
+        sceneworks_core::fsutil::write_atomic(&staged_abs, &document_bytes)?;
+        Some(staged_rel)
+    } else {
+        let media_path = project_path.join(&media_rel);
+        sceneworks_core::fsutil::write_atomic(&media_path, &document_bytes)?;
+        None
+    };
 
     let display_name: String = {
         let trimmed: String = prompt.chars().take(56).collect();
@@ -1616,7 +1677,7 @@ fn write_interleaved_document(
         }
     };
     let asset_id = fresh_asset_id();
-    let document_write = json!({
+    let mut document_write = json!({
         "type": "document",
         "assetId": asset_id,
         "mediaPath": media_rel,
@@ -1636,6 +1697,14 @@ fn write_interleaved_document(
         "imageCount": image_asset_ids.len(),
         "parents": image_asset_ids,
     });
+    if let Some(staged_rel) = staged_doc_rel {
+        if let Some(object) = document_write.as_object_mut() {
+            object.insert(
+                sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+                Value::String(staged_rel),
+            );
+        }
+    }
 
     let mut asset_writes = image_writes;
     asset_writes.push(document_write);
@@ -3053,6 +3122,7 @@ mod tests {
                 height: 4,
                 pixels: vec![0; 4 * 4 * 3],
             }],
+            None,
         )
         .expect("the document writes");
         for write in result["assetWrites"].as_array().expect("asset writes") {

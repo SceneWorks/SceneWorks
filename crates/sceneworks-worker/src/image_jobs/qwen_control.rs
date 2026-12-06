@@ -1,14 +1,10 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
-use super::candle_strict_control::completed_control_image;
+use super::candle_strict_control::{
+    start_cached_strict_control_stream, CachedCandleStrictControl, StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
-#[cfg(target_os = "macos")]
-use super::qwen::qwen_control_raw_settings;
-#[cfg(target_os = "macos")]
-use super::qwen::QWEN_CONTROL_ENGINE_ID;
-#[cfg(target_os = "macos")]
-use super::qwen::QWEN_CONTROL_FILE;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
@@ -16,13 +12,13 @@ use super::strict_control::trusted_control_weight_revision;
 use super::tier_resolver::qwen_control_tier_subdir;
 use super::CancelFlag;
 use super::CandleStrictControl;
+use super::Conditioning;
+use super::ControlKind;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::Progress;
-use super::QwenFunControl;
-use super::QwenFunControlPaths;
-use super::QwenFunControlRequest;
+use super::LoadSpec;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -30,7 +26,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -302,27 +297,6 @@ async fn ensure_qwen_control_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle Qwen control assets.
-pub(super) fn qwen_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    super::tier_resolver::control_raw_settings(
-        request,
-        repo,
-        steps,
-        control_scale,
-        pose_count,
-        super::tier_resolver::ControlBackend::Candle,
-        Some(guidance),
-        Some(QWEN_CONTROL_ENGINE),
-    )
-}
-
 /// The per-lane half of the candle Qwen 2512-Fun strict-control [`CandleStrictControl`] driver (sc-8304 /
 /// sc-8350): the resolved base + 2512-Fun-Union control weight paths + the request numerics. Qwen runs
 /// true CFG, so it carries a negative prompt + guidance. Moved onto the blocking thread, loaded once,
@@ -364,44 +338,38 @@ pub(super) fn qwen_strict_control_test_fixture(path: PathBuf) -> QwenStrictContr
 }
 
 impl QwenStrictControl {
-    /// Build this lane's bespoke request. Split out of [`CandleStrictControl::generate_one`] so the
-    /// preview wiring is reachable without a loaded provider — see
-    /// `candle_strict_control_requests_carry_the_live_preview_sink` in `image_jobs::tests`, which
-    /// calls this and asserts an emitted frame reaches the sink the driver supplied.
-    ///
-    /// `preview` is the job's live sink and is **cloned onto the request**, never defaulted (epic 16948,
-    /// sc-16962). At inference `5b6d6aa`, Qwen-Image emits per-step latent previews from t2i, edit
-    /// and `control_fun` (introduced by sc-16952). Frames are of the developing target only — the
-    /// control hint's
-    /// VACE latents never reach the sampler's running latent.
+    /// Build this lane's `GenerationRequest` (minus control conditioning). Kept split out so
+    /// `candle_strict_control_requests_carry_the_live_preview_sink` can assert live preview
+    /// wiring without loading weights.
     pub(super) fn control_request(
         &self,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-    ) -> QwenFunControlRequest {
-        QwenFunControlRequest {
+    ) -> GenerationRequest {
+        let mut req = GenerationRequest {
             prompt: self.prompt.clone(),
-            negative: self.negative.clone(),
+            negative_prompt: (!self.negative.is_empty()).then(|| self.negative.clone()),
             width: self.width,
             height: self.height,
-            steps: self.steps as usize,
-            sampler: self.sampling.sampler.as_deref().map(str::to_owned),
-            scheduler: self.sampling.scheduler.as_deref().map(str::to_owned),
+            count: 1,
+            seed: Some(seed),
+            steps: Some(self.steps),
+            guidance: Some(self.guidance),
+            true_cfg: Some(self.guidance),
+            sampler: self.sampling.sampler.clone(),
+            scheduler: self.sampling.scheduler.clone(),
             scheduler_shift: self.sampling.scheduler_shift,
-            guidance: self.guidance,
-            control_scale: self.control_scale,
-            pag: self.sampling.features.pag.clone(),
-            seed,
             cancel: cancel.clone(),
             preview: preview.clone(),
-        }
+            ..Default::default()
+        };
+        req.features.pag = self.sampling.features.pag.clone();
+        req
     }
 }
 
 impl CandleStrictControl for QwenStrictControl {
-    type Model = QwenFunControl;
-
     fn engine_id(&self) -> &'static str {
         QWEN_CONTROL_ENGINE_ID
     }
@@ -422,12 +390,9 @@ impl CandleStrictControl for QwenStrictControl {
         self.height
     }
 
-    /// The Qwen-Image-2512 base tier dir + the packed 2512-Fun-Controlnet-Union overlay file, exactly
-    /// the two paths [`Self::load`] hands `QwenFunControlPaths` (sc-16069), plus any active PAG
-    /// working-buffer workspace bytes (SW-7180).
+    /// The Qwen-Image-2512 base tier dir + the packed 2512-Fun-Controlnet-Union overlay file
+    /// (sc-16069), plus any active PAG working-buffer workspace bytes (SW-7180).
     fn conditioning_admission(&self) -> ConditioningAdmission {
-        // The control overlay plus the user LoRA stack — both are co-resident with whichever base
-        // shape is picked below, so they are priced into either floor.
         let mut overlays = vec![self.controlnet.as_path()];
         overlays.extend(self.adapters.iter().map(|adapter| adapter.path.as_path()));
         let pag_workspace_bytes = self.pag_workspace_bytes.unwrap_or_else(|| {
@@ -474,39 +439,42 @@ impl CandleStrictControl for QwenStrictControl {
         ConditioningAdmission::Floor(footprint.with_workspace_bytes(pag_workspace_bytes))
     }
 
-    fn load(&self) -> WorkerResult<Self::Model> {
-        let paths = QwenFunControlPaths {
-            qwen_base: self.qwen_base.clone(),
-            text_encoder: None,
-            controlnet: self.controlnet.clone(),
-            adapters: self.adapters.clone(),
-        };
-        QwenFunControl::load_with_spec(&paths, &self.load_spec).map_err(|error| {
-            crate::generation_error("Qwen 2512-Fun strict-control load failed", error)
-        })
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_cached_strict_control_stream(self, ctx)
+    }
+}
+
+impl CachedCandleStrictControl for QwenStrictControl {
+    fn load_error_context(&self) -> &'static str {
+        "Qwen 2512-Fun strict-control load failed"
     }
 
-    fn generate_one(
+    fn load_spec(&self) -> LoadSpec {
+        self.load_spec.clone()
+    }
+
+    fn build_request(
         &self,
-        model: &Self::Model,
         control: &Image,
-        // This lane renders without a pre-load plan (`requires_preload_plan` is false).
-        _plan: Option<&gen_core::RenderPlan>,
+        control_kind: &ControlKind,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
-        let req = self.control_request(seed, cancel, preview);
-        let completed = model
-            .generate_with_execution_report(&req, control, on_progress)
-            .map_err(|error| {
-                super::render::generation_error(
-                    "Qwen 2512-Fun strict-control generation failed",
-                    error,
-                )
-            })?;
-        completed_control_image(completed)
+    ) -> GenerationRequest {
+        let mut req = self.control_request(seed, cancel, preview);
+        req.conditioning = vec![Conditioning::Control {
+            image: control.clone(),
+            kind: control_kind.clone(),
+            scale: Some(self.control_scale),
+        }];
+        req
     }
 }
 
@@ -549,8 +517,16 @@ pub(super) async fn generate_candle_qwen_control_stream(
         .to_owned();
 
     let pose_count = execution.pose_source_count();
-    let raw_settings =
-        qwen_control_raw_settings(request, &repo, steps, guidance, control_scale, pose_count);
+    let raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(QWEN_CONTROL_ENGINE),
+    );
     // The adapter stack rides the LoadSpec, not `QwenFunControlPaths`: `load_with_spec` rebuilds the
     // paths from the admitted spec, so a stack left only on the paths struct is silently dropped.
     let adapters = resolve_adapters(request, settings)?;

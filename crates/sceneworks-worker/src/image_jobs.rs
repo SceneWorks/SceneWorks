@@ -45,14 +45,14 @@ struct ImageOutputTarget<'a> {
 #[cfg(native_lane)]
 use gen_core::{
     AdapterKind, AdapterSpec, CancelFlag, Conditioning, GenerationOutput, GenerationRequest,
-    Generator, Image, LoadPhase, LoadSpec, Progress, Quant, WeightsSource,
+    Generator, Image, LoadSpec, Progress, Quant, WeightsSource,
 };
 // These helpers are tensor-neutral and identical in the two native lanes. CPU unit tests compile
 // this same implementation without pulling in an accelerator runtime bundle.
 #[cfg(any(test, native_lane))]
 pub(crate) mod flux3_references;
 #[cfg(any(test, native_lane))]
-mod prompt_upsampling;
+pub(crate) mod prompt_upsampling;
 // sc-26241: FLUX 3 package selection (bf16 / derived q4 q8 / publisher fp8r nvfp4). The request
 // check compiles on every lane, so the worker trust-boundary refusal holds even without a native
 // backend; package resolution compiles with the native lanes.
@@ -60,7 +60,7 @@ pub(crate) mod flux3_precision;
 #[cfg(all(test, native_lane))]
 use prompt_upsampling::prompt_enhancement_fact;
 #[cfg(native_lane)]
-use prompt_upsampling::{attach_prompt_upsampler, publish_upsampling_progress, PromptEnhance};
+use prompt_upsampling::{attach_prompt_upsampler, PromptEnhance};
 
 // `IdentityWeights` (the PuLID-FLUX `LoadSpec::identity` seam, sc-8827) is used only by the macOS MLX
 // PuLID path (`image_jobs/pulid.rs`); gate it so the candle lane's `-D warnings` sees no unused import.
@@ -115,92 +115,44 @@ use runtime_cuda::calibration::instantid::{
 };
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda::utilities::instantid_geometry::{BodyPoint, FACE_RESTORE_PROMPT};
-// SDXL IP-Adapter-Plus reference provider (sc-5488, epic 5480) — the candle (Windows/CUDA) reference-
-// conditioning sibling of the InstantID lane, living in `candle-gen-sdxl` (it composes that crate's
-// IP-Adapter Resampler + the new CLIP ViT-H image encoder + a pure-IP denoise). Candle-only: macOS keeps
-// the MLX SDXL IP path (the registry `SdxlSubMode::Ip`), so these named types resolve only off-Mac.
-// The bespoke reference route (`image_jobs/sdxl_ipadapter.rs`) uses this named utility export.
+// Admitted `LaneHooks` compatibility bridge imports (`SW-7058`, `REG-6`):
+// At pinned `inference c254600cc656`, the 12 bespoke Candle/InstantID `dyn Generator` route
+// wrappers (`sdxl_detail`, `sdxl_edit`, `sdxl_ip_adapter`, `flux2_dev_edit`, `flux2_klein_9b_edit`,
+// `pulid_flux`, `instantid`, `kolors_ip_adapter`, `kolors_control`, `flux1_dev_control`,
+// `flux1_dev_ip_adapter`/`flux1_schnell_ip_adapter`, `flux2_dev_control`,
+// `z_image_turbo_control`/`z_image_control`) omit `memory_strategy_contract()` /
+// `prepare_memory_execution()` / admitted `load_with_memory_context*`. Routing them through
+// cached `dyn Generator` would drop `StagedResidency`, `decode_tiling`, `enter_attention_memory`,
+// and load-time `GenerationMemory`. Keep them routed via `DataDrivenImageRouteResolver`,
+// `GenerationLane::plan`, and `StreamSupervisor`-backed consumers while executing through their
+// admitted `load_admitted` / `load_with_memory_context*` / `generate_with_memory_context*` hooks
+// imported from the `runtime_cuda::calibration` facade (zero `runtime_*::providers` imports).
+// Candle `qwen_image_edit*`, `qwen_image_control`, `krea_2_turbo_control`, `sdxl_control`,
+// `starvector_*`, and all standard T2I/I2I/imported/MLX routes stay on cached `dyn Generator`.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::sdxl::{
-    IpAdapterSdxl, IpAdapterSdxlPaths, IpAdapterSdxlRequest, SdxlEdit, SdxlEditPaths,
-    SdxlEditRequest,
+use runtime_cuda::calibration::flux::{
+    Flux1ControlPaths, Flux1ControlRequest, Flux1DevControl, IpAdapterFlux, IpAdapterFluxPaths,
+    IpAdapterFluxRequest,
 };
-// FLUX.2-klein reference / img2img edit provider (sc-5487, epic 5480) — the candle (Windows/CUDA) FLUX.2
-// edit lane (the sibling of the SDXL edit lane above), living in `candle-gen-flux2` (Kontext-style
-// reference token-concat over the txt2img FLUX.2 stack + the VAE encoder). Candle-only: macOS keeps the
-// MLX `flux2_klein_9b_edit` registry path. The bespoke edit route
-// (`image_jobs/flux2_edit_candle.rs`) uses this named utility export. The same crate carries `Flux2Control`
-// (FLUX.2-dev Fun-Controlnet-Union strict-pose VACE branch, sc-7460) the candle pose route
-// (`image_jobs/flux2_control_candle.rs`, sc-7736) drives.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda::calibration::flux2::{
     Flux2Control, Flux2ControlPaths, Flux2ControlRequest, Flux2Edit, Flux2EditPaths,
     Flux2EditRequest,
 };
-// Kolors IP-Adapter-Plus reference provider (sc-5488, epic 5480) — the candle (Windows/CUDA) Kolors
-// sibling of the SDXL IP lane, living in `candle-gen-kolors` (it reuses candle-gen-sdxl's vendored IP
-// UNet + the CLIP ViT-L/14-336 image encoder, with the Kolors ChatGLM3 conditioning + leading-Euler
-// sampler). Candle-only: macOS keeps the MLX Kolors IP path (the registry `Reference` route), so these
-// named types resolve only off-Mac. The bespoke reference route
-// (`image_jobs/kolors_ipadapter.rs`) uses this named utility export.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda::calibration::kolors::{
-    IpAdapterKolors, IpAdapterKolorsPaths, IpAdapterKolorsRequest,
+    IpAdapterKolors, IpAdapterKolorsPaths, IpAdapterKolorsRequest, KolorsControl,
+    KolorsControlPaths, KolorsControlRequest,
 };
-// FLUX XLabs IP-Adapter reference provider (sc-5872, epic 5480) — the candle (Windows/CUDA) FLUX sibling
-// of the SDXL/Kolors IP lanes, living in `candle-gen-flux` (the forked FLUX DiT with the per-double-block
-// XLabs seam + the pooled CLIP-ViT-L image encoder). Candle-only: macOS keeps the MLX FLUX XLabs IP path
-// (epic 3621, the registry `Reference` route). The bespoke route
-// (`image_jobs/flux_ipadapter.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::flux::{IpAdapterFlux, IpAdapterFluxPaths, IpAdapterFluxRequest};
-// FLUX.1-dev strict-control Fun-Controlnet-Union provider (sc-8412, epic 8236) — the candle (Windows/CUDA)
-// FLUX.1-dev sibling of the FLUX.2 / Z-Image / Qwen strict-control lanes, living in `candle-gen-flux` (the
-// Shakker Union-Pro-2.0 residual-emitter control branch overlaid on the FLUX.1-dev base via the
-// compose-ready DiT seam). Candle-only: macOS keeps the MLX `flux1_dev_control` registry generator
-// (flux1_control.rs). The bespoke control route (`image_jobs/flux1_control_candle.rs`) uses this
-// named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::flux::{Flux1ControlPaths, Flux1ControlRequest, Flux1DevControl};
-// Qwen-Image 2512-Fun-Controlnet-Union (strict control) provider (sc-5489 origin / sc-8350 repoint, epic
-// 8236) — the candle (Windows/CUDA) strict-control lane. As of sc-8350 this rides the input-agnostic
-// `QwenFunControl` VACE engine on the Qwen-Image-2512 base (the InstantX `QwenControl` is retired on the
-// candle lane; the engine stays in the crate, unused by the worker). Candle-only: macOS keeps the MLX
-// `qwen_image_control` registry generator. The bespoke control route
-// (`image_jobs/qwen_control.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::qwen_image::{
-    QwenFunControl, QwenFunControlPaths, QwenFunControlRequest,
-};
-// Qwen-Image-Edit provider (sc-5487, epic 5480) — the candle (Windows/CUDA) reference-edit lane (the
-// last family of sc-5487; SDXL + FLUX.2-klein edit already shipped). Candle-only: macOS keeps the MLX
-// `qwen_image_edit` registry path. The bespoke edit route (`image_jobs/qwen_edit_candle.rs`) uses
-// this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::qwen_image::{QwenEdit, QwenEditPaths, QwenEditRequest};
-// Kolors ControlNet (strict pose) provider (sc-5489, epic 5480) — the candle (Windows/CUDA) Kolors
-// sibling of the Qwen strict-pose lane, living in `candle-gen-kolors` (it reuses candle-gen-sdxl's
-// vendored UNet + the SDXL `ControlNet`, with the Kolors ChatGLM3 conditioning + leading-Euler sampler).
-// Candle-only: macOS keeps the MLX Kolors ControlNet path. The bespoke pose route
-// (`image_jobs/kolors_control.rs`) uses this named utility export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::kolors::{KolorsControl, KolorsControlPaths, KolorsControlRequest};
-// Z-Image Fun-ControlNet (strict pose) provider (sc-5489, epic 5480) — the candle (Windows/CUDA)
-// Z-Image sibling of the Qwen/Kolors strict-pose lanes, living in `candle-gen-z-image` (the VACE-style
-// dual-injection control on the vendored DiT). Candle-only: macOS keeps the MLX `z_image_turbo_control`
-// registry generator. The bespoke pose route (`image_jobs/zimage_control.rs`) uses this named utility
-// export.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::calibration::z_image::{ZImageControl, ZImageControlPaths, ZImageControlRequest};
-// PuLID-FLUX face-identity provider (sc-5492, epic 5480) — the candle (Windows/CUDA) sibling of the
-// macOS `pulid_flux` registry generator, living in `candle-gen-pulid` (the EVA02-CLIP tower + IDFormer
-// + the 20 PerceiverAttentionCA modules injected into the forked FLUX DiT via the post-block
-// `DitImageInjector` seam, composing the gen-core FaceEmbedder + the BiSeNet `face_features_image`).
-// Candle-only: macOS keeps the inventory-registered `pulid_flux` MLX generator; the candle `PulidFlux`
-// is a bespoke provider referenced BY NAME (like `InstantId`), so no `as _;` anchor is needed — this is
-// the named-type import the bespoke route (`image_jobs/pulid_candle.rs`) drives.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda::calibration::pulid::{PulidFlux, PulidFluxPaths, PulidFluxRequest};
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use runtime_cuda::calibration::sdxl::{
+    IpAdapterSdxl, IpAdapterSdxlPaths, IpAdapterSdxlRequest, SdxlEdit, SdxlEditPaths,
+    SdxlEditRequest,
+};
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use runtime_cuda::calibration::z_image::{ZImageControl, ZImageControlPaths, ZImageControlRequest};
 
 /// The stub adapter id recorded on generated assets (matches the contract fixture
 /// `tests/fixtures/rust_migration_contracts/sidecars/asset-image.sceneworks.json`).
@@ -239,7 +191,7 @@ fn requested_decoder_id(request: &ImageRequest) -> Option<&str> {
 /// Takes no `reqwest::Client`: its only use was forwarding one to the inline-upscale post-pass, and
 /// both upscalers became cache-only resolvers (sc-17633 / sc-17632). The likeness/tier staging this
 /// handler still triggers builds its own context inside `image_jobs/base.rs`.
-#[cfg(any(test, native_lane))]
+#[cfg(test)]
 use sceneworks_core::request_validation::prompt_enhancement::FACT_KEY as PROMPT_ENHANCEMENT_FACT_KEY;
 const PROMPT_ENHANCE_MAX_TEMPERATURE: f64 = 2.0;
 
@@ -993,6 +945,54 @@ async fn run_image_generate_job_unexplained(
 
     let backend = backend_label(&settings.gpu_id);
 
+    // SW-7058 (LANE-2 / APP-5): plan every image job through the shared GenerationLane using the
+    // data-driven `DataDrivenImageRouteResolver` backed by `ProviderRegistry`,
+    // `CheckpointAdapterRegistration`, and manifest policy (`ModelSpec`).
+    let route_input = {
+        #[cfg(native_lane)]
+        {
+            if let Some(selected) = route.as_ref() {
+                selected
+                    .kind()
+                    .to_route_resolution_input(&request, plan.image_count, backend)
+            } else {
+                let mut stub =
+                    crate::generation_lane::route_resolver::ImageRouteResolutionInput::for_class(
+                        request.model.clone(),
+                        backend,
+                        crate::generation_lane::route_resolver::ImageRouteClass::TextToImage,
+                        plan.image_count,
+                    );
+                stub.route_name_override = Some("Stub".to_owned());
+                stub.adapter_label_override = Some(plan.adapter.to_owned());
+                stub.uses_shared_generator_cache_override = Some(false);
+                stub
+            }
+        }
+        #[cfg(not(native_lane))]
+        {
+            let mut stub =
+                crate::generation_lane::route_resolver::ImageRouteResolutionInput::for_class(
+                    request.model.clone(),
+                    backend,
+                    crate::generation_lane::route_resolver::ImageRouteClass::TextToImage,
+                    plan.image_count,
+                );
+            stub.route_name_override = Some("Stub".to_owned());
+            stub.adapter_label_override = Some(plan.adapter.to_owned());
+            stub.uses_shared_generator_cache_override = Some(false);
+            stub
+        }
+    };
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &request.model,
+        &route_input,
+        &crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
+
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
         api,
@@ -1022,200 +1022,190 @@ async fn run_image_generate_job_unexplained(
     // interval arm costs nothing, because a heartbeat is an idempotent `last_seen_at` stamp.
     let preload_heartbeat = crate::progress::HeartbeatPump::start(api, settings, &job.id);
 
-    let mut asset_writes: Vec<Value> = Vec::with_capacity(plan.image_count as usize);
-
-    // SW-6132: the lossy attention kernels (INT8 / Sol-Attn) exist only in the candle runtime. A
-    // build without it (the MLX worker) refuses the opt-in with a typed error rather than
-    // rendering the exact path in its place. The API refuses it earlier on an MLX host.
-    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
-    if request.lossy_attention().is_some_and(|wire| wire.any()) {
-        return Err(WorkerError::InvalidPayload(
-            sceneworks_core::options::lossy_attention::mlx_refusal(&request.model).detail,
-        ));
-    }
-
-    // Real in-process MLX inference on macOS for engine-backed models; otherwise the
-    // procedural stub (keeps non-macOS + not-yet-ported models working).
-    #[cfg(target_os = "macos")]
-    let handled = matches!(
-        dispatch::execute_mlx_image_route(
-            route,
-            api,
-            settings,
-            job,
-            &execution,
-            &plan,
-            &project_path,
-            backend,
-            &mut asset_writes
-        )
-        .await?,
-        dispatch::ImageRouteOutcome::Handled
+    // SW-7059 (APP-5 / §4.4): own private provisional staging under
+    // `<project>/.staging/attempts/<job_id>/<attempt_id>/` for this claiming attempt.
+    // All image outputs (native, stub, inline upscale) write into this private tree;
+    // nothing reaches public `assets/` or `project.db` until terminal commit succeeds.
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
     );
-    // Windows/CUDA candle execution path (sc-3675, epic 3672). The macOS dispatch above is MLX-bound;
-    // this branch executes the single route selected by `resolve_candle_image_route`, covering the
-    // generic registered-generator stream plus the bespoke edit, reference, identity, control,
-    // imported, and ComfyUI lanes. Every route uses the same neutral assetWrites/progress/cancellation
-    // harness. Gated on `backend_candle_enabled` (default off), so disabling Candle preserves the stub
-    // behavior.
-    // SW-7276: the shared candle FlashAttention-2 toggle, set once per job from `advanced.flashAttn`
-    // (default on) for EVERY candle image lane and model family, before the route loads.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    crate::attention_path::apply_image_request(&execution);
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let handled = matches!(
-        dispatch::execute_candle_image_route(
-            route,
-            api,
-            settings,
-            job,
-            &execution,
-            &plan,
-            &project_path,
-            backend,
-            &mut asset_writes
-        )
-        .await?,
-        dispatch::ImageRouteOutcome::Handled
-    );
-    #[cfg(not(native_lane))]
-    let handled = false;
 
-    // An MLX-routed model id whose weights/snapshot didn't resolve must fail
-    // loudly with a precise re-download error instead of completing the job
-    // with procedural stub output (sc-4176, epic 3482 "unsupported jobs error
-    // loudly"). `mlx_available` is the last dispatch arm, so reaching here
-    // with a known engine model means exactly that its weights are unusable.
-    // Model ids outside the engine families still stub (test models,
-    // not-yet-ported families, non-macOS lanes).
-    #[cfg(target_os = "macos")]
-    if !handled {
-        if let Some(gap) = mlx_weights_gap(&request, settings) {
-            return Err(WorkerError::InvalidPayload(gap));
-        }
-    }
+    let execution_result: WorkerResult<()> = crate::progress::with_active_attempt_stager(
+        Some(attempt_stager.clone()),
+        async {
+            let mut asset_writes: Vec<Value> = Vec::with_capacity(plan.image_count as usize);
 
-    // The candle twin of the gate above (sc-20529). An `edit_image` job on an UNCONVERTED
-    // convert-at-install model is claimed by no candle route at all — every `…_available` edit gate
-    // collapses the resolver's typed `Err` to `false`, and each terminal ladder arm excludes
-    // `mode == "edit_image"` — so it arrived here and completed with procedural stub output instead
-    // of the actionable "convert it first" refusal the t2i lanes already raise. Fail loudly with the
-    // SAME preflight message (sc-5099 no-silent-fallback). `None` for every other job, so ordinary
-    // stub models still stub.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    if !handled {
-        if let Some(gap) = candle_weights_gap(&request) {
-            return Err(WorkerError::InvalidPayload(gap));
-        }
-    }
+            // SW-6132: the lossy attention kernels (INT8 / Sol-Attn) exist only in the candle runtime. A
+            // build without it (the MLX worker) refuses the opt-in with a typed error rather than
+            // rendering the exact path in its place. The API refuses it earlier on an MLX host.
+            #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+            if request.lossy_attention().is_some_and(|wire| wire.any()) {
+                return Err(WorkerError::InvalidPayload(
+                    sceneworks_core::options::lossy_attention::mlx_refusal(&request.model).detail,
+                ));
+            }
 
-    dispatch_legacy_fallback(&request.model, handled, || async {
-        if request.hires_fix.enabled {
-            return Err(WorkerError::InvalidPayload(
-                "Hires.fix requires a native image engine with img2img support; this job resolved only to the procedural stub."
-                    .to_owned(),
-            ));
-        }
-        generate_stub_stream(
-            api,
-            settings,
-            job,
-            &plan,
-            &project_path,
-            backend,
-            &mut asset_writes,
-        )
-        .await
-    }).await?;
-
-    // sc-8091: Image Studio "Upscale" toggle. The native worker never ported the Python inline-upscale
-    // path, so the UI's `upscale` request was silently dropped (images came out at the base size). Mirror
-    // Python: after the base images land, upscale each with the selected engine and append a second
-    // "(Nx upscaled)" asset. Gated to where the upscaler engines compile (macOS / candle).
-    #[cfg(native_lane)]
-    if request.upscale.enabled {
-        apply_inline_upscale(
-            api,
-            settings,
-            job,
-            &plan,
-            &project_path,
-            backend,
-            &mut asset_writes,
-        )
-        .await?;
-    }
-
-    // SW-6132: a job that opted in to a lossy attention kernel records, on each asset's recipe,
-    // what the engine actually ran (INT8 / Sol-Attn calls, refusals, adaptations) beside the
-    // request (`rawAdapterSettings.attentionExecution`).
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    crate::attention_path::record_attention_execution_on_assets(&mut asset_writes);
-
-    // Explicitly, and BEFORE the terminal post. A pump tick that lands after the job completes is
-    // a no-op on the job row (the heartbeat's job update is scoped to the owning worker), but it
-    // would still write `busy` + this job id back onto the WORKER row — racing the loop's own Idle
-    // heartbeat and briefly advertising a worker that is free as occupied.
-    //
-    // NARROWS that race rather than closing it: `Drop` aborts the pump task, which cannot recall a
-    // POST already on the wire. One in-flight request can still land after the terminal write. The
-    // loop's next Idle heartbeat (one progress interval, ≤15s) corrects the worker row, and the job
-    // row was never at risk, so the residue is a worker that reads busy for at most that interval.
-    // Closing it outright would need the pump to await its in-flight request, which would put a
-    // network round-trip in front of every job's terminal post to fix a self-correcting cosmetic
-    // window.
-    drop(preload_heartbeat);
-
-    // A render's non-fatal engine warnings (sc-25681, e.g. Iris's `caption_truncated`) are on each
-    // asset's provenance; the completion message names them too, so the user sees them on the job
-    // without opening an asset.
-    #[cfg(native_lane)]
-    let warnings = lane_controls::job_warning_messages(&asset_writes);
-    #[cfg(not(native_lane))]
-    let warnings: Vec<String> = Vec::new();
-    let mut message = format!("Generated {} output(s).", plan.image_count);
-    if !warnings.is_empty() {
-        message.push_str(&format!(" Warning: {}", warnings.join(" ")));
-    }
-    let execution_receipt = if crate::progress::EXECUTION_CLAIM_CAPABILITY
-        .try_with(|capability| capability.is_some())
-        .unwrap_or(false)
-    {
-        let receipt_store = ProjectStore::new(settings.data_dir.clone(), "worker");
-        let receipt_project_id = request.project_id.clone();
-        let receipt_writes = asset_writes.clone();
-        // Inline upscale adds an asset to each logical output while preserving its base index.
-        let receipt_count = (plan.image_count / upscale_mult) as usize;
-        Some(
-            crate::load_progress::spawn_blocking(move || {
-                image_execution_receipt(&receipt_writes, receipt_count, |id, relative| {
-                    Ok(receipt_store.generated_asset_sha256(&receipt_project_id, id, relative)?)
-                })
-            })
-            .await
-            .map_err(|error| crate::task_join_error("completed image receipt", error))??,
-        )
-    } else {
-        None
-    };
-    update_job(api, &job.id, {
-        let mut terminal = image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            &message,
-            Some(streaming_result(&plan, &asset_writes)),
-            backend,
-        );
-        if let Some(receipt) = execution_receipt {
-            terminal.extra.insert(
-                "executionReceipt".to_owned(),
-                serde_json::to_value(receipt).map_err(WorkerError::Json)?,
+            // Real in-process MLX inference on macOS for engine-backed models; otherwise the
+            // procedural stub (keeps non-macOS + not-yet-ported models working).
+            #[cfg(target_os = "macos")]
+            let handled = matches!(
+                dispatch::execute_mlx_image_route(
+                    route,
+                    api,
+                    settings,
+                    job,
+                    &execution,
+                    &plan,
+                    &project_path,
+                    backend,
+                    &mut asset_writes
+                )
+                .await?,
+                dispatch::ImageRouteOutcome::Handled
             );
-        }
-        terminal
-    })
-    .await?;
+            // Windows/CUDA candle execution path (sc-3675, epic 3672). The macOS dispatch above is MLX-bound;
+            // this branch executes the single route selected by `resolve_candle_image_route`, covering the
+            // generic registered-generator stream plus the bespoke edit, reference, identity, control,
+            // imported, and ComfyUI lanes. Every route uses the same neutral assetWrites/progress/cancellation
+            // harness. Gated on `backend_candle_enabled` (default off), so disabling Candle preserves the stub
+            // behavior.
+            // SW-7276: the shared candle FlashAttention-2 toggle, set once per job from `advanced.flashAttn`
+            // (default on) for EVERY candle image lane and model family, before the route loads.
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            crate::attention_path::apply_image_request(&execution);
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            let handled = matches!(
+                dispatch::execute_candle_image_route(
+                    route,
+                    api,
+                    settings,
+                    job,
+                    &execution,
+                    &plan,
+                    &project_path,
+                    backend,
+                    &mut asset_writes
+                )
+                .await?,
+                dispatch::ImageRouteOutcome::Handled
+            );
+            #[cfg(not(native_lane))]
+            let handled = false;
+
+            // An MLX-routed model id whose weights/snapshot didn't resolve must fail
+            // loudly with a precise re-download error instead of completing the job
+            // with procedural stub output (sc-4176, epic 3482 "unsupported jobs error
+            // loudly"). `mlx_available` is the last dispatch arm, so reaching here
+            // with a known engine model means exactly that its weights are unusable.
+            // Model ids outside the engine families still stub (test models,
+            // not-yet-ported families, non-macOS lanes).
+            #[cfg(target_os = "macos")]
+            if !handled {
+                if let Some(gap) = mlx_weights_gap(&request, settings) {
+                    return Err(WorkerError::InvalidPayload(gap));
+                }
+            }
+
+            // The candle twin of the gate above (sc-20529). An `edit_image` job on an UNCONVERTED
+            // convert-at-install model is claimed by no candle route at all — every `…_available` edit gate
+            // collapses the resolver's typed `Err` to `false`, and each terminal ladder arm excludes
+            // `mode == "edit_image"` — so it arrived here and completed with procedural stub output instead
+            // of the actionable "convert it first" refusal the t2i lanes already raise. Fail loudly with the
+            // SAME preflight message (sc-5099 no-silent-fallback). `None` for every other job, so ordinary
+            // stub models still stub.
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            if !handled {
+                if let Some(gap) = candle_weights_gap(&request) {
+                    return Err(WorkerError::InvalidPayload(gap));
+                }
+            }
+
+            dispatch_legacy_fallback(&request.model, handled, || async {
+                if request.hires_fix.enabled {
+                    return Err(WorkerError::InvalidPayload(
+                        "Hires.fix requires a native image engine with img2img support; this job resolved only to the procedural stub."
+                            .to_owned(),
+                    ));
+                }
+                generate_stub_stream(
+                    api,
+                    settings,
+                    job,
+                    &plan,
+                    &project_path,
+                    backend,
+                    &mut asset_writes,
+                )
+                .await
+            })
+            .await?;
+
+            // sc-8091: Image Studio "Upscale" toggle. The native worker never ported the Python inline-upscale
+            // path, so the UI's `upscale` request was silently dropped (images came out at the base size). Mirror
+            // Python: after the base images land, upscale each with the selected engine and append a second
+            // "(Nx upscaled)" asset. Gated to where the upscaler engines compile (macOS / candle).
+            #[cfg(native_lane)]
+            if request.upscale.enabled {
+                apply_inline_upscale(
+                    api,
+                    settings,
+                    job,
+                    &plan,
+                    &project_path,
+                    backend,
+                    &mut asset_writes,
+                )
+                .await?;
+            }
+
+            // SW-6132: a job that opted in to a lossy attention kernel records, on each asset's recipe,
+            // what the engine actually ran (INT8 / Sol-Attn calls, refusals, adaptations) beside the
+            // request (`rawAdapterSettings.attentionExecution`).
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            crate::attention_path::record_attention_execution_on_assets(&mut asset_writes);
+
+            // Explicitly, and BEFORE the terminal post. A pump tick that lands after the job completes is
+            // a no-op on the job row (the heartbeat's job update is scoped to the owning worker), but it
+            // would still write `busy` + this job id back onto the WORKER row — racing the loop's own Idle
+            // heartbeat and briefly advertising a worker that is free as occupied.
+            drop(preload_heartbeat);
+
+            // A render's non-fatal engine warnings (sc-25681, e.g. Iris's `caption_truncated`) are on each
+            // asset's provenance; the completion message names them too, so the user sees them on the job
+            // without opening an asset.
+            #[cfg(native_lane)]
+            let warnings = lane_controls::job_warning_messages(&asset_writes);
+            #[cfg(not(native_lane))]
+            let warnings: Vec<String> = Vec::new();
+            let mut publisher =
+                crate::generation_lane::image_adapter::AttemptImageAttemptPublisher::new(
+                    api,
+                    settings,
+                    job,
+                    &plan,
+                    backend,
+                    upscale_mult,
+                    attempt_stager.clone(),
+                );
+            crate::generation_lane::image_adapter::commit_image_generation_outcome(
+                lane_plan,
+                asset_writes,
+                warnings,
+                &mut publisher,
+            )
+            .await?;
+            Ok(())
+        },
+    )
+    .await;
+    if let Err(err) = execution_result {
+        crate::generation_lane::staging::handle_terminal_commit_error(&attempt_stager, &err);
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -1378,7 +1368,7 @@ pub(crate) fn extract_low_res_start_receipt_value(
 /// inline variants are appended and before the terminal POST. A provider report
 /// belongs to the asset's producing render; request settings and sidecars never
 /// stand in for engine observations.
-fn image_execution_receipt(
+pub(crate) fn image_execution_receipt(
     asset_writes: &[Value],
     image_count: usize,
     hash_artifact: impl Fn(&str, &str) -> WorkerResult<String>,
@@ -1409,7 +1399,8 @@ fn image_execution_receipt(
             .and_then(Value::as_str)
             .ok_or_else(|| WorkerError::InvalidPayload("completed image asset has no ID".into()))?;
         let relative = fact
-            .get("mediaPath")
+            .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .or_else(|| fact.get("mediaPath"))
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 WorkerError::InvalidPayload("completed image asset has no media path".into())
@@ -2092,8 +2083,9 @@ async fn generate_stub_stream(
         let raw_settings = stub_raw_settings(request);
         let (width, height) = (request.width, request.height);
         let project_path_for_task = project_path.to_owned();
+        let stager_for_task = crate::progress::current_attempt_stager();
         let fact = crate::load_progress::spawn_blocking(move || {
-            write_image_asset(
+            write_image_asset_staged(
                 &plan_for_task,
                 index,
                 seed,
@@ -2103,6 +2095,7 @@ async fn generate_stub_stream(
                 STUB_ADAPTER,
                 raw_settings,
                 &project_path_for_task,
+                stager_for_task.as_ref(),
             )
         })
         .await
@@ -2117,12 +2110,9 @@ async fn generate_stub_stream(
                 ProgressStage::Generating,
                 progress,
                 &format!("Generated image {}/{}.", index + 1, request.count),
-                // Full fact set on the per-image tick: this is the stub lane's
-                // `Image`-equivalent arm (the fact set JUST grew by this image), and
-                // the count tick is O(images), not O(images² · steps) — the next image's
-                // POST is what re-streams it. Kept as `streaming_result` so the durable
-                // row keeps every accumulated write.
-                Some(streaming_result(plan, asset_writes)),
+                // SW-7059 (§4.4): never stream staged `assetWrites` during `Running`;
+                // outputs become public only at authoritative terminal `Completed` commit.
+                Some(slim_step_result(plan)),
                 backend,
             ),
         )
@@ -2152,7 +2142,7 @@ pub(crate) struct ImagePlan {
     /// set is 11 and a pose set is the pose count (sc-3030) — the generation set's
     /// `count`/`expectedCount` reflect this so the gallery streams against the real
     /// total, not the requested `count`.
-    image_count: u32,
+    pub(crate) image_count: u32,
     /// The job's raw `payload_json`, or `None` when nothing should be embedded (epic 15945,
     /// sc-15948). One field for both halves of the decision, resolved ONCE per job by
     /// [`workflow_source`], so the two write seams that read it cannot disagree about whether the
@@ -3054,7 +3044,10 @@ fn moss_input_parents(request: &ImageRequest) -> WorkerResult<Vec<String>> {
 
 /// Save image `index` (its engine `pixels`, 3- or 4-channel) under `assets/images/` and return the
 /// flat fact the API turns into an indexed asset (every key here is consumed by
-/// `build_image_sidecar_parts`). Shared by the stub and real paths.
+/// `build_image_sidecar_parts`). Direct callers without an attempt stager write straight to
+/// `mediaPath`; generation-lane attempts call [`write_image_asset_staged`] so outputs stay
+/// confined inside `<project>/.staging/attempts/<job_id>/<attempt_id>/` until terminal commit.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_image_asset(
     plan: &ImagePlan,
@@ -3064,8 +3057,39 @@ pub(crate) fn write_image_asset(
     height: u32,
     pixels: Vec<u8>,
     adapter: &str,
+    raw_settings: JsonObject,
+    project_path: &Path,
+) -> WorkerResult<JsonObject> {
+    write_image_asset_staged(
+        plan,
+        index,
+        seed,
+        width,
+        height,
+        pixels,
+        adapter,
+        raw_settings,
+        project_path,
+        None,
+    )
+}
+
+/// Like [`write_image_asset`], but when `stager` is `Some`, writes the PNG into the attempt's
+/// private staging tree (`.staging/attempts/<job_id>/<attempt_id>/<media_rel>`) and stamps
+/// `stagedMediaPath` on the returned fact while leaving public `assets/images/...` untouched until
+/// authoritative terminal commit (`SW-7059` / APP-5 / §4.4).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_image_asset_staged(
+    plan: &ImagePlan,
+    index: usize,
+    seed: impl Into<Option<i64>>,
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    adapter: &str,
     mut raw_settings: JsonObject,
     project_path: &Path,
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<JsonObject> {
     let seed = seed.into();
     let request = &plan.request;
@@ -3164,10 +3188,19 @@ pub(crate) fn write_image_asset(
         index + 1
     );
     let media_rel = format!("assets/images/{}/{filename}", plan.genset_id);
-    let media_path = project_path.join(&media_rel);
-    if let Some(parent) = media_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    let (staged_media_rel, media_path) = if let Some(stager) = stager {
+        let (staged_rel, staged_abs) = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&media_rel)?;
+        (Some(staged_rel), staged_abs)
+    } else {
+        let public_path = project_path.join(&media_rel);
+        if let Some(parent) = public_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        (None, public_path)
+    };
     let temp_path = media_path.with_extension("tmp.png");
     // The one funnel every generated image goes through, and therefore the one place the sanitized
     // workflow needs embedding (epic 15945, sc-15948). `None` — embedding off, or no payload to
@@ -3326,6 +3359,12 @@ pub(crate) fn write_image_asset(
     if let Some(composition) = &request.ref_mod_composition {
         fact.insert("refModComposition".into(), json!(composition));
     }
+    if let Some(staged_rel) = staged_media_rel {
+        fact.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_rel),
+        );
+    }
     Ok(fact)
 }
 
@@ -3397,7 +3436,8 @@ async fn apply_inline_upscale(
         check_cancel(api, &job.id, "Image upscale canceled by user.").await?;
 
         let media_rel = base_fact
-            .get("mediaPath")
+            .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .or_else(|| base_fact.get("mediaPath"))
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 WorkerError::InvalidPayload("upscale source asset missing mediaPath".to_owned())
@@ -3430,7 +3470,7 @@ async fn apply_inline_upscale(
                     "Upscaling image {}/{total} {factor}x with {engine_id}.",
                     i + 1
                 ),
-                Some(streaming_result(plan, asset_writes)),
+                Some(slim_step_result(plan)),
                 backend,
             ),
         )
@@ -3456,8 +3496,9 @@ async fn apply_inline_upscale(
         let base_fact_for_task = base_fact.clone();
         let engine_for_task = engine_id.to_owned();
         let project_path_for_task = project_path.to_owned();
+        let stager_for_task = crate::progress::current_attempt_stager();
         let mut fact = crate::load_progress::spawn_blocking(move || {
-            write_upscaled_asset(
+            write_upscaled_asset_staged(
                 &plan_for_task,
                 &base_fact_for_task,
                 &upscaled,
@@ -3467,6 +3508,7 @@ async fn apply_inline_upscale(
                 softness,
                 None,
                 &project_path_for_task,
+                stager_for_task.as_ref(),
             )
         })
         .await
@@ -3517,7 +3559,8 @@ pub(crate) async fn apply_inline_iris_restore(
     for (i, base_fact) in base_facts.iter().enumerate() {
         check_cancel(api, &job.id, "Iris restoration canceled by user.").await?;
         let media_rel = base_fact
-            .get("mediaPath")
+            .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .or_else(|| base_fact.get("mediaPath"))
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 WorkerError::InvalidPayload("restoration source asset missing mediaPath".to_owned())
@@ -3535,7 +3578,7 @@ pub(crate) async fn apply_inline_iris_restore(
         .await
         .map_err(|error| crate::task_join_error("restoration source decode task", error))??;
 
-        let streaming = streaming_result(plan, asset_writes);
+        let streaming = slim_step_result(plan);
         let backend_label = backend.to_owned();
         let index = i + 1;
         update_job(
@@ -3582,8 +3625,9 @@ pub(crate) async fn apply_inline_iris_restore(
         let base_fact_for_task = base_fact.clone();
         let project_path_for_task = project_path.to_owned();
         let trained_model_for_task = trained_model.clone();
+        let stager_for_task = crate::progress::current_attempt_stager();
         let mut fact = crate::load_progress::spawn_blocking(move || {
-            write_upscaled_asset(
+            write_upscaled_asset_staged(
                 &plan_for_task,
                 &base_fact_for_task,
                 &outcome.image,
@@ -3593,6 +3637,7 @@ pub(crate) async fn apply_inline_iris_restore(
                 0.0,
                 Some((&outcome.plan, trained_model_for_task.as_deref())),
                 &project_path_for_task,
+                stager_for_task.as_ref(),
             )
         })
         .await
@@ -3611,8 +3656,36 @@ pub(crate) async fn apply_inline_iris_restore(
 /// fact, but a fresh `assetId`, the `_up{factor}x` file, the upscaled dimensions, a "(Nx upscaled)"
 /// display-name suffix, and a `rawAdapterSettings.upscale` record (so preset-restore reads it back).
 #[cfg(native_lane)]
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 fn write_upscaled_asset(
+    plan: &ImagePlan,
+    base_fact: &JsonObject,
+    upscaled: &image::RgbImage,
+    source_alpha: Option<&image::GrayImage>,
+    engine_id: &str,
+    factor: u8,
+    softness: f32,
+    iris: Option<(&gen_core_iris::restoration::RestorationPlan, Option<&str>)>,
+    project_path: &Path,
+) -> WorkerResult<JsonObject> {
+    write_upscaled_asset_staged(
+        plan,
+        base_fact,
+        upscaled,
+        source_alpha,
+        engine_id,
+        factor,
+        softness,
+        iris,
+        project_path,
+        None,
+    )
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+fn write_upscaled_asset_staged(
     plan: &ImagePlan,
     base_fact: &JsonObject,
     upscaled: &image::RgbImage,
@@ -3627,6 +3700,7 @@ fn write_upscaled_asset(
     // with the trained restoration model it ran, if any (sc-25688).
     iris: Option<(&gen_core_iris::restoration::RestorationPlan, Option<&str>)>,
     project_path: &Path,
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<JsonObject> {
     let request = &plan.request;
     let index = base_fact.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -3651,10 +3725,19 @@ fn write_upscaled_asset(
         index + 1
     );
     let media_rel = format!("assets/images/{}/{filename}", plan.genset_id);
-    let media_path = project_path.join(&media_rel);
-    if let Some(parent) = media_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    let (staged_media_rel, media_path) = if let Some(stager) = stager {
+        let (staged_rel, staged_abs) = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&media_rel)?;
+        (Some(staged_rel), staged_abs)
+    } else {
+        let public_path = project_path.join(&media_rel);
+        if let Some(parent) = public_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        (None, public_path)
+    };
     // The APPLIED pass, not the requested one. Hoisted above the write because two things now read
     // it: the embedded workflow (sc-15948) and the `rawAdapterSettings.upscale` record below, and a
     // shared image must not describe a different pass from the one the sidecar records.
@@ -3713,10 +3796,18 @@ fn write_upscaled_asset(
     raw_settings.insert("upscale".to_owned(), upscale_record);
 
     let mut fact = base_fact.clone();
-    // The base asset owns its provider stages; this fact records the child pass separately.
+    // The base asset owns its provider stages and its own stagedMediaPath; clear both before
+    // stamping the child upscaled pass.
     fact.remove("workerExecutionStages");
+    fact.remove(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY);
     fact.insert("assetId".to_owned(), json!(fresh_asset_id()));
     fact.insert("mediaPath".to_owned(), json!(media_rel));
+    if let Some(staged_rel) = staged_media_rel {
+        fact.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_rel),
+        );
+    }
     fact.insert("width".to_owned(), json!(width));
     fact.insert("height".to_owned(), json!(height));
     fact.insert("displayName".to_owned(), json!(display_name));
@@ -3771,7 +3862,7 @@ fn write_upscaled_asset(
 /// (`Image` / `Decoding` / `Loading` events and every terminal post), and the store
 /// (`jobs_store::merge_progress_result_accumulations`) restores an omitted accumulation
 /// from the previous stored result so a slim tick never regresses the durable row.
-fn streaming_result(plan: &ImagePlan, asset_writes: &[Value]) -> JsonObject {
+pub(crate) fn streaming_result(plan: &ImagePlan, asset_writes: &[Value]) -> JsonObject {
     let mut result = json!({
         "generationSetId": plan.genset_id,
         "expectedCount": plan.image_count,
@@ -3824,8 +3915,7 @@ fn job_prefix_kv_cache_records(asset_writes: &[Value]) -> Vec<Value> {
 ///
 /// Gated with its native image-job callers on macOS and the Candle lane so the default lane
 /// never dead-code warns.
-#[cfg(native_lane)]
-fn slim_step_result(plan: &ImagePlan) -> JsonObject {
+pub(crate) fn slim_step_result(plan: &ImagePlan) -> JsonObject {
     json!({
         "generationSetId": plan.genset_id,
         "expectedCount": plan.image_count,
@@ -3946,7 +4036,7 @@ pub(crate) async fn begin_image_cancel(
     job_id: &str,
     cancel: &CancelFlag,
     plan: &ImagePlan,
-    asset_writes: &[Value],
+    _asset_writes: &[Value],
     backend: &str,
 ) {
     cancel.cancel();
@@ -3958,7 +4048,7 @@ pub(crate) async fn begin_image_cancel(
             ProgressStage::Generating,
             0.0,
             "Cancelling — finishing the current image…",
-            Some(streaming_result(plan, asset_writes)),
+            Some(slim_step_result(plan)),
             backend,
         ),
     )
@@ -4111,7 +4201,7 @@ use tier_resolver::{
 #[cfg(native_lane)]
 mod adapters;
 #[cfg(native_lane)]
-mod artifact_resolution;
+pub(crate) mod artifact_resolution;
 #[cfg(native_lane)]
 mod candle;
 #[cfg(native_lane)]
@@ -4125,9 +4215,9 @@ mod load_policy;
 #[cfg(native_lane)]
 mod load_spec;
 #[cfg(native_lane)]
-mod memory;
+pub(crate) mod memory;
 #[cfg(native_lane)]
-mod metrics;
+pub(crate) mod metrics;
 #[cfg(native_lane)]
 mod mlx;
 #[cfg(native_lane)]
@@ -4135,7 +4225,7 @@ mod moss;
 #[cfg(native_lane)]
 mod quantization;
 #[cfg(native_lane)]
-mod render;
+pub(crate) mod render;
 #[cfg(native_lane)]
 mod routing;
 #[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
