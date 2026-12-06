@@ -4127,7 +4127,7 @@ impl MemoryAnchorStore {
     /// Two-anchor lookup for one model quant (`SW-7417`, `SW-7418`, `E1`, `D5`, `E7`).
     ///
     /// Reads both `regime_anchors` and `anchors`, never crosses transformer-variant / decoder
-    /// axes, skips overlay/reference rows, and NEVER consults loader-closure digests or currency
+    /// axes, skips overlay/LoRA rows, and NEVER consults loader-closure digests or currency
     /// (`E7`). Respects explicit [`AnchorRole`] annotations so no row can stand in for the other
     /// anchor.
     pub fn anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
@@ -4339,9 +4339,13 @@ impl<'a> ModelQuantAnchors<'a> {
     /// Derive a partly optimized composition between the resident and optimized anchors (`SW-7418`
     /// / `MMA-2`, `E1`, `AC1`).
     ///
-    /// Starts from the resident anchor (scaled to the request geometry) and takes each bounded
-    /// measure the request engages from the optimized anchor's measured phase, partitioning
-    /// multi-measure phase gaps by the model quant's `component_bytes` and `architecture_facts`.
+    /// Follows `REQUIREMENTS.md` E1 directly: starts from the resident anchor's phase
+    /// decomposition (charging exact component drops for `staged` / `transformer_window` and never
+    /// attributing untiled VAE decode activation savings to `staged`), and substitutes the
+    /// optimized anchor's measured bounded phase terms only for the bounded measures the
+    /// composition actually engages (accounting for un-windowed transformer residency carried into
+    /// decode/denoise when `transformer_window` is off), clamping each phase to `[opt, res]` at
+    /// matching geometry.
     ///
     /// Guarantees at the common geometry:
     /// * Resident composition -> resident anchor peak.
@@ -4370,140 +4374,149 @@ impl<'a> ModelQuantAnchors<'a> {
         let res_phases = res.scale_optimized_image_peak(&scale_req, facts)?;
         let opt_phases = opt.scale_optimized_image_peak(&scale_req, facts)?;
 
+        if res.id == opt.id {
+            return Some(opt_phases);
+        }
+
         let regime = request.regime;
         let opt_reg = opt.measured_regime;
         let res_reg = res.measured_regime;
 
-        let (req_w, req_h) = inference_canvas(&opt.provider, request.width, request.height);
-        let req_pixels = u128::from(req_w) * u128::from(req_h);
-        let batch = u128::from(request.batch.max(1));
+        let req_tiled = regime.decode_tile.is_some();
+        let req_attn = regime.attention_chunk_scores.is_some();
+        let req_win = regime.transformer_window.is_some();
 
-        // Helper: interpolate between `res_val` (0% saved) and `opt_val` (100% saved) by the
-        // engaged share `engaged_weight / total_weight`, staying strictly within `[lo, hi]`.
-        let interpolate = |res_val: u64, opt_val: u64, engaged_w: u128, total_w: u128| -> u64 {
-            if total_w == 0 || engaged_w == 0 {
-                return res_val;
-            }
-            if engaged_w >= total_w {
-                return opt_val;
-            }
-            if res_val >= opt_val {
-                let gap = u128::from(res_val - opt_val);
-                let saved = (gap * engaged_w) / total_w;
-                let value = u128::from(res_val).saturating_sub(saved);
-                u64::try_from(value)
-                    .unwrap_or(res_val)
-                    .clamp(opt_val, res_val)
+        // Exact endpoint matches guarantee E1's resident -> res_phases and optimized -> opt_phases
+        // invariants even when a lane drops conditioning via streaming/deferred load shape.
+        if regime.staged == opt_reg.staged
+            && req_tiled == opt_reg.decode_tiled
+            && req_attn == opt_reg.attention_chunked
+            && req_win == opt_reg.transformer_windowed
+            && regime.transformer_window.is_none_or(|w| w <= 1)
+        {
+            return Some(opt_phases);
+        }
+        if regime.staged == res_reg.staged
+            && req_tiled == res_reg.decode_tiled
+            && req_attn == res_reg.attention_chunked
+            && req_win == res_reg.transformer_windowed
+        {
+            return Some(res_phases);
+        }
+
+        let clamp_between = |value: u64, opt_val: u64, res_val: u64| -> u64 {
+            let (lo, hi) = if opt_val <= res_val {
+                (opt_val, res_val)
             } else {
-                // Defensive: if a noisy capture measured opt > res on one non-binding phase,
-                // keep the interpolated value bounded between [res_val, opt_val].
-                let gap = u128::from(opt_val - res_val);
-                let delta = (gap * engaged_w) / total_w;
-                let value = u128::from(res_val).saturating_add(delta);
-                u64::try_from(value)
-                    .unwrap_or(opt_val)
-                    .clamp(res_val, opt_val)
-            }
+                (res_val, opt_val)
+            };
+            value.clamp(lo, hi)
         };
 
+        let opt_transformer = if opt_reg.transformer_windowed {
+            windowed_transformer_bytes(components.transformer, Some(1), facts.transformer_blocks)
+        } else {
+            components.transformer
+        };
+        let req_transformer = windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        let extra_transformer_over_opt = req_transformer.saturating_sub(opt_transformer);
+        let transformer_drop_from_res = components.transformer.saturating_sub(req_transformer);
+
         // 1. Conditioning phase: staged residency drops non-conditioning weights.
-        let cond_staged_avail = !res_reg.staged && opt_reg.staged;
-        let conditioning = if cond_staged_avail && regime.staged {
+        let conditioning = if !res_reg.staged && opt_reg.staged && regime.staged {
             opt_phases.conditioning
         } else {
             res_phases.conditioning
         };
 
-        // 2. Denoise phase: staged residency + bounded attention + windowed transformer.
-        let mut den_total_w: u128 = 0;
-        let mut den_engaged_w: u128 = 0;
-        if !res_reg.staged && opt_reg.staged {
-            let w = u128::from(components.conditioning)
-                .saturating_add(u128::from(components.decoder))
-                .max(1);
-            den_total_w += w;
+        // 2. Denoise phase:
+        //    - When bounded attention is engaged (and measured by `opt`), substitute `opt`'s
+        //      measured bounded-attention denoise term and add back un-engaged residency
+        //      (`conditioning` when `!staged`, extra transformer blocks when not 1-window).
+        //    - Otherwise start from `res`'s denoise phase and charge only exact component drops
+        //      (`conditioning` when `staged`, transformer window drop when windowed).
+        let denoise = if !res_reg.attention_chunked && opt_reg.attention_chunked && req_attn {
+            let mut val = opt_phases.denoise;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            if opt_reg.transformer_windowed {
+                val = val.saturating_add(extra_transformer_over_opt);
+            }
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        } else if !opt_reg.attention_chunked
+            && !res_reg.transformer_windowed
+            && opt_reg.transformer_windowed
+            && req_win
+        {
+            let mut val = opt_phases.denoise;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            val = val.saturating_add(extra_transformer_over_opt);
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        } else if !opt_reg.attention_chunked
+            && !opt_reg.transformer_windowed
+            && !res_reg.staged
+            && opt_reg.staged
+        {
             if regime.staged {
-                den_engaged_w += w;
+                opt_phases.denoise
+            } else {
+                res_phases.denoise
             }
-        }
-        if !res_reg.attention_chunked && opt_reg.attention_chunked {
-            let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
-            let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
-            let stride = vae_scale * patch;
-            let img_tokens =
-                u128::from(req_w).div_ceil(stride) * u128::from(req_h).div_ceil(stride);
-            let prompt_tokens = u128::from(
-                request
-                    .conditioning_tokens
-                    .unwrap_or(DEFAULT_CONDITIONING_TOKENS),
-            );
-            let total_tokens = img_tokens + prompt_tokens;
-            let heads = u128::from(facts.attention_heads.unwrap_or(24).max(1));
-            let elem = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
-            let full_scores = heads * total_tokens * total_tokens * elem * batch;
-            let chunk_bytes = regime
-                .attention_chunk_scores
-                .map(|c| u128::from(c) * elem)
-                .unwrap_or(64 * 1024 * 1024 * elem);
-            let w = full_scores.saturating_sub(chunk_bytes).max(1);
-            den_total_w += w;
-            if regime.attention_chunk_scores.is_some() {
-                den_engaged_w += w;
+        } else {
+            let mut val = res_phases.denoise;
+            if !res_reg.staged && opt_reg.staged && regime.staged {
+                val = val.saturating_sub(components.conditioning);
             }
-        }
-        if !res_reg.transformer_windowed && opt_reg.transformer_windowed {
-            let win_bytes = windowed_transformer_bytes(
-                components.transformer,
-                regime.transformer_window.or(Some(1)),
-                facts.transformer_blocks,
-            );
-            let w = u128::from(components.transformer.saturating_sub(win_bytes)).max(1);
-            den_total_w += w;
-            if regime.transformer_window.is_some() {
-                den_engaged_w += w;
+            if !res_reg.transformer_windowed && req_win {
+                val = val.saturating_sub(transformer_drop_from_res);
             }
-        }
-        let denoise = interpolate(
-            res_phases.denoise,
-            opt_phases.denoise,
-            den_engaged_w,
-            den_total_w,
-        );
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        };
 
-        // 3. Decode phase: staged residency + tiled decode.
-        let mut dec_total_w: u128 = 0;
-        let mut dec_engaged_w: u128 = 0;
-        if !res_reg.staged && opt_reg.staged {
-            let w = u128::from(components.conditioning)
-                .saturating_add(u128::from(components.transformer))
-                .max(1);
-            dec_total_w += w;
+        // 3. Decode phase:
+        //    - When tiled decode is engaged (and measured by `opt`), substitute `opt`'s measured
+        //      tiled decode term and add back any un-engaged residency (`conditioning` when
+        //      `!staged`, and un-windowed transformer bytes carried into decode when
+        //      `transformer_window` is off).
+        //    - When tiled decode is OFF, start from `res`'s untiled decode phase and subtract only
+        //      exact component drops (`conditioning` when `staged`, transformer window drop when
+        //      windowed) — NEVER attributing untiled VAE decode activation savings to `staged`.
+        let decode = if !res_reg.decode_tiled && opt_reg.decode_tiled && req_tiled {
+            let mut val = opt_phases.decode;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            if opt_reg.transformer_windowed {
+                val = val.saturating_add(extra_transformer_over_opt);
+            }
+            clamp_between(val, opt_phases.decode, res_phases.decode)
+        } else if !opt_reg.decode_tiled
+            && !opt_reg.transformer_windowed
+            && !res_reg.staged
+            && opt_reg.staged
+        {
             if regime.staged {
-                dec_engaged_w += w;
+                opt_phases.decode
+            } else {
+                res_phases.decode
             }
-        }
-        if !res_reg.decode_tiled && opt_reg.decode_tiled {
-            let elem = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
-            let latent_ch = u128::from(facts.latent_channels.unwrap_or(16).max(1));
-            let tile = regime.decode_tile.unwrap_or(DecodeTile {
-                edge: 256,
-                overlap: 64,
-            });
-            let tile_px = u128::from(tile.edge).saturating_mul(u128::from(tile.edge));
-            let full_dec = req_pixels * batch * latent_ch * elem;
-            let tiled_dec = tile_px.min(req_pixels) * batch * latent_ch * elem;
-            let w = full_dec.saturating_sub(tiled_dec).max(1);
-            dec_total_w += w;
-            if regime.decode_tile.is_some() {
-                dec_engaged_w += w;
+        } else {
+            let mut val = res_phases.decode;
+            if !res_reg.staged && opt_reg.staged && regime.staged {
+                val = val.saturating_sub(components.conditioning);
             }
-        }
-        let decode = interpolate(
-            res_phases.decode,
-            opt_phases.decode,
-            dec_engaged_w,
-            dec_total_w,
-        );
+            if !res_reg.transformer_windowed && req_win {
+                val = val.saturating_sub(transformer_drop_from_res);
+            }
+            clamp_between(val, opt_phases.decode, res_phases.decode)
+        };
 
         Some(AnchorDerivedPhases {
             conditioning,
@@ -5428,12 +5441,16 @@ impl MemoryAnchor {
     /// Extra component bytes loaded only by `mode` when `mode` differs from this anchor's measured
     /// mode (`SW-7418`, `E2`), or `0` when none is recorded.
     pub fn mode_component_bytes_for(&self, mode: &str) -> u64 {
-        if mode == self.mode {
+        let canonical = match mode {
+            "edit" => "edit_image",
+            other => other,
+        };
+        if canonical == self.mode {
             return 0;
         }
         self.mode_component_bytes
             .as_ref()
-            .and_then(|map| map.get(mode))
+            .and_then(|map| map.get(canonical).or_else(|| map.get(mode)))
             .copied()
             .unwrap_or(0)
     }
@@ -5777,10 +5794,7 @@ impl MemoryAnchor {
         derive_req.batch = batch;
         derive_req.conditioning_tokens = request.conditioning_tokens;
 
-        let base_phases = match self.derive_phase_peaks(&derive_req, components, facts) {
-            Some(phases) => phases,
-            None => self.derive_d5_progressive_image_peaks(&derive_req, components, facts)?,
-        };
+        let base_phases = self.derive_d5_progressive_image_peaks(&derive_req, components, facts)?;
 
         // Add cross-mode component bytes + reference activations + overlay bytes.
         let (req_w, req_h) = inference_canvas(&self.provider, request.width, request.height);
@@ -5867,6 +5881,12 @@ impl MemoryAnchor {
             inference_canvas(&self.provider, request.width, request.height);
         let regime = request.regime;
         let measured = self.measured_regime;
+        if (measured.decode_tiled && regime.decode_tile.is_none())
+            || (measured.attention_chunked && regime.attention_chunk_scores.is_none())
+            || (measured.transformer_windowed && regime.transformer_window.is_none())
+        {
+            return None;
+        }
 
         let conditioning = i128::from(components.conditioning);
         let transformer = i128::from(components.transformer);
@@ -5874,12 +5894,8 @@ impl MemoryAnchor {
         let everything = conditioning + transformer + decoder;
 
         let peaks = self.phase_active_peak_bytes;
-        let (cond_residue, den_residue, dec_residue) = if measured.staged {
-            (
-                (i128::from(peaks.conditioning) - conditioning).max(0),
-                (i128::from(peaks.denoise) - transformer).max(0),
-                (i128::from(peaks.decode) - decoder).max(0),
-            )
+        let (cond_base, den_base, dec_base) = if measured.staged {
+            (conditioning, transformer, decoder)
         } else {
             let cond_base = if i128::from(peaks.conditioning) >= everything {
                 everything
@@ -5898,12 +5914,11 @@ impl MemoryAnchor {
             } else {
                 decoder
             };
-            (
-                (i128::from(peaks.conditioning) - cond_base).max(0),
-                (i128::from(peaks.denoise) - den_base).max(0),
-                (i128::from(peaks.decode) - dec_base).max(0),
-            )
+            (cond_base, den_base, dec_base)
         };
+        let cond_residue = (i128::from(peaks.conditioning) - cond_base).max(0);
+        let den_residue = (i128::from(peaks.denoise) - den_base).max(0);
+        let dec_residue = (i128::from(peaks.decode) - dec_base).max(0);
 
         let batch = i128::from(request.batch.max(1));
         let anchor_pixels = i128::from(anchor_width) * i128::from(anchor_height);
@@ -5939,11 +5954,24 @@ impl MemoryAnchor {
             regime.transformer_window,
             facts.transformer_blocks,
         ));
+        let dit_drop = transformer - windowed_transformer;
         let (request_cond, request_den, request_dec) = if regime.staged {
             (conditioning, windowed_transformer, decoder)
         } else {
-            let all = conditioning + windowed_transformer + decoder;
-            (all, all, all)
+            // Progressive fallback: never re-add components that were not subtracted from `peaks`.
+            (
+                if cond_base == everything {
+                    (cond_base - dit_drop).max(0)
+                } else {
+                    cond_base
+                },
+                (den_base - dit_drop).max(0),
+                if dec_base == everything {
+                    (dec_base - dit_drop).max(0)
+                } else {
+                    dec_base
+                },
+            )
         };
 
         let cond_activation = scale_up(cond_residue * batch, conditioning_tokens, default_tokens);
@@ -5957,14 +5985,16 @@ impl MemoryAnchor {
         let den_activation = match score_bytes(anchor_width, anchor_height, default_tokens, 1) {
             Some(_) if measured.attention_chunked => scale_up(den_residue, linear_num, linear_den),
             Some(anchor_scores) => {
-                let non_score = den_residue - anchor_scores.min(den_residue);
+                let observed_scores = anchor_scores.min(den_residue);
+                let non_score = den_residue - observed_scores;
                 let unchunked_scores =
                     score_bytes(request_width, request_height, conditioning_tokens, batch)?;
+                let scaled_scores = scale_up(observed_scores, unchunked_scores, anchor_scores);
                 let score_term = match regime.attention_chunk_scores {
                     Some(chunk) => (i128::from(chunk)
                         * i128::from(facts.activation_dtype_width.unwrap_or(1)))
-                    .min(unchunked_scores),
-                    None => unchunked_scores,
+                    .min(scaled_scores),
+                    None => scaled_scores,
                 };
                 scale_up(non_score, linear_num, linear_den) + score_term
             }

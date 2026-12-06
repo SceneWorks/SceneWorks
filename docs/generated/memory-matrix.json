@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:5010dceebb6ab43d509f56b77b18983ce90d9f20a0165d38f45681c5e08e56b3",
+    "sceneWorksRevision": "source-tree:7595f8f1178323312114e5a00c79d50058902ac2d0c2db694ae65ba39a255fad",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "51648a018484e776c9a8cb6b543f977f7a3530431e4aeef18c5ea16dcae33e62"
+        "sha256": "1d6181f25560f6ecd7650da4b188679563ad9640029d1f089c4a64cfa4d01e82"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "8e722470b2c11ea15d18465662054469a60c8616bc417ecacbb4fdfbb1cf6ad1"
+        "sha256": "95ffed81195ce708d5f6f456b76519cdeb2d44bdcae8a0f77411f1f6f0d5a946"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -105,11 +105,11 @@
       },
       "anchorAdmissionImageCandle": {
         "path": "crates/sceneworks-worker/src/candle_memory_strategy.rs",
-        "sha256": "feadf97cd9aed5cff1c7115a75f1da4b2daf534d11c647d7925672eaa0371d02"
+        "sha256": "1a2ff2f3638cb1c10cc89bc7e3974bebca6da549331a7a30c439f591c343c18f"
       },
       "anchorExtractor": {
         "path": "scripts/extract-memory-anchors.mjs",
-        "sha256": "d775ea870b60cdcade81e547642ee4062b6e871ff196079de0617f4200bb969e"
+        "sha256": "d15a236e2e8e8e8c124b41fa32c39028884e5d5d94f5c945c99fbff6205936fb"
       }
     }
   },
@@ -235871,7 +235871,7 @@
       "residentPeakBytes": 51906609152,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 115112985289,
+      "minimumBytes": 51906609152,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#regime:bernini_image:candle:q4:base:base:resident:bernini-image-q4-candle-dual-expert-ladder-v1:imc-13cc08ced747839da4ae",
       "residentDerivedOptimizedBytes": null,
@@ -235889,7 +235889,7 @@
       "residentPeakBytes": 75193384960,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 138399761097,
+      "minimumBytes": 75193384960,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#regime:bernini_image:candle:q8:base:base:resident:bernini-image-q8-candle-dual-expert-ladder-v1:imc-169a240de7158bdaf37f",
       "residentDerivedOptimizedBytes": null,
@@ -236699,7 +236699,7 @@
       "residentPeakBytes": 67965431504,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 35782247782,
+      "minimumBytes": 33714890166,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
       "residentDerivedOptimizedBytes": null,
@@ -238859,7 +238859,7 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 38842117727,
+      "minimumBytes": 23353884672,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:bf16:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-c7d704ad8f171b58e07a",
       "residentDerivedOptimizedBytes": null,
@@ -238877,7 +238877,7 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 26441834188,
+      "minimumBytes": 13641973760,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q4:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-215411a72c14d4062c37",
       "residentDerivedOptimizedBytes": null,
@@ -238895,7 +238895,7 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 30378880460,
+      "minimumBytes": 17991467008,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
       "residentDerivedOptimizedBytes": null,
@@ -238913,7 +238913,7 @@
       "residentPeakBytes": 34421379492,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 38842117727,
+      "minimumBytes": 22499781647,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:mlx:bf16:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-c6b508ce5832fb4975ff",
       "residentDerivedOptimizedBytes": null,
@@ -238931,7 +238931,7 @@
       "residentPeakBytes": 16642609820,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 25879474570,
+      "minimumBytes": 12012498751,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:mlx:q4:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-9d33c53c03362408b0dc",
       "residentDerivedOptimizedBytes": null,
@@ -238949,7 +238949,7 @@
       "residentPeakBytes": 23673049756,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 30378956679,
+      "minimumBytes": 18377098956,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:mlx:q8:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-128c3aa0f2224ab6c72e",
       "residentDerivedOptimizedBytes": null,
@@ -239021,7 +239021,7 @@
       "residentPeakBytes": 37397958484,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 39252755720,
+      "minimumBytes": 22930683352,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1:mlx:bf16:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-eb5ea9b2c2b9f8ca000e",
       "residentDerivedOptimizedBytes": null,
@@ -239039,7 +239039,7 @@
       "residentPeakBytes": 17304495396,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 26314627174,
+      "minimumBytes": 12429610987,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1:mlx:q4:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-e0fa226b85943407caf2",
       "residentDerivedOptimizedBytes": null,
@@ -239057,7 +239057,7 @@
       "residentPeakBytes": 24334935460,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 30814109283,
+      "minimumBytes": 19038984660,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#qwen_image_2_1:mlx:q8:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-f2821e51ea2feb7865aa",
       "residentDerivedOptimizedBytes": null,
@@ -241143,11 +241143,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
-      "optimizedPeakBytes": 27417116672,
-      "minimumBytes": 27417116672,
-      "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
+      "optimizedAnchorId": null,
+      "optimizedPeakBytes": null,
+      "minimumBytes": null,
+      "minimumBasis": "none",
+      "minimumSource": null,
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -241251,11 +241251,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "wan_2_2:candle:bf16:base:base:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-db5cb0e04263aef07197",
-      "optimizedPeakBytes": 14375976960,
-      "minimumBytes": 14375976960,
-      "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#wan_2_2:candle:bf16:base:base:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-db5cb0e04263aef07197",
+      "optimizedAnchorId": null,
+      "optimizedPeakBytes": null,
+      "minimumBytes": null,
+      "minimumBasis": "none",
+      "minimumSource": null,
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -241269,11 +241269,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "wan_2_2:candle:q4:base:base:sc-19223-wan2-2-ti2v-5b-candle-q4-sequential-load-v1:imc-99d76fe136dbb43a92b8",
-      "optimizedPeakBytes": 12027166720,
-      "minimumBytes": 12027166720,
-      "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#wan_2_2:candle:q4:base:base:sc-19223-wan2-2-ti2v-5b-candle-q4-sequential-load-v1:imc-99d76fe136dbb43a92b8",
+      "optimizedAnchorId": null,
+      "optimizedPeakBytes": null,
+      "minimumBytes": null,
+      "minimumBasis": "none",
+      "minimumSource": null,
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -241287,11 +241287,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-      "optimizedPeakBytes": 12362711040,
-      "minimumBytes": 12362711040,
-      "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+      "optimizedAnchorId": null,
+      "optimizedPeakBytes": null,
+      "minimumBytes": null,
+      "minimumBasis": "none",
+      "minimumSource": null,
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

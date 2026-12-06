@@ -320,10 +320,22 @@ impl MinimumProvider for ImageMinimumProvider {
         let reference_count = extract_image_reference_count(&model_id, ctx.payload);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
-        let mode = if matches!(ctx.job_type, JobType::ImageEdit) || reference_count > 0 {
-            "edit_image"
-        } else {
-            "text_to_image"
+        let mode: &str = match ctx
+            .payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some("edit") => "edit_image",
+            Some(explicit)
+                if explicit != "text_to_image"
+                    || (!matches!(ctx.job_type, JobType::ImageEdit) && reference_count == 0) =>
+            {
+                explicit
+            }
+            _ if matches!(ctx.job_type, JobType::ImageEdit) || reference_count > 0 => "edit_image",
+            _ => "text_to_image",
         };
 
         let mut scale_req = OptimizedImageScaleRequest::new(width, height);
@@ -981,7 +993,9 @@ fn extract_image_dimensions(payload: &JsonObject, model_id: &str) -> (u32, u32) 
 
 fn extract_image_reference_count(model_id: &str, payload: &JsonObject) -> u32 {
     if let Some(ids) = ordered_image_reference_ids_for_model(model_id, payload) {
-        return u32::try_from(ids.len()).unwrap_or(u32::MAX);
+        if !ids.is_empty() {
+            return u32::try_from(ids.len()).unwrap_or(u32::MAX);
+        }
     }
     let array_count = payload
         .get("referenceAssetIds")
@@ -1769,15 +1783,22 @@ mod tests {
             .expect("qwen_image edit_image minimum derives from t2i anchors without model dir")
             .clone();
         assert_eq!(t2i_min.basis, EvidenceBasis::Measured);
-        assert_eq!(edit_min.basis, EvidenceBasis::Measured);
+        assert_eq!(edit_min.basis, EvidenceBasis::AnchorDerived);
         assert!(
-            edit_min.minimum_bytes >= t2i_min.minimum_bytes,
-            "edit_image minimum ({}) must not be below text_to_image minimum ({})",
+            edit_min.minimum_bytes > t2i_min.minimum_bytes,
+            "edit_image minimum ({}) must strictly exceed text_to_image minimum ({}) per E2",
             edit_min.minimum_bytes,
             t2i_min.minimum_bytes
         );
 
         // 2. D5 interim path (`flux2_dev:candle:q4`, single staged `text_to_image` anchor).
+        let flux_t2i = json_obj(json!({
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+        }));
         let flux_edit = json_obj(json!({
             "model": "flux2_dev",
             "mode": "edit_image",
@@ -1786,7 +1807,17 @@ mod tests {
             "variant": "q4",
             "referenceImages": ["missing-file-never-opened.png"],
         }));
-        let flux_min = registry
+        let flux_t2i_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &flux_t2i,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("flux2_dev t2i derives D5 interim minimum without files")
+            .clone();
+        let flux_edit_min = registry
             .compute(&MinimumLookupContext::new(
                 &JobType::ImageGenerate,
                 &flux_edit,
@@ -1796,8 +1827,14 @@ mod tests {
             .resolved()
             .expect("flux2_dev edit_image derives D5 interim minimum from t2i anchor without files")
             .clone();
-        assert_eq!(flux_min.basis, EvidenceBasis::AnchorDerived);
-        assert!(flux_min.minimum_bytes > 0);
+        assert_eq!(flux_t2i_min.basis, EvidenceBasis::AnchorDerived);
+        assert_eq!(flux_edit_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            flux_edit_min.minimum_bytes > flux_t2i_min.minimum_bytes,
+            "flux2_dev edit_image minimum ({}) must strictly exceed text_to_image minimum ({})",
+            flux_edit_min.minimum_bytes,
+            flux_t2i_min.minimum_bytes
+        );
     }
 
     /// SW-7418 (MMA-2) AC3: a LoRA request adds the LoRA record's recorded `sizeBytes` (or

@@ -299,7 +299,7 @@ pub(super) fn synthesize_estimate_floors(
         // (`vram_gate::ladder_reserve_gb`), so nothing is added here beyond the request's own
         // runtime overlay and any cross-mode component bytes (E2).
         let derived = anchor.zip(regime).and_then(|(anchor, regime)| {
-            let mode_extra = anchor.mode_component_bytes_for(mode.mode.as_key());
+            let mode_extra = anchor.mode_component_bytes_for(mode.calibration_key.as_str());
             let pair = anchors.store.map(|store| {
                 store.anchors_for_model_quant(
                     &sceneworks_core::memory_anchor::ModelQuantKey::image(
@@ -310,7 +310,19 @@ pub(super) fn synthesize_estimate_floors(
                 )
             });
             let phases = pair
-                .filter(|p| p.resident.is_some() && p.optimized.is_some())
+                .filter(|p| {
+                    matches!(
+                        (p.resident, p.optimized),
+                        (Some(res), Some(opt))
+                            if res.id != opt.id
+                                && res.load_shape == anchor.load_shape
+                                && opt.load_shape == anchor.load_shape
+                                && res.provider == anchor.provider
+                                && opt.provider == anchor.provider
+                                && res.route == anchor.route
+                                && opt.route == anchor.route
+                    )
+                })
                 .and_then(|p| p.derive_between_anchors(&request(regime), components, anchors.facts))
                 .or_else(|| {
                     anchor.derive_phase_peaks(&request(regime), components, anchors.facts)

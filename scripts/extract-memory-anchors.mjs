@@ -797,7 +797,9 @@ export function classifyAnchorRole({
       ? true
       : regime === "resident"
         ? implementedMeasures.length === 0
-        : implementedMeasures.every((rung) => engaged.has(rung));
+        : implementedMeasures.length > 0
+          ? implementedMeasures.every((rung) => engaged.has(rung))
+          : isResident;
 
   if (isResident && isOptimized) return "resident_and_optimized";
   if (isResident) return "resident";

@@ -5562,12 +5562,26 @@ fn ac1_partly_optimized_composition_derives_between_resident_and_optimized_ancho
         let lo = res_derived.peak_bytes().min(opt_derived.peak_bytes());
         let hi = res_derived.peak_bytes().max(opt_derived.peak_bytes());
         let mid = partial_derived.peak_bytes();
+        assert_eq!(
+            opt_derived.peak_bytes(),
+            opt.measured_peak_bytes(),
+            "{}: optimized regime must return exact optimized anchor peak",
+            key.canonical_id()
+        );
+        if res.geometry.width == width && res.geometry.height == height {
+            assert_eq!(
+                res_derived.peak_bytes(),
+                res.measured_peak_bytes(),
+                "{}: resident regime must return exact resident anchor peak",
+                key.canonical_id()
+            );
+        }
         assert!(
             mid >= lo && mid <= hi,
             "{}: partial peak {mid} must lie between [{lo}, {hi}]",
             key.canonical_id()
         );
-        if res_derived.peak_bytes() > opt_derived.peak_bytes() {
+        if res_derived.peak_bytes() > opt_derived.peak_bytes() && !res.measured_regime.staged {
             assert!(
                 mid < res_derived.peak_bytes() && mid > opt_derived.peak_bytes(),
                 "{}: partial peak {mid} must sit strictly between opt={} and res={}",
@@ -5575,6 +5589,225 @@ fn ac1_partly_optimized_composition_derives_between_resident_and_optimized_ancho
                 opt_derived.peak_bytes(),
                 res_derived.peak_bytes()
             );
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) E1 regression guard (runs on macOS + Linux + Windows):
+/// directly verifies `ModelQuantAnchors::derive_between_anchors` across all five measured rungs
+/// of `krea_2_turbo:candle:q4` from `docs/calibration/sc-22657/candle-five-rung-falsification-sc-22667.json`
+/// (`resident`, `staged_residency`, `bounded_decode`, `bounded_attention`,
+/// `bounded_transformer_residency`), proving every rung is monotonic, bounded in `[opt, res]`,
+/// and brackets the measured phases without under-predicting `staged_residency` or
+/// `bounded_decode`.
+#[test]
+fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
+    let packaged = store();
+    let key = ModelQuantKey::image("krea_2_turbo", AnchorBackend::Candle, "q4");
+    let anchors = packaged.anchors_for_model_quant(&key);
+    assert!(
+        anchors.resident.is_some() && anchors.optimized.is_some(),
+        "krea_2_turbo:candle:q4 must carry both resident and optimized anchors"
+    );
+
+    // Contract component bytes and architecture facts from the sc-22667 Krea q4 fixture.
+    let contract_components = ComponentBytes {
+        conditioning: 2_765_258_240,
+        transformer: 8_454_706_328,
+        decoder: 507_570_124,
+    };
+    let contract_facts = ArchitectureFacts {
+        attention_heads: Some(48),
+        head_dim: Some(128),
+        transformer_blocks: Some(28),
+        patch_size: Some(2),
+        latent_channels: Some(16),
+        vae_spatial_scale: Some(8),
+        vae_temporal_scale: None,
+        activation_dtype_width: Some(2),
+    };
+
+    // Measured `[conditioning, denoise, decode]` bytes from sc-22667 (`coldStagedControl` for
+    // `staged_residency`, batch fragments for the other four rungs).
+    let rungs: [(&str, RequestRegime, [u64; 3], f64); 5] = [
+        (
+            "resident",
+            RequestRegime::resident(),
+            [12_726_566_912, 17_927_503_872, 25_177_358_336],
+            1.0 + CANDLE_ACTIVE_RECAPTURE_SPREAD,
+        ),
+        (
+            "staged_residency",
+            RequestRegime::staged(),
+            [3_694_133_248, 15_099_494_400, 22_349_348_864],
+            1.0,
+        ),
+        (
+            "bounded_decode",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: None,
+                transformer_window: None,
+            },
+            [3_702_521_856, 14_909_702_144, 9_239_003_136],
+            1.0,
+        ),
+        (
+            "bounded_attention",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: Some(134_217_728),
+                transformer_window: None,
+            },
+            [3_836_739_584, 11_118_051_328, 9_239_003_136],
+            1.0,
+        ),
+        (
+            "bounded_transformer_residency",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: Some(134_217_728),
+                transformer_window: Some(1),
+            },
+            [3_702_521_856, 4_038_066_176, 3_836_739_584],
+            1.0 + CANDLE_ACTIVE_RECAPTURE_SPREAD,
+        ),
+    ];
+
+    let res_peak = anchors.resident.unwrap().measured_peak_bytes();
+    let opt_peak = anchors.optimized.unwrap().measured_peak_bytes();
+    let mut prev_peak = u64::MAX;
+
+    for (label, regime, measured, peak_bound) in rungs {
+        let req = ImageDeriveRequest::new(1024, 1024, regime);
+        let derived = anchors
+            .derive_between_anchors(&req, contract_components, contract_facts)
+            .unwrap_or_else(|| panic!("{label}: derive_between_anchors must succeed"));
+        let derived_peak = derived.peak_bytes();
+        let measured_peak = measured.into_iter().max().unwrap();
+
+        assert!(
+            derived_peak >= opt_peak && derived_peak <= res_peak,
+            "{label}: derived peak {derived_peak} must lie in [{opt_peak}, {res_peak}]"
+        );
+        assert!(
+            derived_peak <= prev_peak,
+            "{label}: derived peak {derived_peak} must be monotonically non-increasing (prev {prev_peak})"
+        );
+        prev_peak = derived_peak;
+
+        assert!(
+            (derived_peak as f64) * peak_bound >= measured_peak as f64,
+            "{label}: derived peak {derived_peak} (x{peak_bound}) under-predicts measured {measured_peak}"
+        );
+
+        // Specifically guard against the old decode under-prediction on `staged_residency` and
+        // `bounded_decode` (and `bounded_attention`).
+        if matches!(
+            label,
+            "staged_residency" | "bounded_decode" | "bounded_attention"
+        ) {
+            assert!(
+                derived.decode >= measured[2],
+                "{label}: derived decode {} must bracket measured decode {}",
+                derived.decode,
+                measured[2]
+            );
+            assert!(
+                derived.denoise >= measured[1],
+                "{label}: derived denoise {} must bracket measured denoise {}",
+                derived.denoise,
+                measured[1]
+            );
+        }
+
+        // Store-only (files-free) derivation must also stay monotonic and bracket `staged_residency`
+        // and `bounded_decode`.
+        let store_derived = anchors
+            .derive_between_anchors_from_store(&req)
+            .unwrap_or_else(|| panic!("{label}: derive_between_anchors_from_store must succeed"));
+        assert!(
+            store_derived.peak_bytes() >= opt_peak && store_derived.peak_bytes() <= res_peak,
+            "{label}: store-derived peak {} must lie in [{opt_peak}, {res_peak}]",
+            store_derived.peak_bytes()
+        );
+        if matches!(label, "staged_residency" | "bounded_decode") {
+            assert!(
+                store_derived.decode >= measured[2],
+                "{label}: store-derived decode {} must bracket measured decode {}",
+                store_derived.decode,
+                measured[2]
+            );
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) invariant: across the entire packaged anchor store, NO model quant's derived
+/// anchor-geometry minimum may ever exceed its own measured resident (or base) peak.
+#[test]
+fn packaged_store_cell_minimums_never_exceed_resident_peaks() {
+    let packaged = store();
+    let mut keys: BTreeMap<String, &MemoryAnchor> = BTreeMap::new();
+    for anchor in packaged
+        .anchors
+        .iter()
+        .chain(packaged.regime_anchors.iter())
+    {
+        if anchor.overlay.is_some() || anchor.regime == Some(AnchorRegime::Lora) {
+            continue;
+        }
+        keys.entry(anchor.canonical_model_quant_id())
+            .or_insert(anchor);
+    }
+    assert!(!keys.is_empty());
+
+    for (quant_id, anchor) in keys {
+        let key = ModelQuantKey {
+            model_id: &anchor.model_id,
+            backend: anchor.backend,
+            tier: &anchor.tier,
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
+        };
+        let pair = packaged.anchors_for_model_quant(&key);
+        let summary = packaged.cell_minimum(&key);
+        if let Some(min_bytes) = summary.minimum_bytes {
+            if let Some(res) = pair.resident {
+                let same_geometry = pair
+                    .optimized
+                    .is_none_or(|opt| opt.geometry == res.geometry);
+                if same_geometry {
+                    assert!(
+                        min_bytes <= res.measured_peak_bytes(),
+                        "{quant_id}: cell_minimum ({min_bytes}) exceeds measured resident peak ({}) [basis={:?}, source={:?}]",
+                        res.measured_peak_bytes(),
+                        summary.basis,
+                        summary.source_anchor_id,
+                    );
+                }
+            }
+            if summary.basis == CellMinimumBasis::AnchorDerived {
+                if let Some(base) = pair.resident.or(pair.interim_source) {
+                    assert!(
+                        min_bytes <= base.measured_peak_bytes(),
+                        "{quant_id}: D5 interim minimum ({min_bytes}) exceeds source anchor peak ({}) [source={}]",
+                        base.measured_peak_bytes(),
+                        base.id,
+                    );
+                }
+            }
         }
     }
 }

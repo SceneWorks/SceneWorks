@@ -146,26 +146,26 @@ function deriveImagePhaseSplitProgressive(anchor, width, height, regime, compone
   const everything = conditioning + transformer + decoder;
 
   const peaks = anchor.phaseActivePeakBytes;
-  let condResidue;
-  let denResidue;
-  let decResidue;
+  let condBase;
+  let denBase;
+  let decBase;
   if (measured.staged) {
-    condResidue = bigMax(0n, BigInt(peaks.conditioning) - conditioning);
-    denResidue = bigMax(0n, BigInt(peaks.denoise) - transformer);
-    decResidue = bigMax(0n, BigInt(peaks.decode) - decoder);
+    condBase = conditioning;
+    denBase = transformer;
+    decBase = decoder;
   } else {
-    const condBase = BigInt(peaks.conditioning) >= everything ? everything : conditioning;
-    const denBase =
+    condBase = BigInt(peaks.conditioning) >= everything ? everything : conditioning;
+    denBase =
       BigInt(peaks.denoise) >= everything
         ? everything
         : BigInt(peaks.denoise) >= conditioning + transformer
           ? conditioning + transformer
           : transformer;
-    const decBase = BigInt(peaks.decode) >= everything ? everything : decoder;
-    condResidue = bigMax(0n, BigInt(peaks.conditioning) - condBase);
-    denResidue = bigMax(0n, BigInt(peaks.denoise) - denBase);
-    decResidue = bigMax(0n, BigInt(peaks.decode) - decBase);
+    decBase = BigInt(peaks.decode) >= everything ? everything : decoder;
   }
+  const condResidue = bigMax(0n, BigInt(peaks.conditioning) - condBase);
+  const denResidue = bigMax(0n, BigInt(peaks.denoise) - denBase);
+  const decResidue = bigMax(0n, BigInt(peaks.decode) - decBase);
 
   return scaleImageResidues({
     anchorW,
@@ -179,6 +179,7 @@ function deriveImagePhaseSplitProgressive(anchor, width, height, regime, compone
     condResidue,
     denResidue,
     decResidue,
+    phaseBases: { condBase, denBase, decBase },
   });
 }
 
@@ -194,9 +195,12 @@ function scaleImageResidues({
   condResidue,
   denResidue,
   decResidue,
+  phaseBases = null,
 }) {
   const conditioning = BigInt(components.conditioning);
+  const transformer = BigInt(components.transformer);
   const decoder = BigInt(components.decoder);
+  const everything = conditioning + transformer + decoder;
   const batch = 1n;
   const anchorPixels = BigInt(anchorW) * BigInt(anchorH);
   const requestPixels = BigInt(reqW) * BigInt(reqH);
@@ -221,13 +225,27 @@ function scaleImageResidues({
     regime.transformerWindow,
     facts.transformerBlocks ?? null,
   );
-  const [reqCond, reqDen, reqDec] = regime.staged
-    ? [conditioning, windowedTransformer, decoder]
-    : [
-        conditioning + windowedTransformer + decoder,
-        conditioning + windowedTransformer + decoder,
-        conditioning + windowedTransformer + decoder,
-      ];
+  const ditDrop = transformer - windowedTransformer;
+  let reqCond;
+  let reqDen;
+  let reqDec;
+  if (regime.staged) {
+    reqCond = conditioning;
+    reqDen = windowedTransformer;
+    reqDec = decoder;
+  } else if (phaseBases != null) {
+    // Progressive fallback: never re-add components that were not subtracted from `peaks`.
+    reqCond =
+      phaseBases.condBase === everything ? bigMax(0n, phaseBases.condBase - ditDrop) : phaseBases.condBase;
+    reqDen = bigMax(0n, phaseBases.denBase - ditDrop);
+    reqDec =
+      phaseBases.decBase === everything ? bigMax(0n, phaseBases.decBase - ditDrop) : phaseBases.decBase;
+  } else {
+    const all = conditioning + windowedTransformer + decoder;
+    reqCond = all;
+    reqDen = all;
+    reqDec = all;
+  }
 
   const condAct = scaleUp(condResidue * batch, conditioningTokens, defaultTokens);
 
@@ -242,14 +260,16 @@ function scaleImageResidues({
   if (anchorScores != null && measured.attentionChunked) {
     denAct = scaleUp(denResidue, linearNum, linearDen);
   } else if (anchorScores != null) {
-    const nonScore = denResidue - bigMin(anchorScores, denResidue);
+    const observedScores = bigMin(anchorScores, denResidue);
+    const nonScore = denResidue - observedScores;
     const unchunkedScores = scoreBytes(reqW, reqH, conditioningTokens, batch);
     if (unchunkedScores == null) return null;
+    const scaledScores = scaleUp(observedScores, unchunkedScores, anchorScores);
     const elem = BigInt(facts.activationDtypeWidth || 1);
     const scoreTerm =
       regime.attentionChunkScores != null
-        ? bigMin(regime.attentionChunkScores * elem, unchunkedScores)
-        : unchunkedScores;
+        ? bigMin(regime.attentionChunkScores * elem, scaledScores)
+        : scaledScores;
     denAct = scaleUp(nonScore, linearNum, linearDen) + scoreTerm;
   } else {
     const linear = scaleUp(denResidue, requestPixels * batch, anchorPixels);
@@ -399,39 +419,67 @@ export function indexModelQuantAnchors(store) {
     return entry;
   };
 
-  for (const anchor of [...(store?.anchors ?? []), ...(store?.regimeAnchors ?? [])]) {
-    if (anchor.overlay != null || anchor.regime === "lora") continue;
-    const entry = getOrCreate(anchor);
-    if (anchor.regime == null && entry.interimSource === null) {
-      entry.interimSource = anchor;
+  const isEligible = (anchor) => anchor.overlay == null && anchor.regime !== "lora";
+
+  const isFullyOptimized = (anchor) => {
+    if (anchor.anchorRole != null) {
+      return anchor.anchorRole === "optimized" || anchor.anchorRole === "resident_and_optimized";
     }
-    const role = anchor.anchorRole;
-    if (role === "resident") {
-      if (entry.resident === null || anchor.regime === "resident") {
-        entry.resident = anchor;
-      }
-    } else if (role === "optimized") {
-      if (entry.optimized === null || anchor.regime === "optimized") {
-        entry.optimized = anchor;
-      }
-    } else if (role === "resident_and_optimized") {
-      if (entry.resident === null) entry.resident = anchor;
-      if (entry.optimized === null) entry.optimized = anchor;
-    } else if (role === "interim") {
-      if (entry.interimSource === null) entry.interimSource = anchor;
-    } else {
-      // Fallback for synthetic fixtures omitting `anchorRole`.
-      if (anchor.regime === "optimized") {
-        entry.optimized = anchor;
-      } else if (
-        anchor.regime === "resident" ||
-        (!anchor.measuredRegime?.decodeTiled &&
-          !anchor.measuredRegime?.attentionChunked &&
+    return (
+      anchor.regime === "optimized" ||
+      Boolean(
+        anchor.measuredRegime?.decodeTiled &&
+          anchor.measuredRegime?.transformerWindowed &&
+          anchor.measuredRegime?.attentionChunked &&
+          anchor.measuredRegime?.staged,
+      )
+    );
+  };
+
+  const isTrueResident = (anchor) => {
+    if (anchor.anchorRole != null) {
+      return anchor.anchorRole === "resident" || anchor.anchorRole === "resident_and_optimized";
+    }
+    return (
+      anchor.regime === "resident" ||
+      Boolean(
+        !anchor.measuredRegime?.decodeTiled &&
           !anchor.measuredRegime?.transformerWindowed &&
-          (!anchor.measuredRegime?.staged || anchor.stagedResidencyUnconditional))
-      ) {
-        if (entry.resident === null) entry.resident = anchor;
-      }
+          !anchor.measuredRegime?.attentionChunked &&
+          (!anchor.measuredRegime?.staged ||
+            anchor.stagedResidencyUnconditional ||
+            anchor.stagedResidencyStructurallyNotApplicable),
+      )
+    );
+  };
+
+  // Match `MemoryAnchorStore::anchors_for_model_quant` precedence exactly:
+  // 1. `regimeAnchors` first for `optimized` and `resident`.
+  for (const anchor of store?.regimeAnchors ?? []) {
+    if (!isEligible(anchor)) continue;
+    const entry = getOrCreate(anchor);
+    if (entry.optimized === null && isFullyOptimized(anchor)) {
+      entry.optimized = anchor;
+    }
+    if (entry.resident === null && isTrueResident(anchor)) {
+      entry.resident = anchor;
+    }
+  }
+
+  // 2. `anchors` fallback for `optimized` and `resident`, plus `interimSource` filter.
+  for (const anchor of store?.anchors ?? []) {
+    if (!isEligible(anchor)) continue;
+    const entry = getOrCreate(anchor);
+    if (entry.optimized === null && isFullyOptimized(anchor)) {
+      entry.optimized = anchor;
+    }
+    if (entry.resident === null && isTrueResident(anchor)) {
+      entry.resident = anchor;
+    }
+    const isInterim =
+      anchor.anchorRole != null ? anchor.anchorRole === "interim" : !isFullyOptimized(anchor);
+    if (entry.interimSource === null && isInterim) {
+      entry.interimSource = anchor;
     }
   }
 

@@ -12111,7 +12111,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "krea-2-turbo-bf16-cuda-phase-curves-v1",
       "fixture": "fresh-five-rung-krea-bf16-768-seed16402-step2-optimized",
       "strategy": {
@@ -12143,7 +12143,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "krea-2-turbo-q8-cuda-phase-curves-v1",
       "fixture": "fresh-five-rung-krea-q8-768-seed16402-step2-optimized",
       "strategy": {

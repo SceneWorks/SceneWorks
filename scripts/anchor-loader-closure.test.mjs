@@ -916,7 +916,10 @@ test("an engineId the anchor plan does not measure that model under is refused",
   // about ABSENCE, so it is driven from the shipped plan with one lane's rows removed — asserted to
   // have been present, so the removal is real and the case cannot go vacuous a third time.
   const withoutLane = Object.fromEntries(
-    Object.entries(plan).filter(([key]) => !(key.startsWith("sdxl:") && key.endsWith(":candle"))),
+    Object.entries(plan).filter(([key]) => {
+      const parts = key.split(":");
+      return !(parts[0] === "sdxl" && parts[2] === "candle");
+    }),
   );
   assert.ok(
     Object.keys(plan).length > Object.keys(withoutLane).length,

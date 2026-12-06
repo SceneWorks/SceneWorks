@@ -820,22 +820,50 @@ export function resolveModelQuantFacts({
   if (componentBytes === null && model) {
     const downloads = (model.downloads ?? []).filter((d) => downloadMatchesBackend(d, backend));
     const tierDownloads = downloads.filter((d) => !d.coRequisite && downloadMatchesTier(d, tier));
-    const fallbackDownloads =
-      tierDownloads.length > 0
-        ? tierDownloads
-        : downloads.filter((d) => !d.coRequisite);
-    const primaryTotal = fallbackDownloads.reduce((acc, d) => acc + downloadSizeBytes(d), 0);
+    let primaryTotal = 0;
+    let tierRatio = 1.0;
+
+    if (tierDownloads.length > 0) {
+      primaryTotal = tierDownloads.reduce((acc, d) => acc + downloadSizeBytes(d), 0);
+    } else {
+      // Check whether another backend publishes an exact bundle for this tier (e.g. `bernini` /
+      // `bernini_image` ship quantized q4/q8 bundles on macOS while Candle quantizes the dense
+      // bundle on the fly). Pick one matching download rather than summing across platforms.
+      const crossBackendMatch = (model.downloads ?? []).find(
+        (d) => !d.coRequisite && downloadMatchesTier(d, tier) && downloadSizeBytes(d) > 0,
+      );
+      if (crossBackendMatch) {
+        primaryTotal = downloadSizeBytes(crossBackendMatch);
+      } else {
+        // Only fall back to unvarianted (dense) downloads for this backend — NEVER sum multi-tier
+        // varianted downloads or assign a dense download verbatim to a quantized tier.
+        const unvariantedDownloads = downloads.filter((d) => !d.coRequisite && !d.variant);
+        if (unvariantedDownloads.length > 0) {
+          const denseTotal = unvariantedDownloads.reduce((acc, d) => acc + downloadSizeBytes(d), 0);
+          if (tier === "bf16" || tier === "fp16" || tier === "fp32") {
+            primaryTotal = denseTotal;
+          } else if (tier === "q8") {
+            primaryTotal = denseTotal;
+            tierRatio = 0.55;
+          } else if (tier === "q4") {
+            primaryTotal = denseTotal;
+            tierRatio = 0.30;
+          }
+        }
+      }
+    }
+
     if (primaryTotal > 0) {
       if (family === "sensenova-u1") {
         // Fused dual-path checkpoint: single unified backbone.
         componentBytes = {
           conditioning: 0,
-          transformer: primaryTotal,
+          transformer: Math.round(primaryTotal * tierRatio),
           decoder: 0,
         };
       } else {
         const decoderBytes = Math.min(profile.decoderBytes, Math.floor(primaryTotal * 0.20));
-        const remainder = Math.max(0, primaryTotal - decoderBytes);
+        const remainder = Math.round(Math.max(0, primaryTotal - decoderBytes) * tierRatio);
         const conditioningShare =
           modelId === "sd3_5_medium"
             ? 0.70

@@ -386,8 +386,10 @@ fn every_planned_sdxl_row_cites_an_emittable_fingerprint() {
         if anchor["provider"] != json!(SDXL_ID) {
             continue;
         }
-        let (model_id, rest) = key.split_once(':').expect("anchor key shape");
-        let backend = rest.rsplit(':').next().expect("anchor key backend");
+        let mut parts = key.split(':');
+        let model_id = parts.next().expect("anchor key model");
+        let _tier = parts.next().expect("anchor key tier");
+        let backend = parts.next().expect("anchor key backend");
         let fingerprint = anchor["calibrationFingerprint"]
             .as_str()
             .expect("calibrationFingerprint is a string");

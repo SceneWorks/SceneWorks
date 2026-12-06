@@ -1056,7 +1056,9 @@ pub(crate) fn normalize_lora_entry(
         })
         .or_else(|| {
             if install_state == "installed" {
-                installed_path.as_deref().and_then(lora_path_size_bytes)
+                installed_path
+                    .as_deref()
+                    .and_then(sceneworks_core::safetensors::safetensors_dir_size_bytes)
             } else {
                 None
             }
@@ -1065,43 +1067,6 @@ pub(crate) fn normalize_lora_entry(
         object.insert("sizeBytes".to_owned(), json!(size_bytes));
     }
     Ok(lora)
-}
-
-fn lora_path_size_bytes(path: &FsPath) -> Option<u64> {
-    if path.is_file() {
-        return std::fs::metadata(path)
-            .ok()
-            .map(|meta| meta.len())
-            .filter(|len| *len > 0);
-    }
-    if !path.is_dir() {
-        return None;
-    }
-    fn walk(dir: &FsPath, depth: usize, total: &mut u64) {
-        if depth > 4 {
-            return;
-        }
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            if entry_path.is_dir() {
-                walk(&entry_path, depth + 1, total);
-            } else if entry_path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
-            {
-                if let Ok(meta) = std::fs::metadata(&entry_path) {
-                    *total = total.saturating_add(meta.len());
-                }
-            }
-        }
-    }
-    let mut total = 0u64;
-    walk(path, 0, &mut total);
-    (total > 0).then_some(total)
 }
 
 #[allow(clippy::result_large_err)]
