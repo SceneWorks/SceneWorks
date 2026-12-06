@@ -4257,6 +4257,59 @@ async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
         "image/jpeg"
     );
 
+    // A local edit may attest existing bytes without a workspace clone when
+    // the preview is already cached. A new thumbnail must refuse source-side
+    // staging even when the app config was redirected into the source.
+    let unchanged = selector("stable.mp4");
+    let config_root = settings.config_dir.clone();
+    let test_catalog_id = id.to_owned();
+    let source_for_edit = source.clone();
+    let stable_original = std::fs::read(&uncut).unwrap();
+    let stable_path = uncut.clone();
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let records_before = std::fs::read_dir(&source_for_edit).unwrap().count();
+        let mut attached = CatalogRegistry::new(config_root)
+            .open_attached(&test_catalog_id)
+            .unwrap();
+        let direct_edit =
+            |catalog: &mut sceneworks_core::catalog_store::Catalog, record: &Value, start, end| {
+                crate::catalogs::local_videos::edit_shot(
+                    &runtime,
+                    catalog,
+                    &source_for_edit,
+                    serde_json::from_value(json!({
+                        "recordId": record["id"],
+                        "expectedContentHash": record["metadata"]["acquisition"]["contentHash"],
+                        "operation":"trim","start":{"frame":start},"end":{"frame":end}
+                    }))
+                    .unwrap(),
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+            };
+        assert!(matches!(
+            direct_edit(&mut attached, &unchanged, 1, 119),
+            Err(sceneworks_core::catalog_store::CatalogError::SourceOverlap)
+        ));
+        let cached = direct_edit(&mut attached, &unchanged, 0, 119).unwrap();
+        let cached = serde_json::to_value(attached.record_by_id(&cached).unwrap()).unwrap();
+        assert_eq!(cached["metadata"]["videoShot"]["endFrame"], 119);
+        let mut modified = stable_original.clone();
+        modified[20] ^= 1;
+        std::fs::write(&stable_path, modified).unwrap();
+        assert!(matches!(
+            direct_edit(&mut attached, &cached, 0, 118),
+            Err(sceneworks_core::catalog_store::CatalogError::ReviewOutOfDate)
+        ));
+        std::fs::write(&stable_path, stable_original).unwrap();
+        assert_eq!(
+            std::fs::read_dir(&source_for_edit).unwrap().count(),
+            records_before
+        );
+    })
+    .await
+    .unwrap();
+
     let (status, split) = request(
         app.clone(),
         "POST",
@@ -4345,6 +4398,63 @@ async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
     assert_eq!(kept["items"][0]["id"], added_id, "{kept}");
     assert_eq!(shot(&kept["items"][0])["endUs"], 750_000);
 
+    // A different source occupying the same relative path can have fewer shots.
+    // Restoring the first bytes must build all of its current shot rows, without
+    // reviving manual edits belonging to the earlier inventory generation.
+    std::fs::copy(&uncut, &cuts).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":1})
+        )
+        .await
+        .0,
+        StatusCode::OK,
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let active_for_cut_source = |page: &Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|record| {
+                source_path(record) == "nested/three-shots.mp4"
+                    && record["metadata"]["acquisition"]["availability"] == "available"
+            })
+            .map(|record| shot(record)["startUs"].as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let (_, interim) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    assert_eq!(active_for_cut_source(&interim), [0].into_iter().collect());
+    std::fs::write(&cuts, &original).unwrap();
+    for revision in [2, 3] {
+        assert_eq!(
+            request(
+                app.clone(),
+                "POST",
+                &format!("{prefix}/resume"),
+                json!({"expectedRevision":revision})
+            )
+            .await
+            .0,
+            StatusCode::OK,
+        );
+        wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+        let (_, returned) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+        assert_eq!(
+            active_for_cut_source(&returned),
+            [0, 500_000, 1_000_000].into_iter().collect()
+        );
+        assert!(!returned["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|record| record["id"] == added_id
+                && record["metadata"]["acquisition"]["availability"] == "available"));
+    }
+
     std::fs::copy(&uncut, &variable).unwrap();
     std::fs::remove_file(&cuts).unwrap();
     assert_eq!(
@@ -4352,7 +4462,7 @@ async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
             app.clone(),
             "POST",
             &format!("{prefix}/resume"),
-            json!({"expectedRevision":1})
+            json!({"expectedRevision":4})
         )
         .await
         .0,

@@ -4,6 +4,8 @@
 mod curation;
 mod inspect;
 
+#[cfg(test)]
+pub(crate) use curation::edit_shot;
 pub(crate) use curation::{catalog_record_video, edit_video_shot};
 
 use std::collections::{HashMap, HashSet};
@@ -13,7 +15,8 @@ use std::path::{Path as FsPath, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use sceneworks_core::catalog_local_sources::{
-    require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind, LOCAL_VIDEO_SOURCE_KIND,
+    canonical_source_directory, require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind,
+    LOCAL_VIDEO_SOURCE_KIND,
 };
 use sceneworks_core::catalog_store::{
     catalog_timestamp_now, Catalog, CatalogError, CatalogProcessingProgress,
@@ -59,6 +62,8 @@ struct VideoSource {
     content_hash: String,
     byte_length: u64,
     modified_ns: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inventory_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -111,12 +116,44 @@ fn modified_ns(metadata: &Metadata) -> io::Result<String> {
     })
 }
 
+/// FFmpeg needs a seekable path because common MP4 files put their index at the
+/// end. Keep its staging and frame files in our app-owned config directory,
+/// whose location is protected against all attached local source roots at create
+/// and attach time. Check the active source again before creating anything.
+fn video_scratch(
+    config_root: &FsPath,
+    source_root: &FsPath,
+) -> Result<tempfile::TempDir, CatalogError> {
+    let config_root = canonical_source_directory(config_root)?;
+    require_disjoint_catalog_paths(&config_root, source_root)?;
+    Ok(tempfile::Builder::new()
+        .prefix("catalog-video-")
+        .tempdir_in(config_root)?)
+}
+
 fn stage_video(
     source: File,
     relative: &str,
     scratch: &FsPath,
-    mut check: impl FnMut() -> io::Result<()>,
+    check: impl FnMut() -> io::Result<()>,
 ) -> io::Result<StagedVideo> {
+    let mut staged = tempfile::NamedTempFile::new_in(scratch)?;
+    let source = verify_source(&source, relative, Some(staged.as_file_mut()), check)?;
+    staged.as_file_mut().flush()?;
+    Ok(StagedVideo {
+        file: staged,
+        source,
+    })
+}
+
+/// Attest the same anchored bytes whether the caller needs an FFmpeg input file
+/// or can reuse all of the catalog-owned preview files for an edit.
+fn verify_source(
+    source: &File,
+    relative: &str,
+    mut copy_to: Option<&mut File>,
+    mut check: impl FnMut() -> io::Result<()>,
+) -> io::Result<VideoSource> {
     let metadata = source.metadata()?;
     let modified = modified_ns(&metadata)?;
     if metadata.len() == 0 || metadata.len() > MAX_SOURCE_BYTES {
@@ -126,9 +163,8 @@ fn stage_video(
         ));
     }
 
-    let mut staged = tempfile::NamedTempFile::new_in(scratch)?;
     let (content_hash, bytes) = sha256_reader_with(
-        (&source).take(MAX_SOURCE_BYTES + 1),
+        source.take(MAX_SOURCE_BYTES + 1),
         |offset, event| match event {
             ReadEvent::Before => check(),
             ReadEvent::After(data) => {
@@ -138,7 +174,10 @@ fn stage_video(
                         "Video exceeds the 16 GiB source limit",
                     ));
                 }
-                staged.as_file_mut().write_all(data)
+                if let Some(staged) = copy_to.as_deref_mut() {
+                    staged.write_all(data)?;
+                }
+                Ok(())
             }
         },
     )?;
@@ -149,15 +188,12 @@ fn stage_video(
             "Video changed while reading the source; rescan to continue",
         ));
     }
-    staged.as_file_mut().flush()?;
-    Ok(StagedVideo {
-        file: staged,
-        source: VideoSource {
-            relative_path: relative.to_owned(),
-            content_hash,
-            byte_length: bytes,
-            modified_ns: modified,
-        },
+    Ok(VideoSource {
+        relative_path: relative.to_owned(),
+        content_hash,
+        byte_length: bytes,
+        modified_ns: modified,
+        inventory_id: None,
     })
 }
 
@@ -177,16 +213,14 @@ fn timeline_file(hash: &str) -> io::Result<String> {
 
 fn read_timeline(directory: &CatalogDirectory, hash: &str) -> io::Result<Vec<u64>> {
     let bytes = directory.read(&timeline_file(hash)?, MAX_TIMELINE_BYTES)?;
-    let chunks = bytes.chunks_exact(8);
-    if !chunks.remainder().is_empty() {
+    let (frames, remainder) = bytes.as_chunks::<8>();
+    if !remainder.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Invalid frame timeline",
         ));
     }
-    let times: Vec<u64> = chunks
-        .map(|chunk| u64::from_le_bytes(chunk.try_into().expect("exact frame bytes")))
-        .collect();
+    let times: Vec<u64> = frames.iter().copied().map(u64::from_le_bytes).collect();
     if times.len() < 2 || !times.windows(2).all(|pair| pair[1] > pair[0]) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -254,9 +288,13 @@ fn shot_record(
     shot: VideoShot,
     thumbnail: String,
 ) -> NewCatalogRecord {
+    let inventory = source
+        .inventory_id
+        .as_deref()
+        .expect("scanned video inventory");
     let identity = format!(
-        "{}\0{}\0{}\0{}",
-        source.content_hash, shot.start_frame, shot.end_frame, shot.start_us
+        "{}\0{inventory}\0{}\0{}\0{}\0{}",
+        source.content_hash, shot.start_frame, shot.end_frame, shot.start_us, shot.end_us
     );
     NewCatalogRecord {
         image_path: format!("images/read-only/{id}"),
@@ -337,6 +375,7 @@ pub(super) async fn run_local_video_scan(
         return;
     };
     let source = source.clone();
+    let config_root = prepared.config_dir.clone();
     let runtime = tokio::runtime::Handle::current();
     run_local_scan(
         prepared,
@@ -344,7 +383,14 @@ pub(super) async fn run_local_video_scan(
         cancellation,
         "videos",
         move |catalog, source, progress, cancellation| {
-            scan(&runtime, catalog, source, progress, cancellation)
+            scan(
+                &runtime,
+                catalog,
+                &config_root,
+                source,
+                progress,
+                cancellation,
+            )
         },
     )
     .await;
@@ -353,6 +399,7 @@ pub(super) async fn run_local_video_scan(
 fn scan(
     runtime: &tokio::runtime::Handle,
     catalog: &mut Catalog,
+    config_root: &FsPath,
     source: &FsPath,
     progress: &mut CatalogProcessingProgress,
     cancellation: &CancellationToken,
@@ -404,7 +451,7 @@ fn scan(
                 let previous = by_source
                     .get(relative.as_str())
                     .map_or(&[][..], Vec::as_slice);
-                let scratch = tempfile::tempdir()?;
+                let scratch = video_scratch(config_root, source)?;
                 let filename = name.to_str().expect("validated relative path");
                 let staged = directory.open_file(filename).and_then(|file| {
                     let mut last_poll = Instant::now();
@@ -556,23 +603,38 @@ fn indexed_video(
     previous: &[&CatalogRecord],
     cancellation: &CancellationToken,
 ) -> io::Result<Vec<NewCatalogRecord>> {
-    let unchanged: Vec<_> = previous
+    // Frame zero always has a stable anchor record, even if the user trimmed
+    // or split it. Only that last published inventory can be reused; historical
+    // rows with a matching digest can survive a source replacement.
+    let anchor_id = shot_id(&staged.source.relative_path, 0);
+    let inventory = previous
         .iter()
-        .filter(|record| {
-            record.metadata.get("videoShot").is_some()
-                && record
-                    .metadata
-                    .pointer("/localSource/contentHash")
-                    .and_then(Value::as_str)
-                    == Some(staged.source.content_hash.as_str())
+        .find(|record| record.id == anchor_id)
+        .and_then(|record| {
+            serde_json::from_value::<VideoSource>(record.metadata["localSource"].clone()).ok()
         })
-        .collect();
-    if !unchanged.is_empty() && read_timeline(thumbnails, &staged.source.content_hash).is_ok() {
-        return Ok(unchanged
-            .into_iter()
-            .map(|record| replay_shot(record, &staged.source))
-            .collect());
+        .filter(|source| source.content_hash == staged.source.content_hash)
+        .and_then(|source| source.inventory_id);
+    if let Some(inventory) = inventory {
+        if read_timeline(thumbnails, &staged.source.content_hash).is_ok() {
+            let unchanged = previous
+                .iter()
+                .filter(|record| {
+                    record.metadata.get("videoShot").is_some()
+                        && serde_json::from_value::<VideoSource>(
+                            record.metadata["localSource"].clone(),
+                        )
+                        .is_ok_and(|source| {
+                            source.inventory_id.as_deref() == Some(inventory.as_str())
+                        })
+                })
+                .map(|record| replay_shot(record, &staged.source))
+                .collect();
+            return Ok(unchanged);
+        }
     }
+    let mut source = staged.source.clone();
+    source.inventory_id = Some(uuid::Uuid::new_v4().simple().to_string());
     let inspection = runtime.block_on(inspect::inspect(
         staged.file.path(),
         format.demuxer,
@@ -603,10 +665,40 @@ fn indexed_video(
             )?;
             Ok(shot_record(
                 shot_id(&staged.source.relative_path, start),
-                &staged.source,
+                &source,
                 shot,
                 thumb,
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scanning_rejects_scratch_inside_the_read_only_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        let forbidden = root.join("in-source");
+        std::fs::create_dir_all(&forbidden).unwrap();
+        std::fs::write(root.join("source.mp4"), b"does not need to be decoded").unwrap();
+        let catalog_root = temp.path().join("catalog");
+        let mut catalog = Catalog::create(catalog_root, "Local shots".to_owned()).unwrap();
+        let result = scan(
+            &tokio::runtime::Handle::current(),
+            &mut catalog,
+            &forbidden,
+            &root,
+            &mut CatalogProcessingProgress::default(),
+            &CancellationToken::new(),
+        );
+        assert!(matches!(result, Err(CatalogError::SourceOverlap)));
+        assert_eq!(std::fs::read_dir(&forbidden).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read(root.join("source.mp4")).unwrap(),
+            b"does not need to be decoded"
+        );
+    }
 }

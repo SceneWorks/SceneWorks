@@ -14,38 +14,50 @@ export function CatalogVideoShotEditor({ catalogId, record, disabled, onEdit }) 
   const [wholeSource, setWholeSource] = useState(false);
   const [start, setStart] = useState({ frame: String(shot.startFrame) });
   const [end, setEnd] = useState({ frame: String(shot.endFrame) });
-  const [hasMetadata, setHasMetadata] = useState(false);
+  const [loadedSource, setLoadedSource] = useState("");
   const [playbackError, setPlaybackError] = useState(false);
   const playbackStart = shot.startUs / 1000000;
   const playbackEnd = shot.endUs / 1000000;
+  const mediaUrl = catalogVideoUrl(catalogId, record.id);
+  const hasMetadata = loadedSource === mediaUrl;
+  const lastPlayhead = useRef(playbackStart);
 
-  function handleMetadata() {
-    setHasMetadata(true);
+  function handleMetadata(event) {
+    const video = event.currentTarget;
+    const minimum = wholeSource ? 0 : playbackStart;
+    const maximum = wholeSource && Number.isFinite(video.duration) ? video.duration : playbackEnd;
+    video.currentTime = Math.min(maximum, Math.max(minimum, lastPlayhead.current));
+    setLoadedSource(mediaUrl);
     setPlaybackError(false);
-    videoRef.current.currentTime = playbackStart;
   }
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video?.requestVideoFrameCallback || wholeSource) return undefined;
+    if (!hasMetadata || !video?.requestVideoFrameCallback || wholeSource) return undefined;
     let handle;
     function enforcePlaybackEnd(_now, metadata) {
+      lastPlayhead.current = Math.min(playbackEnd, metadata.mediaTime);
       if (metadata.mediaTime >= playbackEnd) video.pause();
       handle = video.requestVideoFrameCallback(enforcePlaybackEnd);
     }
     handle = video.requestVideoFrameCallback(enforcePlaybackEnd);
     return () => video.cancelVideoFrameCallback(handle);
-  }, [playbackEnd, wholeSource]);
+  }, [hasMetadata, playbackEnd, wholeSource]);
 
   function constrainPlayback(event) {
-    if (wholeSource) return;
+    if (!hasMetadata) return;
     const video = event.currentTarget;
+    if (wholeSource) {
+      lastPlayhead.current = video.currentTime;
+      return;
+    }
     if (video.currentTime < playbackStart) video.currentTime = playbackStart;
     if (video.currentTime >= playbackEnd) video.pause();
+    lastPlayhead.current = Math.min(video.currentTime, playbackEnd);
   }
 
   function resumeShot(event) {
-    if (wholeSource) return;
+    if (!hasMetadata || wholeSource) return;
     const video = event.currentTarget;
     if (video.currentTime < playbackStart || video.currentTime >= playbackEnd) {
       video.currentTime = playbackStart;
@@ -85,15 +97,16 @@ export function CatalogVideoShotEditor({ catalogId, record, disabled, onEdit }) 
       <video
         aria-label="Original video preview"
         controls
-        onError={() => { setPlaybackError(true); setHasMetadata(false); }}
+        onError={() => { setPlaybackError(true); setLoadedSource(""); }}
         onLoadedMetadata={handleMetadata}
         onPlay={resumeShot}
         onSeeking={constrainPlayback}
+        onSeeked={constrainPlayback}
         onTimeUpdate={constrainPlayback}
         playsInline
         preload="metadata"
         ref={videoRef}
-        src={catalogVideoUrl(catalogId, record.id)}
+        src={mediaUrl}
       />
       {playbackError ? <p className="notice error">The browser could not play this source video. If the file changed, rescan the folder.</p> : null}
       <label className="catalog-curation-check">

@@ -42,6 +42,9 @@ fn source_for_shot(
     }
     let source: VideoSource = serde_json::from_value(record.metadata["localSource"].clone())
         .map_err(|_| CatalogError::NotFound("Video source not found".to_owned()))?;
+    if source.inventory_id.is_none() {
+        return Err(CatalogError::ReviewOutOfDate);
+    }
     let shot: VideoShot = serde_json::from_value(record.metadata["videoShot"].clone())
         .map_err(|_| CatalogError::NotFound("Video shot not found".to_owned()))?;
     Ok((root.clone(), source, shot))
@@ -190,17 +193,18 @@ pub(crate) async fn edit_video_shot(
         })?;
     let item = catalog_call(move || {
         let _slot = slot;
-        let mut catalog = CatalogRegistry::new(config).open_attached(&catalog_id)?;
-        let record_id = edit_shot(&runtime, &mut catalog, request, &cancellation)?;
+        let mut catalog = CatalogRegistry::new(config.clone()).open_attached(&catalog_id)?;
+        let record_id = edit_shot(&runtime, &mut catalog, &config, request, &cancellation)?;
         catalog.record_by_id(&record_id)
     })
     .await?;
     Ok(Json(EditVideoShotResult { item }))
 }
 
-fn edit_shot(
+pub(crate) fn edit_shot(
     runtime: &tokio::runtime::Handle,
     catalog: &mut Catalog,
+    config_root: &FsPath,
     request: EditVideoShot,
     cancellation: &CancellationToken,
 ) -> Result<String, CatalogError> {
@@ -258,25 +262,43 @@ fn edit_shot(
     };
     let format = video_format(FsPath::new(&source.relative_path))
         .ok_or_else(|| CatalogError::NotFound("Unsupported source video".to_owned()))?;
-    let scratch = tempfile::tempdir()?;
-    let staged = stage_video(
-        open_source_file(&root, &source.relative_path)?,
-        &source.relative_path,
-        scratch.path(),
-        || {
-            if cancellation.is_cancelled() {
-                Err(io::ErrorKind::Interrupted.into())
-            } else {
-                Ok(())
-            }
-        },
-    )?;
-    if staged.source.content_hash != source.content_hash {
+    let check_cancelled = || {
+        if cancellation.is_cancelled() {
+            Err(io::ErrorKind::Interrupted.into())
+        } else {
+            Ok(())
+        }
+    };
+    let thumbnails: Vec<_> = shots
+        .iter()
+        .map(|shot| {
+            let asset = format!("{}-{}", source.content_hash, shot.start_frame);
+            let cached = directory
+                .read(&format!("{asset}.jpg"), THUMBNAIL_MAX_BYTES)
+                .is_ok_and(|bytes| {
+                    bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9])
+                });
+            (asset, cached)
+        })
+        .collect();
+    let file = open_source_file(&root, &source.relative_path)?;
+    let (mut current, staged) = if thumbnails.iter().any(|(_, cached)| !cached) {
+        let scratch = video_scratch(config_root, &root)?;
+        let staged = stage_video(file, &source.relative_path, scratch.path(), check_cancelled)?;
+        (staged.source.clone(), Some((scratch, staged)))
+    } else {
+        (
+            verify_source(&file, &source.relative_path, None, check_cancelled)?,
+            None,
+        )
+    };
+    if current.content_hash != source.content_hash {
         return Err(CatalogError::ReviewOutOfDate);
     }
+    current.inventory_id.clone_from(&source.inventory_id);
     let mut records = Vec::new();
     let existing_records = previous_shots(catalog)?;
-    for (index, shot) in shots.into_iter().enumerate() {
+    for (index, (shot, (asset, cached))) in shots.into_iter().zip(thumbnails).enumerate() {
         let id = if replaces && index == 0 {
             previous.id.clone()
         } else {
@@ -310,13 +332,10 @@ fn edit_shot(
                 "A shot already uses that source span".to_owned(),
             ));
         }
-        let asset = format!("{}-{}", source.content_hash, shot.start_frame);
-        let thumb = if directory
-            .read(&format!("{asset}.jpg"), THUMBNAIL_MAX_BYTES)
-            .is_ok_and(|bytes| bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9]))
-        {
+        let thumb = if cached {
             format!("{THUMBNAIL_DIRECTORY}/{asset}.jpg")
         } else {
+            let (scratch, staged) = staged.as_ref().expect("an uncached frame has staged input");
             let output = scratch.path().join(format!("{asset}.jpg"));
             runtime.block_on(inspect::thumbnail(
                 staged.file.path(),
@@ -330,7 +349,7 @@ fn edit_shot(
             ))?;
             publish_jpeg(&directory, &output, &asset)?
         };
-        records.push(shot_record(id, &staged.source, shot, thumb));
+        records.push(shot_record(id, &current, shot, thumb));
     }
     if cancellation.is_cancelled() {
         return Err(io::Error::from(io::ErrorKind::Interrupted).into());
