@@ -240,7 +240,13 @@ pub(crate) async fn delete_lora(
                     .join("manifests")
                     .join("user.loras.jsonc"),
             ),
-            vec![state.settings.data_dir.join("loras")],
+            vec![
+                state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
+            ],
             state.settings.data_dir.clone(),
         ),
         "project" => {
@@ -1166,6 +1172,10 @@ pub(crate) async fn queue_lora_import_job(
             None,
             vec![
                 state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
                 project_path.join("loras"),
             ],
         )
@@ -1180,7 +1190,13 @@ pub(crate) async fn queue_lora_import_job(
             "loras".to_owned(),
             None,
             None,
-            vec![state.settings.data_dir.join("loras")],
+            vec![
+                state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
+            ],
         )
     };
     let _workspace_guard = match project_id.as_deref() {

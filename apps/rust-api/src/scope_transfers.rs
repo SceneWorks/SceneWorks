@@ -2,6 +2,8 @@
 use super::*;
 use sceneworks_core::safe_path::{confine_under, Confinement};
 
+pub(crate) const PROMOTED_LORA_DIR: &str = "promoted-loras";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DatasetMoveRequest {
@@ -54,18 +56,22 @@ pub(crate) async fn lock_job_payload(
     payload: &JsonObject,
 ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, ApiError> {
     let dataset_ids = dataset_ids(payload);
+    if let (Some(queue_project), Some(payload_project)) =
+        (project_id, payload.get("projectId").and_then(Value::as_str))
+    {
+        if queue_project != payload_project {
+            return Err(ApiError::bad_request(
+                "Queue and payload projectId must match",
+            ));
+        }
+    }
     let project_id = job_project_id(job_type, project_id, payload);
     let Some(project_id) =
-        project_id.filter(|_| !dataset_ids.is_empty() || *job_type == JobType::LoraImport)
+        project_id.filter(|_| !dataset_ids.is_empty() || is_lora_writer(job_type))
     else {
         return Ok(None);
     };
     let guard = lock_training_workspace(state, project_id).await?;
-    if *job_type == JobType::LoraImport {
-        for id in lora_ids(payload) {
-            ensure_lora_not_promoted(state, id).await?;
-        }
-    }
     let project_id = project_id.to_owned();
     let dataset_ids = dataset_ids
         .into_iter()
@@ -90,8 +96,10 @@ pub(crate) async fn ensure_lora_not_promoted(state: &AppState, id: &str) -> Resu
     .await?;
     if entries.iter().any(|entry| {
         entry.get("id").and_then(Value::as_str) == Some(id)
-            && entry.pointer("/source/path").and_then(Value::as_str)
-                == Some(format!("loras/promoted/{id}").as_str())
+            && entry
+                .get("promotedFromProjectId")
+                .and_then(Value::as_str)
+                .is_some()
     }) {
         return Err(conflict(
             "This LoRA has been promoted to the global library; choose a new project LoRA ID",
@@ -100,21 +108,63 @@ pub(crate) async fn ensure_lora_not_promoted(state: &AppState, id: &str) -> Resu
     Ok(())
 }
 
-fn job_project_id<'a>(
+fn is_lora_writer(job_type: &JobType) -> bool {
+    matches!(
+        job_type,
+        JobType::LoraImport | JobType::LoraTrain | JobType::ControlTraining
+    )
+}
+
+pub(crate) async fn ensure_job_lora_ownership(
+    state: &AppState,
     job_type: &JobType,
+    project_id: Option<&str>,
+    payload: &JsonObject,
+) -> Result<(), ApiError> {
+    if !is_lora_writer(job_type) || job_project_id(job_type, project_id, payload).is_none() {
+        return Ok(());
+    }
+    if *job_type != JobType::LoraImport
+        && payload
+            .get("manifestEntry")
+            .and_then(|entry| entry.get("scope"))
+            .and_then(Value::as_str)
+            == Some("global")
+    {
+        return Ok(());
+    }
+    for id in lora_ids(payload) {
+        ensure_lora_not_promoted(state, id).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn ensure_replay_lora_ownership(
+    state: &AppState,
+    job_id: &str,
+    changes: &JsonObject,
+) -> Result<(), ApiError> {
+    let job = store_call(state.clone(), {
+        let id = job_id.to_owned();
+        move |store, _| store.get_job(&id)
+    })
+    .await?;
+    let mut payload = job.payload;
+    payload.extend(changes.clone());
+    ensure_job_lora_ownership(state, &job.job_type, job.project_id.as_deref(), &payload).await
+}
+
+fn job_project_id<'a>(
+    _job_type: &JobType,
     project_id: Option<&'a str>,
     payload: &'a JsonObject,
 ) -> Option<&'a str> {
-    if *job_type == JobType::LoraImport {
-        // The worker resolves import paths from this payload selector, including
-        // raw imports whose queue-level projectId may be absent.
-        payload
-            .get("projectId")
-            .and_then(Value::as_str)
-            .or(project_id)
-    } else {
-        project_id
-    }
+    // Dataset consumers and imports resolve paths from the payload selector.
+    // Admission rejects a mismatch; scans also consider the queue scope for old jobs.
+    payload
+        .get("projectId")
+        .and_then(Value::as_str)
+        .or(project_id)
 }
 
 fn lora_ids(payload: &JsonObject) -> Vec<&str> {
@@ -176,7 +226,9 @@ pub(crate) async fn move_dataset(
     let _second = lock_training_workspace(&state, second).await?;
     let jobs = crate::refmods::unfinished_jobs(&state).await?;
     if jobs.iter().any(|job| {
-        job.project_id.as_deref() == Some(&project_id)
+        (job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload)
+            == Some(&project_id)
+            || job.project_id.as_deref() == Some(&project_id))
             && dataset_ids(&job.payload).contains(&dataset_id.as_str())
     }) {
         return Err(conflict(
@@ -196,11 +248,11 @@ pub(crate) async fn move_dataset(
     ))
 }
 
-fn validated_lora_cached_source(
+fn validated_lora_cached_sources(
     entry: &Value,
     installed: &FsPath,
     data: &FsPath,
-) -> Result<Option<PathBuf>, ApiError> {
+) -> Result<Option<std::collections::BTreeMap<String, PathBuf>>, ApiError> {
     if crate::loras::lora_huggingface_cached_file(entry, data).as_deref() != Some(installed) {
         return Ok(None);
     }
@@ -213,16 +265,23 @@ fn validated_lora_cached_source(
         .or_else(|| entry.get("repo"))
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::bad_request("Cached LoRA has no repository"))?;
-    let snapshot = installed
-        .ancestors()
-        .find(|path| {
-            path.parent()
-                .and_then(FsPath::file_name)
-                .and_then(|name| name.to_str())
-                == Some("snapshots")
-        })
-        .ok_or_else(|| ApiError::bad_request("Cached LoRA is outside an immutable snapshot"))?;
-    let resolve = || -> Result<PathBuf, sceneworks_core::model_artifacts::ArtifactContractError> {
+    let snapshot = installed.ancestors().find(|path| {
+        path.parent()
+            .and_then(FsPath::file_name)
+            .and_then(|name| name.to_str())
+            == Some("snapshots")
+    });
+    let Some(snapshot) = snapshot else {
+        return Ok(None);
+    };
+    let resolve = || -> Result<std::collections::BTreeMap<String, PathBuf>, sceneworks_core::model_artifacts::ArtifactContractError> {
+        // A cached paired adapter must retain every declared final file, rather
+        // than only the catalog's first loadable expert.
+        let declared = entry.pointer("/source/files").or_else(|| entry.get("files")).and_then(Value::as_array);
+        let files = match declared.filter(|files| !files.is_empty() && files.iter().all(|file| file.as_str().is_some_and(|name| !name.contains(['*', '?', '['])))) {
+            Some(files) => files.iter().map(|file| ArtifactFile::new(file.as_str().unwrap())).collect::<Result<Vec<_>, _>>()?,
+            None => vec![ArtifactFile::new(installed.strip_prefix(snapshot).unwrap())?],
+        };
         let identity = ArtifactIdentity::pinned(
             repo,
             snapshot.file_name().unwrap().to_string_lossy(),
@@ -235,14 +294,9 @@ fn validated_lora_cached_source(
             tier: None,
             source_subpath: PathBuf::new(),
             destination: PathBuf::new(),
-            files: vec![ArtifactFile::new(
-                installed.strip_prefix(snapshot).unwrap(),
-            )?],
+            files,
         }])?;
-        Ok(closure
-            .source_file_locations(&identity, snapshot)?
-            .remove(0)
-            .source_path)
+        Ok(closure.source_file_locations(&identity, snapshot)?.into_iter().map(|location| (location.output_path.to_string_lossy().into_owned(), location.source_path)).collect())
     };
     resolve()
         .map(Some)
@@ -263,7 +317,8 @@ async fn ensure_no_lora_writers(
     })
     .await?;
     if jobs.iter().any(|job| {
-        job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload) == Some(project_id)
+        (job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload) == Some(project_id)
+            || job.project_id.as_deref() == Some(project_id))
             && lora_ids(&job.payload).contains(&lora_id)
     }) {
         return Err(conflict(
@@ -334,6 +389,7 @@ pub(crate) async fn promote_lora(
     let manifest_for_copy = source_manifest.clone();
     let id_for_copy = lora_id.clone();
     let entry_for_copy = entry.clone();
+    let project_id_for_copy = project_id.clone();
     #[cfg(test)]
     let copy_hook = state.test_hooks.lora_promotion_copy_once.lock().take();
     let (promoted, published_directory, staging) =
@@ -353,8 +409,13 @@ pub(crate) async fn promote_lora(
                 })
                 .ok_or_else(|| ApiError::bad_request("Install this LoRA before promoting it"))?;
             let installed = PathBuf::from(installed);
-            let cached_source = validated_lora_cached_source(&entry_for_copy, &installed, &data)?;
-            let (source_root, files) = if installed.is_file() {
+            let cached_sources = validated_lora_cached_sources(&entry_for_copy, &installed, &data)?;
+            let (source_root, files) = if let Some(sources) = &cached_sources {
+                (
+                    installed.parent().unwrap().to_path_buf(),
+                    sources.keys().cloned().collect::<Vec<_>>(),
+                )
+            } else if installed.is_file() {
                 (
                     installed.parent().unwrap().to_path_buf(),
                     vec![installed
@@ -387,7 +448,7 @@ pub(crate) async fn promote_lora(
             };
             let directory = confine_under(
                 &data,
-                &format!("loras/promoted/{id_for_copy}"),
+                &format!("{PROMOTED_LORA_DIR}/{id_for_copy}"),
                 Confinement::SymlinkSafe,
             )
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
@@ -407,7 +468,10 @@ pub(crate) async fn promote_lora(
                 sceneworks_core::store_util::copy_dir_recursive(&source_root, staging.path())?;
             }
             for name in &files {
-                let source = match &cached_source {
+                let source = match cached_sources
+                    .as_ref()
+                    .and_then(|sources| sources.get(name))
+                {
                     Some(source) => source.clone(),
                     None => confine_under(&source_root, name, Confinement::SymlinkSafe)
                         .map_err(|error| ApiError::bad_request(error.to_string()))?,
@@ -421,9 +485,10 @@ pub(crate) async fn promote_lora(
             }
             let mut promoted = entry_for_copy;
             promoted["scope"] = json!("global");
+            promoted["promotedFromProjectId"] = json!(project_id_for_copy);
             // Keep remote source metadata and training provenance, but local install ownership
             // now belongs to the global library. Historical run files remain in the project.
-            promoted["source"]["path"] = json!(format!("loras/promoted/{id_for_copy}"));
+            promoted["source"]["path"] = json!(format!("{PROMOTED_LORA_DIR}/{id_for_copy}"));
             if !files.is_empty() {
                 promoted["files"] = json!(files);
             }
@@ -530,6 +595,233 @@ mod tests {
         write_test_safetensors(&adapter);
         std::fs::write(root.join("loras/manifest.jsonc"), serde_json::to_vec(&json!({"loras":[{"id":"existing","scope":"project","source":{"provider":"local","path":"loras/existing"},"files":["adapter.safetensors"]}]})).unwrap()).unwrap();
         (temp, settings, app, state, project)
+    }
+
+    #[tokio::test]
+    async fn raw_payload_scoped_dataset_consumers_block_moves_and_replays_after_moves() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, _state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let (_, source) = create_project(app.clone(), &"Source").await;
+        let (_, destination) = create_project(app.clone(), &"Destination").await;
+        let project_id = source["id"].as_str().unwrap();
+        let (_, dataset) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{project_id}/training/datasets"),
+            json!({"name":"Captions"}),
+        )
+        .await;
+        let dataset_id = dataset["id"].as_str().unwrap();
+        let raw = json!({"type":"training_caption","payload":{"projectId":project_id,"datasetId":dataset_id,"mode":"triggerOnly"},"requestedGpu":"auto"});
+        let (status, queued) = request(app.clone(), "POST", "/api/v1/jobs", raw.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{queued}");
+        let job_id = queued["id"].as_str().unwrap();
+        let uri = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/move");
+        let body = json!({"destinationProjectId":destination["id"],"expectedVersion":1});
+        let (status, refused) = request(app.clone(), "POST", &uri, body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/cancel"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, moved) = request(app.clone(), "POST", &uri, body).await;
+        assert_eq!(status, StatusCode::OK, "{moved}");
+        for (path, payload) in [
+            ("/api/v1/jobs".to_owned(), raw),
+            (format!("/api/v1/jobs/{job_id}/retry"), json!({})),
+            (
+                format!("/api/v1/jobs/{job_id}/duplicate"),
+                json!({"payloadChanges":{}}),
+            ),
+        ] {
+            let (status, refused) = request(app.clone(), "POST", &path, payload).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+        }
+        let (status, refused) = request(app,"POST","/api/v1/jobs",json!({"type":"training_caption","projectId":source["id"],"payload":{"projectId":destination["id"],"datasetId":dataset_id},"requestedGpu":"auto"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    }
+
+    #[tokio::test]
+    async fn deleting_an_import_named_promoted_preserves_promoted_adapters() {
+        let (_temp, settings, app, state, project) = promotion_fixture().await;
+        let (status, promoted) = request(
+            app.clone(),
+            "POST",
+            &format!(
+                "/api/v1/loras/existing/promote?projectId={}",
+                project["id"].as_str().unwrap()
+            ),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{promoted}");
+        let (status, imported) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/loras/import",
+            json!({"scope":"global","loraId":"promoted","repo":"owner/another-adapter"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{imported}");
+        // Publish the normal import's worker-owned entry and directory, then delete
+        // it through the normal API. Its parent must never own promoted bytes.
+        let job = state
+            .jobs_store
+            .get_job(imported["id"].as_str().unwrap())
+            .unwrap();
+        let directory = PathBuf::from(job.payload["targetDir"].as_str().unwrap());
+        std::fs::create_dir_all(&directory).unwrap();
+        write_test_safetensors(&directory.join("another.safetensors"));
+        mutate_manifest_entries(
+            &state,
+            &settings.config_dir.join("manifests/user.loras.jsonc"),
+            "loras",
+            |mut entries| {
+                entries.push(job.payload["manifestEntry"].clone());
+                Ok((entries, ()))
+            },
+        )
+        .await
+        .unwrap();
+        let (status, deleted) = request(
+            app.clone(),
+            "DELETE",
+            "/api/v1/loras/promoted?scope=global&permanent=true",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{deleted}");
+        assert!(!directory.exists());
+        let promoted_file = settings
+            .data_dir
+            .join("promoted-loras/existing/adapter.safetensors");
+        assert!(promoted_file.is_file());
+        let (_, catalog) = request(app.clone(), "GET", "/api/v1/loras", Value::Null).await;
+        let entry = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "existing")
+            .unwrap();
+        assert_eq!(entry["installState"], "installed");
+        let (status, deleted) = request(
+            app,
+            "DELETE",
+            "/api/v1/loras/existing?scope=global&permanent=true",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{deleted}");
+        assert!(!promoted_file.exists());
+    }
+
+    #[tokio::test]
+    async fn promoted_training_refuses_old_output_replays_and_allows_independent_continuation() {
+        use crate::tests::support::{
+            claim_training_job, isolate_hf_cache, private_training_payload, stage_trained_adapter,
+            submit_real_training_job, with_attempt_claim, TEST_TRAINING_WORKER_ID,
+        };
+        let _env = isolate_hf_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let settings = test_settings(&temp);
+        let (app, state) =
+            crate::tests::support::create_training_fixture_app_with_state(settings.clone())
+                .unwrap();
+        let (_, project) = create_project(app.clone(), &"Wan source").await;
+        let project_id = project["id"].as_str().unwrap();
+        let (job_id, directory, adapter) =
+            submit_real_training_job(app.clone(), project_id, &settings.data_dir).await;
+        let payload = private_training_payload(&settings.data_dir, &job_id);
+        let id = payload["manifestEntry"]["id"].as_str().unwrap();
+        stage_trained_adapter(&directory, &adapter);
+        let claim = claim_training_job(&app, &job_id).await;
+        let (status,completed) = request(app.clone(),"POST",&format!("/api/v1/jobs/{job_id}/progress"),with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Training completed","workerId":TEST_TRAINING_WORKER_ID,"result":{"outputPath":adapter}}),&claim)).await;
+        assert_eq!(status, StatusCode::OK, "{completed}");
+        let (status, promoted) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/loras/{id}/promote?projectId={project_id}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{promoted}");
+        for (path, body) in [
+            (format!("/api/v1/jobs/{job_id}/retry"), json!({})),
+            (
+                format!("/api/v1/jobs/{job_id}/duplicate"),
+                json!({"payloadChanges":{}}),
+            ),
+            (
+                "/api/v1/jobs".to_owned(),
+                json!({"type":"lora_train","projectId":project_id,"payload":payload,"requestedGpu":"auto"}),
+            ),
+        ] {
+            let (status, refused) = request(app.clone(), "POST", &path, body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        }
+        assert!(crate::refmods::unfinished_jobs(&state)
+            .await
+            .unwrap()
+            .is_empty());
+        // Continuing a historical run has a fresh output identity and remains valid.
+        let steps = payload["plan"]["config"]["steps"].as_u64().unwrap();
+        let stem = adapter.file_stem().unwrap().to_str().unwrap();
+        let header=serde_json::to_vec(&json!({"__metadata__":{"format":"candle-gen-resume-v1","step":steps.to_string(),"update_idx":steps.to_string(),"training_config":format!("steps={steps};accum=1;scheduler=Cosine"),"request_fingerprint":"dataset-identity"},"factor.test":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}})).unwrap();
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(header);
+        bytes.extend(1.25f32.to_le_bytes());
+        std::fs::write(
+            directory.join(format!("{stem}-step{steps:06}.resume.safetensors")),
+            bytes,
+        )
+        .unwrap();
+        let (status, continued) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/training/jobs/{job_id}/continue"),
+            json!({"additionalSteps":1000}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{continued}");
+        let next_job_id = continued["id"].as_str().unwrap();
+        let next_payload = private_training_payload(&settings.data_dir, next_job_id);
+        assert_ne!(next_payload["manifestEntry"]["id"], id);
+        let next_directory = PathBuf::from(
+            next_payload["plan"]["output"]["outputDir"]
+                .as_str()
+                .unwrap(),
+        );
+        let next_adapter =
+            next_directory.join(next_payload["plan"]["output"]["fileName"].as_str().unwrap());
+        stage_trained_adapter(&next_directory, &next_adapter);
+        let claim = claim_training_job(&app, next_job_id).await;
+        let (status,completed)=request(app.clone(),"POST",&format!("/api/v1/jobs/{next_job_id}/progress"),with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Training completed","workerId":TEST_TRAINING_WORKER_ID,"result":{"outputPath":next_adapter}}),&claim)).await;
+        assert_eq!(status, StatusCode::OK, "{completed}");
+        let (_, catalog) = request(
+            app,
+            "GET",
+            &format!("/api/v1/loras?projectId={project_id}"),
+            Value::Null,
+        )
+        .await;
+        let old = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0]["scope"], "global");
+        assert!(catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == next_payload["manifestEntry"]["id"]
+                && entry["scope"] == "project"));
     }
 
     #[tokio::test]
@@ -649,7 +941,7 @@ mod tests {
             hook.release();
             let (status, refused) = promotion.await.unwrap();
             assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-            let parent = settings.data_dir.join("loras/promoted");
+            let parent = settings.data_dir.join("promoted-loras");
             assert!(!parent.join("existing").exists());
             assert_eq!(
                 std::fs::read_dir(parent).unwrap().count(),
@@ -675,6 +967,10 @@ mod tests {
     async fn lora_promotion_copies_hf_blob_links_and_rejects_links_outside_the_repository() {
         for outside in [false, true] {
             let (_temp, settings, app, _state, project) = promotion_fixture().await;
+            let _cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+                settings.data_dir.clone(),
+                _temp.path().join("hub"),
+            );
             let library = sceneworks_core::hf_home::model_source_library(&settings.data_dir);
             let repository = library.repository_root("owner/adapter").unwrap();
             let revision = "a".repeat(40);
@@ -693,9 +989,15 @@ mod tests {
                 PathBuf::from("../../blobs/adapter-blob")
             };
             std::os::unix::fs::symlink(link, snapshot.join("adapter.safetensors")).unwrap();
+            write_test_safetensors(&repository.join("blobs/second-blob"));
+            std::os::unix::fs::symlink(
+                "../../blobs/second-blob",
+                snapshot.join("second.safetensors"),
+            )
+            .unwrap();
             let manifest =
                 PathBuf::from(project["path"].as_str().unwrap()).join("loras/manifest.jsonc");
-            std::fs::write(manifest, serde_json::to_vec(&json!({"loras":[{"id":"cached","scope":"project","source":{"provider":"huggingface","repo":"owner/adapter","revision":revision,"file":"adapter.safetensors"}}]})).unwrap()).unwrap();
+            std::fs::write(manifest, serde_json::to_vec(&json!({"loras":[{"id":"cached","scope":"project","source":{"provider":"huggingface","repo":"owner/adapter","revision":revision,"files":["adapter.safetensors","second.safetensors"]}}]})).unwrap()).unwrap();
             let (status, result) = request(
                 app,
                 "POST",
@@ -712,7 +1014,11 @@ mod tests {
                 assert_eq!(status, StatusCode::OK, "{result}");
                 assert!(settings
                     .data_dir
-                    .join("loras/promoted/cached/adapter.safetensors")
+                    .join("promoted-loras/cached/adapter.safetensors")
+                    .is_file());
+                assert!(settings
+                    .data_dir
+                    .join("promoted-loras/cached/second.safetensors")
                     .is_file());
             }
         }
@@ -935,7 +1241,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{promoted}");
         assert!(settings
             .data_dir
-            .join("loras/promoted/legacy/nested/adapter.safetensors")
+            .join("promoted-loras/legacy/nested/adapter.safetensors")
             .is_file());
     }
 
@@ -1112,7 +1418,7 @@ mod tests {
         assert!(std::fs::read_to_string(&source_manifest)
             .unwrap()
             .contains("\"loras\": []"));
-        let global_dir = settings.data_dir.join("loras/promoted/my-adapter");
+        let global_dir = settings.data_dir.join("promoted-loras/my-adapter");
         for file in ["high.safetensors", "low.safetensors"] {
             assert_eq!(
                 std::fs::read(global_dir.join(file)).unwrap(),

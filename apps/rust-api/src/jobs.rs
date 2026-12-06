@@ -311,6 +311,13 @@ pub(crate) async fn create_job(
         &payload.payload,
     )
     .await?;
+    crate::scope_transfers::ensure_job_lora_ownership(
+        &state,
+        &payload.job_type,
+        payload.project_id.as_deref(),
+        &payload.payload,
+    )
+    .await?;
     let selected_entry = canonical_entry.as_ref().or_else(|| {
         if crate::model_sources::canonical_utility_model_carrier(&payload.job_type) {
             payload.payload.get("modelManifestEntry")
@@ -1145,6 +1152,8 @@ pub(crate) async fn retry_job(
         )
         .await?;
     payload.payload_changes = canonical_payload;
+    crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
+        .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
         store.retry_job_with_portable_binding(
             &job_id,
@@ -1448,6 +1457,8 @@ pub(crate) async fn duplicate_job(
     } else {
         None
     };
+    crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
+        .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
         // Both halves: main's preallocated id for a freshened FLUX.3 training duplicate, and the
         // feature's canonical-admission source provenance (never read from payload metadata).
