@@ -1787,16 +1787,16 @@ where
         backend: &'a str,
         cancel: CancelFlag,
         latest_progress: Option<std::sync::Arc<std::sync::Mutex<Option<SynthesisUpdate>>>>,
-        last_sent: Option<SynthesisUpdate>,
-        last_post: Option<Instant>,
+        progress_gate:
+            crate::generation_lane::consumer::CoalescedMonotonicProgress<(ProgressStage, String)>,
     }
 
     impl AudioStreamSink<'_> {
-        async fn post_update(&mut self, update: SynthesisUpdate) {
-            if self.cancel.is_cancelled() || self.last_sent.as_ref() == Some(&update) {
+        async fn post_update(&mut self, update: (f64, (ProgressStage, String))) {
+            if self.cancel.is_cancelled() {
                 return;
             }
-            let (stage, fraction, message) = update.clone();
+            let (fraction, (stage, message)) = update.clone();
             // A 409 after a concurrent cancel is expected; `StreamSupervisor` owns terminal state.
             let _ = update_job(
                 self.api,
@@ -1811,30 +1811,26 @@ where
                 ),
             )
             .await;
-            self.last_post = Some(Instant::now());
-            self.last_sent = Some(update);
+            self.progress_gate.mark_sent(update);
         }
 
-        fn take_latest(&self) -> Option<SynthesisUpdate> {
-            self.latest_progress.as_ref().and_then(|slot| {
-                slot.lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .clone()
-            })
+        fn take_latest(&self) -> Option<(f64, (ProgressStage, String))> {
+            self.latest_progress
+                .as_ref()
+                .and_then(|slot| {
+                    slot.lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .clone()
+                })
+                .map(|(stage, fraction, message)| (fraction, (stage, message)))
         }
     }
 
     impl crate::generation_lane::OutputSink for AudioStreamSink<'_> {
         fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                if self
-                    .last_post
-                    .is_some_and(|at| at.elapsed() < PROGRESS_POST_INTERVAL)
-                {
-                    return Ok(());
-                }
-                if let Some(latest) = self.take_latest() {
-                    self.post_update(latest).await;
+                if let Some(update) = self.progress_gate.select_tick(self.take_latest()) {
+                    self.post_update(update).await;
                 }
                 Ok(())
             })
@@ -1845,8 +1841,12 @@ where
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                self.post_update((update.stage, update.progress, update.message))
-                    .await;
+                if let Some(selected) = self.progress_gate.select_event(
+                    (update.progress, (update.stage, update.message)),
+                    self.take_latest(),
+                ) {
+                    self.post_update(selected).await;
+                }
                 Ok(())
             })
         }
@@ -1901,7 +1901,7 @@ where
             _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
         ) -> crate::generation_lane::BoxFuture<'_, ()> {
             Box::pin(async move {
-                if let Some(latest) = self.take_latest() {
+                if let Some(latest) = self.progress_gate.select_final(self.take_latest()) {
                     self.post_update(latest).await;
                 }
             })
@@ -1942,8 +1942,9 @@ where
         backend,
         cancel: cancel.clone(),
         latest_progress,
-        last_sent: None,
-        last_post: None,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress::new(
+            PROGRESS_POST_INTERVAL,
+        ),
     };
     match crate::generation_lane::consumer::consume_stream_events(
         config,

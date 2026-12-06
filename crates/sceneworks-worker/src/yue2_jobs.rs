@@ -1212,21 +1212,13 @@ async fn generate(
         backend: &'a str,
         cancel: CancelFlag,
         latest_progress: Arc<std::sync::Mutex<Option<(f64, String)>>>,
-        last_sent: Option<(f64, String)>,
-        last_post: Option<Instant>,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress<String>,
     }
 
     impl Yue2StreamSink<'_> {
         async fn post_update(&mut self, update: (f64, String)) {
             if self.cancel.is_cancelled() {
                 return;
-            }
-            if let Some((prev_fraction, prev_message)) = self.last_sent.as_ref() {
-                if update.0 < *prev_fraction
-                    || (update.0 == *prev_fraction && &update.1 == prev_message)
-                {
-                    return;
-                }
             }
             let (fraction, message) = update.clone();
             // A 409 after a concurrent cancel is expected; `StreamSupervisor` owns terminal state.
@@ -1243,8 +1235,7 @@ async fn generate(
                 ),
             )
             .await;
-            self.last_post = Some(Instant::now());
-            self.last_sent = Some(update);
+            self.progress_gate.mark_sent(update);
         }
 
         fn take_latest(&self) -> Option<(f64, String)> {
@@ -1258,13 +1249,7 @@ async fn generate(
     impl crate::generation_lane::OutputSink for Yue2StreamSink<'_> {
         fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                if self
-                    .last_post
-                    .is_some_and(|at| at.elapsed() < PROGRESS_POST_INTERVAL)
-                {
-                    return Ok(());
-                }
-                if let Some(latest) = self.take_latest() {
+                if let Some(latest) = self.progress_gate.select_tick(self.take_latest()) {
                     self.post_update(latest).await;
                 }
                 Ok(())
@@ -1276,11 +1261,12 @@ async fn generate(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                let candidate = match self.take_latest() {
-                    Some(latest) if latest.0 >= update.progress => latest,
-                    _ => (update.progress, update.message),
-                };
-                self.post_update(candidate).await;
+                if let Some(selected) = self
+                    .progress_gate
+                    .select_event((update.progress, update.message), self.take_latest())
+                {
+                    self.post_update(selected).await;
+                }
                 Ok(())
             })
         }
@@ -1335,7 +1321,7 @@ async fn generate(
             _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
         ) -> crate::generation_lane::BoxFuture<'_, ()> {
             Box::pin(async move {
-                if let Some(latest) = self.take_latest() {
+                if let Some(latest) = self.progress_gate.select_final(self.take_latest()) {
                     self.post_update(latest).await;
                 }
             })
@@ -1438,8 +1424,9 @@ async fn generate(
         backend,
         cancel: cancel.clone(),
         latest_progress,
-        last_sent: None,
-        last_post: None,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress::new(
+            PROGRESS_POST_INTERVAL,
+        ),
     };
     match crate::generation_lane::consumer::consume_stream_events(
         config,

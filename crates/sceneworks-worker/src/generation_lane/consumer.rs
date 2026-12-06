@@ -391,7 +391,7 @@ impl<Ctrl: StreamControl + ?Sized> StreamControl for ThrottledCancelControl<'_, 
 /// [`StreamConsumeOutcome`] (with [`GenerationExecutionReport`] on completion).
 pub(crate) async fn consume_stream_events<S, Ctrl>(
     config: StreamConsumerConfig,
-    mut rx: tokio::sync::mpsc::Receiver<StreamEvent>,
+    rx: tokio::sync::mpsc::Receiver<StreamEvent>,
     cancel: CancelFlag,
     producer: tokio::task::JoinHandle<WorkerResult<()>>,
     control: &mut Ctrl,
@@ -401,6 +401,38 @@ pub(crate) async fn consume_stream_events<S, Ctrl>(
 where
     S: OutputSink + ?Sized,
     Ctrl: StreamControl + ?Sized,
+{
+    consume_stream_events_with_abandon_handler(
+        config,
+        rx,
+        cancel,
+        producer,
+        control,
+        sink,
+        recovery,
+        |exit_code| std::process::exit(exit_code),
+    )
+    .await
+}
+
+/// Core stream consumer loop with an injectable `on_abandon` hook so tests can verify
+/// stall-grace abandonment (including aborted async wrappers around blocked cache-thread work)
+/// without terminating the test runner process.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn consume_stream_events_with_abandon_handler<S, Ctrl, F>(
+    config: StreamConsumerConfig,
+    mut rx: tokio::sync::mpsc::Receiver<StreamEvent>,
+    cancel: CancelFlag,
+    producer: tokio::task::JoinHandle<WorkerResult<()>>,
+    control: &mut Ctrl,
+    sink: &mut S,
+    recovery: &MlxWorkerRecovery,
+    on_abandon: F,
+) -> WorkerResult<StreamConsumeOutcome>
+where
+    S: OutputSink + ?Sized,
+    Ctrl: StreamControl + ?Sized,
+    F: FnOnce(i32),
 {
     let process_fault_at_start = recovery.process_fault_detail();
     let total = config.total;
@@ -951,11 +983,16 @@ where
     }
     .await;
 
-    let (_supervisor_canceled, joined, handling) = supervisor
+    let crate::stream_supervision::StreamFinishOutcome {
+        joined,
+        handling,
+        grace_exceeded,
+        ..
+    } = supervisor
         .finish_stream_with_output(loop_result, &mut rx)
         .await;
 
-    if stalled && joined.is_none() {
+    if stalled && grace_exceeded {
         if let Some(meta) = &config.stall_meta {
             if let Some(exit_code) = meta.exit_on_abandon {
                 let grace_secs = config
@@ -971,7 +1008,7 @@ where
                     "engine did not respond to cancellation within the grace window — exiting the worker \
                      so the supervisor can recover the wedged GPU task"
                 );
-                std::process::exit(exit_code);
+                on_abandon(exit_code);
             }
         }
     }
@@ -1274,4 +1311,72 @@ where
         },
     )
     .await
+}
+
+/// Shared coalescing + monotonic progress gate for stream sinks that receive both buffered
+/// `StageProgress` events and periodic `on_progress_tick` flushes from a shared latest-value slot
+/// (`audio_jobs`, `yue2_jobs`, `yue2_transcription`).
+pub(crate) struct CoalescedMonotonicProgress<T> {
+    interval: std::time::Duration,
+    last_sent: Option<(f64, T)>,
+    last_post: Option<Instant>,
+}
+
+impl<T: PartialEq> CoalescedMonotonicProgress<T> {
+    pub(crate) fn new(interval: std::time::Duration) -> Self {
+        Self {
+            interval,
+            last_sent: None,
+            last_post: None,
+        }
+    }
+
+    fn accept(&self, update: (f64, T)) -> Option<(f64, T)> {
+        if let Some((prev_fraction, prev_payload)) = self.last_sent.as_ref() {
+            if update.0 < *prev_fraction
+                || (update.0 == *prev_fraction && &update.1 == prev_payload)
+            {
+                return None;
+            }
+        }
+        Some(update)
+    }
+
+    /// Resolve a periodic `on_progress_tick` against the shared latest slot, coalescing to at most
+    /// one post per `interval` and rejecting regressions or exact duplicates.
+    pub(crate) fn select_tick(&self, latest: Option<(f64, T)>) -> Option<(f64, T)> {
+        if self
+            .last_post
+            .is_some_and(|at| at.elapsed() < self.interval)
+        {
+            return None;
+        }
+        self.accept(latest?)
+    }
+
+    /// Resolve a queued `StageProgress` event against the shared latest slot, preferring the
+    /// fresher slot when it is at least as far along so an earlier tick overtaking a queued event
+    /// can never move reported progress backwards.
+    pub(crate) fn select_event(
+        &self,
+        event: (f64, T),
+        latest: Option<(f64, T)>,
+    ) -> Option<(f64, T)> {
+        let candidate = match latest {
+            Some(latest) if latest.0 >= event.0 => latest,
+            _ => event,
+        };
+        self.accept(candidate)
+    }
+
+    /// Resolve the final flush on stream completion without applying the tick interval throttle,
+    /// while still preventing regressions or duplicate posts.
+    pub(crate) fn select_final(&self, latest: Option<(f64, T)>) -> Option<(f64, T)> {
+        self.accept(latest?)
+    }
+
+    pub(crate) fn mark_sent(&mut self, update: (f64, T)) {
+        self.last_post = Some(Instant::now());
+        self.last_sent = Some(update);
+    }
 }

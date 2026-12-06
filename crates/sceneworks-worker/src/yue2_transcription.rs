@@ -605,13 +605,12 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         job_id: &'a str,
         cancel: gen_core::CancelFlag,
         latest_progress: std::sync::Arc<std::sync::Mutex<Option<(f64, String)>>>,
-        last_sent: Option<(f64, String)>,
-        last_post: Option<Instant>,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress<String>,
     }
 
     impl TranscriptionStreamSink<'_> {
         async fn post_update(&mut self, update: (f64, String)) {
-            if self.cancel.is_cancelled() || self.last_sent.as_ref() == Some(&update) {
+            if self.cancel.is_cancelled() {
                 return;
             }
             let (fraction, message) = update.clone();
@@ -628,8 +627,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
                 ),
             )
             .await;
-            self.last_post = Some(Instant::now());
-            self.last_sent = Some(update);
+            self.progress_gate.mark_sent(update);
         }
 
         fn take_latest(&self) -> Option<(f64, String)> {
@@ -643,13 +641,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
     impl crate::generation_lane::OutputSink for TranscriptionStreamSink<'_> {
         fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                if self
-                    .last_post
-                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500))
-                {
-                    return Ok(());
-                }
-                if let Some(latest) = self.take_latest() {
+                if let Some(latest) = self.progress_gate.select_tick(self.take_latest()) {
                     self.post_update(latest).await;
                 }
                 Ok(())
@@ -661,7 +653,12 @@ pub(crate) async fn run<B: TranscriptionBackend>(
             update: crate::generation_lane::ProgressUpdate,
         ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
             Box::pin(async move {
-                self.post_update((update.progress, update.message)).await;
+                if let Some(selected) = self
+                    .progress_gate
+                    .select_event((update.progress, update.message), self.take_latest())
+                {
+                    self.post_update(selected).await;
+                }
                 Ok(())
             })
         }
@@ -716,7 +713,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
             _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
         ) -> crate::generation_lane::BoxFuture<'_, ()> {
             Box::pin(async move {
-                if let Some(latest) = self.take_latest() {
+                if let Some(latest) = self.progress_gate.select_final(self.take_latest()) {
                     self.post_update(latest).await;
                 }
             })
@@ -802,8 +799,9 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         job_id: &job.id,
         cancel: cancel.clone(),
         latest_progress,
-        last_sent: None,
-        last_post: None,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress::new(
+            std::time::Duration::from_millis(500),
+        ),
     };
     let outcome = match crate::generation_lane::consumer::consume_stream_events(
         config,

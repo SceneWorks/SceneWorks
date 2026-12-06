@@ -4362,3 +4362,187 @@ async fn single_shot_supervision_adapter_covers_success_error_cancel_panic_and_p
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stalled_async_wrapper_around_wedged_cache_thread_triggers_abandon_exit() {
+    use crate::generation_lane::consumer::{
+        consume_stream_events_with_abandon_handler, StallWatchdogMeta, StreamConsumerConfig,
+    };
+
+    // 1. Positive control: an async producer wrapper awaiting non-cooperative cache-thread work
+    //    (the exact shape of `video_jobs/wan.rs::generate_video_using`) is aborted after
+    //    `stall_grace`, yielding `Some(Err(JoinError::Cancelled))`. The abandon exit handler MUST
+    //    still fire with exit code 70 so the supervisor restarts the worker rather than leaving
+    //    the underlying cache thread permanently wedged.
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<WorkerResult<()>>();
+    let bg_thread = std::thread::spawn(move || {
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        let _ = done_tx.send(Ok(()));
+    });
+    let cancel = CancelFlag::new();
+    let (_tx, rx) = tokio::sync::mpsc::channel::<StreamEvent>(4);
+    let producer = tokio::spawn(async move {
+        done_rx
+            .await
+            .map_err(|_| WorkerError::Engine("cache thread dropped".into()))?
+    });
+    let watchdog = WatchdogPolicy {
+        heartbeat_interval: Duration::from_secs(60),
+        cancel_poll_min_interval: Duration::from_secs(60),
+        progress_tick_interval: None,
+        load_stall_timeout: Some(Duration::from_millis(30)),
+        stall_timeout: Some(Duration::from_millis(30)),
+        stall_grace: Some(Duration::from_millis(30)),
+    };
+    let config = StreamConsumerConfig::for_video(
+        watchdog,
+        "Video canceled.",
+        Some(StallWatchdogMeta {
+            job_id: "job-stalled-wrapper".to_owned(),
+            engine_id: "wan".to_owned(),
+            exit_on_abandon: Some(70),
+        }),
+    );
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let mut abandon_code: Option<i32> = None;
+
+    let err = consume_stream_events_with_abandon_handler(
+        config,
+        rx,
+        cancel.clone(),
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+        |code| abandon_code = Some(code),
+    )
+    .await
+    .expect_err("stalled video producer must return an Engine stall error");
+
+    let _ = release_tx.send(());
+    let _ = bg_thread.join();
+
+    assert!(cancel.is_cancelled());
+    assert!(
+        matches!(err, WorkerError::Engine(ref msg) if msg.contains("stalled")),
+        "expected stall error, got {err:?}"
+    );
+    assert_eq!(
+        abandon_code,
+        Some(70),
+        "exceeding stall_grace on a wedged async producer wrapper must invoke exit_on_abandon(70)"
+    );
+
+    // 2. Negative control: when the async producer wrapper responds to cancellation within
+    //    `stall_grace`, `exit_on_abandon` must NOT fire.
+    let cancel = CancelFlag::new();
+    let task_cancel = cancel.clone();
+    let (_tx, rx) = tokio::sync::mpsc::channel::<StreamEvent>(4);
+    let producer = tokio::spawn(async move {
+        while !task_cancel.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        Err(WorkerError::Canceled("stopped cleanly".into()))
+    });
+    let watchdog = WatchdogPolicy {
+        heartbeat_interval: Duration::from_secs(60),
+        cancel_poll_min_interval: Duration::from_secs(60),
+        progress_tick_interval: None,
+        load_stall_timeout: Some(Duration::from_millis(30)),
+        stall_timeout: Some(Duration::from_millis(30)),
+        stall_grace: Some(Duration::from_millis(250)),
+    };
+    let config = StreamConsumerConfig::for_video(
+        watchdog,
+        "Video canceled.",
+        Some(StallWatchdogMeta {
+            job_id: "job-cooperative-wrapper".to_owned(),
+            engine_id: "wan".to_owned(),
+            exit_on_abandon: Some(70),
+        }),
+    );
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let mut abandon_code: Option<i32> = None;
+
+    let _ = consume_stream_events_with_abandon_handler(
+        config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+        |code| abandon_code = Some(code),
+    )
+    .await
+    .expect_err("stalled video producer returns error even when it exits within grace");
+    assert_eq!(
+        abandon_code, None,
+        "producer exiting within stall_grace must not trigger abandon exit"
+    );
+}
+
+#[test]
+fn coalesced_monotonic_progress_prevents_regression_when_tick_overtakes_queued_event() {
+    use crate::generation_lane::consumer::CoalescedMonotonicProgress;
+
+    let mut gate = CoalescedMonotonicProgress::new(Duration::from_secs(60));
+
+    // Tick fires first and observes the newer `latest_progress` slot (0.20028) before an older
+    // buffered `StageProgress` event (0.20017) is drained from the channel.
+    let tick = gate
+        .select_tick(Some((0.20028, "Planning (step 20028)".to_owned())))
+        .expect("initial tick must post");
+    assert_eq!(tick.0, 0.20028);
+    gate.mark_sent(tick);
+
+    // An immediate duplicate tick within the interval is coalesced away.
+    assert!(
+        gate.select_tick(Some((0.25, "Planning (step 25000)".to_owned())))
+            .is_none(),
+        "ticks within interval must be coalesced"
+    );
+
+    // Older queued event arrives while latest_progress is still 0.20028 -> rejected (no regression).
+    assert!(
+        gate.select_event(
+            (0.20017, "Planning (step 20017)".to_owned()),
+            Some((0.20028, "Planning (step 20028)".to_owned())),
+        )
+        .is_none(),
+        "stale queued event after tick overtake must not regress progress or duplicate"
+    );
+
+    // Older queued event with no latest slot at all is still rejected by monotonic guard.
+    assert!(
+        gate.select_event((0.20017, "Planning (step 20017)".to_owned()), None)
+            .is_none(),
+        "decreasing fraction must be rejected even without a latest slot"
+    );
+
+    // Older queued event arrives after latest_progress moved forward to 0.25 -> prefers fresher 0.25.
+    let forwarded = gate
+        .select_event(
+            (0.21, "Planning (step 21000)".to_owned()),
+            Some((0.25, "Planning (step 25000)".to_owned())),
+        )
+        .expect("fresher latest slot should advance progress");
+    assert_eq!(forwarded, (0.25, "Planning (step 25000)".to_owned()));
+    gate.mark_sent(forwarded);
+
+    // Final flush bypasses the tick interval throttle and sends the final state once.
+    let final_update = gate
+        .select_final(Some((0.30, "Planning (done)".to_owned())))
+        .expect("final flush must bypass tick throttle");
+    assert_eq!(final_update, (0.30, "Planning (done)".to_owned()));
+    gate.mark_sent(final_update);
+    assert!(
+        gate.select_final(Some((0.30, "Planning (done)".to_owned())))
+            .is_none(),
+        "duplicate final flush must be suppressed"
+    );
+}

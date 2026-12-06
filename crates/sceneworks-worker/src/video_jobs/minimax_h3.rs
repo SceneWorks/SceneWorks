@@ -2542,7 +2542,9 @@ where
         Ok(())
     }
     .await;
-    let (_canceled, joined, handling) = supervisor.finish_with_output(handling).await;
+    let crate::stream_supervision::StreamFinishOutcome {
+        joined, handling, ..
+    } = supervisor.finish_with_output(handling).await;
     if let Err(error) = handling {
         if let Some(Ok(Err(fatal @ WorkerError::ProcessPoisoned(_)))) = joined {
             return Err(fatal);
