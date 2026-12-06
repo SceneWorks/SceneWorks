@@ -792,7 +792,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
       </form>
       {error ? <p className="notice error" role="alert">{error}</p> : null}
       {localVideo ? (
-        <CatalogVideoQualityControls key={catalogId} catalogId={catalogId} token={token}
+        <CatalogVideoQualityControls key={`shot-quality:${catalogId}`} catalogId={catalogId} token={token}
           onComplete={() => runRef.current?.()} />
       ) : null}
       <div className="catalog-facets" aria-label="Faceted counts">
@@ -822,7 +822,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
       {sourceKind === LOCAL_IMAGE_SOURCE_KIND ? (
         <CatalogImageShortlist key={catalogId} catalogId={catalogId} token={token} projects={projects} />
       ) : null}
-      {localVideo ? <CatalogVideoDataset key={catalogId} catalogId={catalogId} token={token} projects={projects} /> : null}
+      {localVideo ? <CatalogVideoDataset key={`video-dataset:${catalogId}`} catalogId={catalogId} token={token} projects={projects} /> : null}
       {!local ? <form className="catalog-materialize-form" noValidate onSubmit={materializeResults}>
         <div className="catalog-section-heading">
           <div>
