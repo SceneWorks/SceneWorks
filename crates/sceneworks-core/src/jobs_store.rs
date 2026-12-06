@@ -3915,6 +3915,21 @@ impl JobsStore {
         exit_code: Option<i32>,
         panic_message: Option<&str>,
     ) -> JobsStoreResult<Vec<JobSnapshot>> {
+        self.fail_worker_jobs_terminated_with_oom(worker_id, signal, exit_code, panic_message, None)
+    }
+
+    /// Variant of [`Self::fail_worker_jobs_terminated`] that preserves a typed
+    /// [`crate::memory_guard::OutOfMemoryFailure`] recorded by the desktop supervisor's last-resort
+    /// MLX worker watchdog (SW-7426 / E12 / D13), failing the worker's active job with the same
+    /// typed error and structured `result.outOfMemory` payload as an in-process cooperative stop.
+    pub fn fail_worker_jobs_terminated_with_oom(
+        &self,
+        worker_id: &str,
+        signal: Option<i32>,
+        exit_code: Option<i32>,
+        panic_message: Option<&str>,
+        out_of_memory: Option<&crate::memory_guard::OutOfMemoryFailure>,
+    ) -> JobsStoreResult<Vec<JobSnapshot>> {
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -3931,40 +3946,54 @@ impl JobsStore {
             .flatten();
         let mut failed = Vec::with_capacity(active_jobs.len());
         for job in active_jobs {
+            let is_current_job = current_job_id.as_deref() == Some(job.id.as_str());
+            let oom_for_job = out_of_memory.filter(|_| is_current_job);
             // Tailor the OOM/signal hint to the dead job's kind so the guidance is
             // actionable (sc-5567): an image-batch SIGKILL points at count/resolution,
             // not the training-only gradient-checkpointing remediation.
-            let error = panic_message
-                .filter(|_| current_job_id.as_deref() == Some(job.id.as_str()))
-                .filter(|message| !message.is_empty())
-                .map(|message| {
-                    let safe: String = message
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(512)
-                        .collect();
-                    format!("Generator worker panicked and aborted before GPU cleanup: {safe}")
-                })
-                .unwrap_or_else(|| {
-                    termination_failure_error(signal, exit_code, Some(&job.job_type))
-                });
+            let (message, error, updated_result_json) = if let Some(oom) = oom_for_job {
+                let mut result = job.result.clone();
+                result.insert(
+                    crate::memory_guard::OUT_OF_MEMORY_RESULT_KEY.to_owned(),
+                    serde_json::to_value(oom).expect("serializable out-of-memory failure"),
+                );
+                let result_json = serde_json::to_string(&result)?;
+                (oom.summary_message(), oom.to_string(), Some(result_json))
+            } else {
+                let error = panic_message
+                    .filter(|_| is_current_job)
+                    .filter(|message| !message.is_empty())
+                    .map(|message| {
+                        let safe: String = message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(512)
+                            .collect();
+                        format!("Generator worker panicked and aborted before GPU cleanup: {safe}")
+                    })
+                    .unwrap_or_else(|| {
+                        termination_failure_error(signal, exit_code, Some(&job.job_type))
+                    });
+                ("Worker process terminated unexpectedly.", error, None)
+            };
             transaction.execute(
                 &format!(
                     "
                     update jobs
                        set status = 'failed',
                            stage = 'failed',
-                           message = 'Worker process terminated unexpectedly.',
-                           error = ?2,
+                           message = ?2,
+                           error = ?3,
+                           result_json = coalesce(?4, result_json),
                            completed_at = ?1,
                            updated_at = ?1,
                            worker_id = null
-                     where id = ?3
+                     where id = ?5
                        and status in ({active})
                     ",
                     active = active_statuses_sql()
                 ),
-                params![now, error, job.id],
+                params![now, message, error, updated_result_json, job.id],
             )?;
             failed.push(self.get_job_on_connection(&transaction, &job.id)?);
         }

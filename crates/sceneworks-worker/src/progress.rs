@@ -44,11 +44,22 @@ pub(crate) const CANCEL_JOIN_ABANDON: std::time::Duration = std::time::Duration:
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) trait CancelHandle {
     fn cancel(&self);
+
+    /// Return the underlying [`gen_core::CancelFlag`] when backed by one, so
+    /// [`StreamSupervisor`] and [`CancelJoinGuard`] can register it with the active MLX memory
+    /// guard (SW-7426 / E12) for immediate cooperative cancellation on critical pressure.
+    fn as_cancel_flag(&self) -> Option<&gen_core::CancelFlag> {
+        None
+    }
 }
 
 impl CancelHandle for gen_core::CancelFlag {
     fn cancel(&self) {
         gen_core::CancelFlag::cancel(self)
+    }
+
+    fn as_cancel_flag(&self) -> Option<&gen_core::CancelFlag> {
+        Some(self)
     }
 }
 
@@ -79,8 +90,12 @@ impl<C: CancelHandle, R> CancelJoinGuard<C, R> {
     /// cancel flag, and the worker-side pose loops (DWPose batch detect + skeleton render) check a
     /// real flag between images/persons.
     pub(crate) fn new(cancel: impl Into<Option<C>>, handle: tokio::task::JoinHandle<R>) -> Self {
+        let cancel = cancel.into();
+        if let Some(flag) = cancel.as_ref().and_then(CancelHandle::as_cancel_flag) {
+            crate::memory_guard::register_active_cancel_flag(flag);
+        }
         Self {
-            cancel: cancel.into(),
+            cancel,
             handle: Some(handle),
         }
     }
@@ -188,6 +203,9 @@ pub(crate) async fn fail_job(
 }
 
 pub(crate) async fn check_cancel(api: &ApiClient, job_id: &str, message: &str) -> WorkerResult<()> {
+    if let Some(oom) = crate::memory_guard::intercept_oom_cancel_for_job(job_id) {
+        return Err(WorkerError::OutOfMemory(oom));
+    }
     let job: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{job_id}")).await?;
     if job.cancel_requested {
         mark_job_canceled(api, job_id, message).await?;
@@ -408,7 +426,11 @@ where
                     // sc-9618: a process shutdown is a cancel checkpoint too — short-circuit the API
                     // poll (a local flag read) so a quit trips the blocking task's engine cancel at the
                     // next heartbeat tick instead of winding down only at the loop grace window.
-                    if !canceled && (shutdown_requested() || cancel_requested_peek(api, job_id).await) {
+                    if !canceled
+                        && (shutdown_requested()
+                            || crate::memory_guard::oom_cancel_requested()
+                            || cancel_requested_peek(api, job_id).await)
+                    {
                         // sc-22999: the task can resolve while this arm awaits its heartbeat POST and
                         // cancel peek. A cancel observed after that raced a finished task: leave the
                         // flag and `canceled` alone so the next iteration returns its result.
@@ -745,6 +767,11 @@ pub(crate) async fn update_job(
     job_id: &str,
     payload: ProgressRequest,
 ) -> WorkerResult<JobSnapshot> {
+    if payload.status == JobStatus::Canceled {
+        if let Some(oom) = crate::memory_guard::intercept_oom_cancel_for_job(job_id) {
+            return Err(WorkerError::OutOfMemory(oom));
+        }
+    }
     if let Some(session) = crate::load_progress::current(job_id) {
         return session.post(api, payload).await;
     }
@@ -759,6 +786,11 @@ pub(crate) async fn update_job_terminal_with_redelivery(
     job_id: &str,
     payload: ProgressRequest,
 ) -> WorkerResult<JobSnapshot> {
+    if payload.status == JobStatus::Canceled {
+        if let Some(oom) = crate::memory_guard::intercept_oom_cancel_for_job(job_id) {
+            return Err(WorkerError::OutOfMemory(oom));
+        }
+    }
     if let Some(session) = crate::load_progress::current(job_id) {
         return session.post_terminal(api, payload).await;
     }

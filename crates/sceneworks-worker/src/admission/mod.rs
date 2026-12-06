@@ -109,7 +109,7 @@ pub(crate) fn admit_single_stage_bytes(
     );
     let request = AdmissionRequest::new(route_id, backend, tier, domain, vec![candidate])
         .with_profile(&profile);
-    match phase {
+    let decision = match phase {
         AdmissionPhase::Plan => AdmissionPipeline::admit_plan(&request, budget),
         AdmissionPhase::Run => {
             // Single-phase Run callers evaluate directly against the live snapshot.
@@ -126,7 +126,20 @@ pub(crate) fn admit_single_stage_bytes(
                 other => other,
             }
         }
+    };
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        let budget_bytes = admitted
+            .budget_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.domain(admitted.binding_domain))
+            .map(DomainBudget::effective_bytes)
+            .filter(|bytes| *bytes > 0);
+        crate::memory_guard::record_active_job_memory_context(
+            (admitted.priced_peak_bytes > 0).then_some(admitted.priced_peak_bytes),
+            budget_bytes,
+        );
     }
+    decision
 }
 
 /// Evaluate a dual-domain (`DeviceVram`/`UnifiedMemory` + separate `HostRam`) byte demand through

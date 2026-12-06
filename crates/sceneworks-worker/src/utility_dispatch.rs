@@ -251,150 +251,86 @@ async fn run_utility_job_inner(
     // handler returns to POST the hardware/timing block; settings + phase
     // timings are posted separately by the handlers and coalesce-merge server-side.
     let metrics_probe = job_metrics::JobMetricsProbe::start(&settings.gpu_id);
-    let result = with_shutdown_flag(shutdown.clone(), async {
-        job.payload = sceneworks_core::options::upgrade::upgrade_object(
-            &job.payload,
-            sceneworks_core::options::upgrade::request_carrier(
-                if matches!(&job.job_type, JobType::ImageInterleave) {
-                    "interleave"
-                } else {
-                    ""
-                },
-            ),
-        )
-        .map_err(|error| {
-            (
-                "Request schema upgrade refused.",
-                WorkerError::InvalidPayload(
-                    serde_json::to_string(&error).unwrap_or_else(|_| error.to_string()),
+    // SW-7426 (E12): on the macOS MLX worker, monitor system memory pressure and process
+    // `ri_phys_footprint` ~4x/sec while the job runs. Critical pressure cancels the job
+    // cooperatively at its next engine eval point, drops cached models, and fails the job with
+    // the typed `OutOfMemoryFailure` while keeping the worker alive.
+    let memory_guard_session =
+        crate::memory_guard::MlxMemoryGuardSession::start_for_job(settings, &job);
+    let memory_guard_handle = memory_guard_session
+        .as_ref()
+        .map(|session| session.handle());
+    let mut result = crate::memory_guard::with_active_memory_guard(
+        memory_guard_handle,
+        with_shutdown_flag(shutdown.clone(), async {
+            job.payload = sceneworks_core::options::upgrade::upgrade_object(
+                &job.payload,
+                sceneworks_core::options::upgrade::request_carrier(
+                    if matches!(&job.job_type, JobType::ImageInterleave) {
+                        "interleave"
+                    } else {
+                        ""
+                    },
                 ),
             )
-        })?;
-        validate_static_job_options(&job.job_type, &job.payload)
-            .map_err(|error| ("Invalid generation options.", error))?;
-        if let Some(expected) = EXACT_REPLAY_EXPECTED.try_with(Clone::clone).ok().flatten() {
-            use sceneworks_core::execution_receipt::{
-                require_deterministic_scope, require_image_seed_binding, ReplayUnavailable,
-                SAME_DEVICE_PINNED_RUNTIME_SCOPE,
-            };
-            let unavailable = |reason, field| {
+            .map_err(|error| {
                 (
-                    "Exact replay unavailable.",
-                    WorkerError::ReplayUnavailable(ReplayUnavailable::new(reason, field)),
+                    "Request schema upgrade refused.",
+                    WorkerError::InvalidPayload(
+                        serde_json::to_string(&error).unwrap_or_else(|_| error.to_string()),
+                    ),
                 )
-            };
-            if expected.worker_id != settings.worker_id
-                || expected.accepted_device != settings.gpu_id
-                || expected.accepted_backend != crate::portable_runtime_backend(settings)
-                || expected.inference_revision
-                    != sceneworks_core::inference_provenance::INFERENCE_REVISION
-                || expected.accepted_source_route
-                    != portable_model_binding
-                        .as_ref()
-                        .map(serde_json::to_value)
-                        .transpose()
-                        .map_err(|_| unavailable("source_route_changed", "source"))?
-            {
-                return Err(unavailable("replay_binding_changed", "source"));
-            }
-            require_deterministic_scope(&expected, SAME_DEVICE_PINNED_RUNTIME_SCOPE).map_err(
-                |reason| {
+            })?;
+            validate_static_job_options(&job.job_type, &job.payload)
+                .map_err(|error| ("Invalid generation options.", error))?;
+            if let Some(expected) = EXACT_REPLAY_EXPECTED.try_with(Clone::clone).ok().flatten() {
+                use sceneworks_core::execution_receipt::{
+                    require_deterministic_scope, require_image_seed_binding, ReplayUnavailable,
+                    SAME_DEVICE_PINNED_RUNTIME_SCOPE,
+                };
+                let unavailable = |reason, field| {
+                    (
+                        "Exact replay unavailable.",
+                        WorkerError::ReplayUnavailable(ReplayUnavailable::new(reason, field)),
+                    )
+                };
+                if expected.worker_id != settings.worker_id
+                    || expected.accepted_device != settings.gpu_id
+                    || expected.accepted_backend != crate::portable_runtime_backend(settings)
+                    || expected.inference_revision
+                        != sceneworks_core::inference_provenance::INFERENCE_REVISION
+                    || expected.accepted_source_route
+                        != portable_model_binding
+                            .as_ref()
+                            .map(serde_json::to_value)
+                            .transpose()
+                            .map_err(|_| unavailable("source_route_changed", "source"))?
+                {
+                    return Err(unavailable("replay_binding_changed", "source"));
+                }
+                require_deterministic_scope(&expected, SAME_DEVICE_PINNED_RUNTIME_SCOPE).map_err(
+                    |reason| {
+                        (
+                            "Exact replay unavailable.",
+                            WorkerError::ReplayUnavailable(reason),
+                        )
+                    },
+                )?;
+                require_image_seed_binding(&expected, &job.payload).map_err(|reason| {
                     (
                         "Exact replay unavailable.",
                         WorkerError::ReplayUnavailable(reason),
                     )
-                },
-            )?;
-            require_image_seed_binding(&expected, &job.payload).map_err(|reason| {
-                (
-                    "Exact replay unavailable.",
-                    WorkerError::ReplayUnavailable(reason),
-                )
-            })?;
-        }
-        // Validate the claimed route before any source work. The guard below selects a local
-        // bundle first, then a genuinely cold revision may be fetched and re-guarded.
-        if job.job_type == JobType::ImageAiAnalysis
-            && (settings.api_local_proof.is_none()
-                || !portable_model_binding
-                    .as_ref()
-                    .is_some_and(sceneworks_core::image_ai_analysis::is_detector_route))
-        {
-            return Err((
-                "Model source unavailable.",
-                WorkerError::InvalidPayload(
-                    sceneworks_core::image_ai_analysis::INSTALL_MESSAGE.to_owned(),
-                ),
-            ));
-        }
-        if let Some(binding) = portable_model_binding.as_ref() {
-            binding.validate().map_err(|_| {
-                (
-                    "Model source unavailable.",
-                    WorkerError::InvalidPayload("portable model binding is invalid".to_owned()),
-                )
-            })?;
-            if binding.backend != crate::portable_runtime_backend(settings)
-                || binding.platform != std::env::consts::OS
-            {
-                return Err((
-                    "Model source unavailable.",
-                    WorkerError::InvalidPayload(
-                        "portable model route does not match this worker".to_owned(),
-                    ),
-                ));
+                })?;
             }
-        }
-        // SW-F394 (E7, E11): a describer tier this worker cannot hold is refused before the guard
-        // below hash-verifies its files (up to the whole tier), under the handler's own label.
-        crate::batch_describe_jobs::refuse_unfit_describer_before_verification(settings, &job)
-            .await
-            .map_err(|error| {
-                let label = match job.job_type {
-                    JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
-                    JobType::TrainingCaption => "Training captioning failed.",
-                    _ => "Prompt refinement failed.",
-                };
-                (label, error)
-            })?;
-        // sc-19708: the ONE pre-loader guard. Typed model-source admission happens here for every
-        // job type, before any handler runs; handlers never carry availability or cache policy.
-        //
-        // sc-19707: run it on the BLOCKING pool. The guard walks the resolved-cache journal, stats
-        // whole closures, and — when it leases a local bundle — takes the entry's shared artifact
-        // lock through the blocking `FileExt::lock_shared`. An evictor holding that lock
-        // exclusively would otherwise stall this runtime worker thread, not just this job.
-        let guard_job_type = job.job_type.clone();
-        let guard_payload = job.payload.clone();
-        let guard_settings = settings.clone();
-        let guard_binding = portable_model_binding.clone();
-        let guard_cancellation = PortableOverlayWaitCancellation::default();
-        let _cancel_wait_on_drop = CancelOverlayWaitOnDrop(guard_cancellation.clone());
-        let guard_task = crate::load_progress::spawn_blocking(move || {
-            begin_source_guard_before_fetch_cancelable(
-                &guard_job_type,
-                &guard_payload,
-                &guard_settings,
-                guard_binding.as_ref(),
-                Some(&guard_cancellation),
-            )
-        });
-        // The guard's admission pass can re-verify a multi-GB resolved bundle, which outlasts the
-        // API's stale-worker timeout — the sc-13856 hazard at a new call site. Awaiting the handle
-        // bare let the sweep mark a still-healthy worker offline mid-verification (the Krea bf16
-        // 90s lost-heartbeat incident), so the wait must pump heartbeats on the progress interval.
-        let first_guard = progress::heartbeat_while_blocking(
-            api,
-            settings,
-            &job.id,
-            "model source guard",
-            guard_task,
-        )
-        .await
-        .map_err(|error| ("Model source unavailable.", error))?;
-        let source_guard = match first_guard {
-            SourceGuardBeforeFetch::Ready(guard) => *guard,
-            SourceGuardBeforeFetch::Missing(_) if job.job_type == JobType::ImageAiAnalysis => {
+            // Validate the claimed route before any source work. The guard below selects a local
+            // bundle first, then a genuinely cold revision may be fetched and re-guarded.
+            if job.job_type == JobType::ImageAiAnalysis
+                && (settings.api_local_proof.is_none()
+                    || !portable_model_binding
+                        .as_ref()
+                        .is_some_and(sceneworks_core::image_ai_analysis::is_detector_route))
+            {
                 return Err((
                     "Model source unavailable.",
                     WorkerError::InvalidPayload(
@@ -402,81 +338,172 @@ async fn run_utility_job_inner(
                     ),
                 ));
             }
-            SourceGuardBeforeFetch::Missing(missing) => {
-                for ((repo, revision), files) in missing {
-                    crate::model_jobs::ensure_hf_files_cached(
-                        api, settings, &job, &repo, &revision, &files,
+            if let Some(binding) = portable_model_binding.as_ref() {
+                binding.validate().map_err(|_| {
+                    (
+                        "Model source unavailable.",
+                        WorkerError::InvalidPayload("portable model binding is invalid".to_owned()),
+                    )
+                })?;
+                if binding.backend != crate::portable_runtime_backend(settings)
+                    || binding.platform != std::env::consts::OS
+                {
+                    return Err((
+                        "Model source unavailable.",
+                        WorkerError::InvalidPayload(
+                            "portable model route does not match this worker".to_owned(),
+                        ),
+                    ));
+                }
+            }
+            // SW-F394 (E7, E11): a describer tier this worker cannot hold is refused before the guard
+            // below hash-verifies its files (up to the whole tier), under the handler's own label.
+            crate::batch_describe_jobs::refuse_unfit_describer_before_verification(settings, &job)
+                .await
+                .map_err(|error| {
+                    let label = match job.job_type {
+                        JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
+                        JobType::TrainingCaption => "Training captioning failed.",
+                        _ => "Prompt refinement failed.",
+                    };
+                    (label, error)
+                })?;
+            // sc-19708: the ONE pre-loader guard. Typed model-source admission happens here for every
+            // job type, before any handler runs; handlers never carry availability or cache policy.
+            //
+            // sc-19707: run it on the BLOCKING pool. The guard walks the resolved-cache journal, stats
+            // whole closures, and — when it leases a local bundle — takes the entry's shared artifact
+            // lock through the blocking `FileExt::lock_shared`. An evictor holding that lock
+            // exclusively would otherwise stall this runtime worker thread, not just this job.
+            let guard_job_type = job.job_type.clone();
+            let guard_payload = job.payload.clone();
+            let guard_settings = settings.clone();
+            let guard_binding = portable_model_binding.clone();
+            let guard_cancellation = PortableOverlayWaitCancellation::default();
+            let _cancel_wait_on_drop = CancelOverlayWaitOnDrop(guard_cancellation.clone());
+            let guard_task = crate::load_progress::spawn_blocking(move || {
+                begin_source_guard_before_fetch_cancelable(
+                    &guard_job_type,
+                    &guard_payload,
+                    &guard_settings,
+                    guard_binding.as_ref(),
+                    Some(&guard_cancellation),
+                )
+            });
+            // The guard's admission pass can re-verify a multi-GB resolved bundle, which outlasts the
+            // API's stale-worker timeout — the sc-13856 hazard at a new call site. Awaiting the handle
+            // bare let the sweep mark a still-healthy worker offline mid-verification (the Krea bf16
+            // 90s lost-heartbeat incident), so the wait must pump heartbeats on the progress interval.
+            let first_guard = progress::heartbeat_while_blocking(
+                api,
+                settings,
+                &job.id,
+                "model source guard",
+                guard_task,
+            )
+            .await
+            .map_err(|error| ("Model source unavailable.", error))?;
+            let source_guard = match first_guard {
+                SourceGuardBeforeFetch::Ready(guard) => *guard,
+                SourceGuardBeforeFetch::Missing(_) if job.job_type == JobType::ImageAiAnalysis => {
+                    return Err((
+                        "Model source unavailable.",
+                        WorkerError::InvalidPayload(
+                            sceneworks_core::image_ai_analysis::INSTALL_MESSAGE.to_owned(),
+                        ),
+                    ));
+                }
+                SourceGuardBeforeFetch::Missing(missing) => {
+                    for ((repo, revision), files) in missing {
+                        crate::model_jobs::ensure_hf_files_cached(
+                            api, settings, &job, &repo, &revision, &files,
+                        )
+                        .await
+                        .map_err(|error| ("Model source unavailable.", error))?;
+                    }
+                    let guard_job_type = job.job_type.clone();
+                    let guard_payload = job.payload.clone();
+                    let guard_settings = settings.clone();
+                    let guard_binding = portable_model_binding.clone();
+                    let guard_cancellation = PortableOverlayWaitCancellation::default();
+                    let _cancel_wait_on_drop = CancelOverlayWaitOnDrop(guard_cancellation.clone());
+                    let guard_task = crate::load_progress::spawn_blocking(move || {
+                        external_library_runtime::RuntimeSourceGuard::begin_with_binding_cancelable(
+                            &guard_job_type,
+                            &guard_payload,
+                            &guard_settings,
+                            guard_binding.as_ref(),
+                            Some(&guard_cancellation),
+                        )
+                    });
+                    progress::heartbeat_while_blocking(
+                        api,
+                        settings,
+                        &job.id,
+                        "model source guard",
+                        guard_task,
                     )
                     .await
-                    .map_err(|error| ("Model source unavailable.", error))?;
+                    .map_err(|error| ("Model source unavailable.", error))?
                 }
-                let guard_job_type = job.job_type.clone();
-                let guard_payload = job.payload.clone();
-                let guard_settings = settings.clone();
-                let guard_binding = portable_model_binding.clone();
-                let guard_cancellation = PortableOverlayWaitCancellation::default();
-                let _cancel_wait_on_drop = CancelOverlayWaitOnDrop(guard_cancellation.clone());
-                let guard_task = crate::load_progress::spawn_blocking(move || {
-                    external_library_runtime::RuntimeSourceGuard::begin_with_binding_cancelable(
-                        &guard_job_type,
-                        &guard_payload,
-                        &guard_settings,
-                        guard_binding.as_ref(),
-                        Some(&guard_cancellation),
-                    )
-                });
-                progress::heartbeat_while_blocking(
+            };
+            // The guard below outlives this dispatch, retaining its exclusive lease through load.
+            let (dispatch_job, dispatch_settings) = guarded_dispatch(&job, settings, &source_guard);
+            let quantization_cache = saved_quantizations(&source_guard, &dispatch_settings);
+            // SW-7276: the shared candle FlashAttention-2 toggle is process-wide. Open one scope per
+            // candle generation job: it resets the toggle to its default (on) and the path counters,
+            // logs the `attention_path` event at the end and restores the default, so a stale "off"
+            // never leaks into the next job. The image and video lanes set the job's own
+            // `advanced.flashAttn` from their typed request (`attention_path::apply_*_request`).
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            let attention_scope = crate::attention_path::AttentionJobScope::begin(&dispatch_job);
+            let dispatch_result = load_progress::with_quantization_cache(
+                Some(quantization_cache),
+                dispatch_utility_job(
                     api,
-                    settings,
-                    &job.id,
-                    "model source guard",
-                    guard_task,
+                    &dispatch_settings,
+                    http_client,
+                    &dispatch_job,
+                    &shutdown,
+                    source_guard.portable_aux(),
+                ),
+            )
+            .await;
+            // SW-6132: the job's attention path receipt (INT8 / Sol-Attn calls, refusals, adaptations)
+            // joins its generation metrics row; the scope's drop resets both switches.
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            if let Some(scope) = attention_scope {
+                let attention_metrics = scope.finish();
+                crate::job_metrics::post_generation_metrics(
+                    api,
+                    &dispatch_job.id,
+                    &attention_metrics,
                 )
-                .await
-                .map_err(|error| ("Model source unavailable.", error))?
-            }
-        };
-        // The guard below outlives this dispatch, retaining its exclusive lease through load.
-        let (dispatch_job, dispatch_settings) = guarded_dispatch(&job, settings, &source_guard);
-        let quantization_cache = saved_quantizations(&source_guard, &dispatch_settings);
-        // SW-7276: the shared candle FlashAttention-2 toggle is process-wide. Open one scope per
-        // candle generation job: it resets the toggle to its default (on) and the path counters,
-        // logs the `attention_path` event at the end and restores the default, so a stale "off"
-        // never leaks into the next job. The image and video lanes set the job's own
-        // `advanced.flashAttn` from their typed request (`attention_path::apply_*_request`).
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        let attention_scope = crate::attention_path::AttentionJobScope::begin(&dispatch_job);
-        let dispatch_result = load_progress::with_quantization_cache(
-            Some(quantization_cache),
-            dispatch_utility_job(
-                api,
-                &dispatch_settings,
-                http_client,
-                &dispatch_job,
-                &shutdown,
-                source_guard.portable_aux(),
-            ),
-        )
-        .await;
-        // SW-6132: the job's attention path receipt (INT8 / Sol-Attn calls, refusals, adaptations)
-        // joins its generation metrics row; the scope's drop resets both switches.
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        if let Some(scope) = attention_scope {
-            let attention_metrics = scope.finish();
-            crate::job_metrics::post_generation_metrics(api, &dispatch_job.id, &attention_metrics)
                 .await;
-        }
-        // Success releases the operation-owned source sessions; failure re-probes the exact bound
-        // sources so a mid-load disconnect surfaces as the typed unavailable condition instead of
-        // a raw loader error (sc-19708). An error with the source still present stays verbatim.
-        match dispatch_result {
-            Ok(()) => source_guard
-                .finish_success()
-                .map_err(|error| ("Model source session cleanup failed.", error)),
-            Err((message, error)) => Err((message, source_guard.classify_failure(settings, error))),
-        }
-    })
+            }
+            // Success releases the operation-owned source sessions; failure re-probes the exact bound
+            // sources so a mid-load disconnect surfaces as the typed unavailable condition instead of
+            // a raw loader error (sc-19708). An error with the source still present stays verbatim.
+            match dispatch_result {
+                Ok(()) => source_guard
+                    .finish_success()
+                    .map_err(|error| ("Model source session cleanup failed.", error)),
+                Err((message, error)) => {
+                    Err((message, source_guard.classify_failure(settings, error)))
+                }
+            }
+        }),
+    )
     .await;
+    if let Some(session) = memory_guard_session {
+        let (oom_failure, oom_cancel_intercepted) = session.finish();
+        if let Some(oom) = oom_failure {
+            crate::memory_guard::drop_cached_models_after_oom().await;
+            if result.is_err() || oom_cancel_intercepted {
+                result = Err((oom.summary_message(), WorkerError::OutOfMemory(oom)));
+            }
+        }
+    }
     // Model uploads are retry inputs: the model importer releases them only after durable
     // successful publication. LoRA imports retain their existing cleanup policy.
     if job.job_type == JobType::LoraImport {
@@ -840,7 +867,7 @@ async fn handle_job_failure_with(
     // quarantined process recycles only after its active job's failure is persisted.
     let original_detail = error.to_string();
     let recovery_detail = match &error {
-        WorkerError::Canceled(_) | WorkerError::Validation(_) => None,
+        WorkerError::Canceled(_) | WorkerError::Validation(_) | WorkerError::OutOfMemory(_) => None,
         error if crate::generation_lane::staging::is_attempt_conflict(error) => None,
         WorkerError::ProcessPoisoned(_) => Some(recovery.observe_process_fault(&original_detail)),
         _ if settings.gpu_id == "mlx" => recovery.observe(&original_detail),
@@ -948,6 +975,32 @@ async fn handle_job_failure_with(
                 None,
             );
             let _ = update_job(api, &job.id, payload).await;
+        }
+        WorkerError::OutOfMemory(oom) => {
+            let mut result = job.result.clone();
+            result.insert(
+                sceneworks_core::memory_guard::OUT_OF_MEMORY_RESULT_KEY.to_owned(),
+                serde_json::to_value(&oom).expect("serializable out-of-memory failure"),
+            );
+            let payload = progress_payload(
+                JobStatus::Failed,
+                ProgressStage::Failed,
+                1.0,
+                oom.summary_message(),
+                Some(oom.to_string()),
+                Some(result),
+                None,
+            );
+            let _ = update_job_terminal_with_redelivery(api, &job.id, payload).await;
+            tracing::error!(
+                event = "utility_job_out_of_memory",
+                jobId = %job.id,
+                peakFootprintBytes = oom.peak_footprint_bytes,
+                minimumBytes = oom.minimum_bytes,
+                budgetBytes = oom.budget_bytes,
+                error = %oom,
+                "Job failed due to critical memory pressure"
+            );
         }
         error => {
             // sc-16247: this detail is what `QueueScreen` renders as `job.error`, so it is the

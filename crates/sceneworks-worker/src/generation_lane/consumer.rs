@@ -288,7 +288,10 @@ impl<Ctrl: StreamControl + ?Sized> StreamControl for ThrottledCancelControl<'_, 
     fn cancel_requested(
         &mut self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
-        if crate::progress::shutdown_requested() || crate::shutdown_requested() {
+        if crate::progress::shutdown_requested()
+            || crate::shutdown_requested()
+            || crate::memory_guard::oom_cancel_requested()
+        {
             return Box::pin(async { true });
         }
         if self.last_poll.elapsed() < self.min_interval {
