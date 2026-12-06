@@ -1,8 +1,17 @@
 # Minimum-memory admission: implementation plan
 
-**Status:** draft 0.8, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
-Michael approves a reviewed draft, this plan becomes one SW feature written with a single `create_work`
-call, every item `ready`, with the `blocked_by` edges below.
+**Status:** draft 0.8, **approved by Michael on 2026-12-06** with [REQUIREMENTS.md](REQUIREMENTS.md). Written
+to CodeGraph as feature **SW-F398** in one `create_work` call; every item `ready`, with the `blocked_by` edges
+below.
+
+| Plan item | CodeGraph | Plan item | CodeGraph |
+|---|---|---|---|
+| MMA-1 | SW-7417 | MMA-7 | SW-7423 |
+| MMA-2 | SW-7418 | MMA-8 | SW-7424 |
+| MMA-3 | SW-7419 | MMA-9 | SW-7427 |
+| MMA-4 | SW-7420 | MMA-10 | SW-7425 |
+| MMA-5 | SW-7421 | MMA-11 | SW-7426 |
+| MMA-6 | SW-7422 | OPT-1 onward | created by MMA-10 |
 
 The plan follows Michael's decisions of 2026-12-06 (REQUIREMENTS §5): the recommendations for D1–D6, D9
 and D10; D7 (b), drop ctime; D8, no new refusals and a warning below the minimum; D11, survey and implement

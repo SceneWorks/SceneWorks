@@ -1,8 +1,8 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.8, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
-CodeGraph yet; items are created only after Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
-is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+**Status:** draft 0.8, **approved by Michael on 2026-12-06**. Tracked in CodeGraph as feature **SW-F398**
+(items SW-7417 to SW-7427; mapping in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §2). Decisions D1–D13
+are in §5. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md).
 
 **Code baseline:** SceneWorks `main` at `f9dd64cb4f` (2026-12-05). This baseline already contains SW-F352,
 the shared admission pipeline (PR #3608, merged as `1bb520942c`). The first trace of this problem was taken
