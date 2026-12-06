@@ -1889,17 +1889,17 @@ export function App() {
         >
           <Icon.Sidebar collapsed={sidebarCollapsed} />
         </button>
-        <div className="sidebar-scroll">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              <Logo size={32} />
-            </span>
-            <div>
-              <h1>Scene<span className="light">Works</span></h1>
-              <p>Local creative studio</p>
-            </div>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <Logo size={32} />
+          </span>
+          <div>
+            <h1>Scene<span className="light">Works</span></h1>
+            <p>Local creative studio</p>
           </div>
+        </div>
 
+        <div className="sidebar-scroll">
           {workspaceSwitcher}
 
           {navSections.map((section) => (
