@@ -3088,8 +3088,14 @@ fn sw7054_ap9_mig2_dead_full_finetune_deleted_and_api_uses_unified_admission() {
     let api_train =
         std::fs::read_to_string(repo_root.join("apps/rust-api/src/training.rs")).unwrap();
     assert!(
-        api_train.contains("admission::training::admit_iris_training_api"),
-        "apps/rust-api/src/training.rs must route Iris training preflight through admission::training"
+        api_train.contains("sceneworks_core::iris_training::admit_iris_training_api"),
+        "apps/rust-api/src/training.rs must route Iris training preflight through unified sceneworks_core::iris_training admission"
+    );
+    let worker_train =
+        std::fs::read_to_string(manifest_dir.join("src/admission/training.rs")).unwrap();
+    assert!(
+        worker_train.contains("pub use sceneworks_core::iris_training::{admit_iris_training_api"),
+        "crates/sceneworks-worker/src/admission/training.rs must re-export the shared core Iris training admission"
     );
 }
 
