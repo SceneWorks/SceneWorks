@@ -1351,6 +1351,12 @@ fn validate_ltx_prepared_bundle_header(path: &Path) -> ProjectStoreResult<()> {
         crate::safetensors::HeaderJsonPolicy::Standard,
     )
     .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
+    validate_ltx_prepared_bundle_descriptor(&header)
+}
+
+fn validate_ltx_prepared_bundle_descriptor(
+    header: &crate::safetensors::Header,
+) -> ProjectStoreResult<()> {
     let object = header
         .value
         .as_object()
@@ -1602,6 +1608,7 @@ fn inspect_ltx_prepared_bundle(path: &Path) -> ProjectStoreResult<PreparedBundle
 pub struct NativeLtxPreparedCache {
     directory: CatalogDirectory,
     relative_path: String,
+    fingerprint: String,
 }
 
 impl NativeLtxPreparedCache {
@@ -1615,6 +1622,7 @@ impl NativeLtxPreparedCache {
         Ok(Self {
             directory,
             relative_path: format!("{relative_dir}/bundle.safetensors"),
+            fingerprint: fingerprint.to_owned(),
         })
     }
 
@@ -1645,7 +1653,7 @@ impl NativeLtxPreparedCache {
         let Some(recorded) = recorded else {
             return Ok(None);
         };
-        let file = match self.directory.open_file("bundle.safetensors") {
+        let mut file = match self.directory.open_file("bundle.safetensors") {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -1653,8 +1661,11 @@ impl NativeLtxPreparedCache {
         if file.metadata()?.len() != recorded.size {
             return Ok(None);
         }
-        let (sha256, size) = crate::hashing::sha256_reader(file)?;
-        Ok((recorded == PreparedBundleReceipt { sha256, size }).then_some(recorded))
+        match self.inspect_open_bundle(&mut file) {
+            Ok(actual) => Ok((recorded == actual).then_some(recorded)),
+            Err(ProjectStoreError::BadRequest(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn install(&self, source: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
@@ -1662,7 +1673,9 @@ impl NativeLtxPreparedCache {
         if let Some(receipt) = self.lookup_locked()? {
             return Ok(receipt);
         }
-        let receipt = inspect_ltx_prepared_bundle(source)?;
+        let mut source = fs::File::open(source)?;
+        let receipt = self.inspect_open_bundle(&mut source)?;
+        source.rewind()?;
         for name in ["receipt.json", "bundle.safetensors"] {
             if let Err(error) = self.directory.remove_file(name) {
                 if error.kind() != std::io::ErrorKind::NotFound {
@@ -1670,7 +1683,6 @@ impl NativeLtxPreparedCache {
                 }
             }
         }
-        let mut source = fs::File::open(source)?;
         self.directory
             .write_new_with("bundle.safetensors", |output| {
                 std::io::copy(&mut source, output).map(|_| ())
@@ -1679,6 +1691,34 @@ impl NativeLtxPreparedCache {
             .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
         self.directory.write_new("receipt.json", &bytes)?;
         Ok(receipt)
+    }
+
+    fn inspect_open_bundle(
+        &self,
+        file: &mut fs::File,
+    ) -> ProjectStoreResult<PreparedBundleReceipt> {
+        let length = file.metadata()?.len();
+        let header = crate::safetensors::read_header(
+            file,
+            length,
+            crate::safetensors::MAX_ADAPTER_HEADER_BYTES,
+            crate::safetensors::HeaderJsonPolicy::RejectDuplicateKeys,
+        )
+        .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
+        if header
+            .value
+            .pointer("/__metadata__/ltxClipFingerprint")
+            .and_then(Value::as_str)
+            != Some(self.fingerprint.as_str())
+        {
+            return Err(invalid_prepared_bundle(
+                "native clip fingerprint does not match the cache key",
+            ));
+        }
+        validate_ltx_prepared_bundle_descriptor(&header)?;
+        file.rewind()?;
+        let (sha256, size) = crate::hashing::sha256_reader(file)?;
+        Ok(PreparedBundleReceipt { size, sha256 })
     }
 }
 
@@ -4175,7 +4215,15 @@ mod tests {
     }
 
     fn write_prepared_bundle(path: &Path, schema: &str) {
-        let mut header = serde_json::to_vec(&json!({
+        write_prepared_bundle_with_fingerprint(path, schema, None);
+    }
+
+    fn write_prepared_bundle_with_fingerprint(
+        path: &Path,
+        schema: &str,
+        fingerprint: Option<&str>,
+    ) {
+        let mut descriptor = json!({
             "__metadata__": {
                 "schemaVersion": schema,
                 "videoShape": "[1,128,1,1,1]",
@@ -4192,8 +4240,11 @@ mod tests {
                 "shape": [1,8,1,16],
                 "data_offsets": [512,1024]
             }
-        }))
-        .unwrap();
+        });
+        if let Some(fingerprint) = fingerprint {
+            descriptor["__metadata__"]["ltxClipFingerprint"] = json!(fingerprint);
+        }
+        let mut header = serde_json::to_vec(&descriptor).unwrap();
         while !header.len().is_multiple_of(8) {
             header.push(b' ');
         }
@@ -4209,8 +4260,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let staged = root.join("staged.safetensors");
-        write_prepared_bundle(&staged, "ltx-prepared-v1");
-        let current = NativeLtxPreparedCache::open(root, "clip", &"a".repeat(64)).unwrap();
+        let fingerprint = "a".repeat(64);
+        write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&fingerprint));
+        let current = NativeLtxPreparedCache::open(root, "clip", &fingerprint).unwrap();
         let manual = root.join("prepared/clip.safetensors");
         fs::write(&manual, b"manual bundle").unwrap();
         assert!(current.lookup().unwrap().is_none());
@@ -4225,6 +4277,40 @@ mod tests {
         assert!(current.lookup().unwrap().is_none());
         assert_eq!(current.install(&staged).unwrap(), receipt);
         assert_eq!(fs::read(manual).unwrap(), b"manual bundle");
+    }
+
+    #[test]
+    fn native_ltx_cache_refuses_valid_bundle_and_receipt_copied_under_another_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let old_key = "a".repeat(64);
+        let new_key = "b".repeat(64);
+        let staged = root.join("staged.safetensors");
+        write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&old_key));
+        let old = NativeLtxPreparedCache::open(root, "clip", &old_key).unwrap();
+        let old_receipt = old.install(&staged).unwrap();
+        let new = NativeLtxPreparedCache::open(root, "clip", &new_key).unwrap();
+        let old_bundle = root.join(old.relative_path());
+        let new_bundle = root.join(new.relative_path());
+        fs::copy(&old_bundle, &new_bundle).unwrap();
+        fs::copy(
+            old_bundle.with_file_name("receipt.json"),
+            new_bundle.with_file_name("receipt.json"),
+        )
+        .unwrap();
+
+        assert!(new.lookup().unwrap().is_none());
+        assert!(new
+            .install(&staged)
+            .unwrap_err()
+            .to_string()
+            .contains("fingerprint"));
+        assert_eq!(old.lookup().unwrap(), Some(old_receipt.clone()));
+
+        write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&new_key));
+        let new_receipt = new.install(&staged).unwrap();
+        assert_ne!(new_receipt, old_receipt);
+        assert_eq!(new.lookup().unwrap(), Some(new_receipt));
     }
 
     #[cfg(unix)]
