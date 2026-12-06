@@ -132,29 +132,59 @@ pub(crate) fn prepare_expansion_request(
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     let mut request = adopt_prepared_request(request, cancel, kv_compression);
-    (request.speculative, request.speculative_verify) =
-        crate::qwen38_block_draft::expansion_speculation();
+    (request.speculative, request.speculative_verify) = crate::block_draft::expansion_speculation();
     request
 }
 
-/// Apply the JSON grammar only when it cannot capture a reasoning model inside its thinking
-/// channel. Qwen3.6 opens `<think>` in the rendered generation prompt for both `Enabled` and
-/// `Auto`; a JSON mask then rejects the `</think>` marker, so the complete JSON value lands in
+/// Apply the reply's JSON constraint only when it cannot capture a reasoning model inside its
+/// thinking channel. Qwen3.6 opens `<think>` in the rendered generation prompt for both `Enabled`
+/// and `Auto`; a JSON mask then rejects the `</think>` marker, so the complete JSON value lands in
 /// `TextLlmOutput::thinking` and the final-answer text is empty. A no-think request renders a closed
 /// reasoning block before generation and remains safe to constrain. Models without a thinking mode
-/// (including the default Anubis refiner) also keep the existing JSON constraint in every mode.
+/// (including the default Anubis refiner) also keep the reply constraint in every mode. `reply` is
+/// the task's constraint: its reply schema (SW-7403), or `None` for a prose task. It is first
+/// narrowed to what the model enforces ([`supported_reply_constraint`]).
 #[cfg(any(test, native_lane))]
 pub(crate) fn json_decode_constraint(
-    emits_json: bool,
-    supports_thinking: bool,
+    reply: Option<gen_core::core_llm::Constraint>,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
     thinking_mode: gen_core::core_llm::ThinkingMode,
 ) -> Option<gen_core::core_llm::Constraint> {
-    use gen_core::core_llm::{Constraint, ThinkingMode};
+    use gen_core::core_llm::ThinkingMode;
 
-    (emits_json
-        && !(supports_thinking
-            && matches!(thinking_mode, ThinkingMode::Enabled | ThinkingMode::Auto)))
-    .then_some(Constraint::Json)
+    supported_reply_constraint(reply, capabilities).filter(|_| {
+        !(capabilities.supports_thinking
+            && matches!(thinking_mode, ThinkingMode::Enabled | ThinkingMode::Auto))
+    })
+}
+
+/// The reply constraint this model can enforce (SW-7403). Model selection requires only plain
+/// JSON, so a reply schema on a model that does not advertise schema enforcement falls back to
+/// `Constraint::Json` rather than being refused; the parsers still check every reply.
+#[cfg(any(test, native_lane))]
+pub(crate) fn supported_reply_constraint(
+    reply: Option<gen_core::core_llm::Constraint>,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+) -> Option<gen_core::core_llm::Constraint> {
+    use gen_core::core_llm::Constraint;
+
+    match reply {
+        Some(schema @ Constraint::JsonSchema(_)) if !capabilities.supports_constraint(&schema) => {
+            Some(Constraint::Json)
+        }
+        reply => reply,
+    }
+}
+
+/// A reply schema as a decode constraint (SW-7403). Every schema SceneWorks sends is compiled at
+/// the pinned inference revision by `reply_schemas_compile_and_accept_a_realistic_reply`, so a
+/// failure here is a programming error, not a model or user error.
+#[cfg(any(test, native_lane))]
+pub(crate) fn reply_schema_constraint(schema: &Value) -> gen_core::core_llm::Constraint {
+    gen_core::core_llm::Constraint::JsonSchema(
+        gen_core::core_llm::JsonSchema::compile(schema)
+            .unwrap_or_else(|error| panic!("a SceneWorks reply schema must compile: {error}")),
+    )
 }
 
 /// The `prompt_refine` job multiplexed FOUR tasks through five scattered booleans
@@ -250,6 +280,23 @@ impl RefineTask {
                     | RefineTask::QwenImageRewrite
                     | RefineTask::MiniMaxH3ImageExpand
             )
+    }
+
+    /// The constraint the task's reply decodes under (SW-7403): its reply schema, so a key can only
+    /// be one the parser reads. The MiniMax-H3 expansion runs the engine's own request and schema;
+    /// it keeps plain JSON here. The prose tasks are unconstrained. Every JSON task has one
+    /// (`emits_json`), and a thinking request still drops it ([`json_decode_constraint`]).
+    pub(crate) fn reply_constraint(self) -> Option<gen_core::core_llm::Constraint> {
+        use sceneworks_core::{film_planner, ideogram_caption};
+        let schema = match self {
+            RefineTask::MagicPrompt => ideogram_caption::magic_prompt_reply_schema(),
+            RefineTask::ImageCaption => ideogram_caption::caption_reply_schema(),
+            RefineTask::FilmPlan => film_planner::planner_reply_schema(),
+            RefineTask::QwenImageRewrite => crate::qwen_prompt_rewrite::reply_schema(),
+            RefineTask::MiniMaxH3ImageExpand => return Some(gen_core::core_llm::Constraint::Json),
+            RefineTask::Rewrite | RefineTask::ImageDescribe => return None,
+        };
+        Some(reply_schema_constraint(&schema))
     }
 
     /// Sampling temperature: the caption tasks and the prose describe sample cool for a faithful,
@@ -937,6 +984,127 @@ pub(crate) fn vision_image_ref(
 // A build with neither native provider never advertises the capability, so the job never arrives.
 // ----------------------------------------------------------------------------------------------
 
+/// The refine-cache load a refine job makes: its spec (without the job's cancel flag) and its
+/// requirements, which together are the cache key.
+///
+/// SW-F394: a model batch describe also loads (the Vision Captioner, a tiered describer's tier,
+/// Loop) loads exactly as batch describe loads it ([`describer_load`]), so switching between the two
+/// features reuses the resident model instead of loading a second copy beside it. The requirements
+/// only choose the provider; the decode constraint is the task's own ([`json_decode_constraint`]).
+///
+/// [`describer_load`]: crate::batch_describe_jobs::describer_load
+#[cfg(native_lane)]
+pub(crate) fn refine_load(
+    weights_dir: &Path,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    describer_load: Option<crate::batch_describe_jobs::DescribeModel>,
+    emits_json: bool,
+    data_dir: &Path,
+    payload: &JsonObject,
+) -> (
+    gen_core::core_llm::LoadSpec,
+    gen_core::core_llm::ModelRequirements,
+) {
+    use crate::batch_describe_jobs::DescribeModel;
+    use gen_core::core_llm::{Constraint, LoadSpec, ModelRequirements};
+    match describer_load {
+        Some(DescribeModel::Loop) => {
+            return crate::loop_utility::load(weights_dir, data_dir, payload);
+        }
+        Some(describer) => {
+            return crate::batch_describe_jobs::describer_load(
+                describer,
+                weights_dir,
+                block_draft,
+                None,
+            );
+        }
+        None => {}
+    }
+    let spec = crate::block_draft::with_block_draft(
+        LoadSpec {
+            source: weights_dir.to_string_lossy().into_owned(),
+            // See `catalog_semantic_jobs`: an explicit projector artifact is only for a separable
+            // Prism GGUF load. The refiners (including the vision tasks) load snapshot directories
+            // that carry their own projector, so the default `projector_source: None` preserves the
+            // existing behaviour; every other load option keeps its default as well.
+            ..Default::default()
+        },
+        // SW-7204: a load of the expander (a Qwen3.8-27B fine-tune) names the installed block
+        // draft where `auto` runs it; the engine prices it beside the target and loads the target
+        // alone when it does not fit.
+        block_draft,
+    );
+    // Resolution requirements (see the sc-8105 note in `run_prompt_refine_job`): JSON-emitting
+    // tasks still select a provider that supports JSON constraints, preserving the existing
+    // provider/cache identity. After load, [`json_decode_constraint`] decides whether to apply the
+    // mask to this decode: an active thinking channel must first be allowed to close before the
+    // final JSON answer begins.
+    if emits_json {
+        (
+            spec,
+            ModelRequirements::default().with_constraint(Constraint::Json),
+        )
+    } else {
+        (spec, ModelRequirements::default())
+    }
+}
+
+/// The tiered describer and tier whose memory floor a "Prompt from image" job checks before its
+/// load, decided from the payload alone, as [`parse_refine_request`] decides its `floor_check`: a
+/// vision task on a tiered describer whose floor it checks ([`floor_checked_from_image`]). `None`
+/// for every other model and task, and for a payload that request's parse refuses.
+///
+/// [`floor_checked_from_image`]: sceneworks_core::dataset_batch_describe::TieredDescriber::floor_checked_from_image
+#[cfg(native_lane)]
+pub(crate) fn vision_describer_floor_check(
+    payload: &JsonObject,
+) -> Option<(
+    &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+    &'static str,
+)> {
+    let payload =
+        sceneworks_core::request_validation::resolve("promptRefine", payload, &JsonObject::new())
+            .ok()?;
+    let task = RefineTask::from_payload(payload.get("task").and_then(Value::as_str));
+    if !task.is_vision() {
+        return None;
+    }
+    // A vision task has no expander and no Qwen rewriter, so its model is the payload's or the
+    // default refiner.
+    let model =
+        crate::payload::trimmed_string(payload.get("model")).unwrap_or(DEFAULT_REFINE_MODEL);
+    let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(model))
+        .filter(|describer| describer.floor_checked_from_image)?;
+    let requested = match payload.get("variant") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(tier)) => Some(tier.as_str()),
+        Some(_) => return None,
+    };
+    let tier = describer.resolve_tier(requested).ok()?;
+    Some((describer, tier))
+}
+
+/// The Loop tier a prompt-refine job loads, read from the payload as [`parse_refine_request`] reads
+/// it: a job that names SenseNova-Loop as its model on any task but the MiniMax-H3-Image expansion
+/// (which loads its own expander). `None` for every other job, and for a payload the handler
+/// refuses anyway.
+#[cfg(native_lane)]
+pub(crate) fn loop_refine_tier(payload: &JsonObject) -> Option<&'static str> {
+    let payload =
+        sceneworks_core::request_validation::resolve("promptRefine", payload, &JsonObject::new())
+            .ok()?;
+    let task = RefineTask::from_payload(payload.get("task").and_then(Value::as_str));
+    let model = crate::payload::trimmed_string(payload.get("model"))?;
+    if task == RefineTask::MiniMaxH3ImageExpand
+        || model != sceneworks_core::loop_utility::MODEL_REPO
+        || sceneworks_core::dataset_batch_describe::tiered_describer(Some(model)).is_some()
+    {
+        return None;
+    }
+    crate::loop_utility::job_tier(&payload).ok()
+}
+
 #[cfg(native_lane)]
 pub(crate) async fn run_prompt_refine_job(
     api: &ApiClient,
@@ -970,6 +1138,8 @@ pub(crate) async fn run_prompt_refine_job(
         prompt_exclusions,
         h3_expand,
         describer_block_draft,
+        describer_load,
+        floor_check,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
@@ -1021,26 +1191,19 @@ pub(crate) async fn run_prompt_refine_job(
     // `generator_cache`). `with_cached_refiner` runs the closure ON that thread, so the `!Send`
     // provider never crosses a thread boundary; only the `String` result comes back. Wrapping it in a
     // The spawned task is joined by the shared stream supervisor, including on cancel/API failure.
-    let refine_spec = crate::qwen38_block_draft::with_block_draft(
-        gen_core::core_llm::LoadSpec {
-            source: weights_dir.to_string_lossy().into_owned(),
-            cancel: Some(cancel.clone()),
-            // See `catalog_semantic_jobs`: an explicit projector artifact is only for a separable
-            // Prism GGUF load. The refiners (including the vision tasks) load snapshot directories
-            // that carry their own projector, so the default `projector_source: None` preserves the
-            // existing behaviour; every other load option keeps its default as well.
-            ..Default::default()
-        },
-        // SW-7204: a Qwen3.8-27B load (an expansion, or a refine/describe/plan on the describer)
-        // names the installed block draft; the engine prices it beside the target and loads the
-        // target alone when it does not fit.
+    // SW-F394: a tiered describer's result names the folder it loaded (its tier's own folder).
+    let describer_weights_dir =
+        sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model))
+            .map(|_| weights_dir.to_string_lossy().into_owned());
+    let (mut refine_spec, refine_reqs) = refine_load(
+        &weights_dir,
         block_draft.as_ref(),
+        describer_load,
+        task.emits_json(),
+        &settings.data_dir,
+        &job.payload,
     );
-    let refine_spec = if model == sceneworks_core::loop_utility::MODEL_REPO {
-        crate::loop_utility::with_mtp_head(refine_spec, &settings.data_dir, &job.payload)
-    } else {
-        refine_spec
-    };
+    refine_spec.cancel = Some(cancel.clone());
     // SW-7202: an expansion records the source it actually loads, so its result names the tier
     // folder that ran rather than echoing the requested tier.
     let h3_expand_reply = h3_expand_reply.map(|mut reply| {
@@ -1052,6 +1215,8 @@ pub(crate) async fn run_prompt_refine_job(
     // `RefineTask` into plain bools so the blocking closure below names no enum, keeping its capture
     // set minimal.
     let emits_json = task.emits_json();
+    // The reply's decode constraint (SW-7403): the task's reply schema, built once per job.
+    let reply_constraint = task.reply_constraint();
     let is_h3_expand = h3_expand_reply.is_some();
     let expansion_contract = h3_expand_reply.as_ref().map(|reply| {
         (
@@ -1065,18 +1230,17 @@ pub(crate) async fn run_prompt_refine_job(
     // `is_vision()` is false. Copied out as a bool for the same reason `emits_json` is: so the
     // closure's capture set stays minimal and names no enum.
     let takes_reference_images = task.takes_reference_images();
-    // Resolution requirements (see the sc-8105 note below): JSON-emitting tasks still select a
-    // provider that supports JSON constraints, preserving the existing provider/cache identity.
-    // After load, [`json_decode_constraint`] decides whether to apply the mask to this decode: an
-    // active thinking channel must first be allowed to close before the final JSON answer begins.
-    let refine_reqs = if model == sceneworks_core::loop_utility::MODEL_REPO {
-        crate::loop_utility::requirements()
-    } else if emits_json {
-        gen_core::core_llm::ModelRequirements::default()
-            .with_constraint(gen_core::core_llm::Constraint::Json)
-    } else {
-        gen_core::core_llm::ModelRequirements::default()
-    };
+    if let Some((describer, tier)) = floor_check {
+        crate::batch_describe_jobs::tiered_describer_memory_admission(
+            settings,
+            &job.payload,
+            describer,
+            tier,
+            &refine_spec,
+            &refine_reqs,
+        )
+        .await?;
+    }
     // SW-7102: render then expand. The MiniMax-H3-Image generator a render just used stays in the
     // generator cache for its idle window, and the 27B expander does not fit beside it on most
     // hosts; a cold expander load stages it out first (the render stages the expander out the
@@ -1136,6 +1300,11 @@ pub(crate) async fn run_prompt_refine_job(
             // tasks carry no image, so their `from_request` reqs never set the vision filter anyway.)
             let output = {
                 use gen_core::core_llm::{Content, Message, Role, Sampling, StreamEvent};
+                // The reply constraint this refiner enforces, for the decode and the content edit.
+                let reply_constraint = supported_reply_constraint(
+                    reply_constraint,
+                    &refiner.descriptor().capabilities,
+                );
                 // SW-7102: the engine-built expansion request keeps its messages, sampling recipe,
                 // budget, reasoning knobs and reply schema; it gains this job's cancel flag,
                 // progress observer and KV opt-in, and (SW-7204) `auto` checked linearly.
@@ -1201,20 +1370,17 @@ pub(crate) async fn run_prompt_refine_job(
                     // sc-22713 joins it: a shot plan is parsed field by field, so an unparseable reply
                     // costs a whole repair round this prevents outright.
                     //
-                    // `Constraint::Json` guarantees VALIDITY ONLY — that the emitted text parses as
-                    // JSON — and says nothing about the object's shape (core-llm has no schema or
-                    // grammar variant; `Json` is the only one). So a well-formed reply with a field
-                    // of the wrong type is exactly what this cannot prevent, and the sc-22713 smoke
-                    // duly produced one: `startState` as an object on every shot. The plan schema is
-                    // enforced after the decode by `film_planner::parse_planner_output`, which is the
-                    // only guarantee — if a schema-shaped constraint ever lands in core-llm, this is
-                    // where the FilmPlan task should take it.
+                    // SW-7403: each JSON task decodes under its reply schema
+                    // (`RefineTask::reply_constraint`), so a key can only be one its parser reads
+                    // and a value only the type it expects — plain `Constraint::Json` allowed any
+                    // key, and the sc-22713 smoke produced `startState` as an object on every shot.
+                    // The parsers still check every reply after the decode.
                     // A reasoning-capable model must be allowed to close its `<think>` block before
                     // emitting the answer. Its final answer is still parsed and validated strictly,
                     // and the planner's existing bounded repair loop handles malformed plans.
                     let constraint = json_decode_constraint(
-                        emits_json,
-                        refiner.descriptor().capabilities.supports_thinking,
+                        reply_constraint.clone(),
+                        &refiner.descriptor().capabilities,
                         thinking_mode,
                     );
                     let request = refine_text_request(
@@ -1252,7 +1418,7 @@ pub(crate) async fn run_prompt_refine_job(
                 };
                 if let Some(speculative) = refine_speculation(&engine_label) {
                     (request.speculative, request.speculative_verify) =
-                        crate::qwen38_block_draft::request_speculation(Some(speculative));
+                        crate::block_draft::request_speculation(Some(speculative));
                 }
                 emit_event(
                     "prompt_refine_load_complete",
@@ -1296,6 +1462,7 @@ pub(crate) async fn run_prompt_refine_job(
                     &prompt_exclusions,
                     &job_id,
                     task == RefineTask::ImageDescribe && image_reference_count == 1,
+                    reply_constraint.as_ref(),
                     pose_source.as_deref(),
                     expansion_contract
                         .as_ref()
@@ -1314,7 +1481,7 @@ pub(crate) async fn run_prompt_refine_job(
                 )?;
                 // SW-7204: an expansion records what it decoded with.
                 let decode = if is_h3_expand {
-                    crate::qwen38_block_draft::decode_record(
+                    crate::block_draft::decode_record(
                         output.decode.as_ref(),
                         refiner.load_report().as_ref(),
                         block_draft.as_ref(),
@@ -1400,6 +1567,7 @@ pub(crate) async fn run_prompt_refine_job(
             done_message,
             qwen_rewriter,
             h3_expand: h3_expand_reply,
+            describer_weights_dir,
             image_reference_count,
             emits_json,
             output,
@@ -1566,11 +1734,13 @@ struct ExpansionContract<'a> {
 /// Recover an expansion's budget against its original request BEFORE the shared editor can
 /// replace the messages or finish reason. Ordinary refinements use the same checked path.
 #[cfg(any(test, native_lane))]
+#[allow(clippy::too_many_arguments)]
 fn generate_refine_checked(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     job_id: &str,
     review_pose: bool,
+    reply: Option<&gen_core::core_llm::Constraint>,
     source: Option<&str>,
     mut expansion: Option<ExpansionContract<'_>>,
     mut generate: impl FnMut(
@@ -1589,6 +1759,7 @@ fn generate_refine_checked(
         exclusions,
         job_id,
         review_pose,
+        reply,
         source,
         |request| {
             let mut output = generate(request)?;
@@ -1819,4 +1990,4 @@ fn refine_failure_result(
 
 #[cfg(test)]
 #[path = "prompt_refine_jobs_tests.rs"]
-mod tests;
+pub(crate) mod tests;

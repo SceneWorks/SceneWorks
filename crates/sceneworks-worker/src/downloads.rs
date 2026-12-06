@@ -1000,31 +1000,70 @@ pub(crate) struct DownloadContext<'a> {
     pub(crate) fresh_download: bool,
 }
 
-const AUTO_RESUME_ATTEMPTS: usize = 1;
+/// Give up after this many CONSECUTIVE failed connections (a request or body error, or a body
+/// that ended short) beyond the first that each fail to add bytes on disk. A connection that adds
+/// bytes resets the count, so a 34-114 GB tier over a connection that drops every few minutes
+/// still completes; only a source that keeps failing at the same offset is fatal.
+const MAX_NETWORK_RESUMES_WITHOUT_PROGRESS: u32 = MAX_STALL_RESUMES_WITHOUT_PROGRESS;
+
+/// The wait before the first resume after a failure that added no bytes; each further one in a row
+/// doubles it (1 s, 2 s, 4 s), so a brief outage is ridden out rather than retried into at once.
+const NETWORK_RESUME_BACKOFF: Duration = Duration::from_secs(1);
 
 struct DownloadResumeState {
-    network_attempts_remaining: usize,
+    network_resumes_without_progress: u32,
+    attempt_start_bytes: u64,
+    network_backoff: Duration,
     stall_timeout: Option<Duration>,
     stall_resumes_without_progress: u32,
     last_stall_bytes: u64,
 }
 
 impl DownloadResumeState {
-    fn new(allow_network_resume: bool) -> WorkerResult<Self> {
+    fn new() -> WorkerResult<Self> {
         Ok(Self {
-            network_attempts_remaining: usize::from(allow_network_resume) * AUTO_RESUME_ATTEMPTS,
+            network_resumes_without_progress: 0,
+            attempt_start_bytes: 0,
+            // Tests keep the schedule's shape and drop its scale, so they stay fast.
+            network_backoff: if cfg!(test) {
+                NETWORK_RESUME_BACKOFF / 1000
+            } else {
+                NETWORK_RESUME_BACKOFF
+            },
             stall_timeout: download_stall_timeout()?,
             stall_resumes_without_progress: 0,
             last_stall_bytes: 0,
         })
     }
 
-    fn take_network_resume(&mut self) -> bool {
-        if self.network_attempts_remaining == 0 {
-            false
-        } else {
-            self.network_attempts_remaining -= 1;
-            true
+    /// A connection starts with `on_disk` bytes already written.
+    fn attempt_started(&mut self, on_disk: u64) {
+        self.attempt_start_bytes = on_disk;
+    }
+
+    /// The wait before a failed connection that left `on_disk` bytes resumes with a Range request,
+    /// or `None` to give up: no wait when the connection added bytes; otherwise the doubling
+    /// backoff, for up to [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row.
+    fn network_resume_delay(&mut self, on_disk: u64) -> Option<Duration> {
+        if on_disk > self.attempt_start_bytes {
+            self.network_resumes_without_progress = 0;
+            return Some(Duration::ZERO);
+        }
+        self.network_resumes_without_progress += 1;
+        (self.network_resumes_without_progress <= MAX_NETWORK_RESUMES_WITHOUT_PROGRESS)
+            .then(|| self.network_backoff * 2_u32.pow(self.network_resumes_without_progress - 1))
+    }
+
+    /// Wait out [`Self::network_resume_delay`]; whether to resume.
+    async fn resume_after_failure(&mut self, on_disk: u64) -> bool {
+        match self.network_resume_delay(on_disk) {
+            Some(delay) => {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                true
+            }
+            None => false,
         }
     }
 
@@ -1265,12 +1304,21 @@ async fn download_hash_state(context: &DownloadContext<'_>, path: &Path) -> Work
     download_hash_state_raw(context.api, context.settings, context.job_id, path).await
 }
 
+/// Every file [`download_hash_state_raw`] re-read, so a test can count the re-reads of its own.
+#[cfg(test)]
+static HASH_STATE_REBUILDS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 async fn download_hash_state_raw(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     path: &Path,
 ) -> WorkerResult<Sha256> {
+    #[cfg(test)]
+    HASH_STATE_REBUILDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(path.to_path_buf());
     let path = path.to_path_buf();
     let handle = crate::load_progress::spawn_blocking(move || -> WorkerResult<Sha256> {
         let file = std::fs::File::open(&path).map_err(WorkerError::Io)?;
@@ -1341,14 +1389,20 @@ async fn download_file_inner(
 ) -> WorkerResult<Option<String>> {
     let mut expected_size = expected_size;
     let mut restarted_after_416 = false;
-    let mut resume = DownloadResumeState::new(!context.fresh_download)?;
+    // The digest of the bytes this call has written so far and how many: a resume within this
+    // call continues it instead of re-reading the whole partial from disk. Only a partial that
+    // existed before this call (or one whose length no longer matches) is hashed from disk.
+    let mut carried_hash: Option<(Sha256, u64)> = None;
+    // A fresh download discards any earlier partial first, so every byte a resume below continues
+    // from was written by this download.
+    let mut resume = DownloadResumeState::new()?;
     if context.fresh_download {
         let removed_bytes = remove_incomplete_download(dest, expected_size).await?;
         if removed_bytes > 0 {
             progress.discard_started_bytes(removed_bytes);
         }
     }
-    // Forward-progress watchdog (independent of the network-error resume budget above):
+    // Forward-progress watchdog (independent of the network-error resume policy above):
     // a hung-but-alive stream is abort-and-resumed as often as it keeps advancing, and
     // only a source wedged at the same offset for MAX_STALL_RESUMES_WITHOUT_PROGRESS
     // consecutive windows gives up. `last_stall_bytes` starts at 0 so the FIRST stall
@@ -1360,10 +1414,15 @@ async fn download_file_inner(
         {
             return Ok(None);
         }
+        resume.attempt_started(existing_bytes);
         let mut response = match transport.send(context, url, existing_bytes).await {
             Ok(response) => response,
-            Err(_) if resume.take_network_resume() => continue,
-            Err(error) => return Err(error),
+            Err(error) => {
+                if resume.resume_after_failure(existing_bytes).await {
+                    continue;
+                }
+                return Err(error);
+            }
         };
         let status = response.status();
         if status == StatusCode::RANGE_NOT_SATISFIABLE && existing_bytes > 0 {
@@ -1389,6 +1448,13 @@ async fn download_file_inner(
                 progress.reset_to_on_disk(0);
                 restarted_after_416 = true;
                 continue;
+            }
+            // The source still ends short of the declared size after a restart: report the sizes,
+            // not the bare 416. The partial is kept for a later retry.
+            if let (Some(total), Some(expected)) = (total, expected_size) {
+                return Err(WorkerError::InvalidPayload(download_size_mismatch_message(
+                    label, total, expected,
+                )));
             }
         }
         if !status.is_success() {
@@ -1450,10 +1516,10 @@ async fn download_file_inner(
         if progress.total_bytes.is_none() {
             progress.total_bytes = expected_size;
         }
-        let mut hasher = if appending {
-            download_hash_state(context, dest).await?
-        } else {
-            Sha256::new()
+        let mut hasher = match carried_hash.take() {
+            Some((hasher, hashed)) if appending && hashed == existing_bytes => hasher,
+            _ if appending => download_hash_state(context, dest).await?,
+            _ => Sha256::new(),
         };
         let mut written_bytes = if appending { existing_bytes } else { 0 };
         let mut output = if appending {
@@ -1512,6 +1578,7 @@ async fn download_file_inner(
             }
         }
         output.flush().await?;
+        carried_hash = Some((hasher.clone(), written_bytes));
         if stalled {
             // Resume from the bytes already on disk. As long as each stalled attempt
             // advances the on-disk count, keep going; only a source stuck at the same
@@ -1521,16 +1588,16 @@ async fn download_file_inner(
             continue;
         }
         if let Some(error) = transfer_error {
+            let written = tokio::fs::metadata(dest).await?.len();
             if let Some(expected) = expected_size {
-                let written = tokio::fs::metadata(dest).await?.len();
                 if written == expected {
                     return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
                 }
-                if written < expected && resume.take_network_resume() {
+                if written < expected && resume.resume_after_failure(written).await {
                     continue;
                 }
             }
-            if expected_size.is_none() && resume.take_network_resume() {
+            if expected_size.is_none() && resume.resume_after_failure(written).await {
                 continue;
             }
             return Err(error);
@@ -1545,7 +1612,7 @@ async fn download_file_inner(
             if written == expected {
                 return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
             }
-            if written < expected && resume.take_network_resume() {
+            if written < expected && resume.resume_after_failure(written).await {
                 continue;
             }
             if written > expected {
@@ -3441,6 +3508,16 @@ mod atomic_cache_publication_tests {
     }
 
     async fn publish_fixture(target: &Path, url: &str, bytes: &[u8]) -> WorkerResult<PathBuf> {
+        publish_fixture_with(target, url, bytes, false).await
+    }
+
+    /// [`publish_fixture`] as a `downloadAction: "fresh"` job (`fresh_download`) or not.
+    async fn publish_fixture_with(
+        target: &Path,
+        url: &str,
+        bytes: &[u8],
+        fresh_download: bool,
+    ) -> WorkerResult<PathBuf> {
         let settings = test_settings(target.parent().expect("target parent").to_path_buf());
         let api = ApiClient::new(&settings);
         let client = reqwest::Client::builder()
@@ -3453,7 +3530,7 @@ mod atomic_cache_publication_tests {
             settings: &settings,
             job_id: "sc-21689-fixture",
             cancel_message: "fixture canceled",
-            fresh_download: false,
+            fresh_download,
         };
         ensure_cached_file_verified_atomically(
             &context,
@@ -3558,6 +3635,188 @@ mod atomic_cache_publication_tests {
         settle(&target, settled);
         assert!(!check().await.unwrap());
         assert_eq!(hashes(), start + 2);
+    }
+
+    /// A server that answers each request (honouring `Range: bytes=N-`) with the headers for the
+    /// rest of `bytes`, sends at most `per_connection` of those bytes, then closes the connection
+    /// mid-body, as a request cut by a timeout or a dropped link does. Counts connections.
+    async fn dropping_server(
+        bytes: Vec<u8>,
+        per_connection: usize,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind dropping server");
+        let address = listener.local_addr().expect("dropping server address");
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = connections.clone();
+        let bytes = Arc::new(bytes);
+        let task = crate::load_progress::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let bytes = bytes.clone();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let start = request
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range: bytes="))
+                    .and_then(|range| range.trim().strip_suffix('-'))
+                    .and_then(|start| start.parse::<usize>().ok())
+                    .unwrap_or(0)
+                    .min(bytes.len());
+                let rest = &bytes[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+                         Content-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",
+                        rest.len(),
+                        bytes.len() - 1,
+                        bytes.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        rest.len()
+                    )
+                };
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket
+                    .write_all(&rest[..rest.len().min(per_connection)])
+                    .await;
+                let _ = socket.flush().await;
+            }
+        });
+        (format!("http://{address}/component"), connections, task)
+    }
+
+    /// A transfer whose connection drops mid-body again and again still completes, resuming each
+    /// time from the bytes on disk, and the finished file passes its digest check. The partial is
+    /// hashed from disk once, for the bytes an earlier run left, not again on every resume.
+    #[tokio::test]
+    async fn a_download_resumes_through_repeated_mid_body_drops() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        // A partial from an earlier run: the only bytes this download hashes from disk.
+        tokio::fs::write(partial_download_path(&target), &bytes[..4 * 1024])
+            .await
+            .expect("seed an earlier partial");
+        let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
+        publish_fixture(&target, &url, &bytes)
+            .await
+            .expect("every drop resumed and the digest verified");
+        assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
+        let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        // Each resume continued the running digest: the partial was read once, for the earlier
+        // run's bytes, never again after a drop.
+        let rebuilds = HASH_STATE_REBUILDS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.starts_with(dir.path()))
+            .count();
+        assert_eq!(rebuilds, 1, "{connections} connections");
+        server.abort();
+    }
+
+    /// A source that keeps dropping without adding a byte is refused after
+    /// [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row, with the transport's cause in
+    /// the error, and nothing is installed.
+    #[tokio::test]
+    async fn a_download_that_drops_without_progress_is_refused_after_the_bound() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes = vec![7_u8; 4096];
+        let (url, connections, server) = dropping_server(bytes.clone(), 0).await;
+        let started = std::time::Instant::now();
+        let error = publish_fixture(&target, &url, &bytes)
+            .await
+            .expect_err("a source that never sends a byte is refused")
+            .to_string();
+        // Each resume after a failure that added nothing waited out the backoff (1, 2 and 4
+        // units; a unit is 1 ms in tests).
+        let unit = DownloadResumeState::new().unwrap().network_backoff;
+        assert!(started.elapsed() >= unit * 7, "{:?}", started.elapsed());
+        assert_eq!(
+            connections.load(std::sync::atomic::Ordering::SeqCst),
+            1 + MAX_NETWORK_RESUMES_WITHOUT_PROGRESS as usize,
+            "{error}"
+        );
+        assert!(
+            error.starts_with("error decoding response body: "),
+            "the cause is named: {error}"
+        );
+        assert!(!target.exists());
+        server.abort();
+    }
+
+    /// A `downloadAction: "fresh"` download whose connection drops mid-body again and again
+    /// resumes its own bytes and completes, and never continues the partial left before it
+    /// started: that one holds wrong bytes, so continuing it would fail the digest check.
+    #[tokio::test]
+    async fn a_fresh_download_resumes_its_own_bytes_but_not_an_earlier_partial() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        tokio::fs::write(partial_download_path(&target), vec![b'x'; 20 * 1024])
+            .await
+            .expect("seed an earlier partial");
+        let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
+        publish_fixture_with(&target, &url, &bytes, true)
+            .await
+            .expect("the fresh download resumed its own bytes and verified");
+        assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
+        let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        server.abort();
+    }
+
+    /// The resume schedule at its real scale: no wait after a failure that added bytes; 1 s, 2 s
+    /// and 4 s before the first three resumes in a row that added none; then it gives up. Bytes
+    /// added reset it.
+    #[test]
+    fn the_network_resume_backoff_doubles_and_is_bounded() {
+        let mut resume = DownloadResumeState::new().unwrap();
+        resume.network_backoff = NETWORK_RESUME_BACKOFF;
+        resume.attempt_started(0);
+        assert_eq!(resume.network_resume_delay(100), Some(Duration::ZERO));
+        let seconds = |resume: &mut DownloadResumeState, on_disk| {
+            resume.attempt_started(on_disk);
+            resume
+                .network_resume_delay(on_disk)
+                .map(|delay| delay.as_secs())
+        };
+        assert_eq!(seconds(&mut resume, 100), Some(1));
+        assert_eq!(seconds(&mut resume, 100), Some(2));
+        assert_eq!(seconds(&mut resume, 100), Some(4));
+        assert_eq!(
+            seconds(&mut resume, 100),
+            None,
+            "three in a row is the bound"
+        );
+        let mut resume = DownloadResumeState::new().unwrap();
+        resume.network_backoff = NETWORK_RESUME_BACKOFF;
+        assert_eq!(seconds(&mut resume, 100), Some(1));
+        resume.attempt_started(100);
+        assert_eq!(resume.network_resume_delay(200), Some(Duration::ZERO));
+        assert_eq!(
+            seconds(&mut resume, 200),
+            Some(1),
+            "progress reset the backoff"
+        );
     }
 
     /// Required fixture: an interrupted transfer resumes from the durable partial

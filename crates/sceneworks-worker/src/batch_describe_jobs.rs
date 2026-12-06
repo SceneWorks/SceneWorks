@@ -66,8 +66,7 @@ use futures_util::future::BoxFuture;
 use gen_core::core_llm::CancelFlag;
 #[cfg(native_lane)]
 pub(crate) use sceneworks_core::dataset_batch_describe::{
-    DescribeReviewMode, DESCRIBE_FIELDS, JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO,
-    VISION_CAPTIONER_REPO,
+    DescribeReviewMode, TieredDescriber, DESCRIBE_FIELDS, JOYCAPTION_REPO, VISION_CAPTIONER_REPO,
 };
 
 /// The batch describer prompt asset: `[SYSTEM]` is the default editable instruction, `[OUTPUT]` the
@@ -112,9 +111,9 @@ pub(crate) const MAX_DESCRIBE_FIELD_CHARS: usize =
 pub(crate) enum DescribeModel {
     VisionCaptioner,
     JoyCaption,
-    /// The Qwen3.8 27B describer (SW-F365): the Vision Captioner's describing path (same prompt,
-    /// output contract and review policy) over a larger model that comes in tiers.
-    Qwen38,
+    /// A describer that comes in tiers (SW-F365): the Vision Captioner's describing path (same
+    /// prompt, output contract and review policy) over a larger model.
+    Tiered(&'static TieredDescriber),
     Loop,
 }
 
@@ -123,15 +122,19 @@ impl DescribeModel {
     /// Resolve the payload's `model`. Absent or blank means the Vision Captioner; a value that is
     /// neither describer is refused (the API refuses the same request with a 400 before queuing it).
     pub(crate) fn from_payload(model: Option<&str>) -> WorkerResult<Self> {
+        use sceneworks_core::dataset_batch_describe::{tiered_describer, tiered_describer_names};
+        if let Some(describer) = tiered_describer(model) {
+            return Ok(Self::Tiered(describer));
+        }
         match model.map(str::trim).filter(|value| !value.is_empty()) {
             None | Some(VISION_CAPTIONER_REPO) => Ok(Self::VisionCaptioner),
             Some(JOYCAPTION_REPO) => Ok(Self::JoyCaption),
-            Some(QWEN38_27B_DESCRIBER_REPO) => Ok(Self::Qwen38),
             Some(sceneworks_core::loop_utility::MODEL_REPO) => Ok(Self::Loop),
             Some(other) => Err(WorkerError::InvalidPayload(format!(
                 "Dataset batch describe does not support model {other:?}; use the Vision Captioner \
-                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}) or the Qwen3.8 27B \
-                 describer ({QWEN38_27B_DESCRIBER_REPO}), or SenseNova-Loop-9B ({}).",
+                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}) or {}, or \
+                 SenseNova-Loop-9B ({}).",
+                tiered_describer_names(),
                 sceneworks_core::loop_utility::MODEL_REPO
             ))),
         }
@@ -141,95 +144,94 @@ impl DescribeModel {
         match self {
             Self::VisionCaptioner => VISION_CAPTIONER_REPO,
             Self::JoyCaption => JOYCAPTION_REPO,
-            Self::Qwen38 => QWEN38_27B_DESCRIBER_REPO,
+            Self::Tiered(describer) => describer.repo,
             Self::Loop => sceneworks_core::loop_utility::MODEL_REPO,
         }
     }
 
-    /// The speculative option this model's describe and condense requests carry. The Qwen3.8
-    /// 27B asks for `auto`: the engine runs a resident block draft on MLX's q4 and q8 tiers and on
-    /// Candle/CUDA's unquantized bf16 tier (where SW-7200 and SW-F391 measured DFlash2 faster than
-    /// MTP) and its native MTP head otherwise, and its monitor demotes either to plain decoding
-    /// when it measures slower (on CUDA the q8 tier keeps MTP — t=0.4 + JSON 50.4 vs 39.4 tok/s
-    /// plain — and the q4 tier drops it under the JSON constraint). Loop also asks for `auto` with
-    /// its admitted companion MTP head. `None` keeps the backend's default for the other
+    /// The speculative option this model's describe and condense requests carry. A tiered describer
+    /// asks for `auto`: for Qwen3.8 27B the engine runs a resident block draft on MLX's q4 and q8
+    /// tiers and on Candle/CUDA's unquantized bf16 tier (where SW-7200 and SW-F391 measured DFlash2
+    /// faster than MTP) and its native MTP head otherwise, and its monitor demotes either to plain
+    /// decoding when it measures slower (on CUDA the q8 tier keeps MTP — t=0.4 + JSON 50.4 vs 39.4
+    /// tok/s plain — and the q4 tier drops it under the JSON constraint). Loop also asks for `auto`
+    /// with its admitted companion MTP head. `None` keeps the backend's default for the other
     /// describers.
     pub(crate) fn speculative(self) -> Option<gen_core::core_llm::Speculative> {
         match self {
-            Self::Qwen38 | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
+            Self::Tiered(_) | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
             Self::VisionCaptioner | Self::JoyCaption => None,
         }
     }
 
     /// The name a failure message gives this model.
-    pub(crate) fn display_name(self) -> &'static str {
+    pub(crate) fn display_name(self) -> String {
         match self {
-            Self::VisionCaptioner => "Vision Captioner",
-            Self::JoyCaption => "JoyCaption",
-            Self::Qwen38 => "Qwen3.8 27B describer",
-            Self::Loop => sceneworks_core::loop_utility::MODEL_NAME,
+            Self::VisionCaptioner => "Vision Captioner".to_owned(),
+            Self::JoyCaption => "JoyCaption".to_owned(),
+            Self::Tiered(describer) => describer.display_name(),
+            Self::Loop => sceneworks_core::loop_utility::MODEL_NAME.to_owned(),
         }
     }
 
     /// The asset section holding this model's fixed output contract: the Vision Captioner's asks
     /// for pose as named slots, JoyCaption's (shorter, to fit its prompt limit) as plain text. The
-    /// Qwen3.8 27B describer is a Vision Captioner-class describer and uses the slot contract.
+    /// tiered describers are Vision Captioner-class describers and use the slot contract.
     pub(crate) fn output_section(self) -> &'static str {
         match self {
-            Self::VisionCaptioner | Self::Qwen38 | Self::Loop => "OUTPUT",
+            Self::VisionCaptioner | Self::Tiered(_) | Self::Loop => "OUTPUT",
             Self::JoyCaption => "JOYCAPTION_OUTPUT",
         }
     }
 }
 
-/// Where a Qwen3.8 27B tier's snapshot lives. Full precision (`bf16`) is the upstream repository's
-/// snapshot. A quantised tier is a folder of this engine's re-host repository (the one its catalog
+/// Where a tiered describer's `tier` snapshot lives: the repository this platform's catalog row
+/// names. Qwen3.8 27B's full precision (`bf16`) is the upstream repository's snapshot; a quantised
+/// tier is a folder of this engine's re-host repository (the one its catalog
 /// row's files name, e.g. `q4-full/`): it was quantised ahead of time, so loading it never reads
 /// or load-quantises the full-precision files. Either way the snapshot is the exact revision the
 /// tier's catalog row pins, never another cached revision of the same repository (an older pin's
 /// plain `q4/` folder beside the shipped `q4-full/` one is not this tier).
 #[cfg(native_lane)]
-pub(crate) fn qwen38_describer_weights_dir(
+pub(crate) fn tiered_describer_weights_dir(
     settings: &Settings,
+    describer: &TieredDescriber,
     tier: &str,
 ) -> WorkerResult<PathBuf> {
-    use sceneworks_core::dataset_batch_describe::{
-        qwen38_snapshot_holds, qwen38_tier_dir, qwen38_tier_files, qwen38_tier_revision,
-        QWEN38_27B_DESCRIBER_CANDLE_REPO, QWEN38_27B_DESCRIBER_MLX_REPO,
-    };
     let not_installed = || {
         WorkerError::InvalidPayload(format!(
-            "The {tier} tier of the Qwen3.8 27B describer is not installed. Download that tier \
-             in the Model Manager, or choose a tier that is installed."
+            "The {tier} tier of the {} is not installed. Download that tier in the Model Manager, \
+             or choose a tier that is installed.",
+            describer.display_name()
         ))
     };
-    let repo = if tier == "bf16" {
-        QWEN38_27B_DESCRIBER_REPO
-    } else if cfg!(target_os = "macos") {
-        QWEN38_27B_DESCRIBER_MLX_REPO
-    } else {
-        QWEN38_27B_DESCRIBER_CANDLE_REPO
-    };
-    let revision = qwen38_tier_revision(repo, tier).ok_or_else(not_installed)?;
+    let repo = describer
+        .tier_repo(std::env::consts::OS, tier)
+        .ok_or_else(not_installed)?;
+    let revision = describer
+        .tier_revision(repo, tier)
+        .ok_or_else(not_installed)?;
     let snapshot =
         crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, &revision)
             .ok_or_else(not_installed)?;
     // Installed means every file the catalog row pins is in this snapshot, the same rule the API's
     // install state and the job's tier check apply: a cancelled download leaves a folder with
     // some of them, never an install.
-    let files = qwen38_tier_files(repo, tier);
-    if files.is_empty() || !qwen38_snapshot_holds(&snapshot, &files) {
+    let files = describer.tier_files(repo, tier);
+    if files.is_empty()
+        || !sceneworks_core::dataset_batch_describe::tier_snapshot_holds(&snapshot, &files)
+    {
         return Err(not_installed());
     }
     // A quantised tier loads from the folder its catalog row's files name (`q4-full/`), never a
     // folder guessed from the tier's name.
-    Ok(match qwen38_tier_dir(repo, tier) {
+    Ok(match describer.tier_dir(repo, tier) {
         Some(dir) => snapshot.join(dir),
         None => snapshot,
     })
 }
 
-/// The catalog's pinned snapshot of a Qwen3.8 27B tier, as [`qwen38_describer_weights_dir`]
+/// The catalog's pinned snapshot of a Qwen3.8 27B tier, as [`tiered_describer_weights_dir`]
 /// resolves it on a platform whose quantised tiers come from `rehost_repo`.
 #[cfg(all(test, native_lane))]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,7 +253,7 @@ pub(crate) fn qwen38_pinned_snapshot(
     rehost_repo: &str,
 ) -> Option<Qwen38PinnedSnapshot> {
     let repo = if tier == "bf16" {
-        QWEN38_27B_DESCRIBER_REPO
+        sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO
     } else {
         rehost_repo
     };
@@ -280,14 +282,19 @@ pub(crate) fn qwen38_pinned_snapshot(
     })
 }
 
-/// The memory (GB) a Qwen3.8 27B tier needs on `lane` (`mlx` or `candle`): that lane's
+/// The memory (GB) a tiered describer's `tier` needs on `lane` (`mlx` or `candle`): that lane's
 /// `minMemoryGbByTier[tier]` floor in the catalog entry the job carries, else the lane's
 /// `minMemoryGb`. `None` when the job carries no such entry or floor (then nothing is refused).
 /// The MLX lane reads it; the Candle lane reads its floor through the CUDA fit gate instead.
 #[cfg(native_lane)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn qwen38_tier_floor_gb(payload: &JsonObject, lane: &str, tier: &str) -> Option<f64> {
-    let block = qwen38_catalog_entry(payload)?.get(lane)?;
+pub(crate) fn describer_tier_floor_gb(
+    payload: &JsonObject,
+    describer: &TieredDescriber,
+    lane: &str,
+    tier: &str,
+) -> Option<f64> {
+    let block = describer_catalog_entry(payload, describer)?.get(lane)?;
     block
         .get("minMemoryGbByTier")
         .and_then(|floors| floors.get(tier))
@@ -295,24 +302,25 @@ pub(crate) fn qwen38_tier_floor_gb(payload: &JsonObject, lane: &str, tier: &str)
         .or_else(|| block.get("minMemoryGb").and_then(Value::as_f64))
 }
 
-/// The Qwen3.8 27B catalog entry the API attached to the job.
+/// The describer's catalog entry the API attached to the job.
 #[cfg(native_lane)]
-fn qwen38_catalog_entry(payload: &JsonObject) -> Option<&JsonObject> {
-    use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
+fn describer_catalog_entry<'a>(
+    payload: &'a JsonObject,
+    describer: &TieredDescriber,
+) -> Option<&'a JsonObject> {
     payload
         .get("modelManifestEntries")?
         .as_array()?
         .iter()
         .filter_map(Value::as_object)
-        .find(|entry| {
-            entry.get("id").and_then(Value::as_str) == Some(QWEN38_27B_DESCRIBER_MODEL_ID)
-        })
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(describer.model_id))
 }
 
 /// Refuse a tier whose memory floor exceeds what this worker has, with the two numbers. A missing
 /// floor or budget refuses nothing, like every other fit gate.
 #[cfg(native_lane)]
-pub(crate) fn qwen38_fit_refusal(
+pub(crate) fn describer_fit_refusal(
+    describer: &TieredDescriber,
     tier: &str,
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
@@ -323,16 +331,23 @@ pub(crate) fn qwen38_fit_refusal(
         "candle"
     };
     let decision = crate::admission::with_refusal_message(
-        crate::admission::utility::admit_batch_describe_qwen38(
+        crate::admission::utility::admit_tiered_describer(
             backend,
+            describer,
             tier,
             needed_gb,
             available_gb,
         ),
         |_| {
+            let advice = if describer.tiers.first() == Some(&tier) {
+                "It is the smallest tier, so choose another describer."
+            } else {
+                "Choose a smaller tier."
+            };
             format!(
-                "The {tier} tier of the Qwen3.8 27B describer needs {:.1} GB of memory, but \
-                 this worker has {:.1} GB for it. Choose a smaller tier.",
+                "The {tier} tier of the {} needs {:.1} GB of memory, but this worker has {:.1} GB \
+                 for it. {advice}",
+                describer.display_name(),
                 needed_gb.unwrap_or(0.0),
                 available_gb.unwrap_or(0.0)
             )
@@ -355,15 +370,18 @@ pub(crate) fn qwen38_fit_refusal(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
     allow(dead_code)
 )]
-pub(crate) fn qwen38_cached_fit_refusal(
+pub(crate) fn describer_cached_fit_refusal(
     access: crate::cache_thread::CacheAccess,
+    describer: &TieredDescriber,
     tier: &str,
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
     match access {
         crate::cache_thread::CacheAccess::Warm => Ok(()),
-        crate::cache_thread::CacheAccess::Cold => qwen38_fit_refusal(tier, needed_gb, available_gb),
+        crate::cache_thread::CacheAccess::Cold => {
+            describer_fit_refusal(describer, tier, needed_gb, available_gb)
+        }
     }
 }
 
@@ -377,37 +395,184 @@ pub(crate) fn qwen38_cached_fit_refusal(
 /// So the refine cache is asked first, without evicting: the same tier resident there is reused
 /// (admitted with no check); a different cached refiner stays resident and its weights are
 /// credited, because the load's own evict-before-load drops it. A cold load evicts the cached
-/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]).
+/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]);
+/// a describer that is [refused before unloading](TieredDescriber::refused_before_unloading) is
+/// first checked against the card's total.
+///
+/// `spec` and `requirements` are the ones the job loads with: together they are the refine cache's
+/// key. "Prompt from image" makes the same check for a describer whose
+/// [floor it checks](TieredDescriber::floor_checked_from_image).
 #[cfg(native_lane)]
-async fn qwen38_memory_admission(
+pub(crate) async fn tiered_describer_memory_admission(
     settings: &Settings,
     payload: &JsonObject,
+    describer: &TieredDescriber,
     tier: &str,
-    weights_dir: &Path,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    spec: &gen_core::core_llm::LoadSpec,
+    requirements: &gen_core::core_llm::ModelRequirements,
 ) -> WorkerResult<()> {
     #[cfg(target_os = "macos")]
     {
-        let _ = (settings, weights_dir, block_draft);
-        qwen38_fit_refusal(
+        let _ = (settings, spec, requirements);
+        describer_fit_refusal(
+            describer,
             tier,
-            qwen38_tier_floor_gb(payload, "mlx", tier),
+            describer_tier_floor_gb(payload, describer, "mlx", tier),
             crate::admission::budget::probe_mlx_total_unified_gib().ok(),
         )
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
-        let (spec, requirements) = vision_describer_load(weights_dir, block_draft);
-        let needed_gb = qwen38_catalog_entry(payload)
+        let needed_gb = describer_catalog_entry(payload, describer)
             .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier));
         let (access, available_gb) = crate::refine_model_cache::candle_refiner_budget(
-            &spec,
-            &requirements,
+            spec,
+            requirements,
             &settings.gpu_id,
+            needed_gb.filter(|_| describer.refused_before_unloading),
         )
         .await?;
-        qwen38_cached_fit_refusal(access, tier, needed_gb, available_gb)
+        describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
     }
+}
+
+/// The describer tier a job's handler checks against this worker's memory before its load.
+#[cfg(native_lane)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum EarlyFitCheck {
+    /// A tiered describer, checked by [`tiered_describer_memory_admission`].
+    Tiered(&'static TieredDescriber, &'static str),
+    /// SenseNova-Loop, checked by [`crate::loop_utility::weights_dir`].
+    Loop(&'static str),
+}
+
+/// The describer and tier a job's handler checks against this worker's memory before its load,
+/// read from the payload alone: a batch describe on any tiered describer or on Loop (not a
+/// measure-only one, which loads nothing), "Prompt from image" on a tiered describer whose floor it
+/// checks, a prompt refinement on Loop, and a training caption on Loop. `None` for every other job,
+/// and for a payload the handler would refuse anyway (its own parse reports why).
+#[cfg(native_lane)]
+pub(crate) fn early_fit_check(job_type: &JobType, payload: &JsonObject) -> Option<EarlyFitCheck> {
+    match job_type {
+        JobType::DatasetBatchDescribe => {
+            if payload.get("measureOnly").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            match DescribeModel::from_payload(payload.get("model").and_then(Value::as_str)).ok()? {
+                DescribeModel::Tiered(describer) => {
+                    let requested = match payload.get("variant") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(tier)) => Some(tier.as_str()),
+                        Some(_) => return None,
+                    };
+                    let tier = describer.resolve_tier(requested).ok()?;
+                    Some(EarlyFitCheck::Tiered(describer, tier))
+                }
+                DescribeModel::Loop => crate::loop_utility::job_tier(payload)
+                    .ok()
+                    .map(EarlyFitCheck::Loop),
+                _ => None,
+            }
+        }
+        JobType::PromptRefine => crate::prompt_refine_jobs::vision_describer_floor_check(payload)
+            .map(|(describer, tier)| EarlyFitCheck::Tiered(describer, tier))
+            .or_else(|| {
+                crate::prompt_refine_jobs::loop_refine_tier(payload).map(EarlyFitCheck::Loop)
+            }),
+        JobType::TrainingCaption => {
+            crate::caption_jobs::loop_caption_tier(payload).map(EarlyFitCheck::Loop)
+        }
+        _ => None,
+    }
+}
+
+/// The folder the handler would load `check`'s tier from, when it is installed. The refine cache
+/// keys on it.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn early_fit_source(
+    settings: &Settings,
+    payload: &JsonObject,
+    check: EarlyFitCheck,
+) -> Option<PathBuf> {
+    match check {
+        EarlyFitCheck::Tiered(describer, tier) => {
+            tiered_describer_weights_dir(settings, describer, tier).ok()
+        }
+        EarlyFitCheck::Loop(_) => crate::loop_utility::installed_weights(settings, payload)
+            .ok()
+            .map(|(_, weights)| weights),
+    }
+}
+
+/// SW-F394 (E7, E11): refuse a describer tier this worker cannot hold BEFORE the dispatcher's
+/// source guard hash-verifies its files (or downloads a cold revision), which on a host without a
+/// recorded verdict reads the whole tier (34-114 GB for Qwen4). A request that cannot fit is refused
+/// at once, never after a full verification. The floor is the catalog entry the API attached to
+/// the job, never the files. The refusal is the handler's own message.
+///
+/// MLX makes the handler's own check: the tier's floor against total unified memory, which nothing
+/// resident changes. Candle refuses here only what can never fit: the handler's floor against the
+/// card's (capped) total, which bounds the free VRAM the handler reads. A tier the refine cache
+/// already holds from the same folder is left to the handler, which reuses a warm one with no check.
+/// Free VRAM and evicting the generator stay with the handler after the guard, so a tier that fits
+/// the card is admitted exactly as before.
+#[cfg(native_lane)]
+pub(crate) async fn refuse_unfit_describer_before_verification(
+    settings: &Settings,
+    job: &JobSnapshot,
+) -> WorkerResult<()> {
+    let Some(check) = early_fit_check(&job.job_type, &job.payload) else {
+        return Ok(());
+    };
+    let needed_gb = match check {
+        #[cfg(target_os = "macos")]
+        EarlyFitCheck::Tiered(describer, tier) => {
+            describer_tier_floor_gb(&job.payload, describer, "mlx", tier)
+        }
+        #[cfg(not(target_os = "macos"))]
+        EarlyFitCheck::Tiered(describer, tier) => describer_catalog_entry(&job.payload, describer)
+            .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier)),
+        EarlyFitCheck::Loop(tier) => crate::loop_utility::tier_floor_gb(&job.payload, tier),
+    };
+    let Some(needed_gb) = needed_gb else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    let available_gb = crate::fit_gate::unified_total_gb();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let available_gb = {
+        if let Some(source) = early_fit_source(settings, &job.payload, check) {
+            if crate::refine_model_cache::refiner_resident_from(&source).await? {
+                return Ok(());
+            }
+        }
+        crate::refine_model_cache::fresh_card_budget(&settings.gpu_id)
+            .await?
+            .map(|card| card.total_gb)
+    };
+    #[cfg(target_os = "macos")]
+    let _ = settings;
+    match check {
+        EarlyFitCheck::Tiered(describer, tier) => {
+            describer_fit_refusal(describer, tier, Some(needed_gb), available_gb)
+        }
+        EarlyFitCheck::Loop(tier) => {
+            crate::loop_utility::fit_refusal(tier, Some(needed_gb), available_gb)
+        }
+    }
+}
+
+/// Without a native lane no describer runs, so there is nothing to refuse.
+#[cfg(not(native_lane))]
+pub(crate) async fn refuse_unfit_describer_before_verification(
+    _settings: &Settings,
+    _job: &JobSnapshot,
+) -> WorkerResult<()> {
+    Ok(())
 }
 
 /// The messages one image is described with: the system text is the instruction followed by the
@@ -556,6 +721,58 @@ pub(crate) const POSE_SLOTS: [(&str, &str); 11] = [
 /// image keeps the rest of its pose instead of failing.
 #[cfg(native_lane)]
 pub(crate) const POSE_SLOT_NOT_STATED: &str = "not stated";
+
+/// The decode schema of a Vision Captioner-class describer reply (the asset's `[OUTPUT]` contract,
+/// SW-7403), built from what [`parse_described_fields`] reads: the [`DESCRIBE_FIELDS`] in the
+/// contract's order (pose last), each optional because a missing field parses as empty, and `pose`
+/// as a list of entries holding an optional `label` and the optional [`POSE_SLOTS`]. Every object
+/// is closed: the parser ignores any other key, so the grammar never opens one. Strings carry no
+/// minimum length, because an excluded field is written as `""`.
+#[cfg(native_lane)]
+pub(crate) fn describer_reply_schema() -> Value {
+    let closed = |properties: JsonObject| {
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": [],
+            "additionalProperties": false,
+        })
+    };
+    let text = || serde_json::json!({"type": "string"});
+    let entry: JsonObject = std::iter::once("label")
+        .chain(POSE_SLOTS.iter().map(|(slot, _)| *slot))
+        .map(|key| (key.to_owned(), text()))
+        .collect();
+    let fields: JsonObject = DESCRIBE_FIELDS
+        .iter()
+        .filter(|&&name| name != "pose")
+        .map(|&name| (name.to_owned(), text()))
+        .chain(std::iter::once((
+            "pose".to_owned(),
+            serde_json::json!({"type": "array", "items": closed(entry)}),
+        )))
+        .collect();
+    closed(fields)
+}
+
+/// [`describer_reply_schema`] as the decode constraint every describe request and its content edit
+/// send (SW-7403).
+#[cfg(native_lane)]
+pub(crate) fn describer_reply_constraint() -> gen_core::core_llm::Constraint {
+    crate::prompt_refine_jobs::reply_schema_constraint(&describer_reply_schema())
+}
+
+/// The describer reply constraint `model` enforces, for its content edit: the reply schema, or
+/// plain JSON on a model without schema enforcement.
+#[cfg(native_lane)]
+fn describer_supported_reply(
+    model: &dyn gen_core::core_llm::TextLlm,
+) -> Option<gen_core::core_llm::Constraint> {
+    crate::prompt_refine_jobs::supported_reply_constraint(
+        Some(describer_reply_constraint()),
+        &model.descriptor().capabilities,
+    )
+}
 
 /// Parse a describer reply into the fields: the outermost JSON object (reasoning blocks and code
 /// fences stripped). A missing or `null` field is an empty string; `pose` may also be a list of
@@ -1135,24 +1352,30 @@ pub(crate) trait BatchDescriber: Send + Sync {
     fn decode_record(&self) -> Option<Value> {
         None
     }
+
+    /// The job record's `executionIdentity` block: what actually ran. `None` for a describer that
+    /// records none.
+    fn execution_identity(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// The Vision Captioner (Qwen3-VL) describer: a JSON-constrained decode on the resident refine-model
 /// cache, the model loaded once and reused across the dataset's images.
 #[cfg(native_lane)]
 pub(crate) struct VisionCaptionerDescriber {
-    /// Which model is loaded: the Vision Captioner or the Qwen3.8 27B describer. Its name leads the
+    /// Which model is loaded: the Vision Captioner, a tiered describer or Loop. Its name leads the
     /// load and generation failure messages.
     pub(crate) model: DescribeModel,
     pub(crate) weights_dir: PathBuf,
     pub(crate) job_id: String,
-    /// The installed block draft the Qwen3.8 27B load names (SW-7204); `None` for the Vision
-    /// Captioner and when no draft is installed.
-    pub(crate) block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+    /// The installed block draft a tiered describer's load names (SW-7204); `None` for the other
+    /// models and when no draft is installed.
+    pub(crate) block_draft: Option<crate::block_draft::BlockDraftChoice>,
     /// The companion declared by this Loop job's frozen manifest; engine admission is optional.
     mtp_head_source: Option<String>,
     /// What this job's generations decoded with, for the job record's `decode` block.
-    pub(crate) decode: crate::qwen38_block_draft::SharedDecodeTally,
+    pub(crate) decode: crate::block_draft::SharedDecodeTally,
 }
 
 #[cfg(native_lane)]
@@ -1165,16 +1388,27 @@ impl VisionCaptionerDescriber {
             job_id,
             block_draft: None,
             mtp_head_source: None,
-            decode: Default::default(),
+            decode: match model {
+                DescribeModel::Tiered(describer) => {
+                    crate::block_draft::DescribeDecode::shared(describer.no_block_draft)
+                }
+                _ => Default::default(),
+            },
         }
     }
 
     /// The same describer naming `draft` in its load.
     pub(crate) fn with_block_draft(
         mut self,
-        draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+        draft: Option<crate::block_draft::BlockDraftChoice>,
     ) -> Self {
         self.block_draft = draft;
+        self
+    }
+
+    /// The same describer naming Loop's installed MTP head `source` in its load.
+    pub(crate) fn with_mtp_head_source(mut self, source: Option<String>) -> Self {
+        self.mtp_head_source = source;
         self
     }
 }
@@ -1213,40 +1447,45 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
     );
 }
 
-/// Add one generation on `model` to the job's decode tally (SW-7204).
+/// Add one generation on `model` to the job's decode tally (SW-7204), with its decode speed.
 #[cfg(native_lane)]
 fn note_decode(
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    phase: crate::qwen38_block_draft::DecodePhase,
+    tally: &crate::block_draft::SharedDecodeTally,
+    phase: crate::block_draft::DecodePhase,
     model: &dyn gen_core::core_llm::TextLlm,
     output: &gen_core::core_llm::TextLlmOutput,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) {
-    tally
+    let mut tally = tally
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .note(
-            phase,
-            output.decode.as_ref(),
-            model.load_report().as_ref(),
-            block_draft,
-        );
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tally.note(
+        phase,
+        output.decode.as_ref(),
+        model.load_report().as_ref(),
+        block_draft,
+    );
+    tally.note_speed(
+        phase,
+        output.usage.generated_tokens,
+        output.timings.as_ref().map(|t| t.decode.as_secs_f64()),
+    );
 }
 
-/// The refine-cache load a Vision Captioner-class describer makes for `weights_dir` (naming the
-/// Qwen3.8 27B's installed block draft, SW-7204): its spec and requirements, which together are
-/// the cache key. Shared with the 27B's memory check so that check asks the cache about exactly
+/// The refine-cache load a Vision Captioner-class describer makes for `weights_dir` (naming a
+/// tiered describer's installed block draft, SW-7204): its spec and requirements, which together
+/// are the cache key. Shared with the tier memory check so that check asks the cache about exactly
 /// the model the describe call loads.
 #[cfg(native_lane)]
 pub(crate) fn vision_describer_load(
     weights_dir: &Path,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> (
     gen_core::core_llm::LoadSpec,
     gen_core::core_llm::ModelRequirements,
 ) {
     use gen_core::core_llm::{Constraint, ModelRequirements};
-    let spec = crate::qwen38_block_draft::with_block_draft(
+    let spec = crate::block_draft::with_block_draft(
         gen_core::core_llm::LoadSpec {
             source: weights_dir.to_string_lossy().into_owned(),
             // A snapshot directory carries its own projector (see `catalog_semantic_jobs`).
@@ -1263,33 +1502,56 @@ pub(crate) fn vision_describer_load(
     )
 }
 
+/// The refine-cache load of `model` from `weights_dir`, with its installed block draft and Loop's
+/// MTP head: its spec and requirements, which together are the cache key. Every feature that loads
+/// a model batch describe runs through the refine cache (the Vision Captioner, a tiered describer's
+/// tier, Loop) builds its load here, so switching between those features reuses the resident model
+/// rather than loading a second copy beside it (SW-F394). The requirements only choose the
+/// provider; each caller's decode constraint is its own.
+#[cfg(native_lane)]
+pub(crate) fn describer_load(
+    model: DescribeModel,
+    weights_dir: &Path,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    mtp_head_source: Option<String>,
+) -> (
+    gen_core::core_llm::LoadSpec,
+    gen_core::core_llm::ModelRequirements,
+) {
+    let (mut spec, requirements) = vision_describer_load(weights_dir, block_draft);
+    spec.mtp_head_source = mtp_head_source;
+    let requirements = if model == DescribeModel::Loop {
+        crate::loop_utility::requirements()
+    } else {
+        requirements
+    };
+    (spec, requirements)
+}
+
 #[cfg(native_lane)]
 impl VisionCaptionerDescriber {
     /// The cache key both generations use: the condensing step must hit the model the describe
-    /// call loaded, so its spec and requirements are the describe call's exactly. The Qwen3.8 27B
+    /// call loaded, so its spec and requirements are the describe call's exactly. The tier
     /// memory admission asks the refine cache about the same key ([`vision_describer_load`]).
-    fn load_key(
+    pub(crate) fn load_key(
         &self,
     ) -> (
         gen_core::core_llm::LoadSpec,
         gen_core::core_llm::ModelRequirements,
     ) {
-        let (mut spec, requirements) =
-            vision_describer_load(&self.weights_dir, self.block_draft.as_ref());
-        spec.mtp_head_source = self.mtp_head_source.clone();
-        let requirements = if self.model == DescribeModel::Loop {
-            crate::loop_utility::requirements()
-        } else {
-            requirements
-        };
-        (spec, requirements)
+        describer_load(
+            self.model,
+            &self.weights_dir,
+            self.block_draft.as_ref(),
+            self.mtp_head_source.clone(),
+        )
     }
 }
 
-/// One image describe request: the system and user prompts with the image, the JSON constraint,
+/// One image describe request: the system and user prompts with the image, the reply schema,
 /// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
-/// Qwen3.8 27B and Loop), checked linearly (SW-7204). The engine selects an admitted proposer and
-/// can demote it to plain decoding.
+/// the tiered describers and Loop), checked linearly (SW-7204). The engine selects an admitted
+/// proposer and can demote it to plain decoding.
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn describe_request(
@@ -1297,7 +1559,7 @@ pub(crate) fn describe_request(
     system: String,
     user: String,
     image: gen_core::core_llm::ImageRef,
-    supports_thinking: bool,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
     review_mode: DescribeReviewMode,
     cancel: CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
@@ -1305,15 +1567,19 @@ pub(crate) fn describe_request(
     use gen_core::core_llm::{Content, Message, Role, Sampling, TextLlmRequest, ThinkingMode};
     // Bulk work stays answer-only and JSON-constrained unless the user chooses thorough review.
     // The optional reasoning and final answer share a larger budget only in that mode.
-    let reasoning = supports_thinking && review_mode == DescribeReviewMode::Thorough;
+    let reasoning = capabilities.supports_thinking && review_mode == DescribeReviewMode::Thorough;
     let thinking = if reasoning {
         ThinkingMode::Enabled
     } else {
         ThinkingMode::Disabled
     };
-    let constraint =
-        crate::prompt_refine_jobs::json_decode_constraint(true, supports_thinking, thinking);
-    let (speculative, speculative_verify) = crate::qwen38_block_draft::request_speculation(product);
+    // SW-7403: the describer's reply schema, the same for every Vision Captioner-class model.
+    let constraint = crate::prompt_refine_jobs::json_decode_constraint(
+        Some(describer_reply_constraint()),
+        capabilities,
+        thinking,
+    );
+    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![
@@ -1356,7 +1622,7 @@ pub(crate) fn condense_request(
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     use gen_core::core_llm::{Message, Sampling, TextLlmRequest, ThinkingMode};
-    let (speculative, speculative_verify) = crate::qwen38_block_draft::request_speculation(product);
+    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![Message::system(system), Message::user(user)],
@@ -1402,9 +1668,9 @@ fn map_checked_generation_result<T, U>(
 struct VisionGenerationTelemetry<'a> {
     job_id: &'a str,
     phase: &'a str,
-    decode_phase: crate::qwen38_block_draft::DecodePhase,
-    tally: &'a crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&'a crate::qwen38_block_draft::BlockDraftChoice>,
+    decode_phase: crate::block_draft::DecodePhase,
+    tally: &'a crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&'a crate::block_draft::BlockDraftChoice>,
 }
 
 #[cfg(native_lane)]
@@ -1459,23 +1725,25 @@ pub(crate) fn run_vision_describe_on_model(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     review_pose: bool,
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Result<String, String>> {
     // sc-24029: bound MLX's process-global freed-buffer cache across the decode.
     let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "describe",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Describe,
+        decode_phase: crate::block_draft::DecodePhase::Describe,
         tally,
         block_draft,
     };
+    let reply = describer_supported_reply(model);
     let checked = crate::prompt_content_guard::generate_checked(
         request,
         exclusions,
         job_id,
         review_pose,
+        reply.as_ref(),
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
     map_checked_generation_result(name, checked, |output| output.text)
@@ -1506,8 +1774,8 @@ pub(crate) fn run_vision_describe_batch_on_model(
     requests: &mut [gen_core::core_llm::TextLlmRequest],
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     review_pose: bool,
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Vec<Result<String, String>>> {
     use gen_core::core_llm::{FinishReason, StreamEvent};
     if requests.is_empty() {
@@ -1517,7 +1785,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "describe",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Describe,
+        decode_phase: crate::block_draft::DecodePhase::Describe,
         tally,
         block_draft,
     };
@@ -1540,6 +1808,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
     if batch_generation_canceled(requests, &batch_outputs) {
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
+    let reply = describer_supported_reply(model);
     let mut results = Vec::with_capacity(requests.len());
     for (request, generation) in requests.iter_mut().zip(batch_outputs) {
         record_vision_generation_telemetry(model, request, &generation, &telemetry);
@@ -1549,6 +1818,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
             exclusions,
             job_id,
             review_pose,
+            reply.as_ref(),
             None,
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
@@ -1577,15 +1847,15 @@ pub(crate) fn run_vision_condense_on_model(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     source: &str,
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Result<CondenseReply, String>> {
     use gen_core::core_llm::FinishReason;
     let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "condense",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Condense,
+        decode_phase: crate::block_draft::DecodePhase::Condense,
         tally,
         block_draft,
     };
@@ -1594,6 +1864,7 @@ pub(crate) fn run_vision_condense_on_model(
         exclusions,
         job_id,
         false,
+        None,
         Some(source),
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
@@ -1612,8 +1883,8 @@ pub(crate) fn run_vision_condense_batch_on_model(
     job_id: &str,
     requests: &mut [gen_core::core_llm::TextLlmRequest],
     items: &[CondenseBatchInput],
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Vec<Result<CondenseReply, String>>> {
     use gen_core::core_llm::{FinishReason, StreamEvent};
     if requests.is_empty() {
@@ -1623,7 +1894,7 @@ pub(crate) fn run_vision_condense_batch_on_model(
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "condense",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Condense,
+        decode_phase: crate::block_draft::DecodePhase::Condense,
         tally,
         block_draft,
     };
@@ -1652,6 +1923,7 @@ pub(crate) fn run_vision_condense_batch_on_model(
             &item.exclusions,
             job_id,
             false,
+            None,
             Some(&item.source),
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
@@ -1712,14 +1984,14 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     system,
                     user,
                     image,
-                    model.descriptor().capabilities.supports_thinking,
+                    &model.descriptor().capabilities,
                     review_mode,
                     cancel,
                     kv_compression,
                 );
                 run_vision_describe_on_model(
                     model,
-                    name,
+                    &name,
                     &job_id,
                     &mut request,
                     &exclusions,
@@ -1758,7 +2030,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
             requirements,
             format!("{name} load failed"),
             move |model| -> WorkerResult<Vec<Result<String, String>>> {
-                let supports_thinking = model.descriptor().capabilities.supports_thinking;
+                let capabilities = &model.descriptor().capabilities;
                 let mut outcomes: Vec<Option<Result<String, String>>> = vec![None; images.len()];
                 let mut request_slots = Vec::with_capacity(images.len());
                 let mut requests = Vec::with_capacity(images.len());
@@ -1771,7 +2043,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                                 system.clone(),
                                 user.clone(),
                                 image_ref,
-                                supports_thinking,
+                                capabilities,
                                 review_mode,
                                 cancel.clone(),
                                 kv_compression,
@@ -1786,7 +2058,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 if !requests.is_empty() {
                     let generated = run_vision_describe_batch_on_model(
                         model,
-                        name,
+                        &name,
                         &job_id,
                         &mut requests,
                         &exclusions,
@@ -1810,15 +2082,22 @@ impl BatchDescriber for VisionCaptionerDescriber {
         true
     }
 
-    /// The Qwen3.8 27B's decode record (SW-7204): one block per phase (describe, condense) with
-    /// its proposer, block draft and per-pass counts. The Vision Captioner records none.
+    /// A tiered describer's decode record (SW-7204): one block per phase (describe, condense) with
+    /// its proposer, block draft and per-pass counts. The others record none.
     fn decode_record(&self) -> Option<Value> {
-        (self.model == DescribeModel::Qwen38).then(|| {
+        matches!(self.model, DescribeModel::Tiered(_)).then(|| {
             self.decode
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .record()
         })
+    }
+
+    /// A tiered describer's executed weights folder (SW-F394): the tier's own folder, the source
+    /// its load names. The others record none.
+    fn execution_identity(&self) -> Option<Value> {
+        matches!(self.model, DescribeModel::Tiered(_))
+            .then(|| json!({"weightsDir": self.weights_dir.to_string_lossy()}))
     }
 
     /// The text-only rewrite on the model the describe call left resident (same cache key, so no
@@ -1848,7 +2127,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     condense_request(product_speculative, system, user, cancel, kv_compression);
                 run_vision_condense_on_model(
                     model,
-                    name,
+                    &name,
                     &job_id,
                     &mut request,
                     &exclusions,
@@ -1895,7 +2174,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     .collect();
                 run_vision_condense_batch_on_model(
                     model,
-                    name,
+                    &name,
                     &job_id,
                     &mut requests,
                     &items,
@@ -2216,7 +2495,7 @@ async fn append_result_item(
 #[cfg(native_lane)]
 struct BatchDescribeRequest {
     model: DescribeModel,
-    /// The model tier described with: `Some` for the Qwen3.8 27B describer only.
+    /// The model tier described with: `Some` for a describer with tiers only.
     tier: Option<&'static str>,
     prompt: DescribePrompt,
     default_prompt: bool,
@@ -2484,11 +2763,15 @@ fn batch_describe_result(
     result
 }
 
-/// `result` with the describer's `decode` block (SW-7204), when it records one.
+/// `result` with the describer's `decode` block (SW-7204) and `executionIdentity` (SW-F394), when
+/// it records them.
 #[cfg(native_lane)]
 fn with_decode_record(mut result: JsonObject, describer: &dyn BatchDescriber) -> JsonObject {
     if let Some(decode) = describer.decode_record() {
         result.insert("decode".to_owned(), decode);
+    }
+    if let Some(identity) = describer.execution_identity() {
+        result.insert("executionIdentity".to_owned(), identity);
     }
     result
 }
@@ -2529,43 +2812,43 @@ pub(crate) async fn run_dataset_batch_describe_job(
             )?,
             job.id.clone(),
         )),
-        DescribeModel::Qwen38 => {
+        DescribeModel::Tiered(tiered) => {
             // Both refusals come before any image: the tier must be installed and fit here.
-            let tier = request.tier.unwrap_or(
-                sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_DEFAULT_TIER,
-            );
-            let weights_dir = qwen38_describer_weights_dir(settings, tier)?;
+            let tier = request.tier.unwrap_or(tiered.default_tier);
+            let weights_dir = tiered_describer_weights_dir(settings, tiered, tier)?;
             // SW-7204: the installed block draft rides the load where `auto` prefers it; the
             // engine prices it beside the target and drops it (never the tier) when it does not fit.
-            let block_draft = crate::qwen38_block_draft::installed_block_draft(
+            let block_draft = crate::block_draft::installed_block_draft(
                 &settings.data_dir,
-                sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID,
+                tiered.model_id,
                 Some(tier),
             );
-            qwen38_memory_admission(
+            let (spec, requirements) = vision_describer_load(&weights_dir, block_draft.as_ref());
+            tiered_describer_memory_admission(
                 settings,
                 &job.payload,
+                tiered,
                 tier,
-                &weights_dir,
-                block_draft.as_ref(),
+                &spec,
+                &requirements,
             )
             .await?;
             Box::new(
-                VisionCaptionerDescriber::new(DescribeModel::Qwen38, weights_dir, job.id.clone())
+                VisionCaptionerDescriber::new(request.model, weights_dir, job.id.clone())
                     .with_block_draft(block_draft),
             )
         }
-        DescribeModel::Loop => {
-            let mut describer = VisionCaptionerDescriber::new(
+        DescribeModel::Loop => Box::new(
+            VisionCaptionerDescriber::new(
                 DescribeModel::Loop,
                 crate::loop_utility::weights_dir(settings, &job.payload).await?,
                 job.id.clone(),
-            );
-            describer.mtp_head_source =
+            )
+            .with_mtp_head_source(
                 crate::loop_utility::installed_mtp_head(&settings.data_dir, &job.payload)
-                    .map(|dir| dir.to_string_lossy().into_owned());
-            Box::new(describer)
-        }
+                    .map(|dir| dir.to_string_lossy().into_owned()),
+            ),
+        ),
         DescribeModel::JoyCaption => Box::new(JoyCaptionDescriber::spawn(
             resolve_app_managed_model_dir(settings, JOYCAPTION_REPO, "JoyCaption model path")?,
             job.id.clone(),

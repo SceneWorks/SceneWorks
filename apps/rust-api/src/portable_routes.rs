@@ -1208,12 +1208,19 @@ fn entries_support_route(
             && !(*job_type == JobType::PromptRefine
                 && slot == "modelManifestEntries/0"
                 && entry.get("adapter").and_then(Value::as_str) == Some("prompt-refine"))
-            // A dataset batch describe likewise carries the describer its `model` repository
-            // selects (the Vision Captioner, JoyCaption or the Qwen3.8 27B) in that first slot.
+            // A dataset batch describe likewise carries the describer its `model` selects in that
+            // first slot: the Vision Captioner or JoyCaption by a download repository, a tiered
+            // describer by its own row.
             && !(*job_type == JobType::DatasetBatchDescribe
                 && slot == "modelManifestEntries/0"
                 && payload.get("model").is_some_and(|model| {
-                    downloads.iter().any(|download| download.get("repo") == Some(model))
+                    match sceneworks_core::dataset_batch_describe::tiered_describer(model.as_str())
+                    {
+                        Some(describer) => entry.get("id") == Some(&serde_json::json!(describer.model_id)),
+                        None => downloads
+                            .iter()
+                            .any(|download| download.get("repo") == Some(model)),
+                    }
                 }))
             // Dataset captioning selects JoyCaption by its authored repository. That selected
             // executable utility is also carried in the first auxiliary slot. A LOCAL

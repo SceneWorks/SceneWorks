@@ -288,6 +288,54 @@ async fn evict_resident_refiner_on(worker: &mpsc::Sender<RefineJob>) -> WorkerRe
         .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_dropped.to_owned()))
 }
 
+/// Whether the refine cache holds a model loaded from the folder `source`, under any load options,
+/// asked without evicting or loading anything. A describer's early memory refusal leaves such a
+/// job to its handler, which reuses a warm model with no memory check.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) async fn refiner_resident_from(source: &Path) -> WorkerResult<bool> {
+    match REFINE_WORKER.get() {
+        Some(worker) => refiner_resident_from_on(worker, source).await,
+        None => Ok(false),
+    }
+}
+
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(any(test, all(not(target_os = "macos"), feature = "backend-candle"))),
+    allow(dead_code)
+)]
+async fn refiner_resident_from_on(
+    worker: &mpsc::Sender<RefineJob>,
+    source: &Path,
+) -> WorkerResult<bool> {
+    let key = RefineModelCacheKey::new(
+        &LoadSpec {
+            source: source.to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+        &ModelRequirements::default(),
+    );
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<bool>();
+    let job: RefineJob = Box::new(move |cache| {
+        let resident = match cache.access_for(&key) {
+            (cache_thread::CacheAccess::Warm, _) => true,
+            (cache_thread::CacheAccess::Cold, Some(resident)) => resident.source == key.source,
+            (cache_thread::CacheAccess::Cold, None) => false,
+        };
+        let _ = reply_tx.send(resident);
+    });
+    worker
+        .send(job)
+        .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_stopped.to_owned()))?;
+    reply_rx
+        .await
+        .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_dropped.to_owned()))
+}
+
 /// Ask the cache thread what a load of `spec`/`reqs` would find, evicting nothing:
 /// [`CacheAccess::Warm`] when that exact model is already resident (the job reuses it and needs no
 /// new memory), else [`CacheAccess::Cold`] with the weights source of a different resident
@@ -317,8 +365,9 @@ pub(crate) async fn refiner_admission_access(
 /// card, and `refiner_credit_gb` (the weights of a different cached refiner, which the load's own
 /// evict-before-load drops) is added, capped at the card's total. The refiner itself is not
 /// evicted here, so a job this check refuses leaves it resident. A warm tier is reused and needs
-/// no reading, so nothing is evicted for it. The evict and the probe are injected so the order is
-/// testable without a GPU.
+/// no reading, so nothing is evicted for it. With `needed_gb`, a load that needs more than the card's
+/// total is answered with that total and nothing is evicted: no eviction could make it fit. The evict
+/// and the probe are injected so the order is testable without a GPU.
 #[cfg(native_lane)]
 #[cfg_attr(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
@@ -326,9 +375,10 @@ pub(crate) async fn refiner_admission_access(
 )]
 pub(crate) async fn refiner_cold_load_free_gb<Evict, Probe>(
     access: crate::cache_thread::CacheAccess,
+    needed_gb: Option<f64>,
     refiner_credit_gb: f64,
     evict_generator: impl FnOnce() -> Evict,
-    probe_budget: impl FnOnce() -> Probe,
+    probe_budget: impl Fn() -> Probe,
 ) -> WorkerResult<Option<f64>>
 where
     Evict: std::future::Future<Output = WorkerResult<bool>>,
@@ -336,6 +386,13 @@ where
 {
     if access == crate::cache_thread::CacheAccess::Warm {
         return Ok(None);
+    }
+    if let Some(needed_gb) = needed_gb {
+        if let Some(card) = probe_budget().await? {
+            if crate::fit_gate::exceeds_budget(needed_gb, card.total_gb) {
+                return Ok(Some(card.total_gb));
+            }
+        }
     }
     if evict_generator().await? {
         tracing::info!(
@@ -348,44 +405,157 @@ where
         .map(|budget| crate::fit_gate::with_reclaimable(budget, refiner_credit_gb).free_gb))
 }
 
-/// The weights (GB) a cached refiner at `source` holds: the bytes of its safetensors payload, what
-/// dropping it releases. 0 when it cannot be read, so an unreadable entry is never over-credited.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn cached_refiner_weights_gb(source: &std::path::Path) -> f64 {
+/// The weights (GB) a cached refiner at `source` holds, what dropping it releases: the bytes of its
+/// safetensors payload, less Qwen4's n-gram lookup table, which the engine reads from disk and never
+/// loads. 0 when it cannot be read, so an unreadable entry is never over-credited.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn cached_refiner_weights_gb(source: &std::path::Path) -> f64 {
     gen_core::core_llm::checkpoint_payload_bytes(source)
-        .map(|bytes| bytes as f64 / (1u64 << 30) as f64)
-        .unwrap_or(0.0)
+        .ok()
+        .zip(on_disk_table_bytes(source))
+        .map_or(0.0, |(payload, table)| {
+            payload.saturating_sub(table) as f64 / (1u64 << 30) as f64
+        })
 }
 
-/// Query the same cache key execution will use. A warm refiner needs no new memory.
+/// The bytes of the safetensors payload at `source` (a snapshot folder or one file) that belong to a
+/// Qwen4 lookup table, from the file headers; `None` when one cannot be read. The tensor name is the
+/// engine's `core_llm::qwen4::is_table_tensor`, which the pinned engine does not have yet.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn on_disk_table_bytes(source: &std::path::Path) -> Option<u64> {
+    use sceneworks_core::safetensors::{read_file_header, HeaderJsonPolicy, MAX_HEADER_BYTES};
+    let files = if source.is_dir() {
+        std::fs::read_dir(source)
+            .ok()?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        vec![source.to_path_buf()]
+    };
+    let mut table = 0;
+    for file in files {
+        if file.extension().is_none_or(|kind| kind != "safetensors") {
+            continue;
+        }
+        let header = read_file_header(&file, MAX_HEADER_BYTES, HeaderJsonPolicy::Standard).ok()?;
+        for (name, tensor) in header.value.as_object()? {
+            if name.contains(".ple.ple_embedding.") {
+                let range = tensor.get("data_offsets")?;
+                table += range
+                    .get(1)?
+                    .as_u64()?
+                    .checked_sub(range.get(0)?.as_u64()?)?;
+            }
+        }
+    }
+    Some(table)
+}
+
+/// Query the same cache key execution will use. A warm refiner needs no new memory. `needed_gb` is
+/// [`refiner_cold_load_free_gb`]'s: `None` always unloads the cached generator before reading.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn candle_refiner_budget(
     spec: &LoadSpec,
     requirements: &ModelRequirements,
     gpu_id: &str,
+    needed_gb: Option<f64>,
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
     let (access, cached) = refiner_admission_access(spec, requirements).await?;
     let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
-    let gpu_id = gpu_id.to_owned();
     let available = refiner_cold_load_free_gb(
         access,
+        needed_gb,
         credit_gb,
         crate::generator_cache::evict_cached_generator,
-        || async move {
-            crate::load_progress::spawn_blocking(move || {
-                crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id).ok()
-            })
-            .await
-            .map_err(|error| crate::task_join_error("refiner VRAM probe", error))
-        },
+        || fresh_card_budget(gpu_id),
     )
     .await?;
     Ok((access, available))
 }
 
+/// A fresh reading of the card, off the async runtime.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn fresh_card_budget(
+    gpu_id: &str,
+) -> WorkerResult<Option<crate::fit_gate::VramBudget>> {
+    let gpu_id = gpu_id.to_owned();
+    crate::load_progress::spawn_blocking(move || {
+        crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id).ok()
+    })
+    .await
+    .map_err(|error| crate::task_join_error("refiner VRAM probe", error))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A safetensors file of `(tensor, bytes)` entries.
+    #[cfg(native_lane)]
+    fn write_safetensors(path: &std::path::Path, tensors: &[(&str, usize)]) {
+        let mut header = serde_json::Map::new();
+        let mut end = 0;
+        for (name, bytes) in tensors {
+            header.insert(
+                (*name).to_owned(),
+                serde_json::json!({
+                    "dtype": "U8", "shape": [bytes], "data_offsets": [end, end + bytes]
+                }),
+            );
+            end += bytes;
+        }
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend(header);
+        file.resize(file.len() + end, 0);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// Dropping a cached Qwen4 frees its weights, never the lookup table it reads from disk: not
+    /// where the table has its own files (the quantised tiers), nor where it shares a shard with
+    /// weights (the published checkpoint). Other models are credited in full.
+    #[cfg(native_lane)]
+    #[test]
+    fn a_cached_refiner_is_credited_without_the_lookup_table_it_leaves_on_disk() {
+        const KIB: usize = 1024;
+        // Whole KiB: the small file headers count as payload.
+        let credited_kib = |dir: &std::path::Path| {
+            (cached_refiner_weights_gb(dir) * (1u64 << 20) as f64).floor() as usize
+        };
+        let shard =
+            "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight";
+        let temp = tempfile::tempdir().unwrap();
+        write_safetensors(
+            &temp.path().join("model-00001-of-00001.safetensors"),
+            &[("model.language_model.embed_tokens.weight", 3 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 3, "a model with no table");
+        write_safetensors(
+            &temp.path().join("ngram-table-00001-of-00001.safetensors"),
+            &[(shard, 64 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 3, "a table in its own file");
+        write_safetensors(
+            &temp.path().join("model-00002-of-00002.safetensors"),
+            &[("lm_head.weight", 2 * KIB), (shard, 16 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 5, "a table inside a shard");
+        std::fs::write(temp.path().join("model-broken.safetensors"), b"x").unwrap();
+        assert_eq!(
+            credited_kib(temp.path()),
+            0,
+            "unreadable: nothing is credited"
+        );
+    }
 
     /// Make a stub model resident in the PROCESS-WIDE refine cache, the one the image route
     /// stages out (SW-7102). Returns once the cache thread has installed it.
@@ -409,6 +579,43 @@ pub(crate) mod tests {
             }))
             .expect("query the global refine cache");
         reply_rx.await.expect("global cache state")
+    }
+
+    /// SW-F394: a describer's early memory refusal asks whether the cache holds a model loaded from
+    /// the tier's folder, under any load options, without evicting it.
+    #[cfg(native_lane)]
+    #[tokio::test]
+    async fn the_resident_check_matches_the_folder_under_any_load_options() {
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let resident = |source: &'static str| {
+            let tx = tx.clone();
+            async move {
+                refiner_resident_from_on(&tx, Path::new(source))
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(
+            !resident("/models/stub").await,
+            "an empty cache holds nothing"
+        );
+        let (seed_tx, seed_rx) = tokio::sync::oneshot::channel();
+        tx.send(Box::new(move |cache: &mut RefineModelCache| {
+            let key = RefineModelCacheKey::new(
+                &spec("/models/stub"),
+                &ModelRequirements::default().with_constraint(Constraint::Json),
+            );
+            cache.install(key, Box::new(StubLlm));
+            seed_tx.send(()).expect("ack cache seed");
+        }))
+        .expect("seed cache entry");
+        seed_rx.await.expect("cache seed ack");
+        assert!(resident("/models/stub").await, "same folder, other options");
+        assert!(!resident("/models/other").await, "another folder");
+        assert!(resident("/models/stub").await, "the check evicted nothing");
+        drop(tx);
+        worker.join().expect("cache worker exits");
     }
 
     /// SW-7102: the explicit eviction drops the resident model on the cache's own thread and says
@@ -668,6 +875,35 @@ pub(crate) mod tests {
     /// the old `RefineModelCache.entry`, now that the entry lives in `cache_thread`).
     fn seed_stub_entry(cache: &mut RefineModelCache) {
         cache.install(stub_key(), Box::new(StubLlm));
+    }
+
+    /// How many models the refine cache loads to serve `loads` in order on one cache thread, each
+    /// load a stub model (no weights).
+    pub(crate) async fn models_loaded_for(loads: Vec<(LoadSpec, ModelRequirements)>) -> usize {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let loaded = Arc::new(AtomicUsize::new(0));
+        for (spec, reqs) in loads {
+            let counter = Arc::clone(&loaded);
+            with_cached_refiner_on(
+                &tx,
+                spec,
+                reqs,
+                "stub load",
+                move |_, _| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(StubLlm) as Box<dyn TextLlm>)
+                },
+                |_| Ok(()),
+            )
+            .await
+            .expect("stub load and run");
+        }
+        drop(tx);
+        worker.join().expect("cache worker exits");
+        loaded.load(Ordering::SeqCst)
     }
 
     #[test]

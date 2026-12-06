@@ -1,4 +1,4 @@
-//! Request construction, admission fallback and record fields of the Qwen3.8-27B block drafter
+//! Request construction, admission fallback and record fields of the describers' block drafter
 //! (SW-7204). No model runs: the snapshots are empty files in a private hub cache.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use gen_core::core_llm::{
     ProposerKind, Quantize, TreeVerifyReport, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::{
-    qwen38_block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER_MODEL_ID,
+    block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER,
+    QWEN38_27B_DESCRIBER_MODEL_ID, QWEN4_35B_A3B_DESCRIBER,
 };
 
 use super::*;
@@ -32,8 +33,9 @@ fn isolated() -> (
 /// Write `repo`'s catalog draft snapshot at its pinned revision, every file its row names except
 /// `skip`.
 fn install(data: &Path, repo: &str, skip: Option<&str>) -> PathBuf {
-    let row = qwen38_block_draft_rows(QWEN38_27B_DESCRIBER_MODEL_ID)
-        .into_iter()
+    let row = [QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER]
+        .iter()
+        .flat_map(|describer| block_draft_rows(describer.model_id))
         .find(|row| row.repo == repo)
         .expect("the describer ships the draft");
     let dir = crate::huggingface_hub_cache_dir(data)
@@ -41,10 +43,10 @@ fn install(data: &Path, repo: &str, skip: Option<&str>) -> PathBuf {
         .join("snapshots")
         .join(&row.revision);
     std::fs::create_dir_all(&dir).unwrap();
-    let architecture = if repo == DFLASH2 {
-        BlockDraftFormat::DFlash2
-    } else {
+    let architecture = if repo == DSPINE {
         BlockDraftFormat::DSpine
+    } else {
+        BlockDraftFormat::DFlash2
     }
     .architecture();
     for file in row.files.iter().filter(|file| Some(file.as_str()) != skip) {
@@ -391,6 +393,18 @@ fn a_draft_auto_withdrew_for_the_requests_memory_is_recorded_with_the_engines_re
 #[test]
 fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     let dflash2 = Some(BlockDraftFormat::DFlash2);
+    let auto_keeps_mtp =
+        |backend, format, tier| auto_keeps_mtp(&QWEN38_27B_DESCRIBER, backend, format, tier);
+    // Qwen4 has its own rows: its draft is preferred on every backend and tier.
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        for tier in ["q4", "q8", "bf16"] {
+            assert_eq!(
+                super::auto_keeps_mtp(&QWEN4_35B_A3B_DESCRIBER, backend, dflash2, Some(tier)),
+                None,
+                "{backend:?} {tier}"
+            );
+        }
+    }
     assert_eq!(
         auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("q4")),
         None
@@ -424,6 +438,67 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     }
     assert!(auto_keeps_mtp(DecodeBackend::Mlx, dflash2, None).is_some());
     assert!(auto_keeps_mtp(DecodeBackend::Mlx, None, Some("q4")).is_some());
+}
+
+/// Every tiered describer maps to an engine family, and a family string the engine has no rows for
+/// keeps MTP instead of borrowing another model's decision.
+#[test]
+fn every_describer_has_a_draft_family_and_an_unknown_one_borrows_none() {
+    use super::draft_family;
+    use sceneworks_core::dataset_batch_describe::{TieredDescriber, TIERED_DESCRIBERS};
+    for describer in TIERED_DESCRIBERS {
+        assert!(draft_family(describer).is_some(), "{}", describer.family);
+    }
+    let unknown = TieredDescriber {
+        family: "Qwen9",
+        ..QWEN4_35B_A3B_DESCRIBER
+    };
+    assert_eq!(draft_family(&unknown), None);
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        let reason = auto_keeps_mtp(
+            &unknown,
+            backend,
+            Some(BlockDraftFormat::DFlash2),
+            Some("q4"),
+        );
+        assert!(reason.is_some(), "{backend:?}");
+    }
+}
+
+/// Qwen4's draft was measured faster than MTP on every backend and tier, so `auto` runs it where
+/// Qwen3.8-27B keeps MTP (Candle/CUDA q4 and q8) as well as where both run it, and the load names it
+/// at q8.
+#[test]
+fn qwen4_runs_its_draft_on_every_backend_and_tier() {
+    let (data, _guard) = isolated();
+    let qwen4 = QWEN4_35B_A3B_DESCRIBER;
+    let repo = qwen4.block_draft_repos[0];
+    let dir = install(data.path(), repo, None);
+    install(data.path(), DFLASH2, None);
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        for tier in ["q4", "q8", "bf16"] {
+            let draft =
+                installed_block_draft_on(backend, data.path(), qwen4.model_id, Some(tier)).unwrap();
+            assert_eq!((draft.repo.as_str(), &draft.dir), (repo, &dir));
+            assert!(
+                draft.auto_runs(),
+                "{backend:?} {tier}: {:?}",
+                draft.auto_keeps_mtp
+            );
+            assert_eq!(draft.precision, "q8", "{backend:?} {tier}");
+            let spec = with_block_draft(LoadSpec::default(), Some(&draft));
+            assert_eq!(spec.draft_source.as_deref(), dir.to_str());
+        }
+    }
+    // Qwen3.8-27B's own decisions are unchanged: CUDA q4 still keeps MTP.
+    let qwen38 = installed_block_draft_on(
+        DecodeBackend::CandleCuda,
+        data.path(),
+        QWEN38_27B_DESCRIBER_MODEL_ID,
+        Some("q4"),
+    )
+    .unwrap();
+    assert!(!qwen38.auto_runs());
 }
 
 /// The installed draft carries `auto`'s decision for the backend, read from its config's format:
@@ -557,6 +632,59 @@ fn describe_and_condense_are_recorded_as_separate_blocks() {
     assert_eq!(mixed["proposer"], "mixed");
     assert_eq!(mixed["proposers"], json!(["block_draft", "mtp"]));
     assert_eq!(mixed["verify"], "mixed");
+}
+
+#[test]
+fn a_describer_without_an_installed_draft_records_its_own_rows_reason() {
+    let shared = DescribeDecode::shared("block draft: this describer has none");
+    let mut job = shared.lock().expect("tally");
+    for (phase, key) in [
+        (DecodePhase::Describe, "describe"),
+        (DecodePhase::Condense, "condense"),
+    ] {
+        job.note(phase, Some(&linear_draft_report("q8")), None, None);
+        assert_eq!(
+            job.record()[key]["draftFallback"],
+            "block draft: this describer has none"
+        );
+    }
+}
+
+/// SW-F394 AT3: each phase records its decode speed over its timed generations only.
+#[test]
+fn each_phase_records_its_decode_speed() {
+    let mut job = DescribeDecode::default();
+    assert_eq!(
+        job.record()["describe"]["decodeTokensPerSecond"],
+        Value::Null
+    );
+    job.note_speed(DecodePhase::Describe, 300, Some(2.0));
+    job.note_speed(DecodePhase::Describe, 100, Some(2.0));
+    // A generation without a timing (a batched generate) counts its tokens but not in the speed.
+    job.note_speed(DecodePhase::Describe, 500, None);
+    job.note_speed(DecodePhase::Condense, 90, Some(1.5));
+    let record = job.record();
+    assert_eq!(record["describe"]["generatedTokens"], 900);
+    assert_eq!(record["describe"]["timedTokens"], 400);
+    assert_eq!(record["describe"]["untimedGenerations"], 1);
+    assert_eq!(record["describe"]["decodeSeconds"], 4.0);
+    assert_eq!(record["describe"]["decodeTokensPerSecond"], 100.0);
+    assert_eq!(record["condense"]["decodeTokensPerSecond"], 60.0);
+}
+
+/// A batch whose generations all came back untimed records their tokens and a null speed, not
+/// zero tokens.
+#[test]
+fn an_untimed_batch_records_its_tokens_and_no_speed() {
+    let mut job = DescribeDecode::default();
+    for tokens in [120, 80, 200] {
+        job.note_speed(DecodePhase::Describe, tokens, None);
+    }
+    let record = &job.record()["describe"];
+    assert_eq!(record["generatedTokens"], 400);
+    assert_eq!(record["timedTokens"], 0);
+    assert_eq!(record["untimedGenerations"], 3);
+    assert_eq!(record["decodeTokensPerSecond"], Value::Null);
 }
 
 #[test]

@@ -234,6 +234,7 @@ apps/rust-api/src/tests/moss_training_native.rs sceneworks_worker::test_support:
 apps/rust-api/src/tests/moss_training_native.rs sceneworks_worker::test_support::prepare_selected_adapters
 apps/rust-api/src/tests/moss_training_native.rs sceneworks_worker::test_support::run_training_execution_observing_request
 apps/rust-api/src/tests/moss_training_native.rs sceneworks_worker::test_support::with_acceptance_execution_claim
+apps/rust-api/src/tests/qwen4_describer_acceptance.rs sceneworks_worker::Settings
 apps/rust-api/src/tests/refmods/binding.rs sceneworks_worker::test_support::ref_mod_guarded_vae_root
 apps/rust-api/src/tests/refmods/portable.rs sceneworks_worker::test_support::gen_core::Conditioning::RefModLatent
 apps/rust-api/src/tests/refmods/portable.rs sceneworks_worker::test_support::minimax_h3_ref_mod_engine_parts

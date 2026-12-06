@@ -2,8 +2,7 @@ name: Qwen3.8 27B describer MLX validation
 
 # Real model inference is opt-in, never ordinary PR/main CI (SW-7202). The MLX twin of
 # qwen38-describer-validation.yml: describes one synthetic scene with the worker's Qwen3.8 27B
-# describer on the catalog's pinned MLX tier, on the Mac `mac_runner` names (the script refuses any
-# other runner), and records the process's exact peak footprint under the
+# describer on the catalog's pinned MLX tier, on the Mac that carries label `cv-validation`, and records the process's exact peak footprint under the
 # external phys_footprint guard. That peak is the MLX floor's measured anchor
 # (floor = ceil(peak GiB / 0.9)). Fetches the tier into the task-owned hub when it is not resident.
 #
@@ -19,11 +18,11 @@ name: Qwen3.8 27B describer MLX validation
 # dispatch it through qwen38-describer-validation.yml (`-f backend=mlx`), which calls this file as a
 # reusable workflow from the ref it was dispatched on. Direct `workflow_dispatch` works once on main.
 #
-# `nax-macos-2` (label `rw-llm`) is the default Mac. Its drive was replaced on 2026-11-19 and its hub
-# starts empty: run.sh downloads the pinned tier, the prompt files (expander job only) and the selected block drafts into the
-# hub when they are missing (it refuses a download that would leave under 25 GB free). `nax-macos`
-# (label `rw-starvector`) is Michael's dev Mac: choose it only on a loan he approved for that run; its
-# hub and build target live on /Volumes/Models.
+# The job runs on label `cv-validation`, which only `nax-macos-2` carries (never Michael's dev Mac,
+# `nax-macos`); it asserts nothing about the runner's name. `mac_runner` accepts `cv-validation` (the
+# default) and the legacy `nax-macos-2`, which means the same. nax-macos-2's drive was replaced on
+# 2026-11-19 and its hub starts empty: run.sh downloads the pinned tier, the prompt files (expander job only) and the selected block drafts into the
+# hub when they are missing (it refuses a download that would leave under 25 GB free).
 #
 # `block_draft` (SW-7204) picks what the run checks about the Qwen3.8-27B block drafter. Every
 # request sends `speculative: auto`, checked linearly; both jobs load an installed draft (DFlash2 /
@@ -36,14 +35,27 @@ name: Qwen3.8 27B describer MLX validation
 # record must say why); `no_fit` caps the engine's load budget
 # so the draft cannot fit beside the target and requires the job to complete without it, its
 # record naming why. Only `on` / `no_fit` fetch the drafts (run.sh).
+#
+# `job: compare` (SW-F394 AT2, AT3) describes the 20 repository images of
+# tests/fixtures/describer-compare/images.json with Qwen4-35B-A3B and then Qwen3.8-27B at the
+# selected MLX tier and keeps comparison.md (both replies side by side) and comparison.json (per
+# reply JSON validity, decode tok/s and proposer; per model valid-JSON share and mean decode speed;
+# the AT2 and AT3 verdicts) in result/. run.sh downloads whatever of both tiers and both entries'
+# block drafts is missing into the hub. `dry_run: true` (compare only) lists both snapshots and
+# resolves the 20 images, downloading nothing and loading no model.
 on:
   workflow_call:
     inputs:
       job:
-        description: describer or expander
+        description: describer, expander or compare
         required: false
         type: string
         default: describer
+      dry_run:
+        description: compare only - list both snapshots and resolve the 20 images; no download, no model
+        required: false
+        type: boolean
+        default: false
       fresh_hub:
         description: expander only - a fresh run-scoped hub holding only the selected tier
         required: false
@@ -69,18 +81,23 @@ on:
         type: string
         default: "1536"
       mac_runner:
-        description: nax-macos-2 (default; run.sh downloads missing weights into its empty hub) or nax-macos (Michael's dev Mac, only on a loan he approved)
+        description: cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. The job routes by label, never by runner name; Michael's dev Mac is not selectable
         required: false
         type: string
-        default: nax-macos-2
+        default: cv-validation
   workflow_dispatch:
     inputs:
       job:
-        description: describer (Qwen3.8 27B describer smoke) or expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only)
+        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only) or compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3)
         required: true
         type: choice
-        options: [describer, expander]
+        options: [describer, expander, compare]
         default: describer
+      dry_run:
+        description: compare only - list both snapshots and resolve the 20 images; download nothing, load no model
+        required: false
+        type: boolean
+        default: false
       fresh_hub:
         description: expander only - run against a fresh run-scoped hub holding only the selected tier (proves tier isolation; downloads the tier)
         required: false
@@ -111,19 +128,22 @@ on:
         options: ["1536", default]
         default: "1536"
       mac_runner:
-        description: nax-macos-2 (default; run.sh downloads missing weights into its empty hub) or nax-macos (Michael's dev Mac, only on a loan he approved)
+        description: cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. Michael's dev Mac is not selectable
         required: true
         type: choice
-        options: [nax-macos, nax-macos-2]
-        default: nax-macos-2
+        options: [cv-validation, nax-macos-2]
+        default: cv-validation
 
 permissions:
   contents: read
 
 jobs:
   qwen38-describer-mlx:
-    runs-on: [self-hosted, macOS, ARM64, "${{ inputs.mac_runner == 'nax-macos' && 'rw-starvector' || 'rw-llm' }}"]
-    timeout-minutes: 120
+    # Routed by label only: cv-validation is carried by nax-macos-2 alone, never by Michael's dev Mac.
+    # `mac_runner` (cv-validation, or the legacy nax-macos-2) is checked by run.sh before any work.
+    runs-on: [self-hosted, macOS, ARM64, real-weights, cv-validation]
+    # compare: two loads, 40 describes and, the first time, the download of both tiers.
+    timeout-minutes: ${{ inputs.job == 'compare' && 360 || 120 }}
     concurrency:
       group: qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
@@ -133,6 +153,7 @@ jobs:
     env:
       QWEN38_JOB: ${{ inputs.job }}
       QWEN38_FRESH_HUB: ${{ inputs.fresh_hub }}
+      QWEN38_DRY_RUN: ${{ inputs.dry_run }}
       QWEN38_EXPANDER_MODEL: ${{ inputs.expander_model || 'minimax' }}
       QWEN38_BLOCK_DRAFT: ${{ inputs.block_draft || 'record' }}
       QWEN38_TIER: ${{ inputs.tier }}
@@ -142,10 +163,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Refuse any runner but the selected Mac before build
-        run: |
-          echo "runner: $RUNNER_NAME (selected: $QWEN38_MAC_RUNNER)"
-          [[ "$RUNNER_NAME" == "$QWEN38_MAC_RUNNER" ]] || { echo "::error::selected $QWEN38_MAC_RUNNER but landed on $RUNNER_NAME"; exit 1; }
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
@@ -169,7 +186,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.job == 'compare' && format('describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.txt
             ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.log

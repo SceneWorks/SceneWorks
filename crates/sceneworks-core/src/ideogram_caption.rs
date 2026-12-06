@@ -10,7 +10,7 @@
 //! produces: the stray top-level `aspect_ratio` the prompt emits is dropped, the model's unreliable
 //! full-image element bboxes are stripped, and canonical order is imposed.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// Canonical top-level caption key order. `compositional_deconstruction` is the only required section;
 /// `high_level_description` / `style_description` are optional.
@@ -40,6 +40,127 @@ pub fn is_caption(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         map.get("compositional_deconstruction")
             .is_some_and(Value::is_object)
+    })
+}
+
+/// The whole-image `style_description.color_palette` limit (the web verifier's `STYLE_PALETTE_MAX`).
+const STYLE_PALETTE_MAX: usize = 16;
+/// The per-element `color_palette` limit (the web verifier's `ELEMENT_PALETTE_MAX`).
+const ELEMENT_PALETTE_MAX: usize = 5;
+/// A palette color (the web verifier's `HEX_COLOR_RE`).
+const HEX_COLOR_PATTERN: &str = "^#[0-9A-F]{6}$";
+/// The top-level key the magic-prompt contract asks for first; both parsers drop it.
+pub const MAGIC_PROMPT_ASPECT_RATIO_KEY: &str = "aspect_ratio";
+
+/// The decode schema of an image-grounded caption reply (`ideogram_image_caption_v1.txt` and its
+/// mood-board twin, SW-7403), built from the verifier's key lists above. A property is optional
+/// exactly where the verifier treats it as optional (only `compositional_deconstruction`, with its
+/// `background` and `elements`, must exist). `style_description` carries exactly one of `photo` and
+/// `art_style`, placed right after `medium` as the prompt asks; an element is an `obj` or a `text`
+/// element. Every object is closed, because the verifier refuses unknown keys.
+pub fn caption_reply_schema() -> Value {
+    caption_schema(TOP_LEVEL_KEYS, true)
+}
+
+/// The decode schema of a magic-prompt reply (`ideogram_magic_prompt_v1.txt`, SW-7403): the
+/// contract's leading `aspect_ratio` (optional, because both parsers drop it), then the caption's
+/// `high_level_description` and `compositional_deconstruction`. The magic-prompt contract writes no
+/// `style_description` and no element palettes.
+pub fn magic_prompt_reply_schema() -> Value {
+    let mut schema = caption_schema(
+        &["high_level_description", "compositional_deconstruction"],
+        false,
+    );
+    let mut properties = serde_json::Map::new();
+    properties.insert(
+        MAGIC_PROMPT_ASPECT_RATIO_KEY.to_owned(),
+        json!({"type": "string", "pattern": "^[1-9][0-9]*:[1-9][0-9]*$"}),
+    );
+    if let Some(Value::Object(caption)) = schema.get_mut("properties").map(Value::take) {
+        properties.extend(caption);
+    }
+    schema["properties"] = Value::Object(properties);
+    schema
+}
+
+fn caption_schema(top_level: &[&str], palettes: bool) -> Value {
+    let string = || json!({"type": "string"});
+    let palette = |max: usize| {
+        json!({
+            "type": "array",
+            "items": {"type": "string", "pattern": HEX_COLOR_PATTERN},
+            "maxItems": max,
+        })
+    };
+    let style = |discriminator: &str| {
+        // The prompt places the discriminator right after `medium`: the non-photo order with
+        // `art_style` replaced. The serializer re-emits a photo block in its canonical order.
+        let properties = STYLE_KEY_ORDER_NON_PHOTO
+            .iter()
+            .map(|&key| match key {
+                "art_style" => (discriminator.to_owned(), string()),
+                "color_palette" => (key.to_owned(), palette(STYLE_PALETTE_MAX)),
+                _ => (key.to_owned(), string()),
+            })
+            .collect();
+        closed_object(properties, &[discriminator])
+    };
+    let element = |kind: &str, order: &[&str]| {
+        let properties = order
+            .iter()
+            .filter(|&&key| palettes || key != "color_palette")
+            .map(|&key| {
+                let schema = match key {
+                    "type" => json!({"type": "string", "const": kind}),
+                    "bbox" => json!({
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "minItems": 4,
+                        "maxItems": 4,
+                    }),
+                    "color_palette" => palette(ELEMENT_PALETTE_MAX),
+                    _ => string(),
+                };
+                (key.to_owned(), schema)
+            })
+            .collect();
+        closed_object(properties, &["type"])
+    };
+    let composition = closed_object(
+        [
+            ("background".to_owned(), string()),
+            (
+                "elements".to_owned(),
+                json!({"type": "array", "items": {"anyOf": [
+                    element("obj", ELEMENT_KEY_ORDER_OBJ),
+                    element("text", ELEMENT_KEY_ORDER_TEXT),
+                ]}}),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        &["background", "elements"],
+    );
+    let properties = top_level
+        .iter()
+        .map(|&key| {
+            let schema = match key {
+                "style_description" => json!({"anyOf": [style("photo"), style("art_style")]}),
+                "compositional_deconstruction" => composition.clone(),
+                _ => string(),
+            };
+            (key.to_owned(), schema)
+        })
+        .collect();
+    closed_object(properties, &["compositional_deconstruction"])
+}
+
+fn closed_object(properties: serde_json::Map<String, Value>, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
     })
 }
 
@@ -476,5 +597,73 @@ mod tests {
             out,
             r#"{"compositional_deconstruction": {"background": "café — déjà", "elements": []}}"#
         );
+    }
+
+    fn names(schema: &Value) -> Vec<&str> {
+        schema["properties"]
+            .as_object()
+            .expect("an object schema")
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn sorted(mut keys: Vec<&str>) -> Vec<&str> {
+        keys.sort_unstable();
+        keys
+    }
+
+    /// SW-7403: the caption decode schema names exactly the verifier's keys at every level.
+    #[test]
+    fn caption_reply_schema_names_the_verifier_keys() {
+        let schema = caption_reply_schema();
+        assert_eq!(sorted(names(&schema)), sorted(TOP_LEVEL_KEYS.to_vec()));
+        assert_eq!(schema["required"], json!(["compositional_deconstruction"]));
+        let styles = schema["properties"]["style_description"]["anyOf"]
+            .as_array()
+            .expect("two style variants");
+        assert_eq!(
+            sorted(names(&styles[0])),
+            sorted(STYLE_KEY_ORDER_PHOTO.to_vec())
+        );
+        assert_eq!(styles[0]["required"], json!(["photo"]));
+        assert_eq!(
+            sorted(names(&styles[1])),
+            sorted(STYLE_KEY_ORDER_NON_PHOTO.to_vec())
+        );
+        assert_eq!(styles[1]["required"], json!(["art_style"]));
+        let composition = &schema["properties"]["compositional_deconstruction"];
+        assert_eq!(sorted(names(composition)), vec!["background", "elements"]);
+        let elements = composition["properties"]["elements"]["items"]["anyOf"]
+            .as_array()
+            .expect("two element variants");
+        assert_eq!(
+            sorted(names(&elements[0])),
+            sorted(ELEMENT_KEY_ORDER_OBJ.to_vec())
+        );
+        assert_eq!(
+            sorted(names(&elements[1])),
+            sorted(ELEMENT_KEY_ORDER_TEXT.to_vec())
+        );
+    }
+
+    /// SW-7403: the magic-prompt schema adds only the dropped `aspect_ratio` key and writes no
+    /// style block or element palette.
+    #[test]
+    fn magic_prompt_reply_schema_is_the_caption_without_style_plus_aspect_ratio() {
+        let schema = magic_prompt_reply_schema();
+        assert_eq!(
+            sorted(names(&schema)),
+            sorted(vec![
+                MAGIC_PROMPT_ASPECT_RATIO_KEY,
+                "high_level_description",
+                "compositional_deconstruction",
+            ])
+        );
+        let elements = &schema["properties"]["compositional_deconstruction"]["properties"]
+            ["elements"]["items"]["anyOf"];
+        for element in elements.as_array().expect("two element variants") {
+            assert!(element["properties"].get("color_palette").is_none());
+        }
     }
 }

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES } from './load-progress-acceptance.mjs';
+import { removeQwen4Hubs, QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, qwen4Dispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
   assert.equal(admission(env,'darwin'),'tests::load_progress_acceptance::image_mlx');
@@ -52,7 +52,9 @@ test('workflow preflight normalizes Windows artifact paths and preserves resourc
 });
 test('actual CUDA acceptance owns the shared UUID lease while build-only stays outside it',async()=>{
   const workflow=await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
-  assert.match(workflow,/if "%BUILD_ONLY%"=="true" \(node scripts\/load-progress-acceptance.mjs --build-only\) else \(python -I scripts\/ci\/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes 170 --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts\/load-progress-acceptance.mjs\)/);
+  assert.match(workflow,/if "%BUILD_ONLY%"=="true" \(node scripts\/load-progress-acceptance.mjs --build-only\) else \(python -I scripts\/ci\/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes %LOAD_PROGRESS_CUDA_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts\/load-progress-acceptance.mjs\)/);
+  // The existing cases keep their 170-minute budget; only the Qwen4 install-and-run gets longer.
+  assert.match(workflow,/LOAD_PROGRESS_CUDA_BUDGET_MINUTES: \$\{\{ startsWith\(inputs.case, 'qwen4_'\) && '400' \|\| '170' \}\}/);
   for(const key of ['SCENEWORKS_GPU_ID','CUDA_VISIBLE_DEVICES','NVIDIA_VISIBLE_DEVICES']) {
     const assignment=workflow.split('\n').find(line=>line.trimStart().startsWith(`${key}:`));
     assert(assignment.includes("inputs.backend == 'cuda' && '1'"),`${key} must select physical1`);
@@ -246,7 +248,7 @@ test('dedicated CPU route preserves GPU guards and bypasses model compilation, i
   const mlxStep=workflow.split('      - name: Compile then execute the one selected MLX case')[1].split('      - name:')[0];
   assert.doesNotMatch(mlxStep,/functional-coexistence|windows_cuda_execution/);
   assert.doesNotMatch(workflow,/--admission-policy/);
-  assert.match(gpuStep,/--actor load-progress-acceptance --budget-minutes [0-9]+ --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 /);
+  assert.match(gpuStep,/--actor load-progress-acceptance --budget-minutes %LOAD_PROGRESS_CUDA_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 /);
   assert.match(fixture,/with_no_environment_execution_providers\(\)/);
   assert.match(fixture,/with_execution_providers\(\[ort::ep::CPU::default\(\).build\(\).error_on_failure\(\)\]\)/);
   assert.match(fixture,/"executionProvider":"CPUExecutionProvider"/);
@@ -391,4 +393,108 @@ test('shipped SenseNova inventory includes the exact companion for every tier wi
       }
     }
   } finally { await rm(hub,{recursive:true,force:true}); }
+});
+
+test('Qwen4 MLX runs only on the self-hosted cv-validation runner and CUDA on the guarded GPU1 lane', async () => {
+  for (const selectedCase of QWEN4_CASES) {
+    const mac = {...env, LOAD_PROGRESS_CASE:selectedCase, LOAD_PROGRESS_MAC_GO:'false', GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'self-hosted', RUNNER_NAME:'nax-macos-2'};
+    assert.equal(admission(mac, 'darwin'), 'tests::load_progress_acceptance::qwen4');
+    assert.equal(admission({...mac, LOAD_PROGRESS_MAC_RUNNER:'nax-macos-2'}, 'darwin'), 'tests::load_progress_acceptance::qwen4');
+    for (const change of [{RUNNER_NAME:'nax-macos'}, {RUNNER_NAME:'nax-macos', LOAD_PROGRESS_MAC_GO:'true'}, {RUNNER_ENVIRONMENT:'github-hosted'}, {GITHUB_ACTIONS:'false'}, {RUNNER_NAME:undefined}]) {
+      assert.throws(() => admission({...mac, ...change}, 'darwin'), /cv-validation/);
+    }
+    assert.throws(() => admission({...mac, LOAD_PROGRESS_MAC_RUNNER:'nax-macos'}, 'darwin', {execute:false}), /mac_runner/);
+    assert.doesNotThrow(() => admission({...mac, RUNNER_NAME:'nax-macos'}, 'darwin', {execute:false}));
+    const cuda = {...env, LOAD_PROGRESS_CASE:selectedCase, CUDA_DEVICE_ORDER:'PCI_BUS_ID', SCENEWORKS_GPU_ID:'1', CUDA_VISIBLE_DEVICES:'1', NVIDIA_VISIBLE_DEVICES:'1'};
+    assert.equal(admission(cuda, 'win32'), 'tests::load_progress_acceptance::qwen4');
+    assert.throws(() => admission({...cuda, CUDA_VISIBLE_DEVICES:'0'}, 'win32'), /required/);
+    // The registered dispatcher needs no frozen hub for Qwen4: the run installs its own tier.
+    for (const backend of ['mlx', 'candle']) {
+      const input = {profile:'load-progress-acceptance',ref:env.LOAD_PROGRESS_SOURCE_SHA,inference_sha:env.LOAD_PROGRESS_INFERENCE_SHA,backend,moss_options_json:JSON.stringify({case:selectedCase,build_only:false})};
+      assert.equal(dispatchOptions(input, input.ref).case, selectedCase);
+    }
+  }
+  const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
+  assert.match(workflow, new RegExp(`inputs.backend == 'mlx' && startsWith\\(inputs.case, 'qwen4_'\\) && fromJSON\\('${JSON.stringify(QWEN4_RUNNERS.mlx).replace(/[[\]]/g, '\\$&')}'\\)`));
+  assert(workflow.includes(`fromJSON('${JSON.stringify(QWEN4_RUNNERS.cuda)}') }}`), 'CUDA cases keep the real-weights Windows labels');
+  assert.match(workflow, /options: \[[^\]]*qwen4_q4, qwen4_q8, qwen4_bf16\]/);
+  assert.match(workflow, /options: \[cv-validation, nax-macos-2\]/);
+  assert.match(workflow, /timeout-minutes: \$\{\{ startsWith\(inputs.case, 'qwen4_'\) && 420 \|\| 180 \}\}/);
+  assert(workflow.includes(`startsWith(inputs.case, 'qwen4_') && '${QWEN4_CUDA_BUDGET_MINUTES}'`));
+  assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
+  const rust = await readFile(new URL('../apps/rust-api/src/tests/load_progress_acceptance.rs',import.meta.url),'utf8');
+  assert.match(rust, /#\[ignore = "SW-F394 AT5 [^"]+"\]\s*async fn qwen4\(\)/);
+  const mlx = qwen4Dispatch('qwen4_q4', 'mlx');
+  assert.deepEqual(mlx, {runsOn:QWEN4_RUNNERS.mlx, command:'node scripts/load-progress-acceptance.mjs'});
+  const command = qwen4Dispatch('qwen4_bf16', 'cuda').command;
+  assert(workflow.includes(command.replace(String(QWEN4_CUDA_BUDGET_MINUTES), '%LOAD_PROGRESS_CUDA_BUDGET_MINUTES%')), 'the dry run names the workflow command');
+});
+
+test('a Qwen4 tier install requests only its own folder and the shared block draft', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    for (const selectedCase of QWEN4_CASES) {
+      const plan = await qwen4InstallPlan(selectedCase, platform);
+      const [tierRow, ...companions] = plan.install;
+      assert.equal(tierRow.variant, plan.tier);
+      assert(tierRow.files.every(file => file.startsWith(`${plan.tier}/`)));
+      assert(tierRow.repo.endsWith(platform === 'darwin' ? '-mlx' : '-candle'));
+      assert.deepEqual(companions.map(row => row.repo), ['RadixArk/Qwen4-35B-A3B-Dflash2']);
+      assert.deepEqual(plan.excluded.map(row => row.variant).sort(), ['bf16','q4','q8'].filter(tier => tier !== plan.tier).sort());
+      assert(plan.plannedBytes > tierRow.estimatedSizeBytes);
+    }
+  }
+  const manifest = [{id:'vision_describe_qwen4_35b_a3b', downloads:[{repo:'A/x', revision:'a'.repeat(40), variant:'q4', files:['q8/model.safetensors']}]}];
+  await assert.rejects(qwen4InstallPlan('qwen4_q4', 'darwin', manifest), /lie in q4/);
+  await assert.rejects(qwen4InstallPlan('sensenova_q4', 'darwin'), /Qwen4 case/);
+});
+
+test('the metadata dry run resolves concrete files and proves other tiers are not requested', async () => {
+  assert(globMatches('q4/model-*.safetensors', 'q4/model-00001-of-00002.safetensors'));
+  assert(!globMatches('q4/model-*.safetensors', 'q8/model-00001-of-00002.safetensors'));
+  assert(!globMatches('q4/config.json', 'q4/configXjson'));
+  const plan = await qwen4InstallPlan('qwen4_q4', 'darwin');
+  const tree = {};
+  const tierRepo = plan.install[0];
+  tree[tierRepo.repo] = ['q4','q8','bf16'].flatMap(tier => ['config.json','generation_config.json','processor_config.json','tokenizer.json','tokenizer_config.json','model.safetensors.index.json','model-00001-of-00002.safetensors','model-00002-of-00002.safetensors','ngram-table-00001.safetensors'].map(name => ({type:'file', path:`${tier}/${name}`, size:10})));
+  tree[plan.install[1].repo] = [{type:'file', path:'config.json', size:1}, {type:'file', path:'model.safetensors', size:2}, {type:'file', path:'README.md', size:3}];
+  const fetchImpl = async (url) => {
+    const repo = Object.keys(tree).find(name => url.includes(`/api/models/${name}/tree/`));
+    return {ok:true, status:200, headers:{get:() => null}, json:async () => tree[repo]};
+  };
+  const resolved = await resolveInstallFiles(plan, fetchImpl);
+  assert.equal(resolved.install[0].resolved.length, 9);
+  assert(resolved.install[0].resolved.every(file => file.startsWith('q4/')));
+  assert.deepEqual(resolved.install[1].resolved, ['config.json', 'model.safetensors']);
+  assert.deepEqual(resolved.excluded.map(row => [row.variant, row.requested, row.filesInRepository > 0]), [['q8',0,true],['bf16',0,true]]);
+  tree[tierRepo.repo] = tree[tierRepo.repo].filter(file => !file.path.includes('ngram'));
+  await assert.rejects(resolveInstallFiles(plan, fetchImpl), /nothing matches q4\/ngram-table/);
+});
+
+test('qwen4 cleanup removes only the run-owned hub, in the controller and in an always-run workflow step', async () => {
+  const output = await mkdtemp(path.join(os.tmpdir(), 'qwen4-hub-'));
+  try {
+    const app = path.join(output, 'state', '.tmpA', 'data');
+    const hub = path.join(app, 'qwen4-fresh-hub', 'models--x', 'blobs');
+    await mkdir(hub, {recursive:true});
+    await writeFile(path.join(hub, 'weights'), 'w', 'utf8');
+    await writeFile(path.join(app, 'keep.json'), '{}', 'utf8');
+    await mkdir(path.join(output, 'state', '.tmpB', 'qwen4-fresh-hub'), {recursive:true});
+    await mkdir(path.join(output, 'evidence', 'data', 'qwen4-fresh-hub'), {recursive:true});
+    assert.deepEqual(await removeQwen4Hubs(output), [path.join(app, 'qwen4-fresh-hub')]);
+    await assert.rejects(stat(path.join(app, 'qwen4-fresh-hub')));
+    assert((await stat(path.join(app, 'keep.json'))).isFile());
+    assert((await stat(path.join(output, 'state', '.tmpB', 'qwen4-fresh-hub'))).isDirectory());
+    assert((await stat(path.join(output, 'evidence', 'data', 'qwen4-fresh-hub'))).isDirectory());
+    assert.deepEqual(await removeQwen4Hubs(path.join(output, 'missing')), []);
+  } finally { await rm(output, {recursive:true, force:true}); }
+  const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'mlx' \}\}\n\s+shell: bash\n\s+run: \|\n(?:\s+#.*\n)?\s+shopt -s dotglob nullglob\n\s+for hub in "\$LOAD_PROGRESS_OUTPUT"\/state\/\*\/data\/qwen4-fresh-hub; do/);
+  assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'cuda' \}\}\n\s+shell: powershell/);
+  assert.match(workflow, /Join-Path \(Join-Path \$_\.FullName 'data'\) 'qwen4-fresh-hub'/);
+  // The free-disk check runs after the build, right before the native test.
+  const controller = await readFile(new URL('./load-progress-acceptance.mjs', import.meta.url), 'utf8');
+  const build = controller.indexOf('const executable=receipt.binary.path;');
+  const disk = controller.indexOf('const disk = await statfs(output);');
+  const native = controller.indexOf("receipt.status='running'; await persist();");
+  assert(build > 0 && build < disk && disk < native, 'the tier disk check must sit between the build and the native test');
 });

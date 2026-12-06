@@ -83,6 +83,23 @@ fn caption_job_mode(payload: &JsonObject) -> WorkerResult<CaptionMode> {
     }
 }
 
+/// The Loop tier a training caption job loads, read from the payload as its handler reads it: the
+/// SenseNova-Loop captioner on its own model, in any mode but `triggerOnly` (which loads nothing).
+/// `None` for every other job, and for a payload the handler refuses anyway.
+#[cfg(native_lane)]
+pub(crate) fn loop_caption_tier(payload: &JsonObject) -> Option<&'static str> {
+    use sceneworks_core::loop_utility;
+    let captioner = payload.get("captioner").and_then(Value::as_str);
+    let model = crate::payload::trimmed_string(payload.get("modelNameOrPath"));
+    if captioner != Some(loop_utility::CAPTIONER)
+        || model != Some(loop_utility::MODEL_REPO)
+        || caption_job_mode(payload).ok()? == CaptionMode::TriggerOnly
+    {
+        return None;
+    }
+    crate::loop_utility::job_tier(payload).ok()
+}
+
 /// The prompt actually sent to the captioner for `mode`: the subject-only prompt for
 /// `subjectOnly`, otherwise the caller's prompt override (empty means the provider renders its
 /// type/length template, today's behaviour). `triggerOnly` never reaches a captioner.
@@ -331,18 +348,13 @@ async fn run_training_caption_job_using(
         json!({ "jobId": job.id, "engine": engine }),
     );
     let blocking = if loop_model {
-        let spec = crate::loop_utility::with_mtp_head(
-            gen_core::core_llm::LoadSpec {
-                source: weights_dir.to_string_lossy().into_owned(),
-                cancel: Some(load_cancel),
-                ..Default::default()
-            },
-            &settings.data_dir,
-            &job.payload,
-        );
+        // Loop loads as batch describe loads it, so a switch between the two reuses it (SW-F394).
+        let (mut spec, requirements) =
+            crate::loop_utility::load(&weights_dir, &settings.data_dir, &job.payload);
+        spec.cancel = Some(load_cancel);
         crate::load_progress::spawn(crate::refine_model_cache::with_cached_refiner(
             spec,
-            crate::loop_utility::requirements(),
+            requirements,
             "SenseNova-Loop-9B caption model load failed",
             move |refiner| run_captions(CaptionInvocation::Loop(refiner)),
         ))

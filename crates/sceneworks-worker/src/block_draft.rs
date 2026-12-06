@@ -1,12 +1,15 @@
-//! The Qwen3.8-27B block drafter on the describer and the H3 prompt expander (SW-7204, feature
-//! SW-F374 E1 and E4).
+//! The block drafter of the tiered describers and the H3 prompt expander (SW-7204, feature SW-F374
+//! E1 and E4). Which drafts a describer has is its row in
+//! [`sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS`], and so is whether the engine's
+//! speed decisions were measured on that model; the measurements below are Qwen3.8-27B's.
 //!
-//! Both products load a Qwen3.8-27B tier through the refine cache. When one of the catalog's block
-//! drafts (DFlash2, DSpine; soft co-requisites of both entries, SW-7203) is installed at its pinned
-//! revision and `auto` prefers it on this backend and tier ([`auto_keeps_mtp`]), the load names it
-//! in [`LoadSpec::draft_source`] at the tier's precision (the 4-bit tier runs a 4-bit draft, every
-//! other an 8-bit one). Where `auto` keeps MTP the load leaves the draft out, so it is neither
-//! loaded nor priced, and the job record says why.
+//! Both products load a tier through the refine cache. When one of the catalog entry's block drafts
+//! (soft co-requisites, SW-7203) is installed at its pinned revision and `auto` prefers it for this
+//! model on this backend and tier ([`auto_keeps_mtp`]), the load names it in
+//! [`LoadSpec::draft_source`] at the precision the describer's row gives for the tier. Where `auto`
+//! keeps MTP the load leaves the draft out, so it is neither loaded nor priced, and the job record
+//! says why. The engine's decisions are keyed by model family: Qwen3.8-27B and Qwen4 each have
+//! their own measured rows.
 //!
 //! Every describe, condense and expansion request sends `speculative: auto`, checked linearly
 //! ([`request_speculation`]). Since SW-7200 and SW-F391 the engine's `auto` chooses the proposer
@@ -32,23 +35,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gen_core::core_llm::{
-    auto_block_draft_decision, BlockDraftFormat, DecodeBackend, DecodeReport, LoadReport, LoadSpec,
-    Quantize, Speculative, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
+    auto_block_draft_decision, BlockDraftFamily, BlockDraftFormat, DecodeBackend, DecodeReport,
+    LoadReport, LoadSpec, Quantize, Speculative, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
 };
+use sceneworks_core::dataset_batch_describe::TieredDescriber;
 use serde_json::{json, Value};
 
-/// The `draftFallback` reason when no block draft is installed.
+/// The `draftFallback` reason when no Qwen3.8-27B block draft is installed.
 pub(crate) const NO_DRAFT_INSTALLED: &str =
-    "block draft: none installed (the DFlash2 and DSpine drafts download with the model's tiers)";
+    sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER.no_block_draft;
 
-/// The decode backend this build's Qwen3.8-27B loads run on: MLX on macOS, Candle/CUDA elsewhere.
+/// The decode backend this build's describer and expander loads run on: MLX on macOS, Candle/CUDA
+/// elsewhere.
 const DRAFT_BACKEND: DecodeBackend = if cfg!(target_os = "macos") {
     DecodeBackend::Mlx
 } else {
     DecodeBackend::CandleCuda
 };
 
-/// An installed block draft of a Qwen3.8-27B entry, and whether `auto` runs it here.
+/// An installed block draft of a catalog entry, and whether `auto` runs it here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BlockDraftChoice {
     /// The draft's repository (`SceneWorks/qwen3.8-27b-dflash2`).
@@ -81,10 +86,13 @@ impl BlockDraftChoice {
     }
 }
 
-/// Why `auto` keeps MTP instead of a resident `format` draft beside a `tier` target on `backend`, or
-/// `None` when the engine's measured decision (`core_llm::auto_block_draft_decision`, SW-7200)
-/// prefers the draft.
+/// Why `auto` keeps MTP instead of a resident `format` draft beside `describer`'s `tier` on
+/// `backend`, or `None` when the engine's measured decision (`core_llm::auto_block_draft_decision`,
+/// SW-7200) prefers the draft. The decision is looked up for the describer's [`BlockDraftFamily`],
+/// and only for a describer it was measured on
+/// ([`block_draft_measured`](TieredDescriber::block_draft_measured)).
 pub(crate) fn auto_keeps_mtp(
+    describer: &TieredDescriber,
     backend: DecodeBackend,
     format: Option<BlockDraftFormat>,
     tier: Option<&str>,
@@ -99,7 +107,14 @@ pub(crate) fn auto_keeps_mtp(
             "block draft: auto keeps MTP on {backend:?} (no target tier named)"
         ));
     };
-    match auto_block_draft_decision(backend, format, tier) {
+    let family = draft_family(describer).filter(|_| describer.block_draft_measured);
+    let Some(family) = family else {
+        return Some(format!(
+            "block draft: auto keeps MTP on {backend:?} {tier} (not measured on {} {})",
+            describer.family, describer.size
+        ));
+    };
+    match auto_block_draft_decision(backend, family, format, tier) {
         Some(decision) if decision.prefer => None,
         Some(decision) => Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} ({})",
@@ -111,8 +126,40 @@ pub(crate) fn auto_keeps_mtp(
     }
 }
 
+/// The engine's measured `auto` decisions for `describer` at `tier` on this build's backend, one
+/// per block-draft format: `{format, prefer, reason}`, or `{format, prefer: false, reason: null}`
+/// where the engine has no row (then `auto` keeps MTP). The evidence a comparison cites for the
+/// proposer each describer's `auto` runs.
+#[cfg(test)]
+pub(crate) fn auto_decision_rows(describer: &TieredDescriber, tier: &str) -> Vec<Value> {
+    let family = draft_family(describer).filter(|_| describer.block_draft_measured);
+    BlockDraftFormat::ALL
+        .into_iter()
+        .map(|format| {
+            let row = family
+                .and_then(|family| auto_block_draft_decision(DRAFT_BACKEND, family, format, tier));
+            json!({
+                "backend": format!("{DRAFT_BACKEND:?}"),
+                "format": format.label(),
+                "prefer": row.is_some_and(|row| row.prefer),
+                "reason": row.map(|row| row.reason),
+            })
+        })
+        .collect()
+}
+
+/// The engine's block-draft family of `describer`, or `None` for a family the engine has no rows
+/// for (`auto` then keeps MTP rather than borrow another model's decision).
+fn draft_family(describer: &TieredDescriber) -> Option<BlockDraftFamily> {
+    match describer.family {
+        "Qwen3.8" => Some(BlockDraftFamily::Qwen35),
+        "Qwen4" => Some(BlockDraftFamily::Qwen4),
+        _ => None,
+    }
+}
+
 /// The first of `model_id`'s catalog block drafts (preference order:
-/// [`sceneworks_core::dataset_batch_describe::QWEN38_27B_BLOCK_DRAFT_REPOS`]) whose pinned snapshot
+/// [`sceneworks_core::dataset_batch_describe::block_draft_rows`]) whose pinned snapshot
 /// holds every file its row names, at the precision `tier` runs it at, with `auto`'s decision for
 /// it on this build's backend. `None` when none is installed.
 pub(crate) fn installed_block_draft(
@@ -130,29 +177,28 @@ pub(crate) fn installed_block_draft_on(
     model_id: &str,
     tier: Option<&str>,
 ) -> Option<BlockDraftChoice> {
-    use sceneworks_core::dataset_batch_describe::{
-        qwen38_block_draft_precision, qwen38_block_draft_rows,
-    };
-    qwen38_block_draft_rows(model_id)
-        .into_iter()
-        .find_map(|row| {
-            let dir = crate::model_jobs::huggingface_pinned_snapshot_dir(
-                data_dir,
-                &row.repo,
-                &row.revision,
-            )?;
-            row.files
-                .iter()
-                .all(|file| dir.join(file).is_file())
-                .then(|| BlockDraftChoice {
-                    auto_keeps_mtp: auto_keeps_mtp(backend, BlockDraftFormat::of_dir(&dir), tier),
-                    decided_for: format!("{backend:?} {}", tier.unwrap_or("(no tier)")),
-                    repo: row.repo,
-                    revision: row.revision,
-                    dir,
-                    precision: qwen38_block_draft_precision(tier),
-                })
-        })
+    use sceneworks_core::dataset_batch_describe::{block_draft_describer, block_draft_rows};
+    let describer = block_draft_describer(model_id)?;
+    block_draft_rows(model_id).into_iter().find_map(|row| {
+        let dir =
+            crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, &row.repo, &row.revision)?;
+        row.files
+            .iter()
+            .all(|file| dir.join(file).is_file())
+            .then(|| BlockDraftChoice {
+                auto_keeps_mtp: auto_keeps_mtp(
+                    describer,
+                    backend,
+                    BlockDraftFormat::of_dir(&dir),
+                    tier,
+                ),
+                decided_for: format!("{backend:?} {}", tier.unwrap_or("(no tier)")),
+                repo: row.repo,
+                revision: row.revision,
+                dir,
+                precision: describer.block_draft_precision(tier),
+            })
+    })
 }
 
 /// `spec` naming `draft` at its precision when there is one and `auto` runs it; a draft `auto`
@@ -166,9 +212,9 @@ pub(crate) fn with_block_draft(mut spec: LoadSpec, draft: Option<&BlockDraftChoi
 }
 
 /// The speculative option and verify layout a describe, condense or expansion request carries: the
-/// product's option (`auto` for every Qwen3.8-27B request, so the engine picks the proposer and its
-/// monitor can demote it; `None` keeps the backend default for the other describers), always
-/// checked linearly.
+/// product's option (`auto` for every tiered describer and expander request, so the engine picks
+/// the proposer and its monitor can demote it; `None` keeps the backend default for the other
+/// describers), always checked linearly.
 pub(crate) fn request_speculation(
     product: Option<Speculative>,
 ) -> (Option<Speculative>, SpeculativeVerify) {
@@ -212,6 +258,9 @@ pub(crate) fn draft_fallback(
 /// summed: one `decode` block (E1).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DecodeTally {
+    /// Why a generation without an installed draft ran none, for a describer whose drafts are not
+    /// Qwen3.8-27B's; absent is [`NO_DRAFT_INSTALLED`].
+    no_draft: Option<&'static str>,
     generations: u64,
     proposers: Vec<String>,
     draft: Option<Value>,
@@ -224,6 +273,14 @@ pub(crate) struct DecodeTally {
     demotions: u64,
     draft_fallback: Option<String>,
     fallbacks: Vec<String>,
+    /// Tokens the phase's timed generations produced, and the decode time they took (prefill
+    /// excluded): the phase's decode speed.
+    timed_tokens: u64,
+    decode_seconds: f64,
+    /// Generations the engine reported no timing for (a batched generate), and their tokens:
+    /// counted, but kept out of the speed.
+    untimed_generations: u64,
+    untimed_tokens: u64,
 }
 
 /// Which phase of a describe job a generation belongs to: the image describe, or the text-only
@@ -242,6 +299,18 @@ pub(crate) struct DescribeDecode {
 }
 
 impl DescribeDecode {
+    /// An empty record for a describer whose row gives `no_draft` as the reason no draft ran.
+    pub(crate) fn shared(no_draft: &'static str) -> SharedDecodeTally {
+        let tally = DecodeTally {
+            no_draft: Some(no_draft),
+            ..Default::default()
+        };
+        Arc::new(Mutex::new(Self {
+            describe: tally.clone(),
+            condense: tally,
+        }))
+    }
+
     /// Add one generation of `phase` ([`DecodeTally::note`]).
     pub(crate) fn note(
         &mut self,
@@ -250,11 +319,25 @@ impl DescribeDecode {
         load: Option<&LoadReport>,
         draft: Option<&BlockDraftChoice>,
     ) {
+        self.phase(phase).note(decode, load, draft);
+    }
+
+    /// Add one generation's decode speed to `phase` ([`DecodeTally::note_speed`]).
+    pub(crate) fn note_speed(
+        &mut self,
+        phase: DecodePhase,
+        generated_tokens: u32,
+        decode_seconds: Option<f64>,
+    ) {
+        self.phase(phase)
+            .note_speed(generated_tokens, decode_seconds);
+    }
+
+    fn phase(&mut self, phase: DecodePhase) -> &mut DecodeTally {
         match phase {
             DecodePhase::Describe => &mut self.describe,
             DecodePhase::Condense => &mut self.condense,
         }
-        .note(decode, load, draft);
     }
 
     /// The job record's `decode` block: `{describe, condense}`, each a [`DecodeTally::record`].
@@ -279,7 +362,10 @@ impl DecodeTally {
         // The phase's first fallback stays: a later generation never erases why an earlier one ran
         // without the draft.
         if self.draft_fallback.is_none() {
-            self.draft_fallback = draft_fallback(draft, load, decode);
+            self.draft_fallback = match self.no_draft {
+                Some(reason) if draft.is_none() => Some(reason.to_owned()),
+                _ => draft_fallback(draft, load, decode),
+            };
         }
         let Some(decode) = decode else {
             return;
@@ -324,11 +410,30 @@ impl DecodeTally {
         }
     }
 
+    /// Add one generation's decode speed: the tokens it produced and its decode time. A generation
+    /// whose engine reported no timing (both engines' batched generate) counts its tokens apart, so
+    /// they cannot dilute the speed and are not lost from the token count.
+    pub(crate) fn note_speed(&mut self, generated_tokens: u32, decode_seconds: Option<f64>) {
+        match decode_seconds.filter(|seconds| seconds.is_finite() && *seconds > 0.0) {
+            Some(seconds) => {
+                self.timed_tokens += u64::from(generated_tokens);
+                self.decode_seconds += seconds;
+            }
+            None => {
+                self.untimed_generations += 1;
+                self.untimed_tokens += u64::from(generated_tokens);
+            }
+        }
+    }
+
     /// The `decode` block: proposer, draft (repo, revision, format, precision), verify (`tree`,
     /// `linear`, or `mixed` when the phase's generations differ), target passes, rows checked and
-    /// tokens accepted (totals and per pass), demotions, the decode fallbacks, and why the draft
-    /// did not run when it did not. `proposer` is `mixed` when the generations ran different
-    /// proposers (all are in `proposers`).
+    /// tokens accepted (totals and per pass), demotions, the decode fallbacks, why the draft did
+    /// not run when it did not, and the decode speed: `decodeTokensPerSecond` is `timedTokens` over
+    /// `decodeSeconds`, both from the timed generations (`null` when none was timed);
+    /// `generatedTokens` counts every generation's tokens, and `untimedGenerations` says how many
+    /// had no timing. `proposer` is `mixed` when the generations
+    /// ran different proposers (all are in `proposers`).
     pub(crate) fn record(&self) -> Value {
         let per_pass =
             |count: u64| (self.target_passes > 0).then(|| count as f64 / self.target_passes as f64);
@@ -358,6 +463,12 @@ impl DecodeTally {
             "demotions": self.demotions,
             "draftFallback": self.draft_fallback,
             "fallbacks": self.fallbacks,
+            "generatedTokens": self.timed_tokens + self.untimed_tokens,
+            "timedTokens": self.timed_tokens,
+            "untimedGenerations": self.untimed_generations,
+            "decodeSeconds": self.decode_seconds,
+            "decodeTokensPerSecond": (self.decode_seconds > 0.0)
+                .then(|| self.timed_tokens as f64 / self.decode_seconds),
         })
     }
 }
@@ -609,5 +720,5 @@ pub(crate) async fn force_draft_no_fit(
 }
 
 #[cfg(test)]
-#[path = "qwen38_block_draft/tests.rs"]
+#[path = "block_draft/tests.rs"]
 mod tests;

@@ -456,6 +456,11 @@ pub(crate) async fn ensure_runtime_model_sources(
         if is_repository {
             if value == sceneworks_core::loop_utility::MODEL_REPO {
                 ids.push(sceneworks_core::loop_utility::MODEL_ID.to_owned());
+            } else if let Some(describer) =
+                sceneworks_core::dataset_batch_describe::tiered_describer(Some(value))
+            {
+                // The describer's own entry, whether or not a tier downloads from `value`.
+                ids.push(describer.model_id.to_owned());
             } else if *job_type == JobType::TrainingCaption
                 && key == "modelNameOrPath"
                 && (!looks_like_huggingface_repository(value)

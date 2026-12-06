@@ -6,9 +6,8 @@
 # derived from (floor = ceil(peak GiB / 0.9), the catalog's MLX fit rule).
 #
 # Safety, in order, before any GPU work:
-#   * the runner must be the one QWEN38_MAC_RUNNER selects: nax-macos-2 (the default), or nax-macos
-#     (Michael's dev Mac) only on a loan he approved for that run; on nax-macos the hub and the build
-#     target live on /Volumes/Models, never the internal disk;
+#   * the workflow routes by label (cv-validation, carried only by nax-macos-2); this script never
+#     asserts the runner's name. QWEN38_MAC_RUNNER must be cv-validation or the legacy nax-macos-2;
 #   * >= 128 GiB unified memory, and `memory_pressure` free GiB >= the cap + 10 GiB right before the run;
 #   * the test binary runs under the external phys_footprint guard (iris-mlx-real-weights/tree_guard.py)
 #     that SIGTERMs it at the cap or the wall limit (MLX is never SIGKILLed mid-buffer from here), and
@@ -29,10 +28,18 @@
 # and DSpine soft co-requisites of the entry that runs), each at its pinned revision. record keeps the
 # old footprint.
 #
-# Inputs (env): QWEN38_JOB = describer | expander, QWEN38_FRESH_HUB = true | false (default false),
+# QWEN38_JOB = compare (SW-F394 AT2/AT3) describes the 20 images of
+# tests/fixtures/describer-compare/images.json with Qwen4-35B-A3B and then Qwen3.8-27B at the same
+# MLX tier (qwen38_describer_gpu_smoke::describer_comparison_on_mlx) and writes comparison.json and
+# comparison.md into the evidence. describer_compare_provision.py downloads whatever of both tiers
+# and both entries' block drafts is missing. The cap covers the larger model's peak plus headroom
+# (40 / 60 / 90 GiB); as for the describer, the run needs cap + 10 GiB free before it starts. QWEN38_DRY_RUN=true (compare only) lists both snapshots on Hugging
+# Face and runs the metadata-only plan test, then stops: nothing is downloaded and no model loads.
+#
+# Inputs (env): QWEN38_JOB = describer | expander | compare, QWEN38_DRY_RUN = true | false, QWEN38_FRESH_HUB = true | false (default false),
 # QWEN38_EXPANDER_MODEL = minimax | abliterated (default minimax),
 # QWEN38_TIER = q4 | q8 | bf16,
-# QWEN38_IMAGE_SIDE = default | 1536, QWEN38_EVIDENCE_DIR, QWEN38_MAC_RUNNER = nax-macos | nax-macos-2.
+# QWEN38_IMAGE_SIDE = default | 1536, QWEN38_EVIDENCE_DIR, QWEN38_MAC_RUNNER = cv-validation | nax-macos-2.
 set -euo pipefail
 
 out="${QWEN38_EVIDENCE_DIR:?}"
@@ -40,10 +47,10 @@ job="${QWEN38_JOB:-describer}"
 tier="${QWEN38_TIER:?}"
 side="${QWEN38_IMAGE_SIDE:-1536}"
 case "$job" in
-  describer) ;;
+  describer|compare) ;;
   expander)
     [[ "$tier" == q4 || "$tier" == q8 ]] || { echo "::error::the prompt expander has no published $tier tier; use q4 or q8"; exit 1; } ;;
-  *) echo "::error::QWEN38_JOB must be describer or expander, got $job"; exit 1 ;;
+  *) echo "::error::QWEN38_JOB must be describer, expander or compare, got $job"; exit 1 ;;
 esac
 expander_model="${QWEN38_EXPANDER_MODEL:-minimax}"
 case "$expander_model" in
@@ -57,6 +64,14 @@ case "$block_draft" in
   record|on|no_fit) ;;
   *) echo "::error::QWEN38_BLOCK_DRAFT must be record, on or no_fit, got $block_draft"; exit 1 ;;
 esac
+dry_run="${QWEN38_DRY_RUN:-false}"
+case "$dry_run" in
+  false) ;;
+  true) [[ "$job" == compare ]] || { echo "::error::QWEN38_DRY_RUN applies only to the compare job"; exit 1; } ;;
+  *) echo "::error::QWEN38_DRY_RUN must be true or false, got $dry_run"; exit 1 ;;
+esac
+[[ "$job" != compare || "$block_draft" == record ]] \
+  || { echo "::error::the compare job runs each describer's own auto choice; leave QWEN38_BLOCK_DRAFT=record"; exit 1; }
 fresh_hub="${QWEN38_FRESH_HUB:-false}"
 case "$fresh_hub" in
   false) ;;
@@ -72,7 +87,9 @@ guard_dir="$(cd "$here/../iris-mlx-real-weights" && pwd)"
 
 mem_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 {
-  if [[ "$job" == expander ]]; then
+  if [[ "$job" == compare ]]; then
+    echo "runner=${RUNNER_NAME:-unknown} source_sha=$(git rev-parse HEAD) job=compare tier=$tier dry_run=$dry_run"
+  elif [[ "$job" == expander ]]; then
     echo "runner=${RUNNER_NAME:-unknown} source_sha=$(git rev-parse HEAD) job=expander expander_model=$expander_model tier=$tier block_draft=$block_draft"
   else
     echo "runner=${RUNNER_NAME:-unknown} source_sha=$(git rev-parse HEAD) tier=$tier image_side=$side block_draft=$block_draft"
@@ -83,16 +100,9 @@ mem_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 } | tee "$out/host.txt"
 selected="${QWEN38_MAC_RUNNER:?}"
 case "$selected" in
-  nax-macos-2) weights_root="$HOME/sceneworks-rw-weights" ;;
-  nax-macos)
-    [[ -d /Volumes/Models && -w /Volumes/Models ]] || { echo "::error::/Volumes/Models is not writable"; exit 1; }
-    weights_root="/Volumes/Models/sceneworks-rw-weights" ;;
-  *) echo "::error::QWEN38_MAC_RUNNER must be nax-macos or nax-macos-2, got $selected"; exit 1 ;;
+  cv-validation|nax-macos-2) weights_root="$HOME/sceneworks-rw-weights" ;;
+  *) echo "::error::QWEN38_MAC_RUNNER must be cv-validation or nax-macos-2, got $selected"; exit 1 ;;
 esac
-if [[ "${RUNNER_NAME:-}" != "$selected" ]]; then
-  echo "::error::refusing: selected $selected, landed on ${RUNNER_NAME:-unknown}; no GPU work was started"
-  exit 1
-fi
 if (( mem_gib < 128 )); then
   echo "::error::refusing: $mem_gib GiB unified memory (< 128 GiB)"
   exit 1
@@ -103,6 +113,16 @@ case "$tier" in
   bf16) cap_gib=90 ;;
   *) echo "::error::QWEN38_TIER must be q4, q8 or bf16, got $tier"; exit 1 ;;
 esac
+# compare: the cap is the larger of the two models' MLX peaks plus ~16-20 GiB of headroom for the
+# real images and what the first model leaves cached; the two run one after the other, never
+# together. Qwen4's MLX floors (32 / 64 / 96 GB) are the smallest Mac each tier passed on, not
+# peak / 0.9; its measured peaks are ~22 / 37.6 / 69.9 GiB (catalog resident bf16 72.76 GB).
+# Qwen3.8's floors (27 / 40 / 66 GB = ceil(peak / 0.9)) put its peaks near 24 / 36 / 59 GiB. So:
+# q4 24 + 16 = 40, q8 37.6 + ~22 = 60, bf16 69.9 + ~20 = 90, and the same cap + 10 GiB free gate as
+# the describer job (bf16 needs 100 GiB free, as the describer's bf16 does).
+if [[ "$job" == compare ]]; then
+  case "$tier" in q4) cap_gib=40 ;; q8) cap_gib=60 ;; bf16) cap_gib=90 ;; esac
+fi
 
 # ---- the pinned tier, from the catalog row (registry specs.json), into the task-owned hub ----------
 if [[ "$fresh_hub" == true ]]; then
@@ -119,7 +139,14 @@ mkdir -p "$hub"
 python3.12 -m venv "$RUNNER_TEMP/qwen38-hf-venv"
 "$RUNNER_TEMP/qwen38-hf-venv/bin/python" -m pip install --disable-pip-version-check --no-input "huggingface_hub==0.36.0" >/dev/null
 free_gb=$(( $(df -k "$hub" | awk 'NR==2 {print $4}') / 1048576 ))
-if [[ "$job" == expander ]]; then
+if [[ "$job" == compare ]]; then
+python3.12 -I -B scripts/ci/describer_compare_provision_test.py
+dry_flag=()
+[[ "$dry_run" == true ]] && dry_flag=(--dry-run)
+HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_PROGRESS_BARS=1 \
+  "$RUNNER_TEMP/qwen38-hf-venv/bin/python" -I -B scripts/ci/describer_compare_provision.py \
+  --tier "$tier" --platform macos --hub "$hub" ${dry_flag[@]+"${dry_flag[@]}"} | tee "$out/provision.txt"
+elif [[ "$job" == expander ]]; then
 # The expander: the catalog's macOS row for the tier (its whole `q4-full/` or `q8-full/` folder; for
 # the abliterated model the describer's row and the files it names) and the `prompt` co-requisite
 # (five upstream files), each at its pinned revision. Each file is checked at its published size,
@@ -259,6 +286,20 @@ export PMETAL_METALLIB_PATH
 bin="$(dirname "$PMETAL_METALLIB_PATH")/sceneworks_worker"
 test -x "$bin"
 
+# ---- the dry run (compare only): metadata, no model --------------------------------------------
+mkdir -p "$out/result"
+if [[ "$dry_run" == true ]]; then
+  # Metadata only: resolve and decode the 20 images, print both pinned snapshots and what is
+  # installed. No model loads, so it runs outside the memory guard and the Metal lease.
+  env HF_HUB_CACHE="$hub" HF_HUB_OFFLINE=1 TMPDIR="$RUNNER_TEMP" MODEL_PROOF_OUTPUT_DIR="$out/result" \
+    SCENEWORKS_QWEN38_DESCRIBER_TIER="$tier" \
+    "$bin" qwen38_describer_gpu_smoke::describer_comparison_plan --ignored --exact --nocapture --test-threads=1 \
+    | tee "$out/comparison-plan.log"
+  grep -q "test result: ok. 1 passed" "$out/comparison-plan.log"
+  echo "## Describer comparison dry run, MLX $tier: no model loaded" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit 0
+fi
+
 # ---- the guarded run ------------------------------------------------------------------------------
 free_pct="$(/usr/bin/memory_pressure -Q 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')"
 free_gib=$(( mem_gib * ${free_pct:-0} / 100 ))
@@ -266,7 +307,14 @@ if [[ -z "$free_pct" || "$free_gib" -lt $((cap_gib + 10)) ]]; then
   echo "::error::not started: ${free_gib} GiB free < cap ${cap_gib} + 10 GiB"
   exit 1
 fi
-if [[ "$job" == expander ]]; then
+wall_limit=2400
+if [[ "$job" == compare ]]; then
+  test_name=qwen38_describer_gpu_smoke::describer_comparison_on_mlx
+  log="$out/comparison.log"
+  summary="## Qwen4-35B-A3B vs Qwen3.8-27B describer comparison, MLX $tier (${RUNNER_NAME:-unknown})"
+  # Two loads, two warm-ups and 40 describes.
+  wall_limit=7200
+elif [[ "$job" == expander ]]; then
   test_name=h3_prompt_expander_gpu_smoke::h3_prompt_expander_expands_a_prompt_on_mlx
   log="$out/expander.log"
   summary="## MiniMax-H3-Image prompt expander ($expander_model), MLX $tier (${RUNNER_NAME:-unknown})"
@@ -275,7 +323,6 @@ else
   log="$out/describer.log"
   summary="## Qwen3.8 27B describer, MLX $tier at image side $side (${RUNNER_NAME:-unknown})"
 fi
-mkdir -p "$out/result"
 echo "$summary" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 bash "$here/guarded_run.sh" "$out" "$log" "$test_name" -- \
   python3.12 -I "$here/../metal_execution_lock.py" --wait-seconds 3600 -- \
@@ -283,5 +330,5 @@ bash "$here/guarded_run.sh" "$out" "$log" "$test_name" -- \
   SCENEWORKS_QWEN38_DESCRIBER_TIER="$tier" SCENEWORKS_QWEN38_DESCRIBER_IMAGE_SIDE="$side" \
   SCENEWORKS_H3_EXPANDER_TIER="$tier" SCENEWORKS_H3_EXPANDER_MODEL="$expander_model" \
   SCENEWORKS_QWEN38_BLOCK_DRAFT="$block_draft" \
-  python3.12 "$guard_dir/tree_guard.py" "$cap_gib" 2400 "$log" -- \
+  python3.12 "$guard_dir/tree_guard.py" "$cap_gib" "$wall_limit" "$log" -- \
   "$bin" "$test_name" --ignored --exact --nocapture --test-threads=1

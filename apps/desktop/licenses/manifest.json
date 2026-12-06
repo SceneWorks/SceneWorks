@@ -1457,6 +1457,38 @@
       ]
     },
     {
+      "id": "qwen4-35b-a3b-describer",
+      "models": [
+        "vision_describe_qwen4_35b_a3b"
+      ],
+      "name": "Qwen4 35B-A3B (vision describer)",
+      "publisher": "Alibaba Qwen Team; aimeri (uncensored build)",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/aimeri/Qwen4-35B-A3B-heretic",
+      "usage": "Vision-language describer for dataset prompt batches and prompts from images (utility model). Optional download: each tier is fetched only when you download it in the Model Manager. SceneWorks hosts every tier, made from aimeri/Qwen4-35B-A3B-heretic (revision 589cbbc5b9ca330aaed92a76742048c4614c4059), an uncensored build of Qwen/Qwen4-35B-A3B (revision 849378c8db0d4537b7c6731738147378729d8920).",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "qwen4-35b-a3b-describer-apache"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-dflash2-draft",
+      "models": [],
+      "name": "DFlash2 draft for Qwen4-35B-A3B",
+      "publisher": "RadixArk",
+      "license": "No licence declared",
+      "homepage": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2",
+      "usage": "Optional block-draft model for Qwen4-35B-A3B decoding. Downloaded with each tier of the Qwen4 35B-A3B describer from RadixArk's own repository at revision cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7. The repository declares no licence, so SceneWorks does not re-host it.",
+      "documents": [
+        {
+          "label": "No licence declared",
+          "key": "qwen4-35b-a3b-dflash2-no-license"
+        }
+      ]
+    },
+    {
       "id": "cephes",
       "models": [],
       "name": "Cephes Math Library",

@@ -493,7 +493,7 @@
         },
         "residentMemoryBytes": {
           "type": ["integer", "string", "null"],
-          "description": "OPTIONAL measured steady-state resident memory (bytes) when this variant is loaded and generating. Null/absent until sc-8516 measures it."
+          "description": "OPTIONAL measured steady-state resident memory (bytes) when this variant is loaded and generating. Null/absent until sc-8516 measures it. A variant that keeps part of its download on disk while it runs (the Qwen4 describer's lookup table) needs a value before it is measured, or its whole download is counted as memory; such a value is calculated, and the entry's comment says so."
         },
         "peakMemoryBytes": {
           "type": ["integer", "string", "null"],
@@ -1566,7 +1566,7 @@
                 "type": "integer",
                 "minimum": 1,
                 "x-sceneworks-contract": "advisory",
-                "x-sceneworks-readers": [{ "path": "crates/sceneworks-core/src/memory_guidance.rs", "anchor": "fn blanket_floor_gb(" }, { "path": "apps/web/src/screens/modelManager/ModelCard.jsx", "anchor": "memoryLane(model, \"mlx\")?.entryFloorGb" }, { "path": "crates/sceneworks-worker/src/batch_describe_jobs.rs", "anchor": "fn qwen38_tier_floor_gb(" }],
+                "x-sceneworks-readers": [{ "path": "crates/sceneworks-core/src/memory_guidance.rs", "anchor": "fn blanket_floor_gb(" }, { "path": "apps/web/src/screens/modelManager/ModelCard.jsx", "anchor": "memoryLane(model, \"mlx\")?.entryFloorGb" }, { "path": "crates/sceneworks-worker/src/batch_describe_jobs.rs", "anchor": "fn describer_tier_floor_gb(" }],
                 "description": "Minimum unified memory (GB) to run this model on MLX. Mirrors MlxVideoAdapter.estimate_requirements peak_gb."
               },
               "minMemoryGbByTier": {
@@ -1579,9 +1579,9 @@
                   { "path": "apps/web/src/screens/modelManager/ModelCard.jsx", "anchor": "memoryLane(model, \"mlx\")?.entryFloorGb" },
                   { "path": "crates/sceneworks-core/src/memory_guidance.rs", "anchor": "fn tier_floor_row_gb(" },
                   { "path": "crates/sceneworks-core/src/memory_guidance.rs", "anchor": "fn blanket_floor_gb(" },
-                  { "path": "crates/sceneworks-worker/src/batch_describe_jobs.rs", "anchor": "fn qwen38_tier_floor_gb(" }
+                  { "path": "crates/sceneworks-worker/src/batch_describe_jobs.rs", "anchor": "fn describer_tier_floor_gb(" }
                 ],
-                "description": "Per-tier form of minMemoryGb for a model whose installable tiers have genuinely different floors (sc-24112). SAME semantics as the scalar: an ALREADY-PADDED floor, never a raw peak, so no consumer adds headroom on top of it — which is exactly what distinguishes it from vramGbByTier's measured/estimated peak ladder. A tier with no row falls back to the scalar minMemoryGb, so the scalar must stay the conservative value for any tier key not listed (including nvfp4). The value may be DERIVED (parameter counts x dtype width plus a stated transient model); the entry's own comment must say which, because this key carries no evidence class of its own. Advisory on MLX: the Model Manager quotes it and the tier suggestion vetoes a tier whose row exceeds the host; the MLX fit gate does not read it (it admits from the provider's own memory contract). The one MLX runtime reader is the Qwen3.8 27B describer, which has no provider memory contract and refuses a tier whose row exceeds total unified memory before it describes any image."
+                "description": "Per-tier form of minMemoryGb for a model whose installable tiers have genuinely different floors (sc-24112). SAME semantics as the scalar: an ALREADY-PADDED floor, never a raw peak, so no consumer adds headroom on top of it — which is exactly what distinguishes it from vramGbByTier's measured/estimated peak ladder. A tier with no row falls back to the scalar minMemoryGb, so the scalar must stay the conservative value for any tier key not listed (including nvfp4). The value may be DERIVED (parameter counts x dtype width plus a stated transient model); the entry's own comment must say which, because this key carries no evidence class of its own. Advisory on MLX: the Model Manager quotes it and the tier suggestion vetoes a tier whose row exceeds the host; the MLX fit gate does not read it (it admits from the provider's own memory contract). The one MLX runtime reader is the check of the describers that come in tiers, which have no provider memory contract: it refuses a tier whose row exceeds total unified memory before the first image."
               },
               "measuredSiblingActiveDiskFraction": {
                 "type": "number",
@@ -2625,6 +2625,7 @@
                     "taew2_2",
                     "vision_caption_qwen3vl_8b",
                     "vision_describe_qwen3_8_27b",
+                    "vision_describe_qwen4_35b_a3b",
                     "vision_sensenova_loop_9b",
                     "vitpose_plus_base",
                     "wan_2_2",

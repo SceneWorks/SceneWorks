@@ -1165,6 +1165,106 @@ fn the_family_allow_list_scanner_recognises_the_shapes_it_must_judge() {
     );
 }
 
+/// SW-F394: the acceptance harness downloads through the worker loop's streaming client, never the
+/// API client's control-plane client, whose total timeout (body included) cut every weight shard
+/// that took longer than 30 s. That client sets connect and read timeouts only. reqwest exposes no
+/// getter for a client's timeouts, so this pins the wiring; the downloads tests pin the timeouts'
+/// behaviour.
+#[test]
+fn the_acceptance_harness_downloads_with_no_total_timeout() {
+    let harness = code_without_comments_or_literals(include_str!("test_support.rs"));
+    assert!(
+        !harness.contains("http_client()"),
+        "the acceptance harness must not hand the control-plane client to a download"
+    );
+    let client = harness
+        .split_once("fn acceptance_download_client()")
+        .expect("the harness names its download client")
+        .1
+        .split_once('}')
+        .expect("the download client builder ends")
+        .0;
+    assert!(
+        client.contains("streaming_download_client()"),
+        "the harness must download with the worker loop's streaming client"
+    );
+    for dispatch in ["run_utility_job(", "run_job_with_shutdown("] {
+        let call = harness
+            .split_once(&format!("crate::{dispatch}"))
+            .unwrap_or_else(|| panic!("the harness dispatches through {dispatch}"))
+            .1;
+        assert!(
+            call.split_once(')')
+                .is_some_and(|(arguments, _)| arguments.contains("&downloads")),
+            "{dispatch} must receive the streaming download client"
+        );
+    }
+    let downloads = code_without_comments_or_literals(include_str!("downloads.rs"));
+    for builder in [
+        "fn apply_download_timeouts(",
+        "fn streaming_download_client(",
+    ] {
+        let body = downloads
+            .split_once(builder)
+            .unwrap_or_else(|| panic!("{builder} exists"))
+            .1
+            .split_once("\n}")
+            .expect("the builder ends")
+            .0;
+        assert!(
+            !body.contains(".timeout("),
+            "{builder} must set no total request timeout"
+        );
+    }
+}
+
+/// SW-F394 (E7, E11): a describer tier the worker cannot hold is refused before the source guard,
+/// whose first pass may hash-verify the whole tier or download it. Behaviour is pinned by
+/// `an_unfit_describer_tier_is_refused_before_the_source_guard_runs`; this pins the order, and
+/// that the refusal ends the job (its result is propagated with `?`, never discarded).
+#[test]
+fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
+    const CALL: &str = "refuse_unfit_describer_before_verification(";
+    let code = code_without_comments_or_literals(UTILITY_DISPATCH);
+    let function = code
+        .split_once("async fn run_utility_job_inner(")
+        .expect("worker must declare run_utility_job")
+        .1;
+    let (before_guard, _) = function
+        .split_once("begin_source_guard_before_fetch_cancelable(")
+        .expect("run_utility_job must admit every job through the source guard");
+    let (lead, call) = before_guard
+        .split_once(CALL)
+        .expect("the describer fit refusal must run before the source guard");
+    // The statement opens with the call itself: no `let _ =` or other binding discards it.
+    let opening = lead.rsplit([';', '{', '}']).next().unwrap_or_default();
+    assert!(
+        !opening.contains('=') && !opening.contains("let"),
+        "the describer fit refusal must not be bound or discarded: `{}`",
+        opening.trim()
+    );
+    // The statement (to its `;` outside any bracket; `call` starts inside the call's `(`) ends
+    // in `?`.
+    let mut depth = 1i32;
+    let end = call
+        .char_indices()
+        .find(|&(_, c)| {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            c == ';' && depth == 0
+        })
+        .map(|(index, _)| index)
+        .expect("the describer fit refusal statement must end");
+    assert!(
+        call[..end].trim_end().ends_with('?'),
+        "the describer fit refusal's result must be propagated with `?`: `{CALL}{}`",
+        &call[..end]
+    );
+}
+
 /// sc-21534 — the pre-loader source guard (sc-19708) can re-verify a multi-GB resolved bundle,
 /// which outlasts the API's 90s stale-worker timeout. `run_utility_job` must therefore await the
 /// guard's blocking task through the `heartbeat_while_blocking` keepalive (whose behavior is

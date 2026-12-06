@@ -142,6 +142,14 @@ fn require_acceptance_loopback(settings: &Settings) -> WorkerResult<()> {
     Ok(())
 }
 
+/// The client the acceptance paths hand the dispatcher for downloads: the worker loop's own
+/// streaming client (connect and read timeouts, no total timeout). The API client's control-plane
+/// client caps a whole request, body included, at 30 s, which cuts any weight shard that takes
+/// longer.
+fn acceptance_download_client() -> reqwest::Client {
+    crate::downloads::streaming_download_client()
+}
+
 /// Full production utility dispatcher, including source guard, import/image
 /// routing, terminal reconciliation and metrics. Unit return is NOT success:
 /// callers must read and validate the actual API terminal job snapshot.
@@ -167,6 +175,7 @@ pub async fn run_acceptance_utility_job_with_attempt(
     // dispatch/stack contract is unchanged.
     Box::pin(async move {
         let api = ApiClient::new(settings);
+        let downloads = acceptance_download_client();
         let attempt_ctx = attempt.map(|claim| {
             crate::generation_lane::staging::AttemptContext::from_claim(
                 Some(claim.attempt_id),
@@ -180,7 +189,7 @@ pub async fn run_acceptance_utility_job_with_attempt(
                 crate::run_utility_job(
                     &api,
                     settings,
-                    api.http_client(),
+                    &downloads,
                     job,
                     None,
                     gen_core::CancelFlag::new(),
@@ -215,11 +224,9 @@ pub async fn run_bound_acceptance_job(
             )
         })?;
     verify(claimed.portable_model_binding.as_ref()).map_err(crate::WorkerError::InvalidPayload)?;
+    let downloads = acceptance_download_client();
     Box::pin(crate::run_job_with_shutdown(
-        &api,
-        settings,
-        api.http_client(),
-        claimed,
+        &api, settings, &downloads, claimed,
     ))
     .await;
     Ok(())

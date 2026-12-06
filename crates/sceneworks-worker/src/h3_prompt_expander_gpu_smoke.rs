@@ -271,9 +271,9 @@ struct Run {
     result: Value,
     wall_seconds: f64,
     /// The block-draft check this run made (SW-7204).
-    draft_check: crate::qwen38_block_draft::SmokeDraftCheck,
+    draft_check: crate::block_draft::SmokeDraftCheck,
     /// The installed block draft the job named, with `auto`'s decision for it.
-    draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+    draft: Option<crate::block_draft::BlockDraftChoice>,
 }
 
 /// Run one expand job with `expander` on `tier` through the production entry point and check its
@@ -355,11 +355,11 @@ async fn expand_on_tier(expander: Expander, tier: &'static str) -> Run {
     });
     let job: JobSnapshot = serde_json::from_value(snapshot_job).expect("smoke job deserializes");
     // SW-7204: the block draft the job will name, and (`no_fit`) the load-budget cap held for it.
-    let draft_check = crate::qwen38_block_draft::SmokeDraftCheck::from_env();
+    let draft_check = crate::block_draft::SmokeDraftCheck::from_env();
     let draft = draft_check.installed_draft(&settings.data_dir, expander.catalog_id, Some(tier));
     let _no_fit_cap = match (draft_check, &draft) {
-        (crate::qwen38_block_draft::SmokeDraftCheck::NoFit, Some(draft)) => {
-            Some(crate::qwen38_block_draft::force_draft_no_fit(&dirs.weights, draft).await)
+        (crate::block_draft::SmokeDraftCheck::NoFit, Some(draft)) => {
+            Some(crate::block_draft::force_draft_no_fit(&dirs.weights, draft).await)
         }
         _ => None,
     };
@@ -497,7 +497,7 @@ fn write_result(run: &Run, backend: &str, memory: Value) -> String {
             "block_draft": {
                 "check": run.draft_check.label(),
                 "decode": run.result["executionIdentity"]["decode"],
-                "auto": crate::qwen38_block_draft::auto_evidence(run.draft.as_ref()),
+                "auto": crate::block_draft::auto_evidence(run.draft.as_ref()),
             },
             "wall_seconds": run.wall_seconds,
             "wall_time_scope": "one prompt_refine job on a cold process: model load plus one expansion",

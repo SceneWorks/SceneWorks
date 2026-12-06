@@ -16,6 +16,9 @@ use std::{
 #[path = "sensenova_product_acceptance.rs"]
 mod sensenova_product;
 
+#[path = "qwen4_describer_acceptance.rs"]
+mod qwen4_describer;
+
 type Result<T> = std::result::Result<T, String>;
 fn require(ok: bool, message: impl Into<String>) -> Result<()> {
     if ok {
@@ -799,6 +802,23 @@ async fn output_evidence(
         Ok(json!({"file":name,"sha256":sha(&bytes),"bytes":bytes.len(),"rms":rms,"asset":asset}))
     }
 }
+/// The model whose frozen snapshot a case reads from the runner's hub, if any. SenseNova checks its
+/// own selected tier, and Qwen4 installs its tier into an empty hub after this point.
+fn frozen_weights_model(case: &str) -> Option<&'static str> {
+    if case.starts_with("sensenova_") || case.starts_with("qwen4_") {
+        None
+    } else if case == "audio" {
+        Some("chatterbox_tts")
+    } else {
+        Some("moss_image_sft")
+    }
+}
+/// `run`'s pre-worker inventory of that snapshot; `None` when the case reads none.
+fn frozen_weights(case: &str, settings: &Settings) -> Result<Option<Value>> {
+    frozen_weights_model(case)
+        .map(|model| snapshot_inventory(settings, model))
+        .transpose()
+}
 async fn run(case: &str) {
     assert_eq!(
         std::env::var("LOAD_PROGRESS_CASE").as_deref(),
@@ -820,6 +840,17 @@ async fn run(case: &str) {
             "nax-macos-2"
         };
         assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok(runner));
+    } else if case.starts_with("qwen4_") {
+        // The cv-validation Actions runner; never the dev Mac, whose GPU is not a CI resource.
+        // The setup-only stop point executes no model and downloads no weight, so it may run anywhere.
+        if !qwen4_describer::setup_only() {
+            assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+            assert_eq!(
+                std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+                Ok("self-hosted")
+            );
+            assert_ne!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos"));
+        }
     } else {
         assert_eq!(
             std::env::var("LOAD_PROGRESS_MAC_GO").as_deref(),
@@ -855,6 +886,11 @@ async fn run(case: &str) {
     let state = temp.keep();
     settings.host_os = std::env::consts::OS.into();
     super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+    // SW-F394 AT5: the Qwen4 install writes into an empty run-owned hub, removed afterwards.
+    let qwen4_hub = case
+        .starts_with("qwen4_")
+        .then(|| qwen4_describer::fresh_hub(&settings));
+    let mut qwen4_app = None;
     let app = if case.starts_with("sensenova_") {
         let tier = case.split('_').nth(1).unwrap();
         let ledger = sensenova_product::publisher_metadata(tier, &root)
@@ -862,6 +898,18 @@ async fn run(case: &str) {
             .unwrap();
         let (app, state) = create_app_with_state(settings.clone()).unwrap();
         sensenova_product::configure_metadata(&state, ledger);
+        app
+    } else if qwen4_hub.is_some() {
+        // Every row this platform may install is served from real metadata before the app exists.
+        let os = std::env::consts::OS;
+        let ledger = qwen4_describer::publisher_metadata(&root, os)
+            .await
+            .unwrap();
+        receipt["rowsServed"] =
+            json!({ os: qwen4_describer::check_rows_served(&ledger, os).unwrap() });
+        let (app, state) = create_app_with_state(settings.clone()).unwrap();
+        let requests = qwen4_describer::configure_metadata(&state, ledger);
+        qwen4_app = Some((state, requests));
         app
     } else {
         create_app(settings.clone()).unwrap()
@@ -883,23 +931,20 @@ async fn run(case: &str) {
     let api = Api {
         client: reqwest::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(if case.starts_with("sensenova_") {
-                900
-            } else {
-                30
-            }))
+            .timeout(Duration::from_secs(
+                if qwen4_hub.is_some() || case.starts_with("sensenova_") {
+                    900
+                } else {
+                    30
+                },
+            ))
             .build()
             .unwrap(),
         url: url.clone(),
     };
     let outcome = std::panic::AssertUnwindSafe(async {
-        let model = if case == "audio" {
-            "chatterbox_tts"
-        } else {
-            "moss_image_sft"
-        };
-        if !case.starts_with("sensenova_") {
-            receipt["weights"] = snapshot_inventory(&settings, model)?;
+        if let Some(weights) = frozen_weights(case, &settings)? {
+            receipt["weights"] = weights;
         }
         receipt["statePath"] = json!(state);
         let gpu = if cfg!(target_os = "macos") {
@@ -930,6 +975,24 @@ async fn run(case: &str) {
                 &root,
                 project,
                 tier,
+                &mut receipt,
+            )
+            .await;
+        }
+        if let (Some(tier), Some((_, hub)), Some((state, _))) = (
+            case.strip_prefix("qwen4_"),
+            qwen4_hub.as_ref(),
+            qwen4_app.as_ref(),
+        ) {
+            return qwen4_describer::exercise(
+                &api,
+                state,
+                &worker,
+                &ledger,
+                &root,
+                project,
+                tier,
+                hub,
                 &mut receipt,
             )
             .await;
@@ -999,6 +1062,13 @@ async fn run(case: &str) {
     });
     receipt["failure"] = json!(failure);
     receipt["serverJoined"] = json!(matches!(joined, Ok(Ok(()))));
+    if let Some((_, requests)) = &qwen4_app {
+        receipt["metadataRequests"] = json!(requests.lock().unwrap().clone());
+    }
+    if let Some((guard, hub)) = qwen4_hub {
+        drop(guard);
+        receipt["freshHubRemoved"] = json!(std::fs::remove_dir_all(hub).is_ok());
+    }
     receipt["finishedUnixMs"] = json!(now());
     save(&root, "receipt.json", &receipt).unwrap();
     assert_eq!(receipt["status"], "passed", "{}", receipt["failure"]);
@@ -1010,6 +1080,24 @@ async fn sensenova() {
     assert!(matches!(
         case.as_str(),
         "sensenova_q4" | "sensenova_q8" | "sensenova_bf16" | "sensenova_bf16_product"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F394 AT5 dedicated Qwen4 describer real-weight app acceptance"]
+async fn qwen4() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "qwen4_q4" | "qwen4_q8" | "qwen4_bf16"
     ));
     #[cfg(target_os = "windows")]
     assert!(
@@ -1426,4 +1514,24 @@ fn training_export_collector_accepts_normal_completion_and_requires_the_actual_e
     assert!(training_export_evidence(&completed).is_err());
     std::fs::remove_file(&output).unwrap();
     assert!(training_export_evidence(&completed).is_err());
+}
+/// `run` prepares a Qwen4 case exactly as here: seeded manifests, then the empty run-owned hub. Its
+/// pre-worker step must read no frozen snapshot, or every dispatch fails before the install.
+#[test]
+fn a_qwen4_case_reads_no_frozen_snapshot_from_its_empty_hub() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp);
+    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+    let (guard, hub) = qwen4_describer::fresh_hub(&settings);
+    for case in ["qwen4_q4", "qwen4_q8", "qwen4_bf16"] {
+        assert_eq!(frozen_weights_model(case), None);
+        assert_eq!(frozen_weights(case, &settings).unwrap(), None, "{case}");
+    }
+    // The same hub really is empty for the cases that do read a frozen snapshot.
+    assert_eq!(frozen_weights_model("image_mlx"), Some("moss_image_sft"));
+    assert_eq!(frozen_weights_model("audio"), Some("chatterbox_tts"));
+    assert_eq!(frozen_weights_model("sensenova_q4"), None);
+    assert!(frozen_weights("image_mlx", &settings).is_err());
+    drop(guard);
+    std::fs::remove_dir_all(hub).unwrap();
 }

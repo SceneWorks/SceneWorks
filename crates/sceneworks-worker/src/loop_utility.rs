@@ -22,14 +22,23 @@ pub(crate) fn installed_mtp_head(data_dir: &Path, payload: &JsonObject) -> Optio
         .then_some(snapshot)
 }
 
-pub(crate) fn with_mtp_head(
-    mut spec: gen_core::core_llm::LoadSpec,
+/// Loop's refine-cache load from `weights_dir`: batch describe's load
+/// ([`describer_load`](crate::batch_describe_jobs::describer_load)) naming the job's installed MTP
+/// head, so every Loop feature shares one resident model (SW-F394).
+pub(crate) fn load(
+    weights_dir: &Path,
     data_dir: &Path,
     payload: &JsonObject,
-) -> gen_core::core_llm::LoadSpec {
-    spec.mtp_head_source =
-        installed_mtp_head(data_dir, payload).map(|dir| dir.to_string_lossy().into_owned());
-    spec
+) -> (
+    gen_core::core_llm::LoadSpec,
+    gen_core::core_llm::ModelRequirements,
+) {
+    crate::batch_describe_jobs::describer_load(
+        crate::batch_describe_jobs::DescribeModel::Loop,
+        weights_dir,
+        None,
+        installed_mtp_head(data_dir, payload).map(|dir| dir.to_string_lossy().into_owned()),
+    )
 }
 
 /// All Loop utility paths use the same vision-capable provider and resident snapshot. Only JSON
@@ -41,12 +50,19 @@ pub(crate) fn requirements() -> gen_core::core_llm::ModelRequirements {
         .with_constraint(Constraint::Json)
 }
 
-pub(crate) async fn weights_dir(
+/// The Loop tier a job selects: its `variant`, or the default tier when it names none.
+pub(crate) fn job_tier(payload: &JsonObject) -> WorkerResult<&'static str> {
+    loop_utility::tier(payload.get("variant").and_then(Value::as_str))
+        .map_err(WorkerError::InvalidPayload)
+}
+
+/// The selected tier and its installed weights directory, read from the job's catalog row and the
+/// pinned snapshot. Checks nothing about memory.
+pub(crate) fn installed_weights(
     settings: &Settings,
     payload: &JsonObject,
-) -> WorkerResult<PathBuf> {
-    let tier = loop_utility::tier(payload.get("variant").and_then(Value::as_str))
-        .map_err(WorkerError::InvalidPayload)?;
+) -> WorkerResult<(&'static str, PathBuf)> {
+    let tier = job_tier(payload)?;
     let missing = || {
         WorkerError::InvalidPayload(format!(
         "The {tier} tier of {} is unavailable or incomplete. Download that exact tier in the Model Manager.",
@@ -66,36 +82,62 @@ pub(crate) async fn weights_dir(
     let snapshot = crate::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
         .ok_or_else(missing)?;
     let weights = weights_directory(row, &snapshot).ok_or_else(missing)?;
+    Ok((tier, weights))
+}
 
+/// The tier's memory floor on this platform's lane (`mlx` on macOS, `candle` elsewhere), from the
+/// catalog entry the API attached to the job. `None` when the entry names none.
+pub(crate) fn tier_floor_gb(payload: &JsonObject, tier: &str) -> Option<f64> {
     let backend = if cfg!(target_os = "macos") {
         "mlx"
     } else {
         "candle"
     };
-    let Some(needed) = entry
-        .get(backend)
-        .and_then(|lane| lane.get("minMemoryGbByTier"))
-        .and_then(|tiers| tiers.get(tier))
-        .and_then(Value::as_f64)
-    else {
+    manifest_entry(payload)?
+        .get(backend)?
+        .get("minMemoryGbByTier")?
+        .get(tier)?
+        .as_f64()
+}
+
+/// Refuse a tier whose floor exceeds what this worker has, with the two numbers. A missing floor or
+/// budget refuses nothing.
+pub(crate) fn fit_refusal(
+    tier: &str,
+    needed_gb: Option<f64>,
+    available_gb: Option<f64>,
+) -> WorkerResult<()> {
+    if let crate::fit_gate::FitDecision::TooBig {
+        needed_gb,
+        available_gb,
+    } = crate::fit_gate::fit_decision(needed_gb, available_gb)
+    {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
+            loop_utility::MODEL_NAME
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) async fn weights_dir(
+    settings: &Settings,
+    payload: &JsonObject,
+) -> WorkerResult<PathBuf> {
+    let (tier, weights) = installed_weights(settings, payload)?;
+    let Some(needed) = tier_floor_gb(payload, tier) else {
         return Ok(weights);
     };
     #[cfg(target_os = "macos")]
     let available = crate::fit_gate::unified_total_gb();
     #[cfg(not(target_os = "macos"))]
     let available = {
-        let spec = with_mtp_head(
-            gen_core::core_llm::LoadSpec {
-                source: weights.to_string_lossy().into_owned(),
-                ..Default::default()
-            },
-            &settings.data_dir,
-            payload,
-        );
+        let (spec, requirements) = load(&weights, &settings.data_dir, payload);
         let (access, free) = crate::refine_model_cache::candle_refiner_budget(
             &spec,
-            &requirements(),
+            &requirements,
             &settings.gpu_id,
+            None,
         )
         .await?;
         if access == crate::cache_thread::CacheAccess::Warm {
@@ -103,16 +145,7 @@ pub(crate) async fn weights_dir(
         }
         free
     };
-    if let crate::fit_gate::FitDecision::TooBig {
-        needed_gb,
-        available_gb,
-    } = crate::fit_gate::fit_decision(Some(needed), available)
-    {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
-            loop_utility::MODEL_NAME
-        )));
-    }
+    fit_refusal(tier, Some(needed), available)?;
     Ok(weights)
 }
 
@@ -152,11 +185,7 @@ mod tests {
     fn legacy_job_without_a_declared_head_stays_target_only() {
         let temp = tempfile::tempdir().unwrap();
         let payload = serde_json::json!({"modelManifestEntries":[{"id":loop_utility::MODEL_ID,"downloads":[]}]}).as_object().unwrap().clone();
-        let spec = with_mtp_head(
-            gen_core::core_llm::LoadSpec::dense("fixture"),
-            temp.path(),
-            &payload,
-        );
+        let (spec, _) = load(Path::new("fixture"), temp.path(), &payload);
         assert!(spec.mtp_head_source.is_none());
     }
 

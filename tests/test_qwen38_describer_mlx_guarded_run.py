@@ -169,7 +169,7 @@ def run_script(tmp_path: Path, **env: str):
 
 @pytest.mark.parametrize("job,tier,fresh,error", [
     ("expander", "bf16", "false", "the prompt expander has no published bf16 tier; use q4 or q8"),
-    ("captioner", "q4", "false", "QWEN38_JOB must be describer or expander, got captioner"),
+    ("captioner", "q4", "false", "QWEN38_JOB must be describer, expander or compare, got captioner"),
     # A fresh hub is the expander's isolation proof; the describer keeps its provisioned cache.
     ("describer", "q4", "true", "QWEN38_FRESH_HUB applies only to the expander job"),
     ("expander", "q4", "yes", "QWEN38_FRESH_HUB must be true or false, got yes"),

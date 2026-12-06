@@ -157,7 +157,7 @@ pub(super) fn configure_metadata(
         }));
 }
 
-fn grounded(text: &str, index: usize) -> bool {
+pub(super) fn grounded(text: &str, index: usize) -> bool {
     let text = text.to_lowercase();
     let words: Vec<_> = text.split(|c: char| !c.is_alphanumeric()).collect();
     let shapes: &[&str] = if index == 0 {
@@ -191,7 +191,7 @@ fn describes_portrait_subject(text: &str) -> bool {
     text.starts_with("loopshape") && (described_clothing || described_earring)
 }
 
-fn scene_png(index: usize) -> Result<Vec<u8>> {
+pub(super) fn scene_png(index: usize) -> Result<Vec<u8>> {
     let image = image::RgbImage::from_fn(384, 256, |x, y| {
         let dx = x.abs_diff(192);
         let dy = y.abs_diff(128);
@@ -363,7 +363,7 @@ async fn execute(
     Ok(completed)
 }
 
-fn check_rows(page: &Value, dataset: &Value, expected: usize) -> Result<()> {
+pub(super) fn check_rows(page: &Value, dataset: &Value, expected: usize) -> Result<()> {
     let rows = page["items"]
         .as_array()
         .ok_or("missing persisted result items")?;

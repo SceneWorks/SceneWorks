@@ -557,8 +557,8 @@ pub(crate) struct DatasetBatchDescribeJobRequest {
     #[serde(default)]
     pub(crate) model: Option<String>,
     /// The model tier (`q4`, `q8`, `bf16`), named `variant` like every other request that picks a
-    /// tier. Only the Qwen3.8 27B describer has tiers; absent is its default (`q4`), and naming
-    /// one for any other model is refused.
+    /// tier. Absent is a tiered describer's default (`q4`), and naming one for a
+    /// describer without tiers is refused.
     #[serde(default)]
     pub(crate) variant: Option<String>,
     /// The user's describing instruction. The JSON output contract is always appended by the

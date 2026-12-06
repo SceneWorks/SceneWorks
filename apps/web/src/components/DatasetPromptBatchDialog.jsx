@@ -9,7 +9,7 @@ import { GpuSelect } from "./StudioFields.jsx";
 import { RequiredModelsNotice } from "./RequiredModelsNotice.jsx";
 import { DescribePromptPresets } from "./DescribePromptPresets.jsx";
 import { PROMPT_CONTENT_OPTIONS, PromptContentOptions } from "./PromptContentOptions.jsx";
-import { QWEN38_MODEL_ID, QWEN38_MODEL_REPO, QWEN38_TIERS } from "../qwen38Utility.js";
+import { TIERED_DESCRIBERS } from "../tieredDescribers.js";
 import { useAppContext } from "../context/AppContext.js";
 import { trainingApi } from "../api/trainingResources.js";
 import { jobsApi } from "../api/jobsResources.js";
@@ -62,20 +62,10 @@ const loopDescriber = {
 // The describers the job accepts: catalog id (install state) and the repo the job's `model` names.
 // A describer with `tiers` runs one quant tier, sent as the job's `variant` (the first is the
 // default); the others take no `variant`.
-// Share the larger describer's identifiers and tiers with the prompt tools. A selected tier
-// travels as the request's `variant`.
-export const VISION_DESCRIBE_MODEL_ID = QWEN38_MODEL_ID;
-export const VISION_DESCRIBE_MODEL_REPO = QWEN38_MODEL_REPO;
 export const DESCRIBE_MODELS = [
 // `condenses`: the describer has a text-only step that "Fit to" condenses with (SW-7163).
   { id: VISION_CAPTION_MODEL_ID, repo: VISION_CAPTION_MODEL_REPO, label: "Vision Captioner (Qwen3-VL-8B)", condenses: true },
-  {
-    id: VISION_DESCRIBE_MODEL_ID,
-    repo: VISION_DESCRIBE_MODEL_REPO,
-    label: "Vision Describer (Qwen3.8-27B)",
-    condenses: true,
-    tiers: QWEN38_TIERS,
-  },
+  ...TIERED_DESCRIBERS.map((entry) => ({ ...entry, condenses: true })),
   { id: JOY_CAPTION_MODEL_ID, repo: joyCaptionModel, label: "JoyCaption beta-one", condenses: false },
 ];
 
@@ -1411,10 +1401,8 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
                 </span>
               </label>
             ))}
-            {model.id === VISION_DESCRIBE_MODEL_ID ? (
-              <span className="dataset-caption-field-hint" data-tier-hint="speed">
-                q4 is the fastest tier. Full precision takes about twice as long per image.
-              </span>
+            {model.tierHint ? (
+              <span className="dataset-caption-field-hint" data-tier-hint="speed">{model.tierHint}</span>
             ) : null}
             {model.id === LOOP_UTILITY_ID && !loopTierAvailable(loopModel, tier) ? (
               <p className="inline-warning" role="status">This tier is unavailable on this platform.</p>
@@ -1425,8 +1413,9 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
         {!selectedAvailable ? (
           missingModels.length ? (
             <RequiredModelsNotice
-              // Every tier's entry shares the model id, so each tier gets its own notice state.
-              key={tier ?? model.id}
+              // Each tier of each model gets its own notice state: a model's tiers share its id, and
+              // two models share tier names.
+              key={`${model.id}:${tier ?? ""}`}
               downloadJobs={downloadJobs}
               feature="Describing the dataset"
               models={missingModels}

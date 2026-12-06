@@ -1,8 +1,15 @@
 import { LOOP_UTILITY_ID, loopPromptSource } from "../../loopUtility.js";
-import { QWEN38_MODEL_ID, QWEN38_MODEL_REPO } from "../../qwen38Utility.js";
+import { TIERED_DESCRIBERS } from "../../tieredDescribers.js";
 import { useCallback } from "react";
 import { parseMagicPromptCaption, parseVisionCaption } from "../../ideogramCaption.js";
 import { PROMPT_REFINE_MODEL_ID, VISION_CAPTION_MODEL_ID, VISION_CAPTION_MODEL_REPO } from "../../constants.js";
+
+// The catalog id of the model that read a reference image: the tiered describer `utilitySource`
+// names, Loop for a Loop tier, else the Vision Captioner.
+function captionBackendId(variant, utilitySource) {
+  const describer = TIERED_DESCRIBERS.find((entry) => entry.repo === utilitySource.model);
+  return describer?.id ?? (variant ? LOOP_UTILITY_ID : VISION_CAPTION_MODEL_ID);
+}
 
 // Extracted from ImageStudio along its existing concern boundary.
 export function useStructuredPrompt({
@@ -44,7 +51,8 @@ export function useStructuredPrompt({
   const onImageCaption = useCallback(
     // Single id (string) for one reference, or an ARRAY of ids for a mood board (sc-8595): >1 synthesizes
     // ONE Ideogram JSON caption from the shared style, exactly one keeps the scalar single-image path.
-    async (source, variant) => {
+    // `utilitySource` names a tiered describer and its tier; Ideogram's caption takes no exclusions.
+    async (source, variant, _promptExclusions, utilitySource = {}) => {
       if (typeof imageCaption !== "function") {
         throw new Error("Image captioning is unavailable.");
       }
@@ -59,12 +67,13 @@ export function useStructuredPrompt({
         projectId: activeProject.id,
         model: VISION_CAPTION_MODEL_REPO,
         ...loopPromptSource(variant),
+        ...utilitySource,
       });
       const { caption: parsed, error } = parseVisionCaption(raw);
       if (error || !parsed) {
         throw new Error(error || "The image did not produce a usable caption.");
       }
-      setMagicPromptBackend(variant ? LOOP_UTILITY_ID : VISION_CAPTION_MODEL_ID);
+      setMagicPromptBackend(captionBackendId(variant, utilitySource));
       return parsed;
     },
     [imageCaption, activeProject?.id, setMagicPromptBackend],
@@ -105,7 +114,7 @@ export function useStructuredPrompt({
       if (!trimmed) {
         throw new Error("The image did not produce a usable description.");
       }
-      setMagicPromptBackend(utilitySource.model === QWEN38_MODEL_REPO ? QWEN38_MODEL_ID : variant ? LOOP_UTILITY_ID : VISION_CAPTION_MODEL_ID);
+      setMagicPromptBackend(captionBackendId(variant, utilitySource));
       return trimmed;
     },
     [imageDescribe, activeProject?.id, describeCaptionStyle, setMagicPromptBackend],

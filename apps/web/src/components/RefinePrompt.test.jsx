@@ -65,6 +65,16 @@ describe("RefinePromptControl", () => {
     expect(container.textContent).toContain("no longer installed");
   });
 
+  it("does not offer an installed Qwen4, which only describes images", () => {
+    const variants = [{ variant: "q8", installState: "installed" }];
+    render(<AppContext.Provider value={{ models: [
+      { id: "vision_describe_qwen3_8_27b", variants }, { id: "vision_describe_qwen4_35b_a3b", variants },
+    ] }}>
+      <RefinePromptControl prompt="a portrait" refinePrompt={vi.fn()} onApply={vi.fn()} />
+    </AppContext.Provider>);
+    expect([...container.querySelectorAll("option")].map((row) => row.value)).toEqual(["default", "qwen38:q8"]);
+  });
+
   it("offers only installed Qwen3.8 tiers", () => {
     render(<RefinePromptControl prompt="a portrait" refinePrompt={vi.fn()} onApply={vi.fn()}
       qwenModel={{ variants: [{ variant: "q4", installState: "missing" }, { variant: "q8", installState: "installed" }, { variant: "bf16", installState: "missing" }] }} />);

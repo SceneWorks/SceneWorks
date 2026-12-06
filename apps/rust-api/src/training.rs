@@ -1584,7 +1584,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
 }
 
 /// Enqueue a dataset prompt-batch describe (SW-7082): the Vision Captioner, JoyCaption (SW-7083) or
-/// the Qwen3.8 27B describer at a tier describes each image of the dataset (or of `itemIds`, in
+/// a tiered describer at a tier describes each image of the dataset (or of `itemIds`, in
 /// dataset order) as seven JSON fields plus its pixel size; `fitTo` and `condenseRows` add or run
 /// only the condensing step. The job routes by the capability of its model (`prompt_refine` for
 /// the Vision Captioner-class describers, `training_caption` for JoyCaption). The worker
@@ -1710,8 +1710,15 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
     if let Some(tier) = tier.filter(|_| !model_free) {
         if model == sceneworks_core::loop_utility::MODEL_REPO {
             crate::loop_utility::ensure_tier_installed(&state, tier).await?;
-        } else {
-            ensure_describe_tier_installed(&state.settings.data_dir, &job_payload, tier)?;
+        } else if let Some(describer) =
+            sceneworks_core::dataset_batch_describe::tiered_describer(Some(model))
+        {
+            ensure_describe_tier_installed(
+                &state.settings.data_dir,
+                &job_payload,
+                describer,
+                tier,
+            )?;
         }
     }
     let requested_gpu = payload.requested_gpu;
@@ -1813,21 +1820,20 @@ pub(crate) fn validate_batch_describe_request(
 fn ensure_describe_tier_installed(
     data_dir: &std::path::Path,
     job_payload: &JsonObject,
+    describer: &sceneworks_core::dataset_batch_describe::TieredDescriber,
     tier: &str,
 ) -> Result<(), ApiError> {
-    use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
     let Some(entry) = job_payload
         .get("modelManifestEntries")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find(|entry| {
-            entry.get("id").and_then(Value::as_str) == Some(QWEN38_27B_DESCRIBER_MODEL_ID)
-        })
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(describer.model_id))
     else {
-        return Err(ApiError::internal(
-            "Qwen3.8 27B describe job carries no catalog entry",
-        ));
+        return Err(ApiError::internal(format!(
+            "{} {} describe job carries no catalog entry",
+            describer.family, describer.size
+        )));
     };
     crate::models::ensure_pinned_variant_installed(entry, tier, data_dir, std::env::consts::OS)
 }
@@ -1981,17 +1987,19 @@ pub(crate) fn validate_condense_rows(
     Ok(Some(by_id))
 }
 
-/// The describe model a request names: absent or blank is the Vision Captioner, JoyCaption is the
-/// other accepted describer, anything else is refused. Shared by the describe job and the default
-/// describing prompt route so both accept exactly the same `model` values.
+/// The describe model a request names: absent or blank is the Vision Captioner; JoyCaption, the
+/// tiered describers and Loop are accepted, anything else is refused. Shared by the describe job
+/// and the default describing prompt route so both accept exactly the same `model` values.
 pub(crate) fn resolve_describe_model(model: Option<&str>) -> Result<&'static str, ApiError> {
     use sceneworks_core::dataset_batch_describe::{
-        JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO, VISION_CAPTIONER_REPO,
+        tiered_describer, tiered_describer_names, JOYCAPTION_REPO, VISION_CAPTIONER_REPO,
     };
+    if let Some(describer) = tiered_describer(model) {
+        return Ok(describer.repo);
+    }
     match model.map(str::trim) {
         None | Some("") | Some(VISION_CAPTIONER_REPO) => Ok(VISION_CAPTIONER_REPO),
         Some(JOYCAPTION_REPO) => Ok(JOYCAPTION_REPO),
-        Some(QWEN38_27B_DESCRIBER_REPO) => Ok(QWEN38_27B_DESCRIBER_REPO),
         Some(sceneworks_core::loop_utility::MODEL_REPO) => {
             Ok(sceneworks_core::loop_utility::MODEL_REPO)
         }
@@ -1999,8 +2007,9 @@ pub(crate) fn resolve_describe_model(model: Option<&str>) -> Result<&'static str
             "model",
             format!(
                 "Unsupported describe model {other:?}. Use the Vision Captioner \
-                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}), the Qwen3.8 27B \
-                 describer ({QWEN38_27B_DESCRIBER_REPO}), or SenseNova-Loop-9B ({}).",
+                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}), {}, or \
+                 SenseNova-Loop-9B ({}).",
+                tiered_describer_names(),
                 sceneworks_core::loop_utility::MODEL_REPO
             ),
         )),

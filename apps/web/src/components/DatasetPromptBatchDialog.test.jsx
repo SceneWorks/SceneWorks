@@ -26,20 +26,16 @@ const { promptBatchesRequest } = await import("../api/scopedCatalogs.js");
 const { abortableDelay } = await import("../pollJob.js");
 const { saveExportFile } = await import("../saveExportFile.js");
 const { appConfirm } = await import("../appConfirm.jsx");
-const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted, VISION_DESCRIBE_MODEL_REPO } = await import("./DatasetPromptBatchDialog.jsx");
+const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted } = await import("./DatasetPromptBatchDialog.jsx");
+const { QWEN38_DESCRIBER: { repo: VISION_DESCRIBE_MODEL_REPO }, QWEN4_DESCRIBER } = await import("../tieredDescribers.js");
 const { default: candidateCatalog } = await import("../testUtils/catalogBaseline/candidate-catalog.json");
-const { readFileSync } = await import("node:fs");
 
-// The dialog's 27B tier radios must match what the catalog and the shared contract offer: the same
-// tier keys in the same order (core QWEN38_27B_DESCRIBER_TIERS, every one a catalog row); sizes come
-// from the catalog at render time, never from a label.
-describe("Qwen3.8 27B tier choices", () => {
-  it("match the core tiers and every tier has a catalog row", () => {
-    const core = readFileSync(`${process.cwd()}/../../crates/sceneworks-core/src/dataset_batch_describe.rs`, "utf8");
-    const coreTiers = [...core.match(/QWEN38_27B_DESCRIBER_TIERS: \[&str; \d+\] = \[([^\]]*)\]/)[1].matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]);
-    const entry = candidateCatalog.models.find((model) => model.id === "vision_describe_qwen3_8_27b");
-    const tiers = DESCRIBE_MODELS.find((model) => model.id === "vision_describe_qwen3_8_27b").tiers;
-    expect(tiers.map(([key]) => key)).toEqual(coreTiers);
+// The dialog's tier radios must match what the catalog offers (tieredDescribers.test.js compares the
+// tier keys with core's table); sizes come from the catalog at render time, never from a label.
+describe("tier choices", () => {
+  it.each(["vision_describe_qwen3_8_27b", "vision_describe_qwen4_35b_a3b"])("of %s each have a catalog row", (id) => {
+    const entry = candidateCatalog.models.find((model) => model.id === id);
+    const tiers = DESCRIBE_MODELS.find((model) => model.id === id).tiers;
     for (const [key, label] of tiers) {
       expect(entry.downloads.some((row) => row.variant === key), key).toBe(true);
       // Sizes are never written into the label: the dialog prints each tier's catalog size.
@@ -57,6 +53,7 @@ const DEFAULTS = {
   [VISION_CAPTION_MODEL_REPO]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
   [JOY_REPO]: { prompt: JOY_DEFAULT_PROMPT, maxChars: 3000 },
   [VISION_DESCRIBE_MODEL_REPO]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
+  [QWEN4_DESCRIBER.repo]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
 };
 const dataset = {
   id: "ds_1",
@@ -1149,6 +1146,34 @@ describe("DatasetPromptBatchDialog", () => {
     });
   });
 
+  it("offers Qwen4 beside the preselected 8B, with its own tiers, sizes and reviews (SW-7384)", async () => {
+    const entry = { ...describerWithTiers("q8"), id: QWEN4_DESCRIBER.id, name: QWEN4_DESCRIBER.label };
+    context.models = [...context.models, describerWithTiers("q4"), entry];
+    await render();
+    expect(document.body.querySelector('input[value="vision_caption_qwen3vl_8b"]').checked).toBe(true);
+    await chooseModel(QWEN4_DESCRIBER.id);
+    await settle();
+    expect([...document.body.querySelectorAll('input[name="dataset-prompt-batch-tier"]')].map((input) => input.closest("label").textContent)).toEqual([
+      `q4 (${formatTierBytes(TIER_BYTES.q4)}) — not installed`,
+      `q8 (${formatTierBytes(TIER_BYTES.q8)})`,
+      "Full precision — not installed",
+    ]);
+    // Nothing is measured on Qwen4 yet, so its note says where the files are read, not how fast it is.
+    const hint = document.body.querySelector("[data-tier-hint]").textContent;
+    expect(hint).toContain("lookup table that stays on disk");
+    expect(hint).not.toMatch(/fastest|twice/);
+    await click(button("Download"));
+    expect(context.createModelDownloadJob).toHaveBeenCalledWith(entry, { variant: "q4" });
+
+    await click(tierInput("q8"));
+    await settle();
+    await click(button("Describe images"));
+    await settle();
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body)).toEqual({
+      model: QWEN4_DESCRIBER.repo, variant: "q8", requestedGpu: "auto", reviewMode: "fast",
+    });
+  });
+
   it("shows a tier that is not installed as unavailable and downloads only that tier (SW-7122)", async () => {
     const entry = describerWithTiers("q4");
     context.models = [...context.models, entry];
@@ -1205,6 +1230,35 @@ describe("DatasetPromptBatchDialog", () => {
     expect(button("Download").disabled).toBe(false);
     await click(button("Download"));
     expect(context.createModelDownloadJob).toHaveBeenLastCalledWith(entry, { variant: "q8" });
+  });
+
+  it("keeps one describer's failed download off another describer at the same tier (SW-7382 review)", async () => {
+    const other = { id: "other_describer", repo: "org/other-describer", label: "Other Describer", tiers: [["q4", "q4"]] };
+    DESCRIBE_MODELS.push(other);
+    DEFAULTS[other.repo] = { prompt: DEFAULT_PROMPT, maxChars: 32000 };
+    try {
+      const otherEntry = { ...describerWithTiers(), id: other.id, name: other.label };
+      context.models = [...context.models, describerWithTiers(), otherEntry];
+      context.createModelDownloadJob.mockRejectedValueOnce(new Error("The disk is full."));
+      const notice = () => document.body.querySelector(".required-models-notice").textContent;
+      await render();
+      await chooseModel("vision_describe_qwen3_8_27b");
+      await settle();
+      await click(button("Download"));
+      await settle();
+      expect(notice()).toContain("The disk is full.");
+
+      await chooseModel(other.id);
+      await settle();
+      expect(tierInput("q4").checked).toBe(true);
+      expect(notice()).toContain("Other Describer q4");
+      expect(notice()).not.toContain("The disk is full.");
+      await click(button("Download"));
+      expect(context.createModelDownloadJob).toHaveBeenLastCalledWith(otherEntry, { variant: "q4" });
+    } finally {
+      DESCRIBE_MODELS.splice(DESCRIBE_MODELS.indexOf(other), 1);
+      delete DEFAULTS[other.repo];
+    }
   });
 
   it("records each image's tier from the live job result in the saved batch (SW-7122 review)", async () => {
