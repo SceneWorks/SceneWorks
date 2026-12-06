@@ -984,6 +984,66 @@ pub(crate) fn vision_image_ref(
 // A build with neither native provider never advertises the capability, so the job never arrives.
 // ----------------------------------------------------------------------------------------------
 
+/// The refine-cache load a refine job makes: its spec (without the job's cancel flag) and its
+/// requirements, which together are the cache key.
+///
+/// SW-F394: a tiered describer's tier loads exactly as batch describe loads it
+/// ([`vision_describer_load`]), so switching between the two features reuses the resident tier
+/// instead of loading a second copy beside it. The requirements only choose the provider; the
+/// decode constraint is the task's own ([`json_decode_constraint`]).
+///
+/// [`vision_describer_load`]: crate::batch_describe_jobs::vision_describer_load
+#[cfg(native_lane)]
+pub(crate) fn refine_load(
+    model: &str,
+    weights_dir: &Path,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    tiered_describer_load: bool,
+    emits_json: bool,
+    data_dir: &Path,
+    payload: &JsonObject,
+) -> (
+    gen_core::core_llm::LoadSpec,
+    gen_core::core_llm::ModelRequirements,
+) {
+    use gen_core::core_llm::{Constraint, LoadSpec, ModelRequirements};
+    if tiered_describer_load {
+        return crate::batch_describe_jobs::vision_describer_load(weights_dir, block_draft);
+    }
+    let spec = crate::block_draft::with_block_draft(
+        LoadSpec {
+            source: weights_dir.to_string_lossy().into_owned(),
+            // See `catalog_semantic_jobs`: an explicit projector artifact is only for a separable
+            // Prism GGUF load. The refiners (including the vision tasks) load snapshot directories
+            // that carry their own projector, so the default `projector_source: None` preserves the
+            // existing behaviour; every other load option keeps its default as well.
+            ..Default::default()
+        },
+        // SW-7204: a load of the expander (a Qwen3.8-27B fine-tune) names the installed block
+        // draft where `auto` runs it; the engine prices it beside the target and loads the target
+        // alone when it does not fit.
+        block_draft,
+    );
+    // Resolution requirements (see the sc-8105 note in `run_prompt_refine_job`): JSON-emitting
+    // tasks still select a provider that supports JSON constraints, preserving the existing
+    // provider/cache identity. After load, [`json_decode_constraint`] decides whether to apply the
+    // mask to this decode: an active thinking channel must first be allowed to close before the
+    // final JSON answer begins.
+    if model == sceneworks_core::loop_utility::MODEL_REPO {
+        (
+            crate::loop_utility::with_mtp_head(spec, data_dir, payload),
+            crate::loop_utility::requirements(),
+        )
+    } else if emits_json {
+        (
+            spec,
+            ModelRequirements::default().with_constraint(Constraint::Json),
+        )
+    } else {
+        (spec, ModelRequirements::default())
+    }
+}
+
 /// The tiered describer and tier whose memory floor a "Prompt from image" job checks before its
 /// load, decided from the payload alone, as [`parse_refine_request`] decides its `floor_check`: a
 /// vision task on a tiered describer whose floor it checks ([`floor_checked_from_image`]). `None`
@@ -1072,6 +1132,7 @@ pub(crate) async fn run_prompt_refine_job(
         prompt_exclusions,
         h3_expand,
         describer_block_draft,
+        tiered_describer_load,
         floor_check,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
@@ -1128,26 +1189,16 @@ pub(crate) async fn run_prompt_refine_job(
     let describer_weights_dir =
         sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model))
             .map(|_| weights_dir.to_string_lossy().into_owned());
-    let refine_spec = crate::block_draft::with_block_draft(
-        gen_core::core_llm::LoadSpec {
-            source: weights_dir.to_string_lossy().into_owned(),
-            cancel: Some(cancel.clone()),
-            // See `catalog_semantic_jobs`: an explicit projector artifact is only for a separable
-            // Prism GGUF load. The refiners (including the vision tasks) load snapshot directories
-            // that carry their own projector, so the default `projector_source: None` preserves the
-            // existing behaviour; every other load option keeps its default as well.
-            ..Default::default()
-        },
-        // SW-7204: a load of a tiered describer (or of the expander, a Qwen3.8-27B fine-tune) names
-        // the installed block draft where `auto` runs it; the engine prices it beside the target
-        // and loads the target alone when it does not fit.
+    let (mut refine_spec, refine_reqs) = refine_load(
+        &model,
+        &weights_dir,
         block_draft.as_ref(),
+        tiered_describer_load,
+        task.emits_json(),
+        &settings.data_dir,
+        &job.payload,
     );
-    let refine_spec = if model == sceneworks_core::loop_utility::MODEL_REPO {
-        crate::loop_utility::with_mtp_head(refine_spec, &settings.data_dir, &job.payload)
-    } else {
-        refine_spec
-    };
+    refine_spec.cancel = Some(cancel.clone());
     // SW-7202: an expansion records the source it actually loads, so its result names the tier
     // folder that ran rather than echoing the requested tier.
     let h3_expand_reply = h3_expand_reply.map(|mut reply| {
@@ -1174,18 +1225,6 @@ pub(crate) async fn run_prompt_refine_job(
     // `is_vision()` is false. Copied out as a bool for the same reason `emits_json` is: so the
     // closure's capture set stays minimal and names no enum.
     let takes_reference_images = task.takes_reference_images();
-    // Resolution requirements (see the sc-8105 note below): JSON-emitting tasks still select a
-    // provider that supports JSON constraints, preserving the existing provider/cache identity.
-    // After load, [`json_decode_constraint`] decides whether to apply the mask to this decode: an
-    // active thinking channel must first be allowed to close before the final JSON answer begins.
-    let refine_reqs = if model == sceneworks_core::loop_utility::MODEL_REPO {
-        crate::loop_utility::requirements()
-    } else if emits_json {
-        gen_core::core_llm::ModelRequirements::default()
-            .with_constraint(gen_core::core_llm::Constraint::Json)
-    } else {
-        gen_core::core_llm::ModelRequirements::default()
-    };
     if let Some((describer, tier)) = floor_check {
         crate::batch_describe_jobs::tiered_describer_memory_admission(
             settings,

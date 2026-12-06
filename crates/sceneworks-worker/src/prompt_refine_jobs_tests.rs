@@ -3219,6 +3219,75 @@ async fn both_image_tasks_run_every_tiered_describers_installed_tier() {
     }
 }
 
+/// SW-F394: batch describe then "Prompt from image" (or Ideogram's caption) on the same tier of a
+/// tiered describer loads the tier once: the refine job asks the refine cache for the model batch
+/// describe left resident, on either backend. Another tier is a different model and loads anew.
+/// Stub models, no weights.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn describe_then_prompt_from_image_on_one_tier_loads_it_once() {
+    use crate::batch_describe_jobs::{
+        tiered_describer_weights_dir, DescribeModel, VisionCaptionerDescriber,
+    };
+    use crate::refine_model_cache::tests::models_loaded_for;
+    use sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    // The load batch describe makes for `tier`, built as its describer builds it.
+    let batch_load = |describer: &'static _, tier: &str| {
+        VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(describer),
+            tiered_describer_weights_dir(&settings, describer, tier).unwrap(),
+            "job_batch_describe".into(),
+        )
+        .with_block_draft(crate::block_draft::installed_block_draft(
+            &settings.data_dir,
+            describer.model_id,
+            Some(tier),
+        ))
+        .load_key()
+    };
+    for describer in TIERED_DESCRIBERS {
+        for tier in describer.tiers {
+            stage_describer_tier(&data, describer, tier);
+        }
+        for tier in describer.tiers {
+            for task in ["image_describe", "image_caption"] {
+                let case = format!("{} {tier} {task}", describer.model_id);
+                let job: JobSnapshot =
+                    serde_json::from_value(image_prompt_job(&data, describer, tier, task)).unwrap();
+                let request = parse::parse_refine_request(&settings, &job)
+                    .await
+                    .unwrap_or_else(|error| panic!("{case}: {error}"));
+                let refine = refine_load(
+                    &request.model,
+                    &request.weights_dir,
+                    request.describer_block_draft.as_ref(),
+                    request.tiered_describer_load,
+                    request.task.emits_json(),
+                    &settings.data_dir,
+                    &job.payload,
+                );
+                assert_eq!(
+                    models_loaded_for(vec![batch_load(describer, tier), refine.clone()]).await,
+                    1,
+                    "{case}"
+                );
+                if let Some(other) = describer.tiers.iter().find(|other| *other != tier) {
+                    assert_eq!(
+                        models_loaded_for(vec![batch_load(describer, other), refine]).await,
+                        2,
+                        "{case} after {other}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// "Prompt from image" on a Mac emulated at 16 GB: every Qwen4 tier is refused by its catalog floor
 /// before its load. Qwen3.8-27B is not: it reaches its load, where only the engine decides (here it
 /// fails on the placeholder weights). No model runs.
