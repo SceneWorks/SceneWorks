@@ -1166,6 +1166,59 @@ fn the_family_allow_list_scanner_recognises_the_shapes_it_must_judge() {
     );
 }
 
+/// SW-F394: the acceptance harness downloads through the worker loop's streaming client, never the
+/// API client's control-plane client, whose total timeout (body included) cut every weight shard
+/// that took longer than 30 s. That client sets connect and read timeouts only. reqwest exposes no
+/// getter for a client's timeouts, so this pins the wiring; the downloads tests pin the timeouts'
+/// behaviour.
+#[test]
+fn the_acceptance_harness_downloads_with_no_total_timeout() {
+    let harness = code_without_comments_or_literals(include_str!("test_support.rs"));
+    assert!(
+        !harness.contains("http_client()"),
+        "the acceptance harness must not hand the control-plane client to a download"
+    );
+    let client = harness
+        .split_once("fn acceptance_download_client()")
+        .expect("the harness names its download client")
+        .1
+        .split_once('}')
+        .expect("the download client builder ends")
+        .0;
+    assert!(
+        client.contains("streaming_download_client()"),
+        "the harness must download with the worker loop's streaming client"
+    );
+    for dispatch in ["run_utility_job(", "run_job_with_shutdown("] {
+        let call = harness
+            .split_once(&format!("crate::{dispatch}"))
+            .unwrap_or_else(|| panic!("the harness dispatches through {dispatch}"))
+            .1;
+        assert!(
+            call.split_once(')')
+                .is_some_and(|(arguments, _)| arguments.contains("&downloads")),
+            "{dispatch} must receive the streaming download client"
+        );
+    }
+    let downloads = code_without_comments_or_literals(include_str!("downloads.rs"));
+    for builder in [
+        "fn apply_download_timeouts(",
+        "fn streaming_download_client(",
+    ] {
+        let body = downloads
+            .split_once(builder)
+            .unwrap_or_else(|| panic!("{builder} exists"))
+            .1
+            .split_once("\n}")
+            .expect("the builder ends")
+            .0;
+        assert!(
+            !body.contains(".timeout("),
+            "{builder} must set no total request timeout"
+        );
+    }
+}
+
 /// SW-F394 (E7, E11): a describer tier the worker cannot hold is refused before the source guard,
 /// whose first pass may hash-verify the whole tier or download it. Behaviour is pinned by
 /// `an_unfit_describer_tier_is_refused_before_the_source_guard_runs`; this pins the order, and

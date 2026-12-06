@@ -152,7 +152,17 @@ pub enum WorkerError {
 impl fmt::Display for WorkerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Http(error) => write!(formatter, "{error}"),
+            // reqwest's own message hides the cause ("error decoding response body" for a body
+            // cut by a timeout), so the job error names every source beneath it.
+            Self::Http(error) => {
+                write!(formatter, "{error}")?;
+                let mut source = std::error::Error::source(error);
+                while let Some(cause) = source {
+                    write!(formatter, ": {cause}")?;
+                    source = cause.source();
+                }
+                Ok(())
+            }
             Self::Io(error) => write!(formatter, "{error}"),
             Self::Json(error) => write!(formatter, "{error}"),
             Self::ProjectStore(error) => write!(formatter, "{error}"),

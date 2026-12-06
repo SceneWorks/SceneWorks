@@ -1000,10 +1000,17 @@ pub(crate) struct DownloadContext<'a> {
     pub(crate) fresh_download: bool,
 }
 
-const AUTO_RESUME_ATTEMPTS: usize = 1;
+/// Give up after this many CONSECUTIVE failed connections (a request or body error, or a body
+/// that ended short) that each fail to advance the on-disk byte count. A connection that adds
+/// bytes resets the count, so a 34-114 GB tier over a connection that drops every few minutes
+/// still completes; only a source that keeps failing at the same offset is fatal. The first
+/// failure always resumes.
+const MAX_NETWORK_RESUMES_WITHOUT_PROGRESS: u32 = MAX_STALL_RESUMES_WITHOUT_PROGRESS;
 
 struct DownloadResumeState {
-    network_attempts_remaining: usize,
+    network_resume: bool,
+    network_resumes_without_progress: u32,
+    last_network_bytes: Option<u64>,
     stall_timeout: Option<Duration>,
     stall_resumes_without_progress: u32,
     last_stall_bytes: u64,
@@ -1012,20 +1019,29 @@ struct DownloadResumeState {
 impl DownloadResumeState {
     fn new(allow_network_resume: bool) -> WorkerResult<Self> {
         Ok(Self {
-            network_attempts_remaining: usize::from(allow_network_resume) * AUTO_RESUME_ATTEMPTS,
+            network_resume: allow_network_resume,
+            network_resumes_without_progress: 0,
+            last_network_bytes: None,
             stall_timeout: download_stall_timeout()?,
             stall_resumes_without_progress: 0,
             last_stall_bytes: 0,
         })
     }
 
-    fn take_network_resume(&mut self) -> bool {
-        if self.network_attempts_remaining == 0 {
-            false
-        } else {
-            self.network_attempts_remaining -= 1;
-            true
+    /// Whether a failed connection that left `on_disk` bytes may resume with a Range request:
+    /// while the failures keep adding bytes, always; otherwise up to
+    /// [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row.
+    fn take_network_resume(&mut self, on_disk: u64) -> bool {
+        if !self.network_resume {
+            return false;
         }
+        if self.last_network_bytes.is_none_or(|last| on_disk > last) {
+            self.network_resumes_without_progress = 0;
+        } else {
+            self.network_resumes_without_progress += 1;
+        }
+        self.last_network_bytes = Some(on_disk);
+        self.network_resumes_without_progress < MAX_NETWORK_RESUMES_WITHOUT_PROGRESS
     }
 
     fn record_stall(&mut self, label: &str, on_disk: u64) -> WorkerResult<()> {
@@ -1348,7 +1364,7 @@ async fn download_file_inner(
             progress.discard_started_bytes(removed_bytes);
         }
     }
-    // Forward-progress watchdog (independent of the network-error resume budget above):
+    // Forward-progress watchdog (independent of the network-error resume policy above):
     // a hung-but-alive stream is abort-and-resumed as often as it keeps advancing, and
     // only a source wedged at the same offset for MAX_STALL_RESUMES_WITHOUT_PROGRESS
     // consecutive windows gives up. `last_stall_bytes` starts at 0 so the FIRST stall
@@ -1362,7 +1378,7 @@ async fn download_file_inner(
         }
         let mut response = match transport.send(context, url, existing_bytes).await {
             Ok(response) => response,
-            Err(_) if resume.take_network_resume() => continue,
+            Err(_) if resume.take_network_resume(existing_bytes) => continue,
             Err(error) => return Err(error),
         };
         let status = response.status();
@@ -1389,6 +1405,13 @@ async fn download_file_inner(
                 progress.reset_to_on_disk(0);
                 restarted_after_416 = true;
                 continue;
+            }
+            // The source still ends short of the declared size after a restart: report the sizes,
+            // not the bare 416. The partial is kept for a later retry.
+            if let (Some(total), Some(expected)) = (total, expected_size) {
+                return Err(WorkerError::InvalidPayload(download_size_mismatch_message(
+                    label, total, expected,
+                )));
             }
         }
         if !status.is_success() {
@@ -1521,16 +1544,16 @@ async fn download_file_inner(
             continue;
         }
         if let Some(error) = transfer_error {
+            let written = tokio::fs::metadata(dest).await?.len();
             if let Some(expected) = expected_size {
-                let written = tokio::fs::metadata(dest).await?.len();
                 if written == expected {
                     return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
                 }
-                if written < expected && resume.take_network_resume() {
+                if written < expected && resume.take_network_resume(written) {
                     continue;
                 }
             }
-            if expected_size.is_none() && resume.take_network_resume() {
+            if expected_size.is_none() && resume.take_network_resume(written) {
                 continue;
             }
             return Err(error);
@@ -1545,7 +1568,7 @@ async fn download_file_inner(
             if written == expected {
                 return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
             }
-            if written < expected && resume.take_network_resume() {
+            if written < expected && resume.take_network_resume(written) {
                 continue;
             }
             if written > expected {
@@ -3558,6 +3581,113 @@ mod atomic_cache_publication_tests {
         settle(&target, settled);
         assert!(!check().await.unwrap());
         assert_eq!(hashes(), start + 2);
+    }
+
+    /// A server that answers each request (honouring `Range: bytes=N-`) with the headers for the
+    /// rest of `bytes`, sends at most `per_connection` of those bytes, then closes the connection
+    /// mid-body, as a request cut by a timeout or a dropped link does. Counts connections.
+    async fn dropping_server(
+        bytes: Vec<u8>,
+        per_connection: usize,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind dropping server");
+        let address = listener.local_addr().expect("dropping server address");
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = connections.clone();
+        let bytes = Arc::new(bytes);
+        let task = crate::load_progress::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let bytes = bytes.clone();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let start = request
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range: bytes="))
+                    .and_then(|range| range.trim().strip_suffix('-'))
+                    .and_then(|start| start.parse::<usize>().ok())
+                    .unwrap_or(0)
+                    .min(bytes.len());
+                let rest = &bytes[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+                         Content-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",
+                        rest.len(),
+                        bytes.len() - 1,
+                        bytes.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        rest.len()
+                    )
+                };
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket
+                    .write_all(&rest[..rest.len().min(per_connection)])
+                    .await;
+                let _ = socket.flush().await;
+            }
+        });
+        (format!("http://{address}/component"), connections, task)
+    }
+
+    /// A transfer whose connection drops mid-body again and again still completes, resuming each
+    /// time from the bytes on disk, and the finished file passes its digest check.
+    #[tokio::test]
+    async fn a_download_resumes_through_repeated_mid_body_drops() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
+        publish_fixture(&target, &url, &bytes)
+            .await
+            .expect("every drop resumed and the digest verified");
+        assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
+        let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        server.abort();
+    }
+
+    /// A source that keeps dropping without adding a byte is refused after
+    /// [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row, with the transport's cause in
+    /// the error, and nothing is installed.
+    #[tokio::test]
+    async fn a_download_that_drops_without_progress_is_refused_after_the_bound() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes = vec![7_u8; 4096];
+        let (url, connections, server) = dropping_server(bytes.clone(), 0).await;
+        let error = publish_fixture(&target, &url, &bytes)
+            .await
+            .expect_err("a source that never sends a byte is refused")
+            .to_string();
+        assert_eq!(
+            connections.load(std::sync::atomic::Ordering::SeqCst),
+            1 + MAX_NETWORK_RESUMES_WITHOUT_PROGRESS as usize,
+            "{error}"
+        );
+        assert!(
+            error.starts_with("error decoding response body: "),
+            "the cause is named: {error}"
+        );
+        assert!(!target.exists());
+        server.abort();
     }
 
     /// Required fixture: an interrupted transfer resumes from the durable partial
