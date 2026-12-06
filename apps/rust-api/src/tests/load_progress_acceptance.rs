@@ -21,7 +21,6 @@ mod qwen4_describer;
 
 #[path = "ltx_catalog_training_acceptance.rs"]
 mod ltx_catalog_training;
-pub(super) use qwen4_describer::{fresh_hub as fresh_qwen4_hub, seed_q4_describer_without_weights};
 
 type Result<T> = std::result::Result<T, String>;
 fn require(ok: bool, message: impl Into<String>) -> Result<()> {
@@ -980,11 +979,11 @@ async fn run(case: &str) {
     let mut settings = test_settings(&temp);
     let state = temp.keep();
     settings.host_os = std::env::consts::OS.into();
-    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+    seed_acceptance_manifests(&settings).unwrap();
     // SW-F394 AT5: the Qwen4 install writes into an empty run-owned hub, removed afterwards.
     let qwen4_hub = case
         .starts_with("qwen4_")
-        .then(|| qwen4_describer::fresh_hub(&settings));
+        .then(|| fresh_qwen4_hub(&settings));
     let mut qwen4_app = None;
     let mut ltx_app = None;
     let app = if case == ltx_catalog_training::CASE {
@@ -1685,8 +1684,8 @@ fn training_export_collector_accepts_normal_completion_and_requires_the_actual_e
 fn a_qwen4_case_reads_no_frozen_snapshot_from_its_empty_hub() {
     let temp = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp);
-    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    let (guard, hub) = qwen4_describer::fresh_hub(&settings);
+    seed_acceptance_manifests(&settings).unwrap();
+    let (guard, hub) = fresh_qwen4_hub(&settings);
     for case in ["qwen4_q4", "qwen4_q8", "qwen4_bf16"] {
         assert_eq!(frozen_weights_model(case), None);
         assert_eq!(frozen_weights(case, &settings).unwrap(), None, "{case}");

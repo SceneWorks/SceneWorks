@@ -93,23 +93,6 @@ pub(super) fn setup_only() -> bool {
     std::env::var("LOAD_PROGRESS_QWEN4_SETUP_ONLY").as_deref() == Ok("1")
 }
 
-/// The run-owned empty hub the install writes into. Hold the guard for the whole run.
-pub(in crate::tests) fn fresh_hub(
-    settings: &Settings,
-) -> (
-    sceneworks_core::hf_home::test_support::CacheRootGuard,
-    PathBuf,
-) {
-    let hub = settings.data_dir.join("qwen4-fresh-hub");
-    assert!(!hub.exists(), "fresh hub required");
-    std::fs::create_dir_all(&hub).expect("owned hub");
-    let guard = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
-        settings.data_dir.clone(),
-        hub.clone(),
-    );
-    (guard, hub)
-}
-
 /// One publisher ledger per (repository, revision): every file of the pinned tree.
 pub(super) type PublisherLedger = BTreeMap<(String, String), Vec<PortableArtifactFile>>;
 
@@ -1345,31 +1328,6 @@ fn the_hub_inventory_reads_snapshot_files_of_each_repository() {
     );
 }
 
-pub(in crate::tests) fn seed_q4_describer_without_weights(
-    settings: &Settings,
-    hub: &std::path::Path,
-) {
-    // Stage q4 exactly where its download leaves it: one file per selector.
-    let row = tier_row(&model_entry(MODEL_ID).unwrap(), "q4").unwrap();
-    let cache =
-        huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
-    assert!(cache.starts_with(hub));
-    let revision = row["revision"].as_str().unwrap();
-    std::fs::create_dir_all(cache.join("refs")).unwrap();
-    std::fs::write(cache.join("refs/main"), revision).unwrap();
-    for selector in patterns(&row).unwrap() {
-        let file = selector.replace('*', "fixture");
-        let path = cache.join("snapshots").join(revision).join(&file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let body = if file.ends_with(".safetensors.index.json") {
-            json!({ "weight_map": { "w": "model-fixture.safetensors" } }).to_string()
-        } else {
-            "fixture".to_owned()
-        };
-        std::fs::write(path, body).unwrap();
-    }
-}
-
 /// The enqueue-time checks of (c) and (d) against the real routes on an empty hub with one staged
 /// tier. No worker, no model and no network: admission reads the offline test ledger.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1377,8 +1335,8 @@ async fn refusals_and_the_default_describer_without_a_model() {
     let temp = tempfile::tempdir().unwrap();
     let mut settings = test_settings(&temp);
     settings.host_os = os().into();
-    super::super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    let (_guard, hub) = fresh_hub(&settings);
+    seed_acceptance_manifests(&settings).unwrap();
+    let (_guard, hub) = fresh_qwen4_hub(&settings);
     seed_q4_describer_without_weights(&settings, &hub);
     let app = create_app(settings).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

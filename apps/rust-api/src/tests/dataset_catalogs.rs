@@ -5359,10 +5359,11 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
     }
     use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_REPO;
     let temporary = tempfile::tempdir().unwrap();
-    let settings = test_settings(&temporary);
-    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    let (_hub_guard, hub) = super::load_progress_acceptance::fresh_qwen4_hub(&settings);
-    super::load_progress_acceptance::seed_q4_describer_without_weights(&settings, &hub);
+    let mut settings = test_settings(&temporary);
+    settings.host_os = std::env::consts::OS.to_owned();
+    seed_acceptance_manifests(&settings).unwrap();
+    let (_hub_guard, hub) = fresh_qwen4_hub(&settings);
+    seed_q4_describer_without_weights(&settings, &hub);
     let (app, state) = create_app_with_state(settings).unwrap();
     let (prefix, _, records) = create_video_catalog_fixture(&app, &state, &temporary, false).await;
     let record = &records[0];

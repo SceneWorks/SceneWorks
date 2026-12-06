@@ -105,6 +105,64 @@ pub(crate) fn require_local_scan_success(
     Ok(())
 }
 
+/// Match production startup in the owned temporary config before building the API.
+pub(crate) fn seed_acceptance_manifests(settings: &Settings) -> Result<(), String> {
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// The run-owned empty hub the install writes into. Hold the guard for the whole run.
+pub(crate) fn fresh_qwen4_hub(
+    settings: &Settings,
+) -> (
+    sceneworks_core::hf_home::test_support::CacheRootGuard,
+    std::path::PathBuf,
+) {
+    let hub = settings.data_dir.join("qwen4-fresh-hub");
+    assert!(!hub.exists(), "fresh hub required");
+    std::fs::create_dir_all(&hub).expect("owned hub");
+    let guard = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        settings.data_dir.clone(),
+        hub.clone(),
+    );
+    (guard, hub)
+}
+
+pub(crate) fn seed_q4_describer_without_weights(settings: &Settings, hub: &std::path::Path) {
+    // Stage q4 exactly where its download leaves it: one file per selector.
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    use sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os;
+    let spec =
+        sceneworks_core::registry::builtin_model_spec(QWEN4_35B_A3B_DESCRIBER.model_id).unwrap();
+    let entry = json!({ "downloads":spec.product.fields["downloads"] });
+    let row = tier_download_for_os(&entry, "q4", std::env::consts::OS).unwrap();
+    let cache =
+        huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
+    assert!(cache.starts_with(hub));
+    let revision = row["revision"].as_str().unwrap();
+    std::fs::create_dir_all(cache.join("refs")).unwrap();
+    std::fs::write(cache.join("refs/main"), revision).unwrap();
+    for selector in row["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+    {
+        let file = selector.replace('*', "fixture");
+        let path = cache.join("snapshots").join(revision).join(&file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = if file.ends_with(".safetensors.index.json") {
+            json!({ "weight_map": { "w": "model-fixture.safetensors" } }).to_string()
+        } else {
+            "fixture".to_owned()
+        };
+        std::fs::write(path, body).unwrap();
+    }
+}
+
 /// Persist the same immutable plan/inventory pair admission resolves in production.
 pub(crate) fn persist_checkpoint_plan_fixture(
     settings: &Settings,
