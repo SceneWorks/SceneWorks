@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::safe_path::{confine_under, portable_relative_path_parts, Confinement};
+use crate::safe_path::{
+    confine_under, is_link_or_reparse_point, portable_relative_path_parts, Confinement,
+};
 
 /// Project-relative root directory for private per-attempt staging trees.
 pub const ATTEMPT_STAGING_DIR_REL: &str = ".staging/attempts";
@@ -272,8 +274,15 @@ pub fn write_attempt_marker(
 }
 
 /// Read `.attempt.json` inside an attempt staging directory, if present and valid.
+/// Refuses symlinked or reparse-point marker files so an attacker cannot redirect reads outside
+/// the attempt staging tree.
 pub fn read_attempt_marker(attempt_dir: &Path) -> Option<AttemptStagingMarker> {
-    let raw = fs::read(attempt_dir.join(ATTEMPT_MARKER_FILENAME)).ok()?;
+    let marker_path = attempt_dir.join(ATTEMPT_MARKER_FILENAME);
+    let meta = fs::symlink_metadata(&marker_path).ok()?;
+    if is_link_or_reparse_point(&meta) || !meta.file_type().is_file() {
+        return None;
+    }
+    let raw = fs::read(&marker_path).ok()?;
     serde_json::from_slice(&raw).ok()
 }
 
@@ -396,6 +405,71 @@ pub fn promote_asset_write_staged_files(
     Ok(promoted_attempt)
 }
 
+fn reject_symlink_or_reparse(path: &Path) -> Result<Option<fs::Metadata>, AttemptStagingError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if is_link_or_reparse_point(&meta) {
+                return Err(AttemptStagingError::InvalidPath(format!(
+                    "refusing symlink or reparse point in attempt staging: {}",
+                    path.display()
+                )));
+            }
+            Ok(Some(meta))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AttemptStagingError::Io(error)),
+    }
+}
+
+fn ensure_real_staging_ancestors(
+    project_path: &Path,
+    job_id: &str,
+    attempt_id: &str,
+) -> Result<Option<fs::Metadata>, AttemptStagingError> {
+    reject_symlink_or_reparse(&project_path.join(".staging"))?;
+    reject_symlink_or_reparse(&project_path.join(ATTEMPT_STAGING_DIR_REL))?;
+    reject_symlink_or_reparse(&project_path.join(ATTEMPT_STAGING_DIR_REL).join(job_id))?;
+    reject_symlink_or_reparse(
+        &project_path
+            .join(ATTEMPT_STAGING_DIR_REL)
+            .join(job_id)
+            .join(attempt_id),
+    )
+}
+
+fn confined_real_dir(project_path: &Path, relative: &str) -> io::Result<Option<PathBuf>> {
+    let candidate = project_path.join(relative);
+    let metadata = match fs::symlink_metadata(&candidate) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if is_link_or_reparse_point(&metadata) || !metadata.file_type().is_dir() {
+        return Ok(None);
+    }
+    let confined = match confine_under(project_path, relative, Confinement::SymlinkSafe) {
+        Ok(path) => path,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let confined_meta = match fs::symlink_metadata(&confined) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if is_link_or_reparse_point(&confined_meta) || !confined_meta.file_type().is_dir() {
+        return Ok(None);
+    }
+    Ok(Some(confined))
+}
+
 /// Delete ONLY `<project_path>/.staging/attempts/<job_id>/<attempt_id>` and prune empty parent
 /// staging directories (`<job_id>`, `attempts`, `.staging`) without ever touching sibling attempts
 /// or public `assets/`.
@@ -405,8 +479,14 @@ pub fn cleanup_attempt_staging(
     attempt_id: &str,
 ) -> Result<bool, AttemptStagingError> {
     let dir_rel = attempt_staging_dir_rel(job_id, attempt_id)?;
+    let target_meta = ensure_real_staging_ancestors(project_path, job_id, attempt_id)?;
     let dir_abs = confine_under(project_path, &dir_rel, Confinement::SymlinkSafe)?;
-    let removed = if dir_abs.exists() {
+    let removed = if target_meta
+        .as_ref()
+        .is_some_and(|meta| meta.file_type().is_dir())
+        && fs::symlink_metadata(&dir_abs)
+            .is_ok_and(|meta| !is_link_or_reparse_point(&meta) && meta.file_type().is_dir())
+    {
         fs::remove_dir_all(&dir_abs)?;
         true
     } else {
@@ -425,13 +505,19 @@ pub fn cleanup_empty_attempt_staging_after_promotion(
     attempt_id: &str,
 ) -> Result<bool, AttemptStagingError> {
     let dir_rel = attempt_staging_dir_rel(job_id, attempt_id)?;
+    let target_meta = ensure_real_staging_ancestors(project_path, job_id, attempt_id)?;
     let dir_abs = confine_under(project_path, &dir_rel, Confinement::SymlinkSafe)?;
-    if !dir_abs.exists() {
+    if !target_meta
+        .as_ref()
+        .is_some_and(|meta| meta.file_type().is_dir())
+    {
         prune_empty_staging_parents(project_path, job_id);
         return Ok(false);
     }
     let marker = dir_abs.join(ATTEMPT_MARKER_FILENAME);
-    if marker.is_file() {
+    if fs::symlink_metadata(&marker)
+        .is_ok_and(|meta| !is_link_or_reparse_point(&meta) && meta.file_type().is_file())
+    {
         let _ = fs::remove_file(&marker);
     }
     let removed = prune_empty_tree(&dir_abs);
@@ -440,40 +526,58 @@ pub fn cleanup_empty_attempt_staging_after_promotion(
 }
 
 fn prune_empty_tree(dir: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if is_link_or_reparse_point(&meta) || !meta.file_type().is_dir() {
+        return false;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if fs::symlink_metadata(&path).is_ok_and(|entry_meta| {
+            !is_link_or_reparse_point(&entry_meta) && entry_meta.file_type().is_dir()
+        }) {
             let _ = prune_empty_tree(&path);
         }
     }
     fs::remove_dir(dir).is_ok()
 }
 
+fn remove_empty_real_dir(project_path: &Path, relative: &str) {
+    if let Ok(Some(dir_abs)) = confined_real_dir(project_path, relative) {
+        let _ = fs::remove_dir(&dir_abs);
+    }
+}
+
 fn prune_empty_staging_parents(project_path: &Path, job_id: &str) {
     if !is_safe_attempt_component(job_id) {
         return;
     }
-    let job_dir = project_path.join(ATTEMPT_STAGING_DIR_REL).join(job_id);
-    let _ = fs::remove_dir(&job_dir);
-    let attempts_dir = project_path.join(ATTEMPT_STAGING_DIR_REL);
-    let _ = fs::remove_dir(&attempts_dir);
-    let staging_dir = project_path.join(".staging");
-    let _ = fs::remove_dir(&staging_dir);
+    let job_rel = format!("{ATTEMPT_STAGING_DIR_REL}/{job_id}");
+    remove_empty_real_dir(project_path, &job_rel);
+    remove_empty_real_dir(project_path, ATTEMPT_STAGING_DIR_REL);
+    remove_empty_real_dir(project_path, ".staging");
 }
 
 /// Scan `<project_path>/.staging/attempts/<job_id>/<attempt_id>` and remove any attempt staging
 /// directory for which `is_live_attempt(job_id, attempt_id, marker)` returns `false`.
+///
+/// Rejects symlinks and reparse points at `.staging`, `.staging/attempts`, `<job_id>`, and
+/// `<attempt_id>`, confines every traversed parent and deletion target with
+/// [`Confinement::SymlinkSafe`], and delegates removal to [`cleanup_attempt_staging`].
 pub fn reclaim_orphaned_attempt_staging_in_project(
     project_path: &Path,
     mut is_live_attempt: impl FnMut(&str, &str, Option<&AttemptStagingMarker>) -> bool,
 ) -> io::Result<usize> {
-    let attempts_root = project_path.join(ATTEMPT_STAGING_DIR_REL);
-    if !attempts_root.is_dir() {
+    if confined_real_dir(project_path, ".staging")?.is_none() {
         return Ok(0);
     }
+    let Some(attempts_root) = confined_real_dir(project_path, ATTEMPT_STAGING_DIR_REL)? else {
+        return Ok(0);
+    };
     let mut reclaimed = 0usize;
     let job_entries = match fs::read_dir(&attempts_root) {
         Ok(entries) => entries,
@@ -481,41 +585,46 @@ pub fn reclaim_orphaned_attempt_staging_in_project(
         Err(error) => return Err(error),
     };
     for job_entry in job_entries.flatten() {
-        let job_path = job_entry.path();
-        if !job_path.is_dir() {
-            continue;
-        }
         let Some(job_id) = job_entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
         if !is_safe_attempt_component(&job_id) {
             continue;
         }
+        let job_rel = format!("{ATTEMPT_STAGING_DIR_REL}/{job_id}");
+        let Some(job_path) = confined_real_dir(project_path, &job_rel)? else {
+            continue;
+        };
         let Ok(attempt_entries) = fs::read_dir(&job_path) else {
             continue;
         };
         for attempt_entry in attempt_entries.flatten() {
-            let attempt_path = attempt_entry.path();
-            if !attempt_path.is_dir() {
-                continue;
-            }
             let Some(attempt_id) = attempt_entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
             if !is_safe_attempt_component(&attempt_id) {
                 continue;
             }
+            let Ok(attempt_rel) = attempt_staging_dir_rel(&job_id, &attempt_id) else {
+                continue;
+            };
+            let Some(attempt_path) = confined_real_dir(project_path, &attempt_rel)? else {
+                continue;
+            };
             let marker = read_attempt_marker(&attempt_path);
             if !is_live_attempt(&job_id, &attempt_id, marker.as_ref())
-                && fs::remove_dir_all(&attempt_path).is_ok()
+                && matches!(
+                    cleanup_attempt_staging(project_path, &job_id, &attempt_id),
+                    Ok(true)
+                )
             {
                 reclaimed += 1;
             }
         }
-        let _ = fs::remove_dir(&job_path);
+        remove_empty_real_dir(project_path, &job_rel);
     }
-    let _ = fs::remove_dir(&attempts_root);
-    let _ = fs::remove_dir(project_path.join(".staging"));
+    remove_empty_real_dir(project_path, ATTEMPT_STAGING_DIR_REL);
+    remove_empty_real_dir(project_path, ".staging");
     Ok(reclaimed)
 }
 
@@ -628,5 +737,101 @@ mod tests {
         assert!(project
             .join(".staging/attempts/job_1/att_live/assets/images/gs/x.png")
             .is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reclaim_and_cleanup_refuse_symlinked_staging_dirs_and_never_delete_external_targets() {
+        use std::os::unix::fs::symlink;
+
+        // Case 1: symlinked `<job_id>` directory pointing to an external tempdir containing an
+        // attempt-shaped child directory.
+        {
+            let project_dir = tempfile::tempdir().unwrap();
+            let external_dir = tempfile::tempdir().unwrap();
+            let victim_file = external_dir.path().join("att_victim/assets/keep.png");
+            fs::create_dir_all(victim_file.parent().unwrap()).unwrap();
+            fs::write(&victim_file, b"external-precious-data").unwrap();
+
+            let attempts_dir = project_dir.path().join(ATTEMPT_STAGING_DIR_REL);
+            fs::create_dir_all(&attempts_dir).unwrap();
+            symlink(external_dir.path(), attempts_dir.join("job_escape")).unwrap();
+
+            let reclaimed =
+                reclaim_orphaned_attempt_staging_in_project(project_dir.path(), |_, _, _| false)
+                    .unwrap();
+            assert_eq!(reclaimed, 0);
+            assert!(
+                victim_file.is_file(),
+                "external directory child must never be deleted through symlinked job_id"
+            );
+            assert!(
+                cleanup_attempt_staging(project_dir.path(), "job_escape", "att_victim").is_err(),
+                "direct cleanup must also refuse symlinked job_id ancestor"
+            );
+            assert!(victim_file.is_file());
+        }
+
+        // Case 2: symlinked `.staging/attempts` pointing to an external tempdir containing
+        // `<job_id>/<attempt_id>`.
+        {
+            let project_dir = tempfile::tempdir().unwrap();
+            let external_dir = tempfile::tempdir().unwrap();
+            let victim_file = external_dir.path().join("job_1/att_victim/assets/keep.png");
+            fs::create_dir_all(victim_file.parent().unwrap()).unwrap();
+            fs::write(&victim_file, b"external-precious-data").unwrap();
+
+            let staging_dir = project_dir.path().join(".staging");
+            fs::create_dir_all(&staging_dir).unwrap();
+            symlink(external_dir.path(), staging_dir.join("attempts")).unwrap();
+
+            let reclaimed =
+                reclaim_orphaned_attempt_staging_in_project(project_dir.path(), |_, _, _| false)
+                    .unwrap();
+            assert_eq!(reclaimed, 0);
+            assert!(
+                victim_file.is_file(),
+                "external directory child must never be deleted through symlinked .staging/attempts"
+            );
+            assert!(
+                cleanup_attempt_staging(project_dir.path(), "job_1", "att_victim").is_err(),
+                "direct cleanup must refuse symlinked .staging/attempts"
+            );
+            assert!(victim_file.is_file());
+        }
+
+        // Case 3: symlinked `.staging` or `<attempt_id>` (both external and in-project target).
+        {
+            let project_dir = tempfile::tempdir().unwrap();
+            let external_dir = tempfile::tempdir().unwrap();
+            let external_victim = external_dir.path().join("keep.png");
+            fs::write(&external_victim, b"external").unwrap();
+
+            let internal_victim = project_dir.path().join("assets/public.png");
+            fs::create_dir_all(internal_victim.parent().unwrap()).unwrap();
+            fs::write(&internal_victim, b"public").unwrap();
+
+            let job_dir = project_dir
+                .path()
+                .join(ATTEMPT_STAGING_DIR_REL)
+                .join("job_1");
+            fs::create_dir_all(&job_dir).unwrap();
+            symlink(external_dir.path(), job_dir.join("att_ext")).unwrap();
+            symlink(project_dir.path().join("assets"), job_dir.join("att_int")).unwrap();
+
+            let reclaimed =
+                reclaim_orphaned_attempt_staging_in_project(project_dir.path(), |_, _, _| false)
+                    .unwrap();
+            assert_eq!(reclaimed, 0);
+            assert!(external_victim.is_file());
+            assert!(
+                internal_victim.is_file(),
+                "in-project symlink target (assets/) must never be deleted"
+            );
+            assert!(cleanup_attempt_staging(project_dir.path(), "job_1", "att_ext").is_err());
+            assert!(cleanup_attempt_staging(project_dir.path(), "job_1", "att_int").is_err());
+            assert!(external_victim.is_file());
+            assert!(internal_victim.is_file());
+        }
     }
 }

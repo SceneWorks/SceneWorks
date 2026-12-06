@@ -712,13 +712,15 @@ where
     if let Err(error) = handling {
         return Err(consumer_failure_after_join(
             error,
-            Some(joined),
+            joined,
             process_fault_at_start.as_deref(),
             recovery,
         ));
     }
 
-    let task_result = joined.map_err(|error| task_join_error("generation task join", error))?;
+    let task_result = joined
+        .expect("happy path awaits producer to completion")
+        .map_err(|error| task_join_error("generation task join", error))?;
 
     // A cancel can race an in-flight owner fault. The poisoned process must report its
     // truthful failure through handle_job_failure, not a terminal Canceled write.

@@ -2604,7 +2604,7 @@ fn every_worker_write_seam_declares_the_lane_it_embeds_for() {
         seams.len()
     );
     for anchor in [
-        "write_image_asset",
+        "write_image_asset_staged",
         "write_single_child_asset",
         "run_image_segment_job",
         "run_image_upscale_job",

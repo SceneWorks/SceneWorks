@@ -6172,7 +6172,18 @@ mod tests {
         .await
         .expect("idle load succeeds");
         assert_eq!(cached_generator_residency_bytes(), 10 * BYTES_PER_GIB_U64);
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Wait for the idle-eviction observer to clear residency WITHOUT sending on `idle_tx`
+        // (sending early on a contended runner can wake `recv_timeout` before idle timeout fires).
+        let idle_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while cached_generator_residency_bytes() != 0 && tokio::time::Instant::now() < idle_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            cached_generator_residency_bytes(),
+            0,
+            "idle timeout eviction must reset residency to 0 within bounded wait"
+        );
         // Synchronize with worker thread so idle eviction has definitely completed.
         let (ack_tx, ack_rx) = mpsc::channel();
         idle_tx
@@ -6183,7 +6194,6 @@ mod tests {
         assert!(ack_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("idle ack"));
-        assert_eq!(cached_generator_residency_bytes(), 0);
         assert_eq!(reclaimable_pool_gb(gpu), 0.0);
         drop(idle_tx);
         idle_worker.join().expect("idle worker exits");

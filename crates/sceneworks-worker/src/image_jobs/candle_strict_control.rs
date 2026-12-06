@@ -329,7 +329,6 @@ pub(super) async fn run_candle_strict_control<P: CandleStrictControl>(
         "pose-set face-stack staging failed; likeness scores omitted",
     )
     .await;
-    let likeness_source_ref = likeness_source.as_ref().map(|(_, id)| id.clone());
     let engine_label = provider.engine_label();
 
     let (cancel, rx, blocking) = provider.start_stream(StrictControlStreamContext {
@@ -355,9 +354,8 @@ pub(super) async fn run_candle_strict_control<P: CandleStrictControl>(
         project_path,
         backend,
         engine_label,
+        &raw_settings,
         pose_count,
-        raw_settings,
-        likeness_source_ref.as_deref(),
         rx,
         cancel,
         blocking,
@@ -527,6 +525,7 @@ pub(super) fn start_admitted_strict_control_stream<P: AdmittedCandleStrictContro
     } = ctx;
     let engine_label = provider.engine_label();
     let stream_tag = provider.stream_tag();
+    let likeness_source_ref = likeness_source.as_ref().map(|(_, id)| id.clone());
 
     start_gen_stream_with_cancel(
         job_id,
@@ -664,7 +663,7 @@ pub(super) fn start_admitted_strict_control_stream<P: AdmittedCandleStrictContro
                                 height: out.height,
                                 pixels: out.pixels.clone(),
                             },
-                            likeness_source.as_ref().map(|(_, id)| id.as_str()),
+                            likeness_source_ref.as_deref(),
                         )
                     })
                     .transpose()?

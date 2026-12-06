@@ -64,6 +64,7 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
+#[cfg(test)]
 use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;

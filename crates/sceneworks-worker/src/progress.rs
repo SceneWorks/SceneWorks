@@ -632,6 +632,32 @@ tokio::task_local! {
     pub(crate) static ACTIVE_ATTEMPT_STAGER: Option<crate::generation_lane::staging::SharedAttemptStager>;
 }
 
+thread_local! {
+    /// Per-poll / blocking-thread fallback for [`ACTIVE_ATTEMPT`], installed by
+    /// [`crate::load_progress::Context::install`] so spawned forwarders and blocking helpers retain
+    /// the claiming attempt's `(attemptId, attemptToken)` credentials alongside the load observer.
+    static THREAD_ACTIVE_ATTEMPT: std::cell::RefCell<Option<crate::generation_lane::staging::AttemptContext>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct ThreadActiveAttemptGuard {
+    previous: Option<crate::generation_lane::staging::AttemptContext>,
+}
+
+impl Drop for ThreadActiveAttemptGuard {
+    fn drop(&mut self) {
+        THREAD_ACTIVE_ATTEMPT.with(|slot| *slot.borrow_mut() = self.previous.take());
+    }
+}
+
+pub(crate) fn install_thread_active_attempt(
+    attempt: Option<crate::generation_lane::staging::AttemptContext>,
+) -> ThreadActiveAttemptGuard {
+    ThreadActiveAttemptGuard {
+        previous: THREAD_ACTIVE_ATTEMPT.with(|slot| slot.replace(attempt)),
+    }
+}
+
 pub(crate) async fn with_active_attempt<F>(
     attempt: Option<crate::generation_lane::staging::AttemptContext>,
     future: F,
@@ -643,7 +669,10 @@ where
 }
 
 pub(crate) fn current_attempt_context() -> Option<crate::generation_lane::staging::AttemptContext> {
-    ACTIVE_ATTEMPT.try_with(Clone::clone).ok().flatten()
+    match ACTIVE_ATTEMPT.try_with(Clone::clone) {
+        Ok(attempt) => attempt,
+        Err(_) => THREAD_ACTIVE_ATTEMPT.with(|slot| slot.borrow().clone()),
+    }
 }
 
 pub(crate) async fn with_active_attempt_stager<F>(

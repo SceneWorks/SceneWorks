@@ -68,6 +68,8 @@ pub(crate) struct StreamSupervisor<C: CancelHandle, F: Future> {
     result: Option<F::Output>,
     heartbeat: tokio::time::Interval,
     progress: Option<tokio::time::Interval>,
+    error_join_grace: Duration,
+    error_join_abandon: Duration,
     stream_closed: bool,
     canceled: bool,
     finished: bool,
@@ -86,10 +88,19 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
             result: None,
             heartbeat: interval(heartbeat),
             progress: progress.map(interval),
+            error_join_grace: crate::progress::CANCEL_JOIN_GRACE,
+            error_join_abandon: crate::progress::CANCEL_JOIN_ABANDON,
             stream_closed: false,
             canceled: false,
             finished: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_error_join_deadlines(mut self, grace: Duration, abandon: Duration) -> Self {
+        self.error_join_grace = grace;
+        self.error_join_abandon = abandon;
+        self
     }
 
     pub(crate) fn request_cancel(&mut self) {
@@ -183,26 +194,6 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
         self.finish(handling).await
     }
 
-    /// Stop accepting stream events and join the producer, returning the cancel flag, producer
-    /// output, and `handling` result together so callers can inspect fatal producer outcomes
-    /// (such as `WorkerError::ProcessPoisoned`) before propagating a consumer error.
-    pub(crate) async fn finish_stream_with_output<E>(
-        mut self,
-        handling: WorkerResult<()>,
-        rx: &mut tokio::sync::mpsc::Receiver<E>,
-    ) -> (bool, F::Output, WorkerResult<()>) {
-        rx.close();
-        if handling.is_err() {
-            self.request_cancel();
-        }
-        let result = match self.result.take() {
-            Some(result) => result,
-            None => self.task.as_mut().await,
-        };
-        self.finished = true;
-        (self.canceled, result, handling)
-    }
-
     /// Always await the producer, including after a failed event/progress/heartbeat handler. Unlike
     /// dropping or aborting a spawn_blocking handle this establishes that native work has stopped.
     pub(crate) async fn finish(
@@ -222,10 +213,169 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
     }
 }
 
+impl<C: CancelHandle, R> StreamSupervisor<C, tokio::task::JoinHandle<R>> {
+    /// Stop accepting stream events and join the producer, returning the cancel flag, optional
+    /// producer output, and `handling` result together so callers can inspect fatal producer
+    /// outcomes (such as `WorkerError::ProcessPoisoned`) before propagating a consumer error.
+    ///
+    /// On a handler error, teardown is bounded by `error_join_grace` (`CANCEL_JOIN_GRACE`) plus a
+    /// best-effort `abort()` and `error_join_abandon` (`CANCEL_JOIN_ABANDON`), matching
+    /// `CancelJoinGuard::cancel_and_join_result` so a wedged native producer cannot hang the worker
+    /// indefinitely while still capturing fatal producer results that land within the grace window.
+    pub(crate) async fn finish_stream_with_output<E>(
+        mut self,
+        handling: WorkerResult<()>,
+        rx: &mut tokio::sync::mpsc::Receiver<E>,
+    ) -> (
+        bool,
+        Option<Result<R, tokio::task::JoinError>>,
+        WorkerResult<()>,
+    ) {
+        rx.close();
+        if handling.is_err() {
+            self.request_cancel();
+            let result = match self.result.take() {
+                Some(result) => Some(result),
+                None => match tokio::time::timeout(self.error_join_grace, self.task.as_mut()).await
+                {
+                    Ok(result) => Some(result),
+                    Err(_) => {
+                        self.task.abort();
+                        tokio::time::timeout(self.error_join_abandon, self.task.as_mut())
+                            .await
+                            .ok()
+                    }
+                },
+            };
+            self.finished = true;
+            return (self.canceled, result, handling);
+        }
+        let result = match self.result.take() {
+            Some(result) => Some(result),
+            None => Some(self.task.as_mut().await),
+        };
+        self.finished = true;
+        (self.canceled, result, handling)
+    }
+}
+
 impl<C: CancelHandle, F: Future> Drop for StreamSupervisor<C, F> {
     fn drop(&mut self) {
         if !self.finished {
             self.cancel.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn finish_stream_with_output_bounds_wedged_async_producer_on_handler_error() {
+        let cancel = gen_core::CancelFlag::new();
+        let producer = tokio::spawn(std::future::pending::<WorkerResult<()>>());
+        let (_tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let supervisor =
+            StreamSupervisor::new(cancel.clone(), producer, Duration::from_secs(60), None)
+                .with_error_join_deadlines(Duration::from_millis(25), Duration::from_millis(25));
+
+        let started = std::time::Instant::now();
+        let (canceled, joined, handling) = tokio::time::timeout(
+            Duration::from_secs(2),
+            supervisor.finish_stream_with_output(
+                Err(WorkerError::Engine("progress post failed".into())),
+                &mut rx,
+            ),
+        )
+        .await
+        .expect("finish_stream_with_output must return promptly rather than hanging");
+
+        assert!(canceled);
+        assert!(cancel.is_cancelled());
+        assert!(handling.is_err());
+        assert!(
+            matches!(joined, Some(Err(ref join_err)) if join_err.is_cancelled()),
+            "expected aborted JoinHandle cancellation, got {joined:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "expected bounded teardown, elapsed={:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn finish_stream_with_output_abandons_wedged_blocking_producer_on_handler_error() {
+        let cancel = gen_core::CancelFlag::new();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let producer = tokio::task::spawn_blocking(move || -> WorkerResult<()> {
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        });
+        let (_tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let supervisor =
+            StreamSupervisor::new(cancel.clone(), producer, Duration::from_secs(60), None)
+                .with_error_join_deadlines(Duration::from_millis(25), Duration::from_millis(25));
+
+        let started = std::time::Instant::now();
+        let (canceled, joined, handling) = tokio::time::timeout(
+            Duration::from_secs(2),
+            supervisor.finish_stream_with_output(
+                Err(WorkerError::Engine("heartbeat failed".into())),
+                &mut rx,
+            ),
+        )
+        .await
+        .expect("finish_stream_with_output must abandon wedged blocking producer promptly");
+
+        // Release the background blocking thread cleanly now that teardown returned.
+        let _ = release_tx.send(());
+
+        assert!(canceled);
+        assert!(cancel.is_cancelled());
+        assert!(handling.is_err());
+        assert!(
+            joined.is_none(),
+            "wedged blocking producer should be abandoned after grace + abandon, got {joined:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "expected bounded teardown, elapsed={:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn finish_stream_with_output_preserves_fatal_producer_error_within_grace() {
+        let cancel = gen_core::CancelFlag::new();
+        let task_cancel = cancel.clone();
+        let producer = tokio::spawn(async move {
+            while !task_cancel.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            Err::<(), WorkerError>(WorkerError::ProcessPoisoned("owner device lost".into()))
+        });
+        let (_tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let supervisor =
+            StreamSupervisor::new(cancel.clone(), producer, Duration::from_secs(60), None)
+                .with_error_join_deadlines(Duration::from_millis(250), Duration::from_millis(50));
+
+        let (canceled, joined, handling) = supervisor
+            .finish_stream_with_output(
+                Err(WorkerError::Engine("progress post failed".into())),
+                &mut rx,
+            )
+            .await;
+
+        assert!(canceled);
+        assert!(handling.is_err());
+        assert!(
+            matches!(
+                joined,
+                Some(Ok(Err(WorkerError::ProcessPoisoned(ref detail)))) if detail == "owner device lost"
+            ),
+            "expected ProcessPoisoned from producer finishing within grace, got {joined:?}"
+        );
     }
 }

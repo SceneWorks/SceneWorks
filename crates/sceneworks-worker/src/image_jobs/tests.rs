@@ -24763,9 +24763,9 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
     };
 
     let watchdog = WatchdogPolicy {
-        heartbeat_interval: Duration::from_secs(60),
+        heartbeat_interval: std::time::Duration::from_secs(60),
         progress_tick_interval: None,
-        cancel_poll_min_interval: Duration::from_secs(60),
+        cancel_poll_min_interval: std::time::Duration::from_secs(60),
         stall_timeout: None,
     };
     let config = StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, watchdog);
