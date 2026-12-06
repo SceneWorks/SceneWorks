@@ -1001,47 +1001,70 @@ pub(crate) struct DownloadContext<'a> {
 }
 
 /// Give up after this many CONSECUTIVE failed connections (a request or body error, or a body
-/// that ended short) that each fail to advance the on-disk byte count. A connection that adds
+/// that ended short) beyond the first that each fail to add bytes on disk. A connection that adds
 /// bytes resets the count, so a 34-114 GB tier over a connection that drops every few minutes
-/// still completes; only a source that keeps failing at the same offset is fatal. The first
-/// failure always resumes.
+/// still completes; only a source that keeps failing at the same offset is fatal.
 const MAX_NETWORK_RESUMES_WITHOUT_PROGRESS: u32 = MAX_STALL_RESUMES_WITHOUT_PROGRESS;
 
+/// The wait before the first resume after a failure that added no bytes; each further one in a row
+/// doubles it (1 s, 2 s, 4 s), so a brief outage is ridden out rather than retried into at once.
+const NETWORK_RESUME_BACKOFF: Duration = Duration::from_secs(1);
+
 struct DownloadResumeState {
-    network_resume: bool,
     network_resumes_without_progress: u32,
-    last_network_bytes: Option<u64>,
+    attempt_start_bytes: u64,
+    network_backoff: Duration,
     stall_timeout: Option<Duration>,
     stall_resumes_without_progress: u32,
     last_stall_bytes: u64,
 }
 
 impl DownloadResumeState {
-    fn new(allow_network_resume: bool) -> WorkerResult<Self> {
+    fn new() -> WorkerResult<Self> {
         Ok(Self {
-            network_resume: allow_network_resume,
             network_resumes_without_progress: 0,
-            last_network_bytes: None,
+            attempt_start_bytes: 0,
+            // Tests keep the schedule's shape and drop its scale, so they stay fast.
+            network_backoff: if cfg!(test) {
+                NETWORK_RESUME_BACKOFF / 1000
+            } else {
+                NETWORK_RESUME_BACKOFF
+            },
             stall_timeout: download_stall_timeout()?,
             stall_resumes_without_progress: 0,
             last_stall_bytes: 0,
         })
     }
 
-    /// Whether a failed connection that left `on_disk` bytes may resume with a Range request:
-    /// while the failures keep adding bytes, always; otherwise up to
-    /// [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row.
-    fn take_network_resume(&mut self, on_disk: u64) -> bool {
-        if !self.network_resume {
-            return false;
-        }
-        if self.last_network_bytes.is_none_or(|last| on_disk > last) {
+    /// A connection starts with `on_disk` bytes already written.
+    fn attempt_started(&mut self, on_disk: u64) {
+        self.attempt_start_bytes = on_disk;
+    }
+
+    /// The wait before a failed connection that left `on_disk` bytes resumes with a Range request,
+    /// or `None` to give up: no wait when the connection added bytes; otherwise the doubling
+    /// backoff, for up to [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row.
+    fn network_resume_delay(&mut self, on_disk: u64) -> Option<Duration> {
+        if on_disk > self.attempt_start_bytes {
             self.network_resumes_without_progress = 0;
-        } else {
-            self.network_resumes_without_progress += 1;
+            return Some(Duration::ZERO);
         }
-        self.last_network_bytes = Some(on_disk);
-        self.network_resumes_without_progress < MAX_NETWORK_RESUMES_WITHOUT_PROGRESS
+        self.network_resumes_without_progress += 1;
+        (self.network_resumes_without_progress <= MAX_NETWORK_RESUMES_WITHOUT_PROGRESS)
+            .then(|| self.network_backoff * 2_u32.pow(self.network_resumes_without_progress - 1))
+    }
+
+    /// Wait out [`Self::network_resume_delay`]; whether to resume.
+    async fn resume_after_failure(&mut self, on_disk: u64) -> bool {
+        match self.network_resume_delay(on_disk) {
+            Some(delay) => {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                true
+            }
+            None => false,
+        }
     }
 
     fn record_stall(&mut self, label: &str, on_disk: u64) -> WorkerResult<()> {
@@ -1357,7 +1380,9 @@ async fn download_file_inner(
 ) -> WorkerResult<Option<String>> {
     let mut expected_size = expected_size;
     let mut restarted_after_416 = false;
-    let mut resume = DownloadResumeState::new(!context.fresh_download)?;
+    // A fresh download discards any earlier partial first, so every byte a resume below continues
+    // from was written by this download.
+    let mut resume = DownloadResumeState::new()?;
     if context.fresh_download {
         let removed_bytes = remove_incomplete_download(dest, expected_size).await?;
         if removed_bytes > 0 {
@@ -1376,10 +1401,15 @@ async fn download_file_inner(
         {
             return Ok(None);
         }
+        resume.attempt_started(existing_bytes);
         let mut response = match transport.send(context, url, existing_bytes).await {
             Ok(response) => response,
-            Err(_) if resume.take_network_resume(existing_bytes) => continue,
-            Err(error) => return Err(error),
+            Err(error) => {
+                if resume.resume_after_failure(existing_bytes).await {
+                    continue;
+                }
+                return Err(error);
+            }
         };
         let status = response.status();
         if status == StatusCode::RANGE_NOT_SATISFIABLE && existing_bytes > 0 {
@@ -1549,11 +1579,11 @@ async fn download_file_inner(
                 if written == expected {
                     return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
                 }
-                if written < expected && resume.take_network_resume(written) {
+                if written < expected && resume.resume_after_failure(written).await {
                     continue;
                 }
             }
-            if expected_size.is_none() && resume.take_network_resume(written) {
+            if expected_size.is_none() && resume.resume_after_failure(written).await {
                 continue;
             }
             return Err(error);
@@ -1568,7 +1598,7 @@ async fn download_file_inner(
             if written == expected {
                 return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
             }
-            if written < expected && resume.take_network_resume(written) {
+            if written < expected && resume.resume_after_failure(written).await {
                 continue;
             }
             if written > expected {
@@ -3464,6 +3494,16 @@ mod atomic_cache_publication_tests {
     }
 
     async fn publish_fixture(target: &Path, url: &str, bytes: &[u8]) -> WorkerResult<PathBuf> {
+        publish_fixture_with(target, url, bytes, false).await
+    }
+
+    /// [`publish_fixture`] as a `downloadAction: "fresh"` job (`fresh_download`) or not.
+    async fn publish_fixture_with(
+        target: &Path,
+        url: &str,
+        bytes: &[u8],
+        fresh_download: bool,
+    ) -> WorkerResult<PathBuf> {
         let settings = test_settings(target.parent().expect("target parent").to_path_buf());
         let api = ApiClient::new(&settings);
         let client = reqwest::Client::builder()
@@ -3476,7 +3516,7 @@ mod atomic_cache_publication_tests {
             settings: &settings,
             job_id: "sc-21689-fixture",
             cancel_message: "fixture canceled",
-            fresh_download: false,
+            fresh_download,
         };
         ensure_cached_file_verified_atomically(
             &context,
@@ -3673,10 +3713,15 @@ mod atomic_cache_publication_tests {
         let target = dir.path().join("model-00001-of-00002.safetensors");
         let bytes = vec![7_u8; 4096];
         let (url, connections, server) = dropping_server(bytes.clone(), 0).await;
+        let started = std::time::Instant::now();
         let error = publish_fixture(&target, &url, &bytes)
             .await
             .expect_err("a source that never sends a byte is refused")
             .to_string();
+        // Each resume after a failure that added nothing waited out the backoff (1, 2 and 4
+        // units; a unit is 1 ms in tests).
+        let unit = DownloadResumeState::new().unwrap().network_backoff;
+        assert!(started.elapsed() >= unit * 7, "{:?}", started.elapsed());
         assert_eq!(
             connections.load(std::sync::atomic::Ordering::SeqCst),
             1 + MAX_NETWORK_RESUMES_WITHOUT_PROGRESS as usize,
@@ -3688,6 +3733,62 @@ mod atomic_cache_publication_tests {
         );
         assert!(!target.exists());
         server.abort();
+    }
+
+    /// A `downloadAction: "fresh"` download whose connection drops mid-body again and again
+    /// resumes its own bytes and completes, and never continues the partial left before it
+    /// started: that one holds wrong bytes, so continuing it would fail the digest check.
+    #[tokio::test]
+    async fn a_fresh_download_resumes_its_own_bytes_but_not_an_earlier_partial() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        tokio::fs::write(partial_download_path(&target), vec![b'x'; 20 * 1024])
+            .await
+            .expect("seed an earlier partial");
+        let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
+        publish_fixture_with(&target, &url, &bytes, true)
+            .await
+            .expect("the fresh download resumed its own bytes and verified");
+        assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
+        let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        server.abort();
+    }
+
+    /// The resume schedule at its real scale: no wait after a failure that added bytes; 1 s, 2 s
+    /// and 4 s before the first three resumes in a row that added none; then it gives up. Bytes
+    /// added reset it.
+    #[test]
+    fn the_network_resume_backoff_doubles_and_is_bounded() {
+        let mut resume = DownloadResumeState::new().unwrap();
+        resume.network_backoff = NETWORK_RESUME_BACKOFF;
+        resume.attempt_started(0);
+        assert_eq!(resume.network_resume_delay(100), Some(Duration::ZERO));
+        let seconds = |resume: &mut DownloadResumeState, on_disk| {
+            resume.attempt_started(on_disk);
+            resume
+                .network_resume_delay(on_disk)
+                .map(|delay| delay.as_secs())
+        };
+        assert_eq!(seconds(&mut resume, 100), Some(1));
+        assert_eq!(seconds(&mut resume, 100), Some(2));
+        assert_eq!(seconds(&mut resume, 100), Some(4));
+        assert_eq!(
+            seconds(&mut resume, 100),
+            None,
+            "three in a row is the bound"
+        );
+        let mut resume = DownloadResumeState::new().unwrap();
+        resume.network_backoff = NETWORK_RESUME_BACKOFF;
+        assert_eq!(seconds(&mut resume, 100), Some(1));
+        resume.attempt_started(100);
+        assert_eq!(resume.network_resume_delay(200), Some(Duration::ZERO));
+        assert_eq!(
+            seconds(&mut resume, 200),
+            Some(1),
+            "progress reset the backoff"
+        );
     }
 
     /// Required fixture: an interrupted transfer resumes from the durable partial
