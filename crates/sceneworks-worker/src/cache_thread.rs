@@ -919,7 +919,7 @@ fn release_cuda_backend_cache_after_evict() {
 }
 
 // Ordinary unit seams own no CUDA/Metal allocations and must not initialize a device.
-#[cfg(any(test, all(not(target_os = "macos"), not(feature = "backend-candle"))))]
+#[cfg(any(test, not(native_lane)))]
 pub(crate) fn release_backend_cache_after_evict() {}
 
 #[cfg(test)]
