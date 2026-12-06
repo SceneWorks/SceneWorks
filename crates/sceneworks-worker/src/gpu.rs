@@ -731,43 +731,6 @@ pub(crate) async fn gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSna
     .await
 }
 
-#[cfg(test)]
-mod utilization_eviction_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn eviction_invalidates_the_old_budget_and_preserves_other_devices() {
-        let gpu_id = "llm-eviction-test";
-        let other_id = "llm-eviction-other-device";
-        let cache = GPU_UTILIZATION_CACHE.get_or_init(Default::default);
-        let snapshot = |free| WorkerUtilizationSnapshot {
-            memory_total_mb: Some(98_000),
-            memory_used_mb: Some(98_000 - free),
-            memory_free_mb: Some(free),
-            gpu_load_percent: Some(0.0),
-        };
-        {
-            let mut entries = cache.lock().await;
-            entries.insert(gpu_id.to_owned(), (Instant::now(), Some(snapshot(35_000))));
-            entries.insert(
-                other_id.to_owned(),
-                (Instant::now(), Some(snapshot(35_000))),
-            );
-        }
-        invalidate_gpu_utilization(gpu_id).await;
-        let refreshed =
-            cached_gpu_utilization_with(gpu_id, cache, Duration::from_secs(60), |_| async {
-                Some(snapshot(90_000))
-            })
-            .await;
-        assert_eq!(refreshed, Some(snapshot(90_000)));
-        let mut entries = cache.lock().await;
-        assert_eq!(entries[other_id].1, Some(snapshot(35_000)));
-        entries.remove(gpu_id);
-        entries.remove(other_id);
-    }
-}
-
 async fn query_gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSnapshot> {
     // The Apple-Silicon `mlx` worker has no nvidia-smi to query; read its
     // unified-memory + GPU load from IOKit instead (epic 3018) so the dashboard
@@ -1693,5 +1656,42 @@ mod bounded_probe_tests {
                 .stdout,
             b"137438953472"
         );
+    }
+}
+
+#[cfg(test)]
+mod utilization_eviction_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn eviction_invalidates_the_old_budget_and_preserves_other_devices() {
+        let gpu_id = "llm-eviction-test";
+        let other_id = "llm-eviction-other-device";
+        let cache = GPU_UTILIZATION_CACHE.get_or_init(Default::default);
+        let snapshot = |free| WorkerUtilizationSnapshot {
+            memory_total_mb: Some(98_000),
+            memory_used_mb: Some(98_000 - free),
+            memory_free_mb: Some(free),
+            gpu_load_percent: Some(0.0),
+        };
+        {
+            let mut entries = cache.lock().await;
+            entries.insert(gpu_id.to_owned(), (Instant::now(), Some(snapshot(35_000))));
+            entries.insert(
+                other_id.to_owned(),
+                (Instant::now(), Some(snapshot(35_000))),
+            );
+        }
+        invalidate_gpu_utilization(gpu_id).await;
+        let refreshed =
+            cached_gpu_utilization_with(gpu_id, cache, Duration::from_secs(60), |_| async {
+                Some(snapshot(90_000))
+            })
+            .await;
+        assert_eq!(refreshed, Some(snapshot(90_000)));
+        let mut entries = cache.lock().await;
+        assert_eq!(entries[other_id].1, Some(snapshot(35_000)));
+        entries.remove(gpu_id);
+        entries.remove(other_id);
     }
 }
