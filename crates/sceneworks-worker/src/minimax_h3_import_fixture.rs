@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(native_lane)]
 use crate::inference_runtime as platform_runtime;
 use serde_json::{json, Map, Value};
 
