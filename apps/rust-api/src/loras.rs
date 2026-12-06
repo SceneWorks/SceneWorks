@@ -1039,6 +1039,33 @@ pub(crate) fn normalize_lora_entry(
                 && lora_is_huggingface(&lora_snapshot),
         ),
     );
+    // Record LoRA weight size on the catalog entry (SW-7418 / E2): preserve an explicit manifest
+    // or source sizeBytes, or record the installed adapter file size when present on disk. Never
+    // invent a size when absent so admission treats unrecorded overlays as unpriced.
+    let recorded_size = object
+        .get("sizeBytes")
+        .and_then(Value::as_u64)
+        .filter(|size| *size > 0)
+        .or_else(|| {
+            object
+                .get("source")
+                .and_then(Value::as_object)
+                .and_then(|source| source.get("sizeBytes"))
+                .and_then(Value::as_u64)
+                .filter(|size| *size > 0)
+        })
+        .or_else(|| {
+            if install_state == "installed" {
+                installed_path
+                    .as_deref()
+                    .and_then(sceneworks_core::safetensors::safetensors_dir_size_bytes)
+            } else {
+                None
+            }
+        });
+    if let Some(size_bytes) = recorded_size {
+        object.insert("sizeBytes".to_owned(), json!(size_bytes));
+    }
     Ok(lora)
 }
 
@@ -1893,6 +1920,25 @@ pub(crate) fn validate_lora_specs_for_model_in_mode(
                     normalized_lora["baseModelManifestEntry"] =
                         Value::Object(base_manifest.clone());
                 }
+            }
+        }
+        // Forward the catalog record's recorded size onto the normalized job LoRA entry so
+        // minimum-memory admission adds the adapter's recorded size without touching model files
+        // (SW-7418 / E2 / AC3). When absent on the catalog record, leave it absent (unpriced).
+        if let Some(size_bytes) = lora
+            .get("sizeBytes")
+            .and_then(Value::as_u64)
+            .filter(|size| *size > 0)
+            .or_else(|| {
+                lora.pointer("/source/sizeBytes")
+                    .and_then(Value::as_u64)
+                    .filter(|size| *size > 0)
+            })
+        {
+            normalized_lora["sizeBytes"] = json!(size_bytes);
+        } else if catalog_backed {
+            if let Some(object) = normalized_lora.as_object_mut() {
+                object.remove("sizeBytes");
             }
         }
         normalized_loras.push(normalized_lora);

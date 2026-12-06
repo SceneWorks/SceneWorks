@@ -77,17 +77,34 @@ still hold those concepts. The generated matrix does not: a cell's `state` is no
 the evidence bundle, the provider closure ledger, the rung-4 survey artifacts and the Cargo pin have
 all left `SOURCE_PATHS`. Read `docs/generated/memory-matrix.md` for what the artifact claims today.
 
-**Fitted curves layer AHEAD of anchor derivation, and their absence costs nothing (epic 22505
-feature-end fix round, AT2/E5).** Where a retained fitted per-phase curve covers a request exactly
-— the video curve bundle, or a manifest's measured phase curves inside their hull — the admission
-path prices from the curve first and the anchor derivation is never consulted; the anchor law is
-the second layer, and the phase-blind floor the third. The curves are a PRECISION layer, not an
-obligation: they are validation-only in the specific sense that nothing anywhere requires them to
-be refreshed — a pin bump, a loader change or a catalog edit that stales or removes a curve simply
-drops that lane to the anchor derivation (or the floor), which admits on its own terms. No gate,
-check or campaign is owed to keep a curve current, and a lane that never had one is not missing
-anything: the anchor + analytic derivation is the complete, self-sufficient admission basis, and a
-curve on top of it only tightens estimates where one happens to be retained.
+**Two-anchor derivation (SW-7418 / MMA-2, E1, E2, D1–D5).** Every image and video model quant
+carries up to two measured anchors in `config/memory-anchors.json` — `resident` (no memory
+optimization engaged, or `staged_residency` alone on an unconditionally-staging lane) and
+`optimized` (every equivalent memory-saving measure the engine implements engaged) — together with
+the model quant's `componentBytes` (including `modeComponentBytes` for mode-only components),
+`architectureFacts`, and `implementedMeasures`. Runtime admission reads only the packaged store and
+the request record, never model files on disk:
+
+- **Minimum memory:** The `optimized` anchor's measured peak, scaled for request geometry, batch,
+  cross-mode component bytes/activations, and recorded overlay (LoRA/import) size. When the
+  `optimized` anchor has not yet been captured, the D5 interim minimum derives from the model
+  quant's derivable `resident` or lane-default anchor (`basis: anchor_derived`); a cell outside the
+  derivable domain reports `basis: none`.
+- **Partly optimized compositions:** When both `resident` and `optimized` anchors exist, any partly
+  optimized composition derives between them by scaling both anchors to the request geometry and
+  interpolating each phase's gap using the model quant's `componentBytes` and `architectureFacts`,
+  bounded strictly between the two anchor peaks.
+- **Cross-mode derivation:** Every job mode of a model quant (such as `edit_image` from
+  `text_to_image` anchors, or `image_to_video` from `text_to_video` anchors) derives from the model
+  quant's anchors by adding `modeComponentBytes[mode]` and mode-encoder activations rather than
+  requiring separate per-mode captures.
+- **Report, never gate:** The resident-derived vs measured optimized gap is published in
+  `docs/generated/memory-matrix.md` as an advisory report and never gates CI. Loader-closure
+  digests (`source.loaderClosureDigest`) are advisory provenance only (E7): no check reads currency
+  or stale reasons, and a pin bump changes no minimum.
+
+Where a retained fitted per-phase curve covers a request exactly — such as the video curve bundle —
+it remains a precision layer ahead of single-anchor derivation, never an obligation or CI gate.
 
 **Provenance is stamped once, not per row (sc-16268).** The revision pair belongs to the document,
 so it lives in `generatedFrom` and nowhere else. Cells carry no `evidenceRevision`: it held the same

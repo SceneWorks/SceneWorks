@@ -448,6 +448,11 @@ pub(crate) async fn run_lora_import_job(
         // ingested by URL stops being described more poorly than the same adapter dropped in as a
         // file. `or_insert` semantics: anything already recorded wins.
         apply_adapter_metadata_to_manifest_entry(&mut manifest_entry, &adapter_metadata);
+        // Record the imported adapter's total safetensors size on the manifest entry so
+        // minimum-memory admission can price the LoRA overlay without scanning disk (SW-7418 / E2).
+        if let Some(size_bytes) = sceneworks_core::safetensors::safetensors_dir_size_bytes(&target_dir) {
+            manifest_entry.insert("sizeBytes".to_owned(), json!(size_bytes));
+        }
         let manifest_path = lora_manifest_target(settings, &job.payload)?;
         upsert_manifest_entry(&manifest_path, "loras", manifest_entry).await?;
     }

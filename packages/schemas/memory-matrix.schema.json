@@ -439,6 +439,50 @@
         "type": "array",
         "items": { "type": "string", "minLength": 1 }
       }
+    },
+    "modelQuantMinimums": {
+      "description": "Two-anchor minimum memory summary per catalog image/video model quant (SW-7418 / MMA-2, E1). Publishes both anchors (resident and optimized), the minimum bytes matching MemoryAnchorStore::cell_minimum byte-for-byte, basis (measured, anchor_derived, or none), source, and the advisory resident-derived vs measured optimized gap report.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "modelQuantId",
+          "modelId",
+          "modality",
+          "backend",
+          "tier",
+          "transformerVariant",
+          "decoder",
+          "residentAnchorId",
+          "residentPeakBytes",
+          "optimizedAnchorId",
+          "optimizedPeakBytes",
+          "minimumBytes",
+          "minimumBasis",
+          "minimumSource",
+          "residentDerivedOptimizedBytes",
+          "residentDerivedGapBytes"
+        ],
+        "properties": {
+          "modelQuantId": { "type": "string", "minLength": 1 },
+          "modelId": { "type": "string", "minLength": 1 },
+          "modality": { "$ref": "#/$defs/modality" },
+          "backend": { "$ref": "#/$defs/backend" },
+          "tier": { "type": "string", "minLength": 1 },
+          "transformerVariant": { "type": ["string", "null"] },
+          "decoder": { "type": ["string", "null"] },
+          "residentAnchorId": { "type": ["string", "null"] },
+          "residentPeakBytes": { "type": ["integer", "null"], "minimum": 1 },
+          "optimizedAnchorId": { "type": ["string", "null"] },
+          "optimizedPeakBytes": { "type": ["integer", "null"], "minimum": 1 },
+          "minimumBytes": { "type": ["integer", "null"], "minimum": 1 },
+          "minimumBasis": { "enum": ["measured", "anchor_derived", "none"] },
+          "minimumSource": { "type": ["string", "null"] },
+          "residentDerivedOptimizedBytes": { "type": ["integer", "null"], "minimum": 1 },
+          "residentDerivedGapBytes": { "type": ["integer", "null"] }
+        }
+      }
     }
   }
 }

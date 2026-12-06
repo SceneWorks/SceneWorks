@@ -499,11 +499,14 @@ mod tests {
         let expected: Vec<(String, Option<String>)> = [
             ("bf16", None),
             ("bf16", Some("optimized")),
+            ("bf16", Some("resident")),
             ("q4", None),
             ("q4", Some("lora")),
             ("q4", Some("optimized")),
+            ("q4", Some("resident")),
             ("q8", None),
             ("q8", Some("optimized")),
+            ("q8", Some("resident")),
         ]
         .into_iter()
         .map(|(tier, regime)| (tier.to_owned(), regime.map(str::to_owned)))

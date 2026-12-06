@@ -1,60 +1,72 @@
-//! Measured memory anchors and the analytic peak derivation built on them (sc-22507, epic 22505).
+//! Measured memory anchors and the two-anchor peak derivation built on them (`SW-7418` / `MMA-2`,
+//! superseding the single-anchor rule of sc-22507 / epic 22505).
 //!
-//! One anchor per `(model, quant tier, backend lane)` carries the measured per-phase peak
-//! decomposition of a single retained calibration render. Everything else is derived analytically.
-//! For the VIDEO lane (LTX-2.5 on MLX): activation terms scale linearly in latent tokens
-//! (`area x latent frames`), decode scales in output voxels, attention transients are bounded by
-//! the declared rung parameters, and bounded regimes (tiled decode, windowed transformer
-//! residency, deferred materialization) substitute architecture-bounded terms for the anchored
-//! ones. For the IMAGE lanes (candle and MLX alike) there is exactly one law and no fitted
-//! coefficient (sc-22663, epic 22657 E3): per phase, the residue is the anchor's measured peak
-//! minus the component bytes resident in that phase under the anchor's regime; the request's
-//! regime re-adds its own resident components and scales the residues by architecture facts and
-//! geometry — see the *Image derivation law* section and [`MemoryAnchor::derive_phase_peaks`].
-//! This replaces grid measurement: a request at a `(geometry, frames)` cell that was never
-//! measured is admitted from the derived estimate.
+//! # The two-anchor rule
 //!
-//! The store is checked in at `config/memory-anchors.json` and is validated against the immutable
-//! retained evidence it was extracted from (`PACKAGED_MEMORY_ANCHOR_SOURCES`): every anchor's
-//! source file must hash to the recorded digest and the anchor's phase bytes must equal the source
-//! record's measured values byte-for-byte, so the store cannot drift from the corpus it cites.
+//! Memory evidence is **two measured anchors per model quant** (`(model, quant tier, backend lane,
+//! transformer variant, decoder)`):
+//!
+//! * **Resident anchor** ([`AnchorRole::Resident`]) — measured per-phase peaks with no memory
+//!   optimization engaged (or the staged composition for an engine that unconditionally stages
+//!   every request, e.g. MLX `minimax_h3_image`).
+//! * **Optimized anchor** ([`AnchorRole::Optimized`]) — measured per-phase peaks with every
+//!   equivalent memory measure the engine implements for that model quant engaged at once. Where
+//!   the engine implements no equivalent measure, one capture serves as both anchors
+//!   ([`AnchorRole::ResidentAndOptimized`]).
+//!
+//! Every partly optimized composition between the two anchors is **derived** from both anchors
+//! ([`ModelQuantAnchors::derive_between_anchors`]): starting from the resident anchor, each
+//! bounded measure the composition engages takes its measured share from the optimized anchor in
+//! place of a single-anchor architecture bound, so derived peaks lie between the two anchors at
+//! the same geometry.
+//!
+//! Every request geometry and every job mode of a model quant is **derived**, never measured on a
+//! grid:
+//!
+//! * **Request geometry** scales from the model quant's optimized anchor
+//!   ([`MemoryAnchor::scale_optimized_image_peak`], [`MemoryAnchor::scale_optimized_video_peak`]):
+//!   bounded terms (transformer window, decode tile, attention chunk) stay fixed at the anchor's
+//!   measured level, while geometry-dependent terms (latents, conditioning tokens, references,
+//!   decode output buffers) scale to the requested canvas/frames/batch.
+//! * **Job mode** is derived from the model quant's anchors rather than refused across mode: extra
+//!   conditioning (edit references, start frames) scales as geometry, and mode-only components
+//!   add their recorded [`MemoryAnchor::mode_component_bytes`] plus activations from
+//!   [`MemoryAnchor::architecture_facts`], stamped `anchor_derived`.
+//! * **Interim minimums (D5)** — before the measurement campaign completes a model quant's
+//!   optimized anchor, a derivable resident or Candle lane-default staged anchor
+//!   ([`AnchorRole::Interim`]) derives the optimized composition from the row's own recorded
+//!   [`MemoryAnchor::component_bytes`] and [`MemoryAnchor::architecture_facts`], with zero model
+//!   files read at runtime.
+//!
+//! # Store integrity and runtime trust (E7)
+//!
+//! The store is checked in at `config/memory-anchors.json` and validated against the immutable
+//! retained evidence it cites (`PACKAGED_MEMORY_ANCHOR_SOURCES`): every anchor's source file must
+//! hash to the recorded digest and its phase peaks must match the source record byte-for-byte.
+//! Every image and video anchor row carries its own `modelQuantId`, `anchorRole`,
+//! `componentBytes` (including `modeComponentBytes` for mode-only components), and
+//! `architectureFacts`, so admission never touches model files on disk.
+//!
+//! Runtime lookups NEVER consult loader-closure digests, currency, `is_current`, or stale reasons
+//! (E7): a pin bump changes no minimum. Staleness is advisory tooling provenance for capture
+//! campaigns only.
 //!
 //! Like `video_memory_curves`, this module deliberately has no `gen-core` dependency; worker lanes
 //! translate their own backend/rung/load-shape types at the edge.
 //!
-//! # Catalog coverage (sc-22510)
+//! # Catalog coverage and validated domain
 //!
-//! The store spans the WHOLE routing catalog, image and video, both backend lanes, and it has
-//! exactly two kinds of row: a measured [`MemoryAnchor`], or an explicit [`AnalyticOnlyEntry`] for
-//! a `(model, tier, backend lane)` the retained evidence cannot anchor. There is no third state —
-//! an unclassified cell is a defect, not a silence — and a cell is classified exactly once.
-//! `scripts/extract-memory-anchors.mjs` writes both halves from the retained corpora; its test
-//! holds the catalog-coverage and determinism assertions, which need the routing catalog this
-//! crate cannot see.
+//! The store spans the WHOLE routing catalog, image and video, both backend lanes, and every
+//! catalog cell is classified either by a measured [`MemoryAnchor`] or an explicit
+//! [`AnalyticOnlyEntry`]. An anchor's model-quant identity is `(model, tier, backend lane,
+//! transformer variant, decoder)`: a request on a different transformer variant or decoder is a
+//! different model quant and is not derivable without an explicit component-delta row.
 //!
-//! Because the store is no longer one corpus, the pipeline axes and the output rate are OPTIONAL:
-//! an image capture states no transformer variant, decoder or fps. Both are bound to the source
-//! record in BOTH directions, and an axis-free anchor answers no variant-keyed lookup.
-//!
-//! # Validated domain
-//!
-//! An anchor's identity cell is `(model, tier, backend lane, transformer variant, decoder)` — the
-//! same pipeline axes the fitted curves key on. A request whose variant/decoder differ from the
-//! anchor's is NOT derivable: the retained corpus contains no dev-vs-distilled pair at a common
-//! regime, so the variant effect is unmeasurable from this evidence and must not be assumed away.
-//!
-//! An anchor's own measured REGIME is equally load-bearing. A phase that reuses the anchor's
-//! measured intercept requires the anchor to have been measured in that phase's unbounded regime;
-//! a phase priced by an architecture bound ([`COND_DEFERRED_BOUND_BYTES`],
-//! [`DENOISE_WINDOWED_BASE_BYTES`], [`decode_tiled_bound_bytes`]) does not touch the anchor at all.
-//! `derive_video_phase_peaks` enforces exactly that and returns `None` (fail open to the caller's
-//! floor) otherwise — a deferred-measured conditioning intercept applied to an eager request would
-//! under-estimate by the entire transformer residency.
-//!
-//! The retained LTX-2.5 MLX corpus measures frames at 145 and 449 only (fps 24 and 30). The frames
-//! term is therefore validated downward from f449 to f145 on `bf16 dev/diffvae` and nowhere else;
-//! every other cell's independent evidence varies AREA at f145. Frame extrapolation above f449 is
-//! architecture-justified (latent frames are affine in frames), not corpus-validated.
+//! Legacy single-anchor laws ([`MemoryAnchor::derive_phase_peaks`],
+//! [`MemoryAnchor::derive_video_phase_peaks`], [`MemoryAnchor::derive_image_phase_peaks`],
+//! [`MemoryAnchor::derive_mlx_image_phase_peaks`]) remain available for D5 interim derivation and
+//! existing lane callers; their regime guards still prevent an unbounded request from being priced
+//! from a bounded single anchor.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -2572,11 +2584,55 @@ pub struct AnchorMeasuredRegime {
     pub attention_chunked: bool,
 }
 
+/// Explicit two-anchor role of one [`MemoryAnchor`] row (`SW-7418` / `MMA-2`, `E1`).
+///
+/// Every packaged image and video row declares its role so no row can stand in for the other
+/// anchor:
+/// * `Resident` — measured peak with no memory optimization engaged (or staged for an
+///   always-staging engine such as MLX `minimax_h3_image`).
+/// * `Optimized` — measured peak with every equivalent measure the engine implements engaged at
+///   once.
+/// * `ResidentAndOptimized` — engine implements no equivalent measure, so one capture is both
+///   anchors.
+/// * `Interim` — Candle lane-default staged capture (or other partial capture), retained as a D5
+///   interim derivation source and explicitly neither of the two anchors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorRole {
+    Resident,
+    Optimized,
+    ResidentAndOptimized,
+    Interim,
+}
+
+impl AnchorRole {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Resident => "resident",
+            Self::Optimized => "optimized",
+            Self::ResidentAndOptimized => "resident_and_optimized",
+            Self::Interim => "interim",
+        }
+    }
+
+    pub const fn is_resident(self) -> bool {
+        matches!(self, Self::Resident | Self::ResidentAndOptimized)
+    }
+
+    pub const fn is_optimized(self) -> bool {
+        matches!(self, Self::Optimized | Self::ResidentAndOptimized)
+    }
+}
+
 /// One measured anchor: identity plus the peak decomposition of exactly one retained render.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryAnchor {
     pub id: String,
+    /// Canonical model-quant identity (`<modelId>:<backend>:<tier>[:<variant>:<decoder>]`,
+    /// `SW-7418` / `MMA-2`). Written on every packaged image and video anchor row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_quant_id: Option<String>,
     pub model_id: String,
     /// Catalog family of `model_id`, carried for diagnostics and for the anchor-extraction receipt.
     ///
@@ -2605,12 +2661,21 @@ pub struct MemoryAnchor {
     /// not a wildcard — because a record that never named a variant cannot certify one.
     pub transformer_variant: Option<Ltx25TransformerVariant>,
     pub decoder: Option<Ltx25Decoder>,
-    /// SW-F363: which regime anchor of its cell this row is. `None` on every
-    /// [`MemoryAnchorStore::anchors`] row (the cell's derivation anchor) and `Some` on every
-    /// [`MemoryAnchorStore::regime_anchors`] row; bound to the source record's
-    /// `target.anchorRegime` in both directions by [`validate_anchor`].
+    /// SW-F363 / SW-7418: which regime slot of its cell this row occupies in `regimeAnchors`.
+    /// `None` on every [`MemoryAnchorStore::anchors`] row and `Some` on every
+    /// [`MemoryAnchorStore::regime_anchors`] row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regime: Option<AnchorRegime>,
+    /// Explicit two-anchor role (`SW-7418` / `MMA-2`, `E1`), marking whether this row is the
+    /// model quant's resident anchor, optimized anchor, both (no measures implemented), or a D5
+    /// interim capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_role: Option<AnchorRole>,
+    /// Equivalent measures implemented by the engine for this model quant (`SW-7418` / `MMA-2`),
+    /// used by D5 interim derivation so a model quant missing its optimized anchor derives only
+    /// the measures its engine actually implements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implemented_measures: Option<AnchorMeasuredRegime>,
     pub mode: String,
     /// The anchor was measured overlay-free; a future overlay anchor is a new row, never a reuse.
     pub overlay: Option<String>,
@@ -2646,16 +2711,19 @@ pub struct MemoryAnchor {
     /// own retained evidence, never a blanket switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underived_reason: Option<String>,
-    /// The resident byte size of the measured model's components at the anchor's tier
-    /// (sc-22663), when the retained record states them. The derivation law takes components as
-    /// an explicit argument — the worker supplies the live contract's asset facts — so this field
-    /// is a carried fact for readers and for a future extractor that can read a record's contract
-    /// snapshot, not a prerequisite: today's retained records state no component bytes and every
-    /// packaged row is `None`.
+    /// Resident byte sizes of the model quant's core components (`conditioning`, `transformer`,
+    /// `decoder`) at the row's tier (`SW-7418` / `MMA-2`, `E1`). Populated on every packaged
+    /// image and video anchor row so runtime derivation needs zero model-file reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_bytes: Option<ComponentBytes>,
-    /// Architecture facts of the model quant (`SW-7417`, `E1`), carried on the anchor row so the
-    /// minimum-memory admission seam can scale the anchor without reading model files on disk.
+    /// Additional bytes for components loaded only by specific job modes beyond the anchor's base
+    /// mode (e.g. `edit_image` VAE/vision encoder, `image_to_video` VAE encoder; `SW-7418` /
+    /// `MMA-2`, `E2`). Added when deriving another mode of the same model quant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_component_bytes: Option<BTreeMap<String, u64>>,
+    /// Architecture facts of the model quant (`SW-7417`, `SW-7418`, `E1`), carried on every
+    /// packaged image and video anchor row so admission scales geometry, partly optimized
+    /// compositions, and cross-mode requests without reading model files on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture_facts: Option<ArchitectureFacts>,
     /// The provider contract classifies `staged_residency` STRUCTURALLY NOT APPLICABLE on this
@@ -3436,14 +3504,103 @@ fn validate_anchor_with_sources(
             != decoder_key_opt(anchor.decoder)
         || str_at(record, "calibrationFingerprint").as_deref()
             != Some(anchor.source.calibration_fingerprint.as_str())
-        // SW-F363: both directions, like the pipeline axes — a regime capture cannot anchor a
-        // cell's derivation row, and a base capture cannot be filed as a regime.
-        || str_at(target, "anchorRegime").as_deref() != anchor.regime.map(AnchorRegime::as_key)
     {
         return Err(format!(
             "memory anchor {} identity disagrees with its source record {}",
             anchor.id, anchor.source.record_id
         ));
+    }
+    // SW-F363 / SW-7418: when the source record explicitly carries `target.anchorRegime`, bind it
+    // in both directions. When the source record predates `target.anchorRegime` (a promoted
+    // historical resident or fully optimized capture under E1), `store.anchors` rows keep
+    // `regime = None` while promoted `store.regime_anchors` rows may carry `Some(Resident)` or
+    // `Some(Optimized)` provided their measured regime is consistent with the promoted slot.
+    let record_regime = str_at(target, "anchorRegime");
+    if let Some(ref rec_regime) = record_regime {
+        if anchor.regime.map(AnchorRegime::as_key) != Some(rec_regime.as_str()) {
+            return Err(format!(
+                "memory anchor {} identity disagrees with its source record {}",
+                anchor.id, anchor.source.record_id
+            ));
+        }
+    } else if let Some(promoted_regime) = anchor.regime {
+        if !anchor.id.starts_with("regime:") {
+            return Err(format!(
+                "memory anchor {} identity disagrees with its source record {}",
+                anchor.id, anchor.source.record_id
+            ));
+        }
+        match promoted_regime {
+            AnchorRegime::Resident => {
+                let valid_resident = !anchor.measured_regime.decode_tiled
+                    && !anchor.measured_regime.attention_chunked
+                    && !anchor.measured_regime.transformer_windowed
+                    && (!anchor.measured_regime.staged
+                        || anchor.staged_residency_unconditional
+                        || anchor.staged_residency_structurally_not_applicable);
+                if !valid_resident {
+                    return Err(format!(
+                        "memory anchor {} identity disagrees with its source record {}",
+                        anchor.id, anchor.source.record_id
+                    ));
+                }
+            }
+            AnchorRegime::Optimized => {
+                let any_engaged = anchor.measured_regime.staged
+                    || anchor.measured_regime.decode_tiled
+                    || anchor.measured_regime.attention_chunked
+                    || anchor.measured_regime.transformer_windowed;
+                if !any_engaged {
+                    return Err(format!(
+                        "memory anchor {} identity disagrees with its source record {}",
+                        anchor.id, anchor.source.record_id
+                    ));
+                }
+            }
+            AnchorRegime::Lora => {
+                return Err(format!(
+                    "memory anchor {} identity disagrees with its source record {}",
+                    anchor.id, anchor.source.record_id
+                ));
+            }
+        }
+    }
+    if let Some(ref quant_id) = anchor.model_quant_id {
+        let expected = anchor.canonical_model_quant_id();
+        if quant_id != &expected {
+            return Err(format!(
+                "memory anchor {} modelQuantId {quant_id} disagrees with canonical identity {expected}",
+                anchor.id
+            ));
+        }
+    }
+    if let Some(role) = anchor.anchor_role {
+        if role.is_resident() {
+            let valid_resident = !anchor.measured_regime.decode_tiled
+                && !anchor.measured_regime.attention_chunked
+                && !anchor.measured_regime.transformer_windowed
+                && (!anchor.measured_regime.staged
+                    || anchor.staged_residency_unconditional
+                    || anchor.staged_residency_structurally_not_applicable);
+            if !valid_resident {
+                return Err(format!(
+                    "memory anchor {} declares role {} but measured regime {:?} is not resident",
+                    anchor.id,
+                    role.as_key(),
+                    anchor.measured_regime
+                ));
+            }
+        }
+    }
+    if let Some(ref mode_components) = anchor.mode_component_bytes {
+        for (mode_key, &bytes) in mode_components {
+            if mode_key.trim().is_empty() || bytes == 0 {
+                return Err(format!(
+                    "memory anchor {} declares invalid modeComponentBytes entry ({mode_key:?}: {bytes})",
+                    anchor.id
+                ));
+            }
+        }
     }
     let load_shape_key = match anchor.load_shape {
         AnchorLoadShape::EagerMaterialization => "eager_materialization",
@@ -3967,11 +4124,12 @@ impl MemoryAnchorStore {
         })
     }
 
-    /// Two-anchor lookup for one model quant (`SW-7417`, `E1`, `D5`, `E7`).
+    /// Two-anchor lookup for one model quant (`SW-7417`, `SW-7418`, `E1`, `D5`, `E7`).
     ///
     /// Reads both `regime_anchors` and `anchors`, never crosses transformer-variant / decoder
-    /// axes, skips overlay/reference rows, and NEVER consults loader-closure digests or currency
-    /// (`E7`).
+    /// axes, skips overlay/LoRA rows, and NEVER consults loader-closure digests or currency
+    /// (`E7`). Respects explicit [`AnchorRole`] annotations so no row can stand in for the other
+    /// anchor.
     pub fn anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
         let matches_quant = |anchor: &MemoryAnchor| {
             anchor.model_id == key.model_id
@@ -3980,31 +4138,37 @@ impl MemoryAnchorStore {
                 && anchor.transformer_variant == key.transformer_variant
                 && anchor.decoder == key.decoder
                 && anchor.overlay.is_none()
-                && anchor.reference_count == 0
+                && anchor.regime != Some(AnchorRegime::Lora)
         };
 
-        let is_fully_optimized = |anchor: &MemoryAnchor| {
-            anchor.regime == Some(AnchorRegime::Optimized)
-                || (anchor.measured_regime.decode_tiled
-                    && anchor.measured_regime.transformer_windowed
-                    && anchor.measured_regime.attention_chunked
-                    && anchor.measured_regime.staged)
+        let is_fully_optimized = |anchor: &MemoryAnchor| match anchor.anchor_role {
+            Some(role) => role.is_optimized(),
+            None => {
+                anchor.regime == Some(AnchorRegime::Optimized)
+                    || (anchor.measured_regime.decode_tiled
+                        && anchor.measured_regime.transformer_windowed
+                        && anchor.measured_regime.attention_chunked
+                        && anchor.measured_regime.staged)
+            }
         };
 
-        let is_true_resident = |anchor: &MemoryAnchor| {
-            anchor.regime == Some(AnchorRegime::Resident)
-                || (!anchor.measured_regime.decode_tiled
-                    && !anchor.measured_regime.transformer_windowed
-                    && !anchor.measured_regime.attention_chunked
-                    && (!anchor.measured_regime.staged
-                        || anchor.staged_residency_unconditional
-                        || anchor.staged_residency_structurally_not_applicable))
+        let is_true_resident = |anchor: &MemoryAnchor| match anchor.anchor_role {
+            Some(role) => role.is_resident(),
+            None => {
+                anchor.regime == Some(AnchorRegime::Resident)
+                    || (!anchor.measured_regime.decode_tiled
+                        && !anchor.measured_regime.transformer_windowed
+                        && !anchor.measured_regime.attention_chunked
+                        && (!anchor.measured_regime.staged
+                            || anchor.staged_residency_unconditional
+                            || anchor.staged_residency_structurally_not_applicable))
+            }
         };
 
         let optimized = self
             .regime_anchors
             .iter()
-            .find(|anchor| matches_quant(anchor) && anchor.regime == Some(AnchorRegime::Optimized))
+            .find(|anchor| matches_quant(anchor) && is_fully_optimized(anchor))
             .or_else(|| {
                 self.anchors
                     .iter()
@@ -4014,7 +4178,7 @@ impl MemoryAnchorStore {
         let resident = self
             .regime_anchors
             .iter()
-            .find(|anchor| matches_quant(anchor) && anchor.regime == Some(AnchorRegime::Resident))
+            .find(|anchor| matches_quant(anchor) && is_true_resident(anchor))
             .or_else(|| {
                 self.anchors
                     .iter()
@@ -4023,16 +4187,27 @@ impl MemoryAnchorStore {
 
         // Base derivation row (e.g. Candle staged lane-default row) usable as a D5 interim
         // derivation source before the campaign captures the optimized anchor.
-        let interim_source = self
-            .anchors
-            .iter()
-            .find(|anchor| matches_quant(anchor) && !is_fully_optimized(anchor));
+        let interim_source = self.anchors.iter().find(|anchor| {
+            matches_quant(anchor)
+                && match anchor.anchor_role {
+                    Some(AnchorRole::Interim) => true,
+                    Some(_) => false,
+                    None => !is_fully_optimized(anchor),
+                }
+        });
 
         ModelQuantAnchors {
             resident,
             optimized,
             interim_source,
         }
+    }
+
+    /// Compute the canonical anchor-geometry minimum summary for one model quant (`SW-7418`,
+    /// `E1`, `D5`, `AC2`, `AC3`).
+    pub fn cell_minimum(&self, key: &ModelQuantKey<'_>) -> CellMinimumSummary {
+        self.anchors_for_model_quant(key)
+            .minimum_at_anchor_geometry()
     }
 
     /// The measured optimized anchor for `key`, if retained in `regime_anchors` or `anchors`.
@@ -4046,7 +4221,7 @@ impl MemoryAnchorStore {
     }
 }
 
-/// Model-quant identity for two-anchor lookups (`SW-7417`, `E1`).
+/// Model-quant identity for two-anchor lookups (`SW-7417`, `SW-7418`, `E1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelQuantKey<'a> {
     pub model_id: &'a str,
@@ -4066,6 +4241,85 @@ impl<'a> ModelQuantKey<'a> {
             decoder: None,
         }
     }
+
+    pub const fn video(
+        model_id: &'a str,
+        backend: AnchorBackend,
+        tier: &'a str,
+        transformer_variant: Option<Ltx25TransformerVariant>,
+        decoder: Option<Ltx25Decoder>,
+    ) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            transformer_variant,
+            decoder,
+        }
+    }
+
+    pub fn canonical_id(&self) -> String {
+        canonical_model_quant_id(
+            self.model_id,
+            self.backend,
+            self.tier,
+            self.transformer_variant,
+            self.decoder,
+        )
+    }
+}
+
+pub(crate) fn canonical_model_quant_id(
+    model_id: &str,
+    backend: AnchorBackend,
+    tier: &str,
+    transformer_variant: Option<Ltx25TransformerVariant>,
+    decoder: Option<Ltx25Decoder>,
+) -> String {
+    if transformer_variant.is_some() || decoder.is_some() {
+        format!(
+            "{model_id}:{}:{tier}:{}:{}",
+            backend.as_key(),
+            variant_key_opt(transformer_variant),
+            decoder_key_opt(decoder),
+        )
+    } else {
+        format!("{model_id}:{}:{tier}", backend.as_key())
+    }
+}
+
+/// Basis of a cell's anchor-geometry minimum (`SW-7418`, `E1`, `D5`, `AC2`, `AC3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CellMinimumBasis {
+    Measured,
+    AnchorDerived,
+    None,
+}
+
+impl CellMinimumBasis {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::AnchorDerived => "anchor_derived",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Canonical anchor-geometry minimum and two-anchor report for one model quant (`SW-7418`, `E1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellMinimumSummary {
+    pub minimum_bytes: Option<u64>,
+    pub basis: CellMinimumBasis,
+    pub source_anchor_id: Option<String>,
+    pub resident_anchor_id: Option<String>,
+    pub resident_peak_bytes: Option<u64>,
+    pub optimized_anchor_id: Option<String>,
+    pub optimized_peak_bytes: Option<u64>,
+    /// When both anchors exist and the resident anchor is derivable, the D5 resident-derived
+    /// estimate of the optimized composition at the optimized anchor's geometry (report-only).
+    pub resident_derived_optimized_bytes: Option<u64>,
 }
 
 /// Resident, optimized, and optional D5 interim anchors for one model quant (`E1`, `D5`).
@@ -4079,6 +4333,311 @@ pub struct ModelQuantAnchors<'a> {
     /// Lane-default derivation row (e.g. Candle staged row) usable for D5 interim derivation when
     /// `optimized` is not yet captured.
     pub interim_source: Option<&'a MemoryAnchor>,
+}
+
+impl<'a> ModelQuantAnchors<'a> {
+    /// Derive a partly optimized composition between the resident and optimized anchors (`SW-7418`
+    /// / `MMA-2`, `E1`, `AC1`).
+    ///
+    /// Follows `REQUIREMENTS.md` E1 directly: starts from the resident anchor's phase
+    /// decomposition (charging exact component drops for `staged` / `transformer_window` and never
+    /// attributing untiled VAE decode activation savings to `staged`), and substitutes the
+    /// optimized anchor's measured bounded phase terms only for the bounded measures the
+    /// composition actually engages (accounting for un-windowed transformer residency carried into
+    /// decode/denoise when `transformer_window` is off), clamping each phase to `[opt, res]` at
+    /// matching geometry.
+    ///
+    /// Guarantees at the common geometry:
+    /// * Resident composition -> resident anchor peak.
+    /// * Fully optimized composition -> optimized anchor peak.
+    /// * Any partly optimized composition -> lies between the optimized and resident anchor peaks.
+    pub fn derive_between_anchors(
+        &self,
+        request: &ImageDeriveRequest,
+        components: ComponentBytes,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        let res = self.resident?;
+        let opt = self.optimized?;
+        if res.geometry.frames != 1
+            || opt.geometry.frames != 1
+            || request.width == 0
+            || request.height == 0
+            || request.batch == 0
+        {
+            return None;
+        }
+        let mut scale_req = OptimizedImageScaleRequest::new(request.width, request.height);
+        scale_req.batch = request.batch;
+        scale_req.conditioning_tokens = request.conditioning_tokens;
+
+        let res_phases = res.scale_optimized_image_peak(&scale_req, facts)?;
+        let opt_phases = opt.scale_optimized_image_peak(&scale_req, facts)?;
+
+        if res.id == opt.id {
+            return Some(opt_phases);
+        }
+
+        let regime = request.regime;
+        let opt_reg = opt.measured_regime;
+        let res_reg = res.measured_regime;
+
+        let req_tiled = regime.decode_tile.is_some();
+        let req_attn = regime.attention_chunk_scores.is_some();
+        let req_win = regime.transformer_window.is_some();
+
+        // Exact endpoint matches guarantee E1's resident -> res_phases and optimized -> opt_phases
+        // invariants even when a lane drops conditioning via streaming/deferred load shape.
+        if regime.staged == opt_reg.staged
+            && req_tiled == opt_reg.decode_tiled
+            && req_attn == opt_reg.attention_chunked
+            && req_win == opt_reg.transformer_windowed
+            && regime.transformer_window.is_none_or(|w| w <= 1)
+        {
+            return Some(opt_phases);
+        }
+        if regime.staged == res_reg.staged
+            && req_tiled == res_reg.decode_tiled
+            && req_attn == res_reg.attention_chunked
+            && req_win == res_reg.transformer_windowed
+        {
+            return Some(res_phases);
+        }
+
+        let clamp_between = |value: u64, opt_val: u64, res_val: u64| -> u64 {
+            let (lo, hi) = if opt_val <= res_val {
+                (opt_val, res_val)
+            } else {
+                (res_val, opt_val)
+            };
+            value.clamp(lo, hi)
+        };
+
+        let opt_transformer = if opt_reg.transformer_windowed {
+            windowed_transformer_bytes(components.transformer, Some(1), facts.transformer_blocks)
+        } else {
+            components.transformer
+        };
+        let req_transformer = windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        let extra_transformer_over_opt = req_transformer.saturating_sub(opt_transformer);
+        let transformer_drop_from_res = components.transformer.saturating_sub(req_transformer);
+
+        // 1. Conditioning phase: staged residency drops non-conditioning weights.
+        let conditioning = if !res_reg.staged && opt_reg.staged && regime.staged {
+            opt_phases.conditioning
+        } else {
+            res_phases.conditioning
+        };
+
+        // 2. Denoise phase:
+        //    - When bounded attention is engaged (and measured by `opt`), substitute `opt`'s
+        //      measured bounded-attention denoise term and add back un-engaged residency
+        //      (`conditioning` when `!staged`, extra transformer blocks when not 1-window).
+        //    - Otherwise start from `res`'s denoise phase and charge only exact component drops
+        //      (`conditioning` when `staged`, transformer window drop when windowed).
+        let denoise = if !res_reg.attention_chunked && opt_reg.attention_chunked && req_attn {
+            let mut val = opt_phases.denoise;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            if opt_reg.transformer_windowed {
+                val = val.saturating_add(extra_transformer_over_opt);
+            }
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        } else if !opt_reg.attention_chunked
+            && !res_reg.transformer_windowed
+            && opt_reg.transformer_windowed
+            && req_win
+        {
+            let mut val = opt_phases.denoise;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            val = val.saturating_add(extra_transformer_over_opt);
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        } else if !opt_reg.attention_chunked
+            && !opt_reg.transformer_windowed
+            && !res_reg.staged
+            && opt_reg.staged
+        {
+            if regime.staged {
+                opt_phases.denoise
+            } else {
+                res_phases.denoise
+            }
+        } else {
+            let mut val = res_phases.denoise;
+            if !res_reg.staged && opt_reg.staged && regime.staged {
+                val = val.saturating_sub(components.conditioning);
+            }
+            if !res_reg.transformer_windowed && req_win {
+                val = val.saturating_sub(transformer_drop_from_res);
+            }
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        };
+
+        // 3. Decode phase:
+        //    - When tiled decode is engaged (and measured by `opt`), substitute `opt`'s measured
+        //      tiled decode term and add back any un-engaged residency (`conditioning` when
+        //      `!staged`, and un-windowed transformer bytes carried into decode when
+        //      `transformer_window` is off).
+        //    - When tiled decode is OFF, start from `res`'s untiled decode phase and subtract only
+        //      exact component drops (`conditioning` when `staged`, transformer window drop when
+        //      windowed) — NEVER attributing untiled VAE decode activation savings to `staged`.
+        let decode = if !res_reg.decode_tiled && opt_reg.decode_tiled && req_tiled {
+            let mut val = opt_phases.decode;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            if opt_reg.transformer_windowed {
+                val = val.saturating_add(extra_transformer_over_opt);
+            }
+            clamp_between(val, opt_phases.decode, res_phases.decode)
+        } else if !opt_reg.decode_tiled
+            && !opt_reg.transformer_windowed
+            && !res_reg.staged
+            && opt_reg.staged
+        {
+            if regime.staged {
+                opt_phases.decode
+            } else {
+                res_phases.decode
+            }
+        } else {
+            let mut val = res_phases.decode;
+            if !res_reg.staged && opt_reg.staged && regime.staged {
+                val = val.saturating_sub(components.conditioning);
+            }
+            if !res_reg.transformer_windowed && req_win {
+                val = val.saturating_sub(transformer_drop_from_res);
+            }
+            clamp_between(val, opt_phases.decode, res_phases.decode)
+        };
+
+        Some(AnchorDerivedPhases {
+            conditioning,
+            denoise,
+            decode,
+        })
+    }
+
+    /// Derive a partly optimized composition between both anchors using the store's own recorded
+    /// `component_bytes` and `architecture_facts` with zero model-file reads (`SW-7418`, `AC1`).
+    pub fn derive_between_anchors_from_store(
+        &self,
+        request: &ImageDeriveRequest,
+    ) -> Option<AnchorDerivedPhases> {
+        let components = self
+            .resident
+            .and_then(MemoryAnchor::resolved_component_bytes)
+            .or_else(|| {
+                self.optimized
+                    .and_then(MemoryAnchor::resolved_component_bytes)
+            })?;
+        let facts = self
+            .resident
+            .and_then(MemoryAnchor::resolved_architecture_facts)
+            .or_else(|| {
+                self.optimized
+                    .and_then(MemoryAnchor::resolved_architecture_facts)
+            })
+            .unwrap_or_default();
+        self.derive_between_anchors(request, components, facts)
+    }
+
+    /// Canonical minimum at the anchor geometry for this model quant (`SW-7418`, `E1`, `D5`,
+    /// `AC2`, `AC3`).
+    pub fn minimum_at_anchor_geometry(&self) -> CellMinimumSummary {
+        let resident_anchor_id = self.resident.map(|a| a.id.clone());
+        let resident_peak_bytes = self.resident.map(MemoryAnchor::measured_peak_bytes);
+        let optimized_anchor_id = self.optimized.map(|a| a.id.clone());
+        let optimized_peak_bytes = self.optimized.map(MemoryAnchor::measured_peak_bytes);
+
+        if let Some(opt) = self.optimized {
+            let resident_derived_optimized_bytes = self.resident.and_then(|res| {
+                if res.id == opt.id || res.underived_reason.is_some() {
+                    return None;
+                }
+                if res.geometry.frames == 1 {
+                    let components = res.resolved_component_bytes()?;
+                    let facts = res.resolved_architecture_facts().unwrap_or_default();
+                    let req =
+                        OptimizedImageScaleRequest::new(opt.geometry.width, opt.geometry.height);
+                    res.derive_d5_interim_image_minimum(&req, components, facts)
+                        .map(AnchorDerivedPhases::peak_bytes)
+                } else {
+                    res.derive_d5_interim_video_minimum(
+                        opt.geometry.width,
+                        opt.geometry.height,
+                        opt.geometry.frames,
+                        None,
+                        0,
+                    )
+                    .map(AnchorDerivedPhases::peak_bytes)
+                }
+            });
+            return CellMinimumSummary {
+                minimum_bytes: Some(opt.measured_peak_bytes()),
+                basis: CellMinimumBasis::Measured,
+                source_anchor_id: Some(opt.id.clone()),
+                resident_anchor_id,
+                resident_peak_bytes,
+                optimized_anchor_id,
+                optimized_peak_bytes,
+                resident_derived_optimized_bytes,
+            };
+        }
+
+        if let Some(base) = self.resident.or(self.interim_source) {
+            if base.underived_reason.is_none() {
+                let derived = if base.geometry.frames == 1 {
+                    base.resolved_component_bytes().and_then(|components| {
+                        let facts = base.resolved_architecture_facts().unwrap_or_default();
+                        let req = OptimizedImageScaleRequest::new(
+                            base.geometry.width,
+                            base.geometry.height,
+                        );
+                        base.derive_d5_interim_image_minimum(&req, components, facts)
+                    })
+                } else {
+                    base.derive_d5_interim_video_minimum(
+                        base.geometry.width,
+                        base.geometry.height,
+                        base.geometry.frames,
+                        None,
+                        0,
+                    )
+                };
+                if let Some(phases) = derived {
+                    return CellMinimumSummary {
+                        minimum_bytes: Some(phases.peak_bytes()),
+                        basis: CellMinimumBasis::AnchorDerived,
+                        source_anchor_id: Some(base.id.clone()),
+                        resident_anchor_id,
+                        resident_peak_bytes,
+                        optimized_anchor_id,
+                        optimized_peak_bytes,
+                        resident_derived_optimized_bytes: None,
+                    };
+                }
+            }
+        }
+
+        CellMinimumSummary {
+            minimum_bytes: None,
+            basis: CellMinimumBasis::None,
+            source_anchor_id: None,
+            resident_anchor_id,
+            resident_peak_bytes,
+            optimized_anchor_id,
+            optimized_peak_bytes,
+            resident_derived_optimized_bytes: None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4856,12 +5415,50 @@ impl MemoryAnchor {
         )
     }
 
-    /// Component bytes for this anchor row (`SW-7417`, `E1`).
+    /// Canonical model-quant identity string for this anchor row (`SW-7418` / `MMA-2`).
+    pub fn canonical_model_quant_id(&self) -> String {
+        canonical_model_quant_id(
+            &self.model_id,
+            self.backend,
+            &self.tier,
+            self.transformer_variant,
+            self.decoder,
+        )
+    }
+
+    /// Measured maximum across the three active phase peaks (`conditioning`, `denoise`, `decode`).
+    pub const fn measured_peak_bytes(&self) -> u64 {
+        let mut peak = self.phase_active_peak_bytes.conditioning;
+        if self.phase_active_peak_bytes.denoise > peak {
+            peak = self.phase_active_peak_bytes.denoise;
+        }
+        if self.phase_active_peak_bytes.decode > peak {
+            peak = self.phase_active_peak_bytes.decode;
+        }
+        peak
+    }
+
+    /// Extra component bytes loaded only by `mode` when `mode` differs from this anchor's measured
+    /// mode (`SW-7418`, `E2`), or `0` when none is recorded.
+    pub fn mode_component_bytes_for(&self, mode: &str) -> u64 {
+        let canonical = match mode {
+            "edit" => "edit_image",
+            other => other,
+        };
+        if canonical == self.mode {
+            return 0;
+        }
+        self.mode_component_bytes
+            .as_ref()
+            .and_then(|map| map.get(canonical).or_else(|| map.get(mode)))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Component bytes for this anchor row (`SW-7417`, `SW-7418`, `E1`).
     ///
-    /// Prefers the row's serialized [`Self::component_bytes`] when present; for the six
-    /// `minimax_h3_image` rows (`candle`/`mlx` × `bf16`/`q8`/`q4`) supplies the verified catalog
-    /// component byte totals from `config/manifests/builtin.models.jsonc` until MMA-2 writes
-    /// `componentBytes` across the full anchor store.
+    /// Reads the row's serialized [`Self::component_bytes`] written by the extractor; keeps the
+    /// verified `minimax_h3_image` fallback only for synthetic test fixtures that omit the field.
     pub fn resolved_component_bytes(&self) -> Option<ComponentBytes> {
         if let Some(components) = self.component_bytes {
             return Some(components);
@@ -4869,11 +5466,10 @@ impl MemoryAnchor {
         minimax_h3_image_catalog_component_bytes(&self.model_id, self.backend, &self.tier)
     }
 
-    /// Architecture facts for this anchor row (`SW-7417`, `E1`).
+    /// Architecture facts for this anchor row (`SW-7417`, `SW-7418`, `E1`).
     ///
-    /// Prefers the row's serialized [`Self::architecture_facts`] when present; for the six
-    /// `minimax_h3_image` rows supplies the verified `MiniMaxH3DitConfig::image()` /
-    /// `MiniMaxH3VaeConfig::image()` facts until MMA-2 populates the full anchor store.
+    /// Reads the row's serialized [`Self::architecture_facts`] written by the extractor; keeps the
+    /// verified `minimax_h3_image` fallback only for synthetic test fixtures that omit the field.
     pub fn resolved_architecture_facts(&self) -> Option<ArchitectureFacts> {
         if let Some(facts) = self.architecture_facts {
             return Some(facts);
@@ -4881,16 +5477,40 @@ impl MemoryAnchor {
         minimax_h3_image_architecture_facts(&self.model_id)
     }
 
-    /// Scale a measured optimized image anchor to the request geometry (`SW-7417`, `E2`).
+    /// Optimized request regime implied by this row's `implemented_measures` (or the full four-rung
+    /// optimized composition when `implemented_measures` is omitted on a synthetic fixture).
+    pub fn optimized_request_regime(&self) -> RequestRegime {
+        let measures = self.implemented_measures.unwrap_or(AnchorMeasuredRegime {
+            staged: !self.staged_residency_structurally_not_applicable,
+            decode_tiled: true,
+            attention_chunked: true,
+            transformer_windowed: true,
+        });
+        RequestRegime {
+            staged: measures.staged || self.staged_residency_unconditional,
+            decode_tile: measures.decode_tiled.then_some(DecodeTile {
+                edge: 256,
+                overlap: 64,
+            }),
+            attention_chunk_scores: measures.attention_chunked.then_some(64 * 1024 * 1024),
+            transformer_window: measures.transformer_windowed.then_some(1),
+        }
+    }
+
+    /// Scale a measured optimized image anchor to the request geometry and mode (`SW-7417`,
+    /// `SW-7418`, `E2`).
     ///
     /// Per phase, the bounded terms (transformer residency window, decode tile, attention score
     /// chunk) do not depend on request geometry and stay fixed at the anchor's measured level.
     /// Geometry-dependent terms (latents, token hidden states, output decode buffer, conditioning
     /// embeddings, reference image latents/tokens) are scaled from the anchor canvas to the
-    /// request canvas × batch, plus any recorded overlay bytes on the denoise phase.
+    /// request canvas × batch. When `request.mode` differs from `self.mode`, mode-only component
+    /// bytes from [`Self::mode_component_bytes`] and their activation are added to conditioning;
+    /// any recorded `request.overlay_bytes` are added to denoise.
     ///
     /// Exact anchor geometry (`canvas == anchor_canvas`, `batch == 1`, matching reference count,
-    /// zero overlay bytes) yields zero delta and returns the anchor's exact measured peak.
+    /// matching mode, zero overlay bytes) yields zero delta and returns the anchor's exact
+    /// measured peak.
     pub fn scale_optimized_image_peak(
         &self,
         request: &OptimizedImageScaleRequest,
@@ -4953,6 +5573,18 @@ impl MemoryAnchor {
         );
         let anc_prompt_tokens = u128::from(DEFAULT_CONDITIONING_TOKENS);
 
+        // Cross-mode component bytes + mode-encoder activation when deriving a different job mode
+        // of the same model quant (E2).
+        let mode_extra_bytes = request
+            .mode
+            .as_deref()
+            .map_or(0, |m| self.mode_component_bytes_for(m));
+        let mode_activation_bytes = if mode_extra_bytes > 0 {
+            u64::try_from(latent_bytes(req_pixels)).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+
         // Conditioning phase: prompt embeddings + vision-encoded reference tokens.
         let req_cond_geo = batch * prompt_tokens * hidden_dim * dtype_bytes
             + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
@@ -4996,7 +5628,9 @@ impl MemoryAnchor {
             self.phase_active_peak_bytes.conditioning,
             req_cond_geo,
             anc_cond_geo,
-        );
+        )
+        .saturating_add(mode_extra_bytes)
+        .saturating_add(mode_activation_bytes);
         let denoise = apply_delta(
             self.phase_active_peak_bytes.denoise,
             req_denoise_geo,
@@ -5015,9 +5649,412 @@ impl MemoryAnchor {
             decode,
         })
     }
+
+    /// Scale a measured optimized video anchor to the request geometry and mode (`SW-7418`, `E2`).
+    ///
+    /// Exact anchor geometry + mode + zero overlays returns the anchor's exact measured phase
+    /// peaks. Larger `(width, height, frames)` scales latent tokens (`area * latent_frames`) and
+    /// output frame buffers (`area * frames`) while keeping bounded terms fixed.
+    pub fn scale_optimized_video_peak(
+        &self,
+        request: &OptimizedVideoScaleRequest,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.geometry.frames <= 1
+            || self.geometry.width == 0
+            || self.geometry.height == 0
+            || request.width == 0
+            || request.height == 0
+            || request.frames == 0
+        {
+            return None;
+        }
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let temporal_scale = u128::from(facts.vae_temporal_scale.unwrap_or(4).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let latent_channels = u128::from(facts.latent_channels.unwrap_or(16).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+
+        let vae_area = vae_scale * vae_scale;
+        let token_area = vae_area * patch * patch;
+        let latent_frames = |frames: u32| -> u128 {
+            1 + u128::from(frames)
+                .saturating_sub(1)
+                .div_ceil(temporal_scale)
+        };
+        let vid_latent_bytes = |w: u32, h: u32, f: u32| -> u128 {
+            (u128::from(w) * u128::from(h)).div_ceil(vae_area)
+                * latent_frames(f)
+                * latent_channels
+                * dtype_bytes
+        };
+        let vid_token_bytes = |w: u32, h: u32, f: u32| -> u128 {
+            (u128::from(w) * u128::from(h)).div_ceil(token_area)
+                * latent_frames(f)
+                * hidden_dim
+                * dtype_bytes
+        };
+        let vid_output_bytes = |w: u32, h: u32, f: u32| -> u128 {
+            u128::from(w) * u128::from(h) * u128::from(f) * 3 * dtype_bytes
+        };
+
+        let mode_extra_bytes = request
+            .mode
+            .as_deref()
+            .map_or(0, |m| self.mode_component_bytes_for(m));
+        let mode_activation_bytes = if mode_extra_bytes > 0 {
+            let start_frame_latent = (u128::from(request.width) * u128::from(request.height))
+                .div_ceil(vae_area)
+                * latent_channels
+                * dtype_bytes;
+            u64::try_from(start_frame_latent).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+
+        let req_den = 3 * vid_latent_bytes(request.width, request.height, request.frames)
+            + 2 * vid_token_bytes(request.width, request.height, request.frames);
+        let anc_den = 3 * vid_latent_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        ) + 2 * vid_token_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        );
+        let req_dec = vid_latent_bytes(request.width, request.height, request.frames)
+            + vid_output_bytes(request.width, request.height, request.frames);
+        let anc_dec = vid_latent_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        ) + vid_output_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        );
+
+        let apply_delta = |anchor_peak: u64, req_geo: u128, anc_geo: u128| -> u64 {
+            let fixed_floor = u128::from(anchor_peak).saturating_sub(anc_geo);
+            let adjusted = if req_geo >= anc_geo {
+                u128::from(anchor_peak).saturating_add(req_geo - anc_geo)
+            } else {
+                u128::from(anchor_peak)
+                    .saturating_sub(anc_geo - req_geo)
+                    .max(fixed_floor)
+            };
+            u64::try_from(adjusted).unwrap_or(u64::MAX)
+        };
+
+        let conditioning = self
+            .phase_active_peak_bytes
+            .conditioning
+            .saturating_add(mode_extra_bytes)
+            .saturating_add(mode_activation_bytes);
+        let denoise = apply_delta(self.phase_active_peak_bytes.denoise, req_den, anc_den)
+            .saturating_add(request.overlay_bytes);
+        let decode = apply_delta(self.phase_active_peak_bytes.decode, req_dec, anc_dec);
+
+        Some(AnchorDerivedPhases {
+            conditioning,
+            denoise,
+            decode,
+        })
+    }
+
+    /// D5 interim image minimum from a single derivable resident or Candle lane-default staged
+    /// anchor when no measured optimized anchor exists yet (`SW-7418`, `D5`, `AC2`).
+    ///
+    /// Refuses underived anchors (`underived_reason.is_some()`). Runs the exact single-anchor
+    /// image law ([`Self::derive_phase_peaks`]) first; when a cold-load MLX resident capture
+    /// progressively materialized weights phase-by-phase (so conditioning saw only the text encoder
+    /// rather than the full resident set), decomposes each phase against its progressively
+    /// resident components and applies the same bounded-rung reductions.
+    pub fn derive_d5_interim_image_minimum(
+        &self,
+        request: &OptimizedImageScaleRequest,
+        components: ComponentBytes,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.underived_reason.is_some()
+            || self.geometry.frames != 1
+            || self.transformer_variant.is_some()
+            || self.decoder.is_some()
+            || request.width == 0
+            || request.height == 0
+        {
+            return None;
+        }
+        let batch = request.batch.max(1);
+        let regime = self.optimized_request_regime();
+        let mut derive_req = ImageDeriveRequest::new(request.width, request.height, regime);
+        derive_req.batch = batch;
+        derive_req.conditioning_tokens = request.conditioning_tokens;
+
+        let base_phases = self.derive_d5_progressive_image_peaks(&derive_req, components, facts)?;
+
+        // Add cross-mode component bytes + reference activations + overlay bytes.
+        let (req_w, req_h) = inference_canvas(&self.provider, request.width, request.height);
+        let req_pixels = u128::from(req_w) * u128::from(req_h);
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let latent_channels = u128::from(facts.latent_channels.unwrap_or(16).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+        let vae_area = vae_scale * vae_scale;
+        let token_area = vae_area * patch * patch;
+        let latent_bytes = |px: u128| px.div_ceil(vae_area) * latent_channels * dtype_bytes;
+        let token_bytes = |px: u128| px.div_ceil(token_area) * hidden_dim * dtype_bytes;
+        let ref_vision_bytes = |px: u128| px.div_ceil(14 * 14) * hidden_dim * dtype_bytes;
+
+        let extra_refs = request.reference_count.saturating_sub(self.reference_count);
+        let ref_cond_extra: u64 = if !request.reference_sizes.is_empty() {
+            let sum: u128 = request
+                .reference_sizes
+                .iter()
+                .map(|&(w, h)| {
+                    let (cw, ch) = inference_canvas(&self.provider, w.max(1), h.max(1));
+                    ref_vision_bytes(u128::from(cw) * u128::from(ch))
+                })
+                .sum();
+            u64::try_from(sum).unwrap_or(u64::MAX)
+        } else {
+            u64::try_from(u128::from(extra_refs) * ref_vision_bytes(req_pixels)).unwrap_or(u64::MAX)
+        };
+        let ref_den_extra: u64 = if !request.reference_sizes.is_empty() {
+            let sum: u128 = request
+                .reference_sizes
+                .iter()
+                .map(|&(w, h)| {
+                    let (cw, ch) = inference_canvas(&self.provider, w.max(1), h.max(1));
+                    let px = u128::from(cw) * u128::from(ch);
+                    latent_bytes(px) + token_bytes(px)
+                })
+                .sum();
+            u64::try_from(sum).unwrap_or(u64::MAX)
+        } else {
+            u64::try_from(
+                u128::from(extra_refs) * (latent_bytes(req_pixels) + token_bytes(req_pixels)),
+            )
+            .unwrap_or(u64::MAX)
+        };
+        let mode_extra = request
+            .mode
+            .as_deref()
+            .map_or(0, |m| self.mode_component_bytes_for(m));
+        let mode_act = if mode_extra > 0 {
+            u64::try_from(latent_bytes(req_pixels)).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+
+        Some(AnchorDerivedPhases {
+            conditioning: base_phases
+                .conditioning
+                .saturating_add(mode_extra)
+                .saturating_add(mode_act)
+                .saturating_add(ref_cond_extra),
+            denoise: base_phases
+                .denoise
+                .saturating_add(ref_den_extra)
+                .saturating_add(request.overlay_bytes),
+            decode: base_phases.decode,
+        })
+    }
+
+    /// Progressive-materialization fallback for [`Self::derive_d5_interim_image_minimum`] when a
+    /// cold-load anchor materialized components phase-by-phase (e.g. MLX resident captures where
+    /// conditioning saw only the text encoder before denoise materialized the transformer).
+    fn derive_d5_progressive_image_peaks(
+        &self,
+        request: &ImageDeriveRequest,
+        components: ComponentBytes,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        let (anchor_width, anchor_height) =
+            inference_canvas(&self.provider, self.geometry.width, self.geometry.height);
+        let (request_width, request_height) =
+            inference_canvas(&self.provider, request.width, request.height);
+        let regime = request.regime;
+        let measured = self.measured_regime;
+        if (measured.decode_tiled && regime.decode_tile.is_none())
+            || (measured.attention_chunked && regime.attention_chunk_scores.is_none())
+            || (measured.transformer_windowed && regime.transformer_window.is_none())
+        {
+            return None;
+        }
+
+        let conditioning = i128::from(components.conditioning);
+        let transformer = i128::from(components.transformer);
+        let decoder = i128::from(components.decoder);
+        let everything = conditioning + transformer + decoder;
+
+        let peaks = self.phase_active_peak_bytes;
+        let (cond_base, den_base, dec_base) = if measured.staged {
+            (conditioning, transformer, decoder)
+        } else {
+            let cond_base = if i128::from(peaks.conditioning) >= everything {
+                everything
+            } else {
+                conditioning
+            };
+            let den_base = if i128::from(peaks.denoise) >= everything {
+                everything
+            } else if i128::from(peaks.denoise) >= conditioning + transformer {
+                conditioning + transformer
+            } else {
+                transformer
+            };
+            let dec_base = if i128::from(peaks.decode) >= everything {
+                everything
+            } else {
+                decoder
+            };
+            (cond_base, den_base, dec_base)
+        };
+        let cond_residue = (i128::from(peaks.conditioning) - cond_base).max(0);
+        let den_residue = (i128::from(peaks.denoise) - den_base).max(0);
+        let dec_residue = (i128::from(peaks.decode) - dec_base).max(0);
+
+        let batch = i128::from(request.batch.max(1));
+        let anchor_pixels = i128::from(anchor_width) * i128::from(anchor_height);
+        let request_pixels = i128::from(request_width) * i128::from(request_height);
+        let default_tokens = i128::from(DEFAULT_CONDITIONING_TOKENS);
+        let conditioning_tokens = i128::from(
+            request
+                .conditioning_tokens
+                .unwrap_or(DEFAULT_CONDITIONING_TOKENS),
+        )
+        .max(default_tokens);
+        let token_stride = match (facts.vae_spatial_scale, facts.patch_size) {
+            (Some(scale), Some(patch)) if scale > 0 && patch > 0 => {
+                Some(i128::from(scale) * i128::from(patch))
+            }
+            _ => None,
+        };
+        let tokens = |width: u32, height: u32, cond_tok: i128| {
+            token_stride.map(|stride| {
+                div_ceil_i128(i128::from(width), stride) * div_ceil_i128(i128::from(height), stride)
+                    + cond_tok
+            })
+        };
+        let anchor_tokens = tokens(anchor_width, anchor_height, default_tokens);
+        let request_tokens = tokens(request_width, request_height, conditioning_tokens);
+        let (linear_num, linear_den) = match (request_tokens, anchor_tokens) {
+            (Some(rt), Some(at)) if at > 0 => (rt * batch, at),
+            _ => (request_pixels * batch, anchor_pixels),
+        };
+
+        let windowed_transformer = i128::from(windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        ));
+        let dit_drop = transformer - windowed_transformer;
+        let (request_cond, request_den, request_dec) = if regime.staged {
+            (conditioning, windowed_transformer, decoder)
+        } else {
+            // Progressive fallback: never re-add components that were not subtracted from `peaks`.
+            (
+                if cond_base == everything {
+                    (cond_base - dit_drop).max(0)
+                } else {
+                    cond_base
+                },
+                (den_base - dit_drop).max(0),
+                if dec_base == everything {
+                    (dec_base - dit_drop).max(0)
+                } else {
+                    dec_base
+                },
+            )
+        };
+
+        let cond_activation = scale_up(cond_residue * batch, conditioning_tokens, default_tokens);
+
+        let score_bytes = |width: u32, height: u32, cond_tok: i128, b: i128| {
+            let heads = i128::from(facts.attention_heads?);
+            let element = i128::from(facts.activation_dtype_width?);
+            let tok = tokens(width, height, cond_tok)?;
+            Some(heads * tok * tok * element * b)
+        };
+        let den_activation = match score_bytes(anchor_width, anchor_height, default_tokens, 1) {
+            Some(_) if measured.attention_chunked => scale_up(den_residue, linear_num, linear_den),
+            Some(anchor_scores) => {
+                let observed_scores = anchor_scores.min(den_residue);
+                let non_score = den_residue - observed_scores;
+                let unchunked_scores =
+                    score_bytes(request_width, request_height, conditioning_tokens, batch)?;
+                let scaled_scores = scale_up(observed_scores, unchunked_scores, anchor_scores);
+                let score_term = match regime.attention_chunk_scores {
+                    Some(chunk) => (i128::from(chunk)
+                        * i128::from(facts.activation_dtype_width.unwrap_or(1)))
+                    .min(scaled_scores),
+                    None => scaled_scores,
+                };
+                scale_up(non_score, linear_num, linear_den) + score_term
+            }
+            None => {
+                let quadratic_num = request_pixels * request_pixels * batch;
+                let quadratic_den = anchor_pixels * anchor_pixels;
+                let linear = scale_up(den_residue, request_pixels * batch, anchor_pixels);
+                let quadratic = scale_up(den_residue, quadratic_num, quadratic_den);
+                linear.max(quadratic)
+            }
+        };
+
+        let mut dec_scaled = scale_up(dec_residue, request_pixels * batch, anchor_pixels);
+        if let (Some(tile), false) = (regime.decode_tile, measured.decode_tiled) {
+            if let Some(element) = facts.activation_dtype_width.filter(|width| *width > 0) {
+                let floor =
+                    (request_pixels * (3 * batch * i128::from(element) + 4)).min(dec_scaled);
+                let chunk = tile.chunk_pixels(request_width)?.min(request_pixels);
+                dec_scaled = floor + scale_up(dec_scaled - floor, chunk, request_pixels);
+            }
+        }
+
+        Some(AnchorDerivedPhases {
+            conditioning: positive(request_cond + cond_activation)?,
+            denoise: positive(request_den + den_activation)?,
+            decode: positive(request_dec + dec_scaled)?,
+        })
+    }
+
+    /// D5 interim video minimum from a single derivable video anchor (`SW-7418`, `D5`, `AC2`).
+    pub fn derive_d5_interim_video_minimum(
+        &self,
+        width: u32,
+        height: u32,
+        frames: u32,
+        mode: Option<&str>,
+        overlay_bytes: u64,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.underived_reason.is_some() || self.geometry.frames <= 1 {
+            return None;
+        }
+        let phases = self.derive_video_phase_peaks(AnchorDeriveRequest {
+            width,
+            height,
+            frames,
+            decode_tiled: true,
+            transformer_windowed: true,
+            deferred_materialization: true,
+        })?;
+        let mode_extra = mode.map_or(0, |m| self.mode_component_bytes_for(m));
+        Some(AnchorDerivedPhases {
+            conditioning: phases.conditioning.saturating_add(mode_extra),
+            denoise: phases.denoise.saturating_add(overlay_bytes),
+            decode: phases.decode,
+        })
+    }
 }
 
-/// Request geometry for scaling a measured optimized image anchor (`SW-7417`, `E2`).
+/// Request geometry and mode for scaling a measured optimized image anchor (`SW-7417`, `SW-7418`,
+/// `E2`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptimizedImageScaleRequest {
     pub width: u32,
@@ -5030,6 +6067,9 @@ pub struct OptimizedImageScaleRequest {
     pub conditioning_tokens: Option<u32>,
     /// Recorded byte size of requested overlays (LoRAs, control weights, IP-Adapter).
     pub overlay_bytes: u64,
+    /// Optional target job mode (e.g. `"edit_image"`). When `Some` and distinct from the anchor's
+    /// mode, adds mode-only component bytes and activations (`E2`).
+    pub mode: Option<String>,
 }
 
 impl OptimizedImageScaleRequest {
@@ -5042,6 +6082,29 @@ impl OptimizedImageScaleRequest {
             reference_sizes: Vec::new(),
             conditioning_tokens: None,
             overlay_bytes: 0,
+            mode: None,
+        }
+    }
+}
+
+/// Request geometry and mode for scaling a measured optimized video anchor (`SW-7418`, `E2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptimizedVideoScaleRequest {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub overlay_bytes: u64,
+    pub mode: Option<String>,
+}
+
+impl OptimizedVideoScaleRequest {
+    pub fn new(width: u32, height: u32, frames: u32) -> Self {
+        Self {
+            width,
+            height,
+            frames,
+            overlay_bytes: 0,
+            mode: None,
         }
     }
 }

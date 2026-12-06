@@ -1751,6 +1751,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
     };
     MemoryAnchor {
         id: format!("{}:{}", str_at(target, "modelId"), str_at(record, "id")),
+        model_quant_id: None,
         model_id: str_at(target, "modelId"),
         model_family: String::new(),
         route: str_at(target, "provider"),
@@ -1763,6 +1764,8 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: str_at(target, "mode"),
         overlay: None,
         reference_count: 0,
@@ -1799,6 +1802,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         overall_allocator_envelope_bytes: measured["overallDevicePeakDelta"],
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
         architecture_facts: None,
         // The retained corpus this fixture replays predates the structural-exemption fact and
         // carries no structurally-exempt cell, so every replayed row keeps the staged-only law.
@@ -4027,12 +4031,25 @@ fn component_bytes_round_trip_through_the_store_and_a_zero_set_is_refused() {
             .component_bytes,
         Some(KREA_Q4_COMPONENTS)
     );
-    // Every packaged row states none today; `None` never serializes.
+    // SW-7418 (MMA-2): every packaged image and video anchor carries componentBytes,
+    // architectureFacts, modelQuantId, and anchorRole so admission needs zero model files;
+    // omitting componentBytes on a row still suppresses serialization.
     assert!(store()
         .anchors
         .iter()
-        .all(|anchor| anchor.component_bytes.is_none()));
-    assert!(!PACKAGED_MEMORY_ANCHORS.contains("componentBytes"));
+        .chain(store().regime_anchors.iter())
+        .all(|anchor| {
+            anchor.component_bytes.is_some()
+                && anchor.architecture_facts.is_some()
+                && anchor.model_quant_id.is_some()
+                && anchor.anchor_role.is_some()
+        }));
+    assert!(PACKAGED_MEMORY_ANCHORS.contains("\"componentBytes\""));
+    let mut cleared = loaded.anchors[index].clone();
+    cleared.component_bytes = None;
+    assert!(!serde_json::to_string(&cleared)
+        .expect("serializes")
+        .contains("\"componentBytes\""));
 
     doctored["anchors"][index]["componentBytes"] = serde_json::json!({
         "conditioning": 0,
@@ -4076,6 +4093,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
     MemoryAnchor {
         id: "wan_2_2_i2v_14b:candle:bf16:-:-:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-test"
             .to_owned(),
+        model_quant_id: None,
         model_id: "wan_2_2_i2v_14b".to_owned(),
         model_family: "wan-video".to_owned(),
         route: "wan2_2_i2v_14b".to_owned(),
@@ -4085,6 +4103,8 @@ fn axis_free_video_anchor() -> MemoryAnchor {
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "image_to_video".to_owned(),
         overlay: None,
         reference_count: 1,
@@ -4123,6 +4143,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
                 .to_owned(),
         ),
         component_bytes: None,
+        mode_component_bytes: None,
         architecture_facts: None,
         staged_residency_structurally_not_applicable: false,
         staged_residency_unconditional: false,
@@ -5475,4 +5496,474 @@ fn other_providers_still_scale_by_the_output_size() {
         panic!("the capture prices itself");
     };
     assert_eq!(at(4096, 4096), [Some(cond), Some(den * 16), Some(dec * 4)]);
+}
+
+/// SW-7418 (MMA-2) AC1: for a model quant with both resident and optimized anchors, a partly
+/// optimized composition derives to a value between them, with zero model files on disk.
+#[test]
+fn ac1_partly_optimized_composition_derives_between_resident_and_optimized_anchors_without_files() {
+    let packaged = store();
+    let pairs = [
+        ModelQuantKey::image("krea_2_turbo", AnchorBackend::Candle, "q4"),
+        ModelQuantKey::image("qwen_image", AnchorBackend::Candle, "q4"),
+        ModelQuantKey::image("qwen_image", AnchorBackend::Mlx, "q4"),
+        ModelQuantKey::image("minimax_h3_image", AnchorBackend::Mlx, "q4"),
+    ];
+    for key in pairs {
+        let anchors = packaged.anchors_for_model_quant(&key);
+        let res = anchors
+            .resident
+            .unwrap_or_else(|| panic!("expected resident anchor for {}", key.canonical_id()));
+        let opt = anchors
+            .optimized
+            .unwrap_or_else(|| panic!("expected optimized anchor for {}", key.canonical_id()));
+        let width = opt.geometry.width;
+        let height = opt.geometry.height;
+
+        let resident_regime = RequestRegime {
+            staged: res.measured_regime.staged,
+            decode_tile: None,
+            attention_chunk_scores: None,
+            transformer_window: None,
+        };
+        let partial_regime = RequestRegime {
+            staged: true,
+            decode_tile: Some(DecodeTile {
+                edge: 256,
+                overlap: 64,
+            }),
+            attention_chunk_scores: None,
+            transformer_window: None,
+        };
+        let optimized_regime = opt.optimized_request_regime();
+
+        let res_derived = anchors
+            .derive_between_anchors_from_store(&ImageDeriveRequest::new(
+                width,
+                height,
+                resident_regime,
+            ))
+            .expect("resident regime derives from store without files");
+        let partial_derived = anchors
+            .derive_between_anchors_from_store(&ImageDeriveRequest::new(
+                width,
+                height,
+                partial_regime,
+            ))
+            .expect("partly optimized regime derives from store without files");
+        let opt_derived = anchors
+            .derive_between_anchors_from_store(&ImageDeriveRequest::new(
+                width,
+                height,
+                optimized_regime,
+            ))
+            .expect("fully optimized regime derives from store without files");
+
+        let lo = res_derived.peak_bytes().min(opt_derived.peak_bytes());
+        let hi = res_derived.peak_bytes().max(opt_derived.peak_bytes());
+        let mid = partial_derived.peak_bytes();
+        assert_eq!(
+            opt_derived.peak_bytes(),
+            opt.measured_peak_bytes(),
+            "{}: optimized regime must return exact optimized anchor peak",
+            key.canonical_id()
+        );
+        if res.geometry.width == width && res.geometry.height == height {
+            assert_eq!(
+                res_derived.peak_bytes(),
+                res.measured_peak_bytes(),
+                "{}: resident regime must return exact resident anchor peak",
+                key.canonical_id()
+            );
+        }
+        assert!(
+            mid >= lo && mid <= hi,
+            "{}: partial peak {mid} must lie between [{lo}, {hi}]",
+            key.canonical_id()
+        );
+        if res_derived.peak_bytes() > opt_derived.peak_bytes() && !res.measured_regime.staged {
+            assert!(
+                mid < res_derived.peak_bytes() && mid > opt_derived.peak_bytes(),
+                "{}: partial peak {mid} must sit strictly between opt={} and res={}",
+                key.canonical_id(),
+                opt_derived.peak_bytes(),
+                res_derived.peak_bytes()
+            );
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) E1 regression guard (runs on macOS + Linux + Windows):
+/// directly verifies `ModelQuantAnchors::derive_between_anchors` across all five measured rungs
+/// of `krea_2_turbo:candle:q4` from `docs/calibration/sc-22657/candle-five-rung-falsification-sc-22667.json`
+/// (`resident`, `staged_residency`, `bounded_decode`, `bounded_attention`,
+/// `bounded_transformer_residency`), proving every rung is monotonic, bounded in `[opt, res]`,
+/// and brackets the measured phases without under-predicting `staged_residency` or
+/// `bounded_decode`.
+#[test]
+fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
+    let packaged = store();
+    let key = ModelQuantKey::image("krea_2_turbo", AnchorBackend::Candle, "q4");
+    let anchors = packaged.anchors_for_model_quant(&key);
+    assert!(
+        anchors.resident.is_some() && anchors.optimized.is_some(),
+        "krea_2_turbo:candle:q4 must carry both resident and optimized anchors"
+    );
+
+    // Contract component bytes and architecture facts from the sc-22667 Krea q4 fixture.
+    let contract_components = ComponentBytes {
+        conditioning: 2_765_258_240,
+        transformer: 8_454_706_328,
+        decoder: 507_570_124,
+    };
+    let contract_facts = ArchitectureFacts {
+        attention_heads: Some(48),
+        head_dim: Some(128),
+        transformer_blocks: Some(28),
+        patch_size: Some(2),
+        latent_channels: Some(16),
+        vae_spatial_scale: Some(8),
+        vae_temporal_scale: None,
+        activation_dtype_width: Some(2),
+    };
+
+    // Measured `[conditioning, denoise, decode]` bytes from sc-22667 (`coldStagedControl` for
+    // `staged_residency`, batch fragments for the other four rungs).
+    let rungs: [(&str, RequestRegime, [u64; 3], f64); 5] = [
+        (
+            "resident",
+            RequestRegime::resident(),
+            [12_726_566_912, 17_927_503_872, 25_177_358_336],
+            1.0 + CANDLE_ACTIVE_RECAPTURE_SPREAD,
+        ),
+        (
+            "staged_residency",
+            RequestRegime::staged(),
+            [3_694_133_248, 15_099_494_400, 22_349_348_864],
+            1.0,
+        ),
+        (
+            "bounded_decode",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: None,
+                transformer_window: None,
+            },
+            [3_702_521_856, 14_909_702_144, 9_239_003_136],
+            1.0,
+        ),
+        (
+            "bounded_attention",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: Some(134_217_728),
+                transformer_window: None,
+            },
+            [3_836_739_584, 11_118_051_328, 9_239_003_136],
+            1.0,
+        ),
+        (
+            "bounded_transformer_residency",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: Some(134_217_728),
+                transformer_window: Some(1),
+            },
+            [3_702_521_856, 4_038_066_176, 3_836_739_584],
+            1.0 + CANDLE_ACTIVE_RECAPTURE_SPREAD,
+        ),
+    ];
+
+    let res_peak = anchors.resident.unwrap().measured_peak_bytes();
+    let opt_peak = anchors.optimized.unwrap().measured_peak_bytes();
+    let mut prev_peak = u64::MAX;
+
+    for (label, regime, measured, peak_bound) in rungs {
+        let req = ImageDeriveRequest::new(1024, 1024, regime);
+        let derived = anchors
+            .derive_between_anchors(&req, contract_components, contract_facts)
+            .unwrap_or_else(|| panic!("{label}: derive_between_anchors must succeed"));
+        let derived_peak = derived.peak_bytes();
+        let measured_peak = measured.into_iter().max().unwrap();
+
+        assert!(
+            derived_peak >= opt_peak && derived_peak <= res_peak,
+            "{label}: derived peak {derived_peak} must lie in [{opt_peak}, {res_peak}]"
+        );
+        assert!(
+            derived_peak <= prev_peak,
+            "{label}: derived peak {derived_peak} must be monotonically non-increasing (prev {prev_peak})"
+        );
+        prev_peak = derived_peak;
+
+        assert!(
+            (derived_peak as f64) * peak_bound >= measured_peak as f64,
+            "{label}: derived peak {derived_peak} (x{peak_bound}) under-predicts measured {measured_peak}"
+        );
+
+        // Specifically guard against the old decode under-prediction on `staged_residency` and
+        // `bounded_decode` (and `bounded_attention`).
+        if matches!(
+            label,
+            "staged_residency" | "bounded_decode" | "bounded_attention"
+        ) {
+            assert!(
+                derived.decode >= measured[2],
+                "{label}: derived decode {} must bracket measured decode {}",
+                derived.decode,
+                measured[2]
+            );
+            assert!(
+                derived.denoise >= measured[1],
+                "{label}: derived denoise {} must bracket measured denoise {}",
+                derived.denoise,
+                measured[1]
+            );
+        }
+
+        // Store-only (files-free) derivation must also stay monotonic and bracket `staged_residency`
+        // and `bounded_decode`.
+        let store_derived = anchors
+            .derive_between_anchors_from_store(&req)
+            .unwrap_or_else(|| panic!("{label}: derive_between_anchors_from_store must succeed"));
+        assert!(
+            store_derived.peak_bytes() >= opt_peak && store_derived.peak_bytes() <= res_peak,
+            "{label}: store-derived peak {} must lie in [{opt_peak}, {res_peak}]",
+            store_derived.peak_bytes()
+        );
+        if matches!(label, "staged_residency" | "bounded_decode") {
+            assert!(
+                store_derived.decode >= measured[2],
+                "{label}: store-derived decode {} must bracket measured decode {}",
+                store_derived.decode,
+                measured[2]
+            );
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) invariant: across the entire packaged anchor store, NO model quant's derived
+/// anchor-geometry minimum may ever exceed its own measured resident (or base) peak.
+#[test]
+fn packaged_store_cell_minimums_never_exceed_resident_peaks() {
+    let packaged = store();
+    let mut keys: BTreeMap<String, &MemoryAnchor> = BTreeMap::new();
+    for anchor in packaged
+        .anchors
+        .iter()
+        .chain(packaged.regime_anchors.iter())
+    {
+        if anchor.overlay.is_some() || anchor.regime == Some(AnchorRegime::Lora) {
+            continue;
+        }
+        keys.entry(anchor.canonical_model_quant_id())
+            .or_insert(anchor);
+    }
+    assert!(!keys.is_empty());
+
+    for (quant_id, anchor) in keys {
+        let key = ModelQuantKey {
+            model_id: &anchor.model_id,
+            backend: anchor.backend,
+            tier: &anchor.tier,
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
+        };
+        let pair = packaged.anchors_for_model_quant(&key);
+        let summary = packaged.cell_minimum(&key);
+        if let Some(min_bytes) = summary.minimum_bytes {
+            if let Some(res) = pair.resident {
+                let same_geometry = pair
+                    .optimized
+                    .is_none_or(|opt| opt.geometry == res.geometry);
+                if same_geometry {
+                    assert!(
+                        min_bytes <= res.measured_peak_bytes(),
+                        "{quant_id}: cell_minimum ({min_bytes}) exceeds measured resident peak ({}) [basis={:?}, source={:?}]",
+                        res.measured_peak_bytes(),
+                        summary.basis,
+                        summary.source_anchor_id,
+                    );
+                }
+            }
+            if summary.basis == CellMinimumBasis::AnchorDerived {
+                if let Some(base) = pair.resident.or(pair.interim_source) {
+                    assert!(
+                        min_bytes <= base.measured_peak_bytes(),
+                        "{quant_id}: D5 interim minimum ({min_bytes}) exceeds source anchor peak ({}) [source={}]",
+                        base.measured_peak_bytes(),
+                        base.id,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) AC2: every image and video cell with a derivable anchor reports a minimum
+/// (basis `measured` or `anchor_derived`), while a cell outside the derivable domain reports
+/// `none`. Asserts invariants over whatever the packaged store contains (never pinned counts).
+#[test]
+fn ac2_every_image_and_video_cell_with_derivable_anchor_reports_minimum_and_underived_reports_none()
+{
+    let packaged = store();
+    let mut keys: BTreeMap<String, &MemoryAnchor> = BTreeMap::new();
+    for anchor in packaged
+        .anchors
+        .iter()
+        .chain(packaged.regime_anchors.iter())
+    {
+        if anchor.overlay.is_some() || anchor.regime == Some(AnchorRegime::Lora) {
+            continue;
+        }
+        keys.entry(anchor.canonical_model_quant_id())
+            .or_insert(anchor);
+    }
+    assert!(!keys.is_empty(), "packaged store carries model quants");
+
+    for (_, anchor) in keys {
+        let key = ModelQuantKey {
+            model_id: &anchor.model_id,
+            backend: anchor.backend,
+            tier: &anchor.tier,
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
+        };
+        let pair = packaged.anchors_for_model_quant(&key);
+        let summary = packaged.cell_minimum(&key);
+        if let Some(opt) = pair.optimized {
+            assert_eq!(
+                summary.basis,
+                CellMinimumBasis::Measured,
+                "{}: optimized anchor must report measured basis",
+                key.canonical_id()
+            );
+            assert_eq!(summary.minimum_bytes, Some(opt.measured_peak_bytes()));
+        } else if let Some(base) = pair.resident.or(pair.interim_source) {
+            if base.underived_reason.is_none() {
+                assert_eq!(
+                    summary.basis,
+                    CellMinimumBasis::AnchorDerived,
+                    "{}: derivable anchor without optimized capture must report anchor_derived",
+                    key.canonical_id()
+                );
+                assert!(summary.minimum_bytes.is_some_and(|b| b > 0));
+            } else {
+                assert_eq!(
+                    summary.basis,
+                    CellMinimumBasis::None,
+                    "{}: underived-only anchor must report none",
+                    key.canonical_id()
+                );
+                assert_eq!(summary.minimum_bytes, None);
+            }
+        }
+    }
+
+    // A model quant with no anchors reports `none`.
+    let missing = packaged.cell_minimum(&ModelQuantKey::image(
+        "nonexistent_model_quant",
+        AnchorBackend::Mlx,
+        "q4",
+    ));
+    assert_eq!(missing.basis, CellMinimumBasis::None);
+    assert_eq!(missing.minimum_bytes, None);
+}
+
+/// SW-7418 (MMA-2) AC3: the regenerated `docs/generated/memory-matrix.json` and
+/// `docs/generated/memory-matrix.md` publish the exact bytes `MemoryAnchorStore::cell_minimum`
+/// computes at runtime for every image and video model quant.
+#[test]
+fn ac3_memory_matrix_json_and_markdown_match_runtime_cell_minimum_byte_for_byte() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("repo root");
+    let matrix_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root.join("docs/generated/memory-matrix.json"))
+            .expect("memory-matrix.json exists"),
+    )
+    .expect("memory-matrix.json parses");
+    let matrix_md = std::fs::read_to_string(repo_root.join("docs/generated/memory-matrix.md"))
+        .expect("memory-matrix.md exists");
+    let rows = matrix_json["modelQuantMinimums"]
+        .as_array()
+        .expect("modelQuantMinimums array");
+    assert!(!rows.is_empty());
+
+    let packaged = store();
+    for row in rows {
+        let model_id = row["modelId"].as_str().expect("modelId");
+        let backend = match row["backend"].as_str().expect("backend") {
+            "mlx" => AnchorBackend::Mlx,
+            "candle" => AnchorBackend::Candle,
+            other => panic!("unexpected backend {other}"),
+        };
+        let tier = row["tier"].as_str().expect("tier");
+        let variant = row["transformerVariant"].as_str().map(|v| match v {
+            "distilled" => Ltx25TransformerVariant::Distilled,
+            "dev" => Ltx25TransformerVariant::Dev,
+            other => panic!("unexpected transformerVariant {other}"),
+        });
+        let decoder = row["decoder"].as_str().map(|d| match d {
+            "conv" => Ltx25Decoder::Conv,
+            "diffvae" => Ltx25Decoder::DiffVae,
+            other => panic!("unexpected decoder {other}"),
+        });
+        let key = ModelQuantKey {
+            model_id,
+            backend,
+            tier,
+            transformer_variant: variant,
+            decoder,
+        };
+        let runtime = packaged.cell_minimum(&key);
+        assert_eq!(
+            row["minimumBytes"].as_u64(),
+            runtime.minimum_bytes,
+            "{}: matrix minimumBytes diverges from runtime cell_minimum",
+            key.canonical_id()
+        );
+        assert_eq!(
+            row["minimumBasis"].as_str(),
+            Some(runtime.basis.as_key()),
+            "{}: matrix minimumBasis diverges from runtime cell_minimum",
+            key.canonical_id()
+        );
+        assert_eq!(
+            row["residentPeakBytes"].as_u64(),
+            runtime.resident_peak_bytes,
+            "{}: matrix residentPeakBytes diverges from runtime",
+            key.canonical_id()
+        );
+        assert_eq!(
+            row["optimizedPeakBytes"].as_u64(),
+            runtime.optimized_peak_bytes,
+            "{}: matrix optimizedPeakBytes diverges from runtime",
+            key.canonical_id()
+        );
+        let quant_id = row["modelQuantId"].as_str().expect("modelQuantId");
+        assert!(
+            matrix_md.contains(&format!("| `{quant_id}` |")),
+            "memory-matrix.md missing row for {quant_id}"
+        );
+        if let Some(min_bytes) = runtime.minimum_bytes {
+            assert!(
+                matrix_md.contains(&format!("({min_bytes} B)")),
+                "memory-matrix.md missing exact runtime minimum bytes ({min_bytes} B) for {quant_id}"
+            );
+        }
+    }
 }

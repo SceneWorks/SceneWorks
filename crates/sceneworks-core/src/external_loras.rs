@@ -186,6 +186,9 @@ fn external_lora_row(
     if let Some(family) = family {
         row["family"] = Value::String(family);
     }
+    if size > 0 {
+        row["sizeBytes"] = json!(size);
+    }
     Some(row)
 }
 

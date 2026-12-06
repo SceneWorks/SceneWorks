@@ -5517,4 +5517,84 @@ mod submit_minimum_warning_tests {
             Some(&worker_claim_warning)
         );
     }
+
+    #[test]
+    fn ac3_lora_recorded_size_bytes_propagates_and_adds_to_submit_minimum() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lora_file = dir.path().join("adapter.safetensors");
+        // Minimal valid safetensors file with a non-trivial size.
+        let header = b"{}";
+        let mut bytes = Vec::with_capacity(8 + header.len() + 4096);
+        bytes.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(header);
+        bytes.resize(8 + header.len() + 4096, 0u8);
+        std::fs::write(&lora_file, &bytes).expect("write adapter");
+        let expected_size = bytes.len() as u64;
+
+        let normalized = crate::loras::normalize_lora_entry(
+            json!({
+                "id": "qwen_style",
+                "name": "Qwen Style",
+                "family": "qwen-image",
+                "source": { "path": lora_file.display().to_string() },
+            }),
+            "global",
+            dir.path(),
+            dir.path(),
+            dir.path(),
+        )
+        .expect("normalize installed lora");
+        assert_eq!(normalized["sizeBytes"].as_u64(), Some(expected_size));
+
+        // Uninstalled LoRA with no manifest sizeBytes stays unrecorded (unpriced).
+        let missing = crate::loras::normalize_lora_entry(
+            json!({
+                "id": "qwen_missing",
+                "name": "Qwen Missing",
+                "family": "qwen-image",
+                "source": { "provider": "huggingface", "repo": "example/missing" },
+            }),
+            "global",
+            dir.path(),
+            dir.path(),
+            dir.path(),
+        )
+        .expect("normalize missing lora");
+        assert!(missing.get("sizeBytes").is_none());
+
+        // Submit-time minimum check adds the LoRA record's recorded sizeBytes.
+        let lora_size: u64 = 1_073_741_824; // 1 GiB
+        let base_payload: JsonObject = serde_json::from_value(json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+        }))
+        .unwrap();
+        let mut lora_payload = base_payload.clone();
+        lora_payload.insert(
+            "loras".to_owned(),
+            json!([{ "id": "krea_style", "weight": 1.0, "sizeBytes": lora_size }]),
+        );
+        let cap = sceneworks_core::admission::HostCapacity::new(
+            sceneworks_core::admission::BudgetDomain::DeviceVram,
+            4 * 1_073_741_824,
+            2 * 1_073_741_824,
+        );
+        let base_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &base_payload,
+            "candle",
+            Some(cap),
+        )
+        .expect("base warns on 4 GiB card");
+        let lora_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &lora_payload,
+            "candle",
+            Some(cap),
+        )
+        .expect("lora warns on 4 GiB card");
+        assert_eq!(lora_warn.minimum_bytes, base_warn.minimum_bytes + lora_size);
+    }
 }

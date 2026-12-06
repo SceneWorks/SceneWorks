@@ -4726,6 +4726,7 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
         anchors: vec![MemoryAnchor {
             id: "wan_2_2_i2v_14b:candle:bf16:-:-:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-test"
                 .to_owned(),
+            model_quant_id: None,
             model_id: "wan_2_2_i2v_14b".to_owned(),
             model_family: "wan-video".to_owned(),
             route: "wan2_2_i2v_14b".to_owned(),
@@ -4735,6 +4736,8 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
             transformer_variant: None,
             decoder: None,
             regime: None,
+            anchor_role: None,
+            implemented_measures: None,
             mode: "image_to_video".to_owned(),
             overlay: None,
             reference_count: 1,
@@ -4768,6 +4771,7 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
             overall_allocator_envelope_bytes: 62 * GIB,
             underived_reason: Some("axis-free (sc-22736)".to_owned()),
             component_bytes: None,
+            mode_component_bytes: None,
             architecture_facts: None,
             staged_residency_structurally_not_applicable: false,
             staged_residency_unconditional: false,

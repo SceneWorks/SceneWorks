@@ -29579,6 +29579,7 @@ fn the_linked_import_stamp_carries_the_plan_identity_and_no_install_path() {
                 layer_count: 1,
                 layer_roles: vec!["dit".to_owned()],
                 semantic_digest: semantic_digest.clone(),
+                size_bytes: None,
             },
         },
         plan: ImportPlanV1 {

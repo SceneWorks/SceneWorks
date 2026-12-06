@@ -2370,7 +2370,7 @@ impl CheckpointPlanStore {
                 },
             });
         }
-        let record = inspection
+        let mut record = inspection
             .inventory
             .records
             .iter()
@@ -2429,6 +2429,12 @@ impl CheckpointPlanStore {
                 &|| Ok(()),
             )?;
             stamps.insert(layer.layer_id.clone(), stamp);
+        }
+        let total_size_bytes: u64 = stamps
+            .values()
+            .fold(0u64, |acc, stamp| acc.saturating_add(stamp.size_bytes));
+        if total_size_bytes > 0 {
+            record.summary.size_bytes = Some(total_size_bytes);
         }
         let bindings = SourceBindingsV1 {
             schema_version: SOURCE_BINDINGS_SCHEMA_VERSION,

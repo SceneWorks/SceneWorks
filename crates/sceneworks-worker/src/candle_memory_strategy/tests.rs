@@ -3632,6 +3632,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
     };
     MemoryAnchor {
         id: "z_image_turbo:candle:q4:sc-15859".to_owned(),
+        model_quant_id: None,
         model_id: "z_image_turbo".to_owned(),
         model_family: "z_image".to_owned(),
         route: "z_image_turbo".to_owned(),
@@ -3641,6 +3642,8 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -3673,6 +3676,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         overall_allocator_envelope_bytes: Z_IMAGE_Q4_STAGED_PEAKS.decode,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
         architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
@@ -5194,6 +5198,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
     // compares, so a well-formed 64-hex literal is representative and cannot go stale.
     let anchor = MemoryAnchor {
         id: "krea_2_turbo:candle:q4".to_owned(),
+        model_quant_id: None,
         model_id: "krea_2_turbo".to_owned(),
         model_family: "krea_2".to_owned(),
         route: "krea_2_turbo".to_owned(),
@@ -5203,6 +5208,8 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -5236,6 +5243,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         overall_allocator_envelope_bytes: 4_000_000_000,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
         architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
@@ -5317,10 +5325,6 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             Box::new(|anchor: &mut MemoryAnchor| anchor.provider = "someone_else".to_owned()),
         ),
         (
-            "another mode",
-            Box::new(|anchor: &mut MemoryAnchor| anchor.mode = "edit_image".to_owned()),
-        ),
-        (
             "another materialization shape",
             Box::new(|anchor: &mut MemoryAnchor| {
                 anchor.load_shape = AnchorLoadShape::DeferredMaterialization;
@@ -5346,6 +5350,96 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
                 candidate.selection.strategy
             );
             assert_eq!(candidate.evidence.predicted_peak_bytes, staged_floor_bytes);
+        }
+    }
+
+    // SW-7418 (E2): job mode is derived per model quant, not rejected. An anchor measured in
+    // `edit_image` still derives a `text_to_image` request on the same model quant, and any
+    // recorded `modeComponentBytes` for the target mode is added onto conditioning (and an
+    // `edit_image` request adds `modeComponentBytes["edit_image"]` from a `text_to_image` anchor).
+    {
+        let mode_extra_bytes: u64 = 3_500_000_000;
+        let mut cross_mode = store.anchors[0].clone();
+        cross_mode.mode = "edit_image".to_owned();
+        cross_mode.mode_component_bytes = Some(std::collections::BTreeMap::from([(
+            "text_to_image".to_owned(),
+            mode_extra_bytes,
+        )]));
+        let cross_mode_store = MemoryAnchorStore {
+            schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
+            analytic_only: Vec::new(),
+            component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
+            observed_operating_envelopes: Vec::new(),
+            exceeded_bounds: Vec::new(),
+            anchors: vec![cross_mode],
+        };
+        let cross_mode_floors = floors(Some(&cross_mode_store));
+        assert!(!cross_mode_floors.is_empty());
+        let expected_cross_mode_peak = 1_000_000_000_u64 + mode_extra_bytes;
+        for candidate in &cross_mode_floors {
+            assert_eq!(
+                candidate.basis,
+                crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                    lane: crate::memory_strategy::AnchorDerivationLane::Image,
+                },
+                "cross-mode anchor on the same model quant must derive under E2 ({:?})",
+                candidate.selection.strategy
+            );
+            assert_eq!(
+                candidate.evidence.predicted_peak_bytes,
+                expected_cross_mode_peak
+            );
+        }
+
+        // Reverse direction: `edit_image` request against `text_to_image` anchor uses
+        // `mode.calibration_key` (`"edit_image"`) to look up `modeComponentBytes`.
+        let mut t2i_with_edit_extra = store.anchors[0].clone();
+        t2i_with_edit_extra.mode_component_bytes = Some(std::collections::BTreeMap::from([(
+            "edit_image".to_owned(),
+            mode_extra_bytes,
+        )]));
+        let t2i_extra_store = MemoryAnchorStore {
+            schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
+            analytic_only: Vec::new(),
+            component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
+            observed_operating_envelopes: Vec::new(),
+            exceeded_bounds: Vec::new(),
+            anchors: vec![t2i_with_edit_extra],
+        };
+        let edit_floors = synthesize_estimate_floors(
+            "krea_2_turbo",
+            "krea_2_turbo",
+            &contract,
+            &manifest,
+            "q4",
+            numeric_tier("krea_2_turbo", "q4").expect("q4 tier"),
+            &request_mode("krea_2_turbo", "edit_image"),
+            None,
+            geometry,
+            resident_peak_bytes,
+            0,
+            crate::memory_route_registry::Z_IMAGE_REQUEST_EVIDENCE_REVISION,
+            CandleLadderAnchors {
+                store: Some(&t2i_extra_store),
+                facts: ArchitectureFacts::default(),
+            },
+        );
+        assert!(!edit_floors.is_empty());
+        for candidate in &edit_floors {
+            assert_eq!(
+                candidate.basis,
+                crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                    lane: crate::memory_strategy::AnchorDerivationLane::Image,
+                },
+                "edit_image request must derive from text_to_image anchor under E2 ({:?})",
+                candidate.selection.strategy
+            );
+            assert_eq!(
+                candidate.evidence.predicted_peak_bytes,
+                expected_cross_mode_peak
+            );
         }
     }
     // Everything that is PROVENANCE rather than an identity conjunct, and must therefore
@@ -6032,21 +6126,15 @@ fn sc_22667_over_prediction_bound(phase: &str) -> f64 {
 /// anchor (z-image 3.127 against 3.097).
 const SC_22667_RECAPTURE_BOUND: f64 = 1.0 + crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD;
 
-/// FINDING (law): Krea's `bounded_decode` and `bounded_attention` rungs measure their tiled
-/// DECODE at 9.239 GB against a derived 8.706 (measured / derived 1.061 on both cells). The
-/// prior art skipped Krea's tiled decode phase outright ("the decode phase itself is asserted
-/// where the anchor's composition holds"); this pins it instead — the under-scaling must not
-/// deepen — and the rung's admission PEAK (its denoise, 15.10 GB derived over 14.91 measured)
-/// is asserted to bracket the measured overall like every other rung's.
-const SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND: f64 = 1.07;
-
 /// Why a pinned cell sits under the raw law. Each class is asserted by its own witness, so a
 /// cell cannot be pinned without saying what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sc22667Under {
     /// A re-measure inside the recapture spread: a conditioning phase in a warm batch
-    /// position (rungs 4 and 5), or the cold same-cell recapture of the staged anchor itself
-    /// (z-image decode, 11.747 GB against the anchor's 11.742).
+    /// position (rungs 4 and 5), the cold same-cell recapture of the staged anchor itself
+    /// (z-image decode, 11.747 GB against the anchor's 11.742), or Krea's warm rung-5
+    /// `bounded_transformer_residency` recapture against its packaged `optimized` anchor
+    /// (denoise 4.038 GB vs 3.998 GB = +1.0%, decode 3.837 GB vs 3.833 GB = +0.1%).
     WithinRecaptureSpread,
     /// The RESIDENT rung's conditioning, under by the auxiliary overlay the anchor derivation
     /// deliberately does not price.
@@ -6069,13 +6157,17 @@ enum Sc22667Under {
     /// overlay explicitly — so this is a property of the RAW law, which is what this pass
     /// grades.
     AuxiliaryOverlayNotPricedByTheAnchor,
-    /// See `SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND`.
-    KreaTiledDecodeUnderscaled,
 }
 
 /// The cells where the RAW law (no admission margin) prices under the measurement, as
 /// `(model, rung, phase, why)`, in grading order. See the headline test's FINDINGS. A cell
 /// that leaves this list (fixed) or joins it (regressed) fails the test either way.
+///
+/// SW-7418 (E1): two-anchor derivation (`ModelQuantAnchors::derive_between_anchors`) retired the
+/// single-anchor `KreaTiledDecodeUnderscaled` finding on Krea's `bounded_decode` and
+/// `bounded_attention` decode phases (now 11.99 GB derived >= 9.24 GB measured), and Krea's
+/// `bounded_transformer_residency` rung now prices directly from the packaged `optimized` anchor
+/// (warm recapture sits +1.0% / +0.1% inside `CANDLE_RECAPTURE_SPREAD`).
 const SC_22667_RAW_UNDER_PREDICTIONS: &[(&str, &str, &str, Sc22667Under)] = &[
     (
         "z_image_turbo",
@@ -6109,21 +6201,21 @@ const SC_22667_RAW_UNDER_PREDICTIONS: &[(&str, &str, &str, Sc22667Under)] = &[
     ),
     (
         "krea_2_turbo",
-        "bounded_decode",
-        "decode",
-        Sc22667Under::KreaTiledDecodeUnderscaled,
-    ),
-    (
-        "krea_2_turbo",
         "bounded_attention",
         "conditioning",
         Sc22667Under::WithinRecaptureSpread,
     ),
     (
         "krea_2_turbo",
-        "bounded_attention",
+        "bounded_transformer_residency",
+        "denoise",
+        Sc22667Under::WithinRecaptureSpread,
+    ),
+    (
+        "krea_2_turbo",
+        "bounded_transformer_residency",
         "decode",
-        Sc22667Under::KreaTiledDecodeUnderscaled,
+        Sc22667Under::WithinRecaptureSpread,
     ),
 ];
 
@@ -6507,9 +6599,20 @@ fn sc_22667_candle_five_rung_batch_is_bracketed_by_the_derivation_law() {
                 *measured_bytes
             };
             // Admission compares the rung's PEAK: it brackets the measured overall everywhere
-            // — the same-cell staged recapture inside the spread admission charges (z-image
-            // decode re-measures 5 MB over its own anchor), every other rung raw.
-            let peak_bound = if batch_staged {
+            // — the same-cell staged or optimized anchor recapture inside the spread admission
+            // charges (z-image decode re-measures 5 MB over its staged anchor; Krea rung 5
+            // re-measures 40 MB = 1.0% over its optimized anchor), every other rung raw.
+            let same_cell_optimized_recapture = *strategy
+                == MemoryStrategy::BoundedTransformerResidency
+                && sc_22667_packaged_anchor_store(model_id)
+                    .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                        model_id,
+                        sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                        "q4",
+                    ))
+                    .optimized
+                    .is_some();
+            let peak_bound = if batch_staged || same_cell_optimized_recapture {
                 SC_22667_RECAPTURE_BOUND
             } else {
                 1.0
@@ -6575,13 +6678,6 @@ fn sc_22667_candle_five_rung_batch_is_bracketed_by_the_derivation_law() {
                                 contract.asset_facts.overlay_bytes
                             );
                         }
-                        Sc22667Under::KreaTiledDecodeUnderscaled => assert!(
-                            (*measured_phase as f64)
-                                <= (*derived_phase as f64)
-                                    * SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND,
-                            "{model_id} {rung} {phase}: the tiled decode under-scaling \
-                                 deepened — measured {measured_phase} over derived {derived_phase}"
-                        ),
                     }
                 }
                 graded_cells += 1;
