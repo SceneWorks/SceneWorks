@@ -1251,3 +1251,6 @@ fn hook4_chained_denoise_passes_and_generic_features_propagate_and_flip_without_
         Some(&true)
     );
 }
+
+#[path = "pat3_model_addition_tests.rs"]
+mod pat3_model_addition;
