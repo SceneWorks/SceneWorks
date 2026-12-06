@@ -71,7 +71,8 @@ pub(crate) async fn continue_training_job(
     Path(job_id): Path<String>,
     ApiJson(request): ApiJson<ContinueTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
-    let _dataset_guard = crate::scope_transfers::lock_dataset_replay(&state, &job_id).await?;
+    let _scope_guard =
+        crate::scope_transfers::lock_job_replay(&state, &job_id, &JsonObject::new()).await?;
     if request.additional_steps == 0 {
         return Err(ApiError::bad_request(
             "Additional steps must be a positive whole number.",

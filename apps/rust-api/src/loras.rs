@@ -1236,6 +1236,9 @@ pub(crate) async fn queue_lora_import_job(
     // Mint the id (see `derive_lora_id`): explicit caller id wins, else a
     // family-scoped `<family>_<slug>` so folders never collide across families.
     let lora_id = derive_lora_id(payload.lora_id.as_deref(), &name, payload.family.as_deref());
+    if project_id.is_some() {
+        crate::scope_transfers::ensure_lora_not_promoted(&state, &lora_id).await?;
+    }
     let target_name = safe_download_dir(&lora_id);
     let target_dir = loras_base_dir.join(&target_name);
     let source_path = format!("{path_prefix}/{target_name}");
