@@ -865,6 +865,26 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     let progress_side_effect_recovery =
         crate::jobs::spawn_terminal_progress_side_effect_recovery(state.clone());
+    // SW-7059: reclaim orphaned per-attempt staging directories that belong to neither an
+    // active job nor a pending terminal side-effect / completion-notification handoff.
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            match crate::jobs::reclaim_orphaned_attempt_staging_once(&state).await {
+                Ok(0) => {}
+                Ok(reclaimed) => tracing::info!(
+                    event = "attempt_staging_reclaimed",
+                    reclaimed,
+                    "reclaimed orphaned attempt staging directories"
+                ),
+                Err(error) => tracing::warn!(
+                    event = "attempt_staging_reclaim_failed",
+                    detail = %error.detail,
+                    "could not sweep orphaned attempt staging directories"
+                ),
+            }
+        }
+    });
     // SW-6056: reclaim RefMod leftovers from an interrupted publish or delete (background, non-fatal).
     tokio::spawn({
         let state = state.clone();

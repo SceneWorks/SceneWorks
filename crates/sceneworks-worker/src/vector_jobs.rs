@@ -1173,22 +1173,92 @@ where
     }
 }
 
-/// Terminal publication boundary for `JobType::VectorGenerate` (`SW-7058` / `SW-7059` seam).
+/// Terminal publication boundary for `JobType::VectorGenerate` (`SW-7058` / `SW-7059`).
 struct VectorAttemptPublisher<'a> {
     api: &'a ApiClient,
     job_id: &'a str,
     result_payload: Option<JsonObject>,
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
 }
 
 impl crate::generation_lane::AttemptPublisher for VectorAttemptPublisher<'_> {
+    fn attempt_id(&self) -> Option<String> {
+        self.stager.as_ref().map(|stager| {
+            stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .attempt_id()
+                .to_owned()
+        })
+    }
+
     fn build_execution_receipt<'a>(
         &'a self,
-        _asset_writes: &'a [Value],
+        asset_writes: &'a [Value],
     ) -> crate::generation_lane::BoxFuture<
         'a,
         WorkerResult<Option<sceneworks_core::execution_receipt::WorkerExecutionReceipt>>,
     > {
-        Box::pin(async { Ok(None) })
+        Box::pin(async move {
+            // Non-publishable typed terminal outcomes (bounded generation limit / campaign
+            // sanitizer rejection) carry zero asset writes and emit no publication receipt.
+            if asset_writes.is_empty() {
+                return Ok(None);
+            }
+            let stager = self.stager.clone();
+            let writes = asset_writes.to_vec();
+            let verified = crate::load_progress::spawn_blocking(move || {
+                if let Some(stager) = stager {
+                    stager
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .verify_and_hash_manifest(&writes)
+                } else {
+                    Ok(writes
+                        .iter()
+                        .filter_map(|fact| {
+                            fact.get("assetId")
+                                .and_then(Value::as_str)
+                                .map(|id| (id.to_owned(), String::new()))
+                        })
+                        .collect())
+                }
+            })
+            .await
+            .map_err(|error| crate::task_join_error("verify staged vector manifest", error))??;
+
+            let (artifact_ids, artifact_sha256): (Vec<String>, Vec<String>) =
+                verified.into_iter().unzip();
+            let artifact_sha256 = if artifact_sha256.iter().all(|h| h.len() == 64) {
+                artifact_sha256
+            } else {
+                Vec::new()
+            };
+            let execution = asset_writes
+                .first()
+                .and_then(|fact| fact.get("workerExecutionReport"))
+                .cloned()
+                .unwrap_or_else(|| {
+                    serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default())
+                        .expect("provider default execution identity serializes")
+                });
+            Ok(Some(
+                sceneworks_core::execution_receipt::WorkerExecutionReceipt {
+                    version: sceneworks_core::execution_receipt::EXECUTION_RECEIPT_VERSION,
+                    execution,
+                    outputs: vec![sceneworks_core::execution_receipt::OutputExecutionBinding {
+                        output_index: 0,
+                        execution: None,
+                        artifact_ids,
+                        artifact_sha256,
+                        stages: Vec::new(),
+                    }],
+                    stages: Vec::new(),
+                    low_res_start: None,
+                    chained_denoise_passes: None,
+                },
+            ))
+        })
     }
 
     fn commit_completed<'a>(
@@ -1196,21 +1266,86 @@ impl crate::generation_lane::AttemptPublisher for VectorAttemptPublisher<'_> {
         receipt: &'a crate::generation_lane::TerminalReceipt,
     ) -> crate::generation_lane::BoxFuture<'a, WorkerResult<()>> {
         Box::pin(async move {
-            update_job(
+            let mut terminal = progress_payload(
+                JobStatus::Completed,
+                ProgressStage::Completed,
+                1.0,
+                &receipt.message,
+                None,
+                self.result_payload.clone(),
+                None,
+            );
+            let has_claim = crate::progress::EXECUTION_CLAIM_CAPABILITY
+                .try_with(|capability| capability.is_some())
+                .unwrap_or(false);
+            if has_claim {
+                if let Some(execution_receipt) = &receipt.execution_receipt {
+                    terminal.extra.insert(
+                        "executionReceipt".to_owned(),
+                        serde_json::to_value(execution_receipt).map_err(WorkerError::Json)?,
+                    );
+                }
+            }
+            match crate::progress::update_job_terminal_with_redelivery(
                 self.api,
                 self.job_id,
-                progress_payload(
-                    JobStatus::Completed,
-                    ProgressStage::Completed,
-                    1.0,
-                    &receipt.message,
-                    None,
-                    self.result_payload.clone(),
-                    None,
-                ),
+                terminal,
             )
-            .await?;
-            Ok(())
+            .await
+            {
+                Ok(_) => {
+                    if let Some(stager) = &self.stager {
+                        stager
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .mark_committed();
+                    }
+                    Ok(())
+                }
+                Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
+                    if let Some(stager) = &self.stager {
+                        let _ = stager
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .cleanup();
+                    }
+                    let _ = crate::progress::update_job_terminal_with_redelivery(
+                        self.api,
+                        self.job_id,
+                        progress_payload(
+                            JobStatus::Canceled,
+                            ProgressStage::Canceled,
+                            1.0,
+                            CANCEL_MESSAGE,
+                            None,
+                            None,
+                            None,
+                        ),
+                    )
+                    .await;
+                    Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()))
+                }
+                Err(err) => {
+                    if let Some(stager) = &self.stager {
+                        crate::generation_lane::staging::handle_terminal_commit_error(stager, &err);
+                    }
+                    Err(err)
+                }
+            }
+        })
+    }
+
+    fn on_abort<'a>(
+        &'a mut self,
+        _reason: &'a crate::generation_lane::AttemptAbortReason,
+    ) -> crate::generation_lane::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(stager) = &self.stager {
+                let _ = stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cleanup();
+            }
         })
     }
 }
@@ -1269,6 +1404,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn commit_vector_terminal(
     api: &ApiClient,
     job_id: &str,
@@ -1277,26 +1413,38 @@ async fn commit_vector_terminal(
     asset_writes: Vec<Value>,
     output: Option<crate::generation_lane::TypedGenerationOutput>,
     result_payload: JsonObject,
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<()> {
     use crate::generation_lane::AttemptPublisher as _;
+    let mut publisher = VectorAttemptPublisher {
+        api,
+        job_id,
+        result_payload: Some(result_payload),
+        stager,
+    };
+    let execution_receipt = match publisher.build_execution_receipt(&asset_writes).await {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            let reason = crate::generation_lane::AttemptAbortReason::Failed {
+                error: err.to_string(),
+            };
+            publisher.on_abort(&reason).await;
+            return Err(err);
+        }
+    };
     lane_plan
         .stages
         .push(crate::generation_lane::GenerationStage::BuildReceipt);
     lane_plan
         .stages
         .push(crate::generation_lane::GenerationStage::CommitTerminal);
-    let mut publisher = VectorAttemptPublisher {
-        api,
-        job_id,
-        result_payload: Some(result_payload),
-    };
     let receipt = crate::generation_lane::TerminalReceipt {
         job_id: lane_plan.job_id.clone(),
         attempt_id: publisher.attempt_id(),
         message,
         warnings: Vec::new(),
         asset_writes: asset_writes.clone(),
-        execution_receipt: None,
+        execution_receipt,
         report: crate::generation_lane::GenerationExecutionReport {
             outputs: output.into_iter().collect(),
             asset_writes,
@@ -1304,7 +1452,14 @@ async fn commit_vector_terminal(
         },
         stages: lane_plan.stages,
     };
-    publisher.commit_completed(&receipt).await
+    if let Err(err) = publisher.commit_completed(&receipt).await {
+        let reason = crate::generation_lane::AttemptAbortReason::Failed {
+            error: err.to_string(),
+        };
+        publisher.on_abort(&reason).await;
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn vector_token_progress(count: u32, maximum: u32) -> ProgressRequest {
@@ -1689,6 +1844,7 @@ pub(crate) async fn run_vector_job_with_provider(
             Vec::new(),
             None,
             result,
+            None,
         )
         .await?;
         return Ok(());
@@ -1785,6 +1941,7 @@ pub(crate) async fn run_vector_job_with_provider(
                 Vec::new(),
                 None,
                 result,
+                None,
             )
             .await?;
             return Ok(());
@@ -1796,19 +1953,62 @@ pub(crate) async fn run_vector_job_with_provider(
     let created_at = now_rfc3339();
     let asset_id = fresh_asset_id();
     let generation_set_id = format!("genset_{}", uuid::Uuid::new_v4().simple());
-    let base = project_path
-        .join("assets")
-        .join("images")
-        .join(&generation_set_id);
-    let staging = base.join(format!(".{asset_id}.tmp"));
-    let published = base.join(&asset_id);
-    let svg_path = staging.join("vector.svg");
-    let preview_path = staging.join("preview.png");
-    let comparison_path = staging.join("comparison-512.png");
-    let transcript_path = staging.join("provider-terminal.json");
+    // SW-7059 (APP-5 / §4.4): stage vector.svg, preview.png, and any companion metadata privately
+    // under `<project>/.staging/attempts/<job_id>/<attempt_id>/` rather than public `assets/images/`.
+    // The API promotes all staged files atomically before indexing `project.db` after terminal commit.
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let public_base_rel = format!("assets/images/{generation_set_id}/{asset_id}");
+    let svg_target_rel = format!("{public_base_rel}/vector.svg");
+    let preview_target_rel = format!("{public_base_rel}/preview.png");
+    let comparison_target_rel = format!("{public_base_rel}/comparison-512.png");
+    let transcript_target_rel = format!("{public_base_rel}/provider-terminal.json");
+
+    let (staged_svg_rel, svg_path) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&svg_target_rel)?;
+    let (staged_preview_rel, preview_path) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&preview_target_rel)?;
+    let mut staged_companions = vec![sceneworks_core::attempt_staging::StagedCompanionFile {
+        staged_path: staged_preview_rel,
+        target_path: preview_target_rel,
+    }];
+    let comparison_path = if terminal_campaign {
+        let (staged_rel, abs_path) = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&comparison_target_rel)?;
+        staged_companions.push(sceneworks_core::attempt_staging::StagedCompanionFile {
+            staged_path: staged_rel,
+            target_path: comparison_target_rel,
+        });
+        Some(abs_path)
+    } else {
+        None
+    };
+    let transcript_path = if collected.terminal.is_some() {
+        let (staged_rel, abs_path) = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&transcript_target_rel)?;
+        staged_companions.push(sceneworks_core::attempt_staging::StagedCompanionFile {
+            staged_path: staged_rel,
+            target_path: transcript_target_rel,
+        });
+        Some(abs_path)
+    } else {
+        None
+    };
 
     let publish_result: WorkerResult<()> = async {
-        tokio::fs::create_dir_all(&staging).await?;
         tokio::fs::write(&svg_path, canonical.svg.as_bytes()).await?;
         render_preview(
             &canonical.svg,
@@ -1817,29 +2017,36 @@ pub(crate) async fn run_vector_job_with_provider(
             &preview_path,
         )
         .await?;
-        if terminal_campaign {
+        if let Some(comparison_path) = &comparison_path {
             render_preview_with_size(
                 &canonical.svg,
                 canonical.width,
                 canonical.height,
-                &comparison_path,
+                comparison_path,
                 Some(TERMINAL_COMPARISON_SIZE),
             )
             .await?;
         }
-        if let Some(terminal) = &collected.terminal {
-            tokio::fs::write(&transcript_path, terminal_transcript_bytes(terminal)?).await?;
+        if let (Some(terminal), Some(transcript_path)) = (&collected.terminal, &transcript_path) {
+            tokio::fs::write(transcript_path, terminal_transcript_bytes(terminal)?).await?;
         }
         check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
-        tokio::fs::rename(&staging, &published).await?;
         Ok(())
     }
     .await;
     if publish_result.is_err() {
-        let _ = tokio::fs::remove_dir_all(&staging).await;
+        let _ = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
     }
     publish_result?;
 
+    let published = project_path
+        .join("assets")
+        .join("images")
+        .join(&generation_set_id)
+        .join(&asset_id);
     let terminal_evidence = if terminal_campaign {
         let terminal = collected.terminal.as_ref().ok_or_else(|| {
             WorkerError::Engine(
@@ -1850,10 +2057,12 @@ pub(crate) async fn run_vector_job_with_provider(
         let preview_disk_path = published.join("preview.png");
         let comparison_disk_path = published.join("comparison-512.png");
         let transcript_disk_path = published.join("provider-terminal.json");
-        let canonical_bytes = tokio::fs::read(&canonical_disk_path).await?;
-        let preview_bytes = tokio::fs::read(&preview_disk_path).await?;
-        let comparison_bytes = tokio::fs::read(&comparison_disk_path).await?;
-        let transcript_bytes = tokio::fs::read(&transcript_disk_path).await?;
+        let canonical_bytes = tokio::fs::read(&svg_path).await?;
+        let preview_bytes = tokio::fs::read(&preview_path).await?;
+        let comparison_bytes =
+            tokio::fs::read(comparison_path.as_deref().expect("comparison staged")).await?;
+        let transcript_bytes =
+            tokio::fs::read(transcript_path.as_deref().expect("transcript staged")).await?;
         Some(add_source_raster_evidence(
             terminal_result(
                 terminal,
@@ -1886,13 +2095,22 @@ pub(crate) async fn run_vector_job_with_provider(
         json!(payload.detail_budget),
         payload.workflow.clone(),
     );
-    if let Some(execution) = collected.execution {
-        fact.as_object_mut()
-            .expect("vector fact is an object")
-            .insert(
+    {
+        let object = fact.as_object_mut().expect("vector fact is an object");
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_svg_rel),
+        );
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY.to_owned(),
+            serde_json::to_value(&staged_companions).map_err(WorkerError::Json)?,
+        );
+        if let Some(execution) = collected.execution {
+            object.insert(
                 "workerExecutionReport".into(),
                 serde_json::to_value(execution).map_err(WorkerError::Json)?,
             );
+        }
     }
     let svg_bytes = canonical.svg.len();
     let asset_writes = vec![fact];
@@ -1929,6 +2147,7 @@ pub(crate) async fn run_vector_job_with_provider(
             has_preview: true,
         }),
         result,
+        Some(attempt_stager),
     )
     .await?;
     Ok(())

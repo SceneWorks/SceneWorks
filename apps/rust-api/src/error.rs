@@ -202,6 +202,35 @@ impl From<JobsStoreError> for ApiError {
                 context: None,
                 code: None,
             },
+            JobsStoreError::AttemptSuperseded {
+                job_id,
+                attempt_id,
+                reason,
+            } => Self::typed(
+                StatusCode::CONFLICT,
+                format!("Progress rejected: attempt for job {job_id} was superseded ({reason})."),
+                "attempt_superseded",
+                serde_json::json!({
+                    "jobId": job_id,
+                    "attemptId": attempt_id,
+                    "reason": reason,
+                }),
+            ),
+            JobsStoreError::ConflictingFinalization {
+                job_id,
+                attempt_id,
+                finalization_key,
+                detail,
+            } => Self::typed(
+                StatusCode::CONFLICT,
+                format!("Conflicting terminal redelivery for job {job_id}: {detail}"),
+                "conflicting_finalization",
+                serde_json::json!({
+                    "jobId": job_id,
+                    "attemptId": attempt_id,
+                    "finalizationKey": finalization_key,
+                }),
+            ),
             // The worker's row went offline and dropped its claims; it answers this code by
             // republishing its whole inventory in the same heartbeat.
             error @ JobsStoreError::PortableSourceClaimsRequired { .. } => {

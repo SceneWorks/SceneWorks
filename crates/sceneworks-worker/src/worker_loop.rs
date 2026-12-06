@@ -83,6 +83,33 @@ pub async fn run_worker_loop(settings: Settings) -> WorkerResult<()> {
             Err(error) => tracing::warn!(error = %error, "model-import staging sweep failed"),
         });
     }
+    // SW-7059: reclaim abandoned per-attempt generation staging trees owned by this worker_id
+    // after confirming via the API that the owning job is terminal with no pending promotion.
+    {
+        let api = api.clone();
+        let settings = settings.clone();
+        tokio::spawn(async move {
+            match crate::generation_lane::staging::reclaim_worker_orphaned_attempt_staging(
+                &api, &settings,
+            )
+            .await
+            {
+                Ok(0) => {}
+                Ok(reclaimed) => tracing::info!(
+                    event = "worker_attempt_staging_reclaimed",
+                    reclaimed,
+                    workerId = %settings.worker_id,
+                    "reclaimed abandoned attempt output staging directories"
+                ),
+                Err(error) => tracing::warn!(
+                    event = "worker_attempt_staging_reclaim_failed",
+                    workerId = %settings.worker_id,
+                    error = %error,
+                    "worker attempt output staging sweep failed"
+                ),
+            }
+        });
+    }
     loop {
         // An explicit native owner fault or an H3 MLX Metal watchdog timeout poisons this OS
         // process. The failed job is already terminal; stop before claiming a successor and let

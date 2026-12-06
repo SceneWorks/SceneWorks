@@ -870,6 +870,17 @@ async fn handle_job_failure_with(
     }
     match error {
         WorkerError::Canceled(_) => {}
+        error if crate::generation_lane::staging::is_attempt_conflict(&error) => {
+            // SW-7059 (APP-5 / §4.4): a 409 conflict means this attempt was superseded,
+            // canceled, or rejected by an immutable terminal state. Never overwrite with
+            // `fail_job(Failed)`; staging cleanup already ran in `on_abort`.
+            tracing::warn!(
+                event = "attempt_abandoned_on_conflict",
+                jobId = %job.id,
+                error = %error,
+                "worker abandoned job after 409 attempt conflict without posting Failed"
+            );
+        }
         WorkerError::Validation(error) => {
             let mut result = job.result.clone();
             result.insert(

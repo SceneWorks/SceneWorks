@@ -632,6 +632,7 @@ struct DetailOutputSink<'a> {
     backend: &'a str,
     cancel: CancelFlag,
     asset_writes: Vec<Value>,
+    stager: crate::generation_lane::staging::SharedAttemptStager,
 }
 
 impl OutputSink for DetailOutputSink<'_> {
@@ -676,7 +677,12 @@ impl OutputSink for DetailOutputSink<'_> {
     fn on_canceled(&mut self, message: &str) -> BoxFuture<'_, WorkerResult<()>> {
         let message = message.to_owned();
         Box::pin(async move {
-            update_job(
+            let _ = self
+                .stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .cleanup();
+            crate::progress::update_job_terminal_with_redelivery(
                 self.api,
                 self.job_id,
                 image_progress(
@@ -729,9 +735,20 @@ struct DetailAttemptPublisher<'a> {
     job_id: &'a str,
     backend: &'a str,
     result_payload: JsonObject,
+    stager: crate::generation_lane::staging::SharedAttemptStager,
 }
 
 impl AttemptPublisher for DetailAttemptPublisher<'_> {
+    fn attempt_id(&self) -> Option<String> {
+        Some(
+            self.stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .attempt_id()
+                .to_owned(),
+        )
+    }
+
     fn build_execution_receipt<'a>(
         &'a self,
         _asset_writes: &'a [Value],
@@ -739,7 +756,59 @@ impl AttemptPublisher for DetailAttemptPublisher<'_> {
         'a,
         WorkerResult<Option<sceneworks_core::execution_receipt::WorkerExecutionReceipt>>,
     > {
-        Box::pin(async { Ok(None) })
+        Box::pin(async move {
+            let writes = self
+                .result_payload
+                .get("assetWrites")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let stager = self.stager.clone();
+            let verified = crate::load_progress::spawn_blocking(move || {
+                stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .verify_and_hash_manifest(&writes)
+            })
+            .await
+            .map_err(|error| crate::task_join_error("verify staged detail manifest", error))??;
+
+            let has_claim = crate::progress::EXECUTION_CLAIM_CAPABILITY
+                .try_with(|capability| capability.is_some())
+                .unwrap_or(false);
+            if !has_claim || verified.is_empty() {
+                return Ok(None);
+            }
+            let stages: Vec<sceneworks_core::execution_receipt::ExecutionStageBinding> = self
+                .result_payload
+                .get("workerExecutionStages")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(WorkerError::Json)?
+                .unwrap_or_default();
+            let (artifact_ids, artifact_sha256): (Vec<String>, Vec<String>) =
+                verified.into_iter().unzip();
+            Ok(Some(
+                sceneworks_core::execution_receipt::WorkerExecutionReceipt {
+                    version: sceneworks_core::execution_receipt::EXECUTION_RECEIPT_VERSION,
+                    execution: serde_json::to_value(
+                        gen_core::generator::ExecutionIdentity::provider_default(),
+                    )
+                    .map_err(WorkerError::Json)?,
+                    outputs: vec![sceneworks_core::execution_receipt::OutputExecutionBinding {
+                        output_index: 0,
+                        execution: None,
+                        artifact_ids,
+                        artifact_sha256,
+                        stages: Vec::new(),
+                    }],
+                    stages,
+                    low_res_start: None,
+                    chained_denoise_passes: None,
+                },
+            ))
+        })
     }
 
     fn commit_completed<'a>(
@@ -747,20 +816,78 @@ impl AttemptPublisher for DetailAttemptPublisher<'_> {
         receipt: &'a TerminalReceipt,
     ) -> BoxFuture<'a, WorkerResult<()>> {
         Box::pin(async move {
-            update_job(
+            let mut terminal = image_progress(
+                JobStatus::Completed,
+                ProgressStage::Completed,
+                1.0,
+                &receipt.message,
+                Some(self.result_payload.clone()),
+                self.backend,
+            );
+            if let Some(execution_receipt) = &receipt.execution_receipt {
+                terminal.extra.insert(
+                    "executionReceipt".to_owned(),
+                    serde_json::to_value(execution_receipt).map_err(WorkerError::Json)?,
+                );
+            }
+            match crate::progress::update_job_terminal_with_redelivery(
                 self.api,
                 self.job_id,
-                image_progress(
-                    JobStatus::Completed,
-                    ProgressStage::Completed,
-                    1.0,
-                    &receipt.message,
-                    Some(self.result_payload.clone()),
-                    self.backend,
-                ),
+                terminal,
             )
-            .await?;
-            Ok(())
+            .await
+            {
+                Ok(_) => {
+                    self.stager
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .mark_committed();
+                    Ok(())
+                }
+                Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
+                    let _ = self
+                        .stager
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .cleanup();
+                    let _ = crate::progress::update_job_terminal_with_redelivery(
+                        self.api,
+                        self.job_id,
+                        image_progress(
+                            JobStatus::Canceled,
+                            ProgressStage::Canceled,
+                            1.0,
+                            "Detail enhancement canceled by user.",
+                            None,
+                            self.backend,
+                        ),
+                    )
+                    .await;
+                    Err(WorkerError::Canceled(
+                        "Detail enhancement canceled by user.".to_owned(),
+                    ))
+                }
+                Err(err) => {
+                    crate::generation_lane::staging::handle_terminal_commit_error(
+                        &self.stager,
+                        &err,
+                    );
+                    Err(err)
+                }
+            }
+        })
+    }
+
+    fn on_abort<'a>(
+        &'a mut self,
+        _reason: &'a crate::generation_lane::AttemptAbortReason,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let _ = self
+                .stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .cleanup();
         })
     }
 }
@@ -825,7 +952,13 @@ pub(crate) async fn run_image_detail_job(
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
     let genset_id = format!("genset_{}", Uuid::new_v4().simple());
-    tokio::fs::create_dir_all(project_path.join("assets").join("images").join(&genset_id)).await?;
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
     let backend = backend_label(&settings.gpu_id);
 
     let params = resolve_detail_params(&request);
@@ -1115,6 +1248,7 @@ pub(crate) async fn run_image_detail_job(
         backend,
         cancel: cancel.clone(),
         asset_writes: Vec::new(),
+        stager: attempt_stager.clone(),
     };
     let mut control = ApiStreamControl::new(api, settings, &job.id);
     let consumer_config = StreamConsumerConfig::for_lane(
@@ -1148,8 +1282,13 @@ pub(crate) async fn run_image_detail_job(
             WorkerError::Engine("detail enhancement completed without producing an image".into())
         })?;
     let (out_w, out_h) = (refined.width(), refined.height());
-    let media_path = project_path.join(&media_rel);
-    let temp_path = media_path.with_extension("tmp.png");
+    // SW-7059 (§4.4): stage the refined PNG inside this attempt's private directory rather than
+    // public `assets/images/...`; the API promotes it only after authoritative terminal commit.
+    let (staged_media_rel, staged_media_path) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&media_rel)?;
+    let temp_path = staged_media_path.with_extension("tmp.png");
     // This pass is its own job with its own payload, so the embedded workflow describes the REFINE
     // (its own prompt, backbone, seed, strength and cnScale) and inherits nothing from the
     // generation that produced the source image — see `detail_workflow_share` (sc-15948).
@@ -1164,9 +1303,9 @@ pub(crate) async fn run_image_detail_job(
             out_h,
         )
     });
-    // Encode + atomically promote the refined PNG off the async runtime thread (sc-8909 / F-107).
+    // Encode + atomically promote the refined PNG inside attempt staging off the async runtime thread.
     let encode_tmp = temp_path.clone();
-    let encode_final = media_path.clone();
+    let encode_final = staged_media_path.clone();
     let written = reattach_alpha(refined, source_alpha.as_ref());
     crate::load_progress::spawn_blocking(move || {
         write_workflow_chunk(written.as_workflow_image(), &encode_tmp, share.as_ref())
@@ -1179,7 +1318,7 @@ pub(crate) async fn run_image_detail_job(
     .await
     .map_err(|error| crate::task_join_error("detail asset encode task", error))??;
 
-    let result = detail_result(
+    let mut result = detail_result(
         &request,
         &genset_id,
         &created_at,
@@ -1194,6 +1333,17 @@ pub(crate) async fn run_image_detail_job(
         detail_memory_receipt.as_ref(),
         &tile_reports,
     );
+    if let Some(first_fact) = result
+        .get_mut("assetWrites")
+        .and_then(Value::as_array_mut)
+        .and_then(|writes| writes.first_mut())
+        .and_then(Value::as_object_mut)
+    {
+        first_fact.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_media_rel),
+        );
+    }
     let staged = sink
         .stage_output(StagedOutputInput::PrewrittenAsset {
             index: 0,
@@ -1213,21 +1363,35 @@ pub(crate) async fn run_image_detail_job(
             },
         })
         .await?;
-    let receipt = TerminalReceipt {
-        job_id: job.id.clone(),
-        attempt_id: None,
-        message: "Detail enhancement complete.".to_owned(),
-        warnings: report.warnings.clone(),
-        asset_writes: vec![staged.fact],
-        execution_receipt: None,
-        report,
-        stages: lane_plan.stages,
-    };
     let mut publisher = DetailAttemptPublisher {
         api,
         job_id: &job.id,
         backend,
         result_payload: result,
+        stager: attempt_stager,
+    };
+    let execution_receipt = match publisher
+        .build_execution_receipt(std::slice::from_ref(&staged.fact))
+        .await
+    {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            let reason = crate::generation_lane::AttemptAbortReason::Failed {
+                error: err.to_string(),
+            };
+            publisher.on_abort(&reason).await;
+            return Err(err);
+        }
+    };
+    let receipt = TerminalReceipt {
+        job_id: job.id.clone(),
+        attempt_id: publisher.attempt_id(),
+        message: "Detail enhancement complete.".to_owned(),
+        warnings: report.warnings.clone(),
+        asset_writes: vec![staged.fact],
+        execution_receipt,
+        report,
+        stages: lane_plan.stages,
     };
     // Before the terminal post, so a late tick cannot re-advertise a finished worker as busy.
     drop(preload_heartbeat);

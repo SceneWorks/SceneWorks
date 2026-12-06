@@ -1402,3 +1402,98 @@ fn starvector_registered_route_preserves_process_poisoned_fault() {
         other => panic!("expected WorkerError::ProcessPoisoned, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn vector_attempt_publisher_builds_verified_receipt_and_preserves_non_publishable_outcomes() {
+    use crate::generation_lane::AttemptPublisher as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    let stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::new(
+            project.to_path_buf(),
+            "job_vec_1",
+            "att_vec_1",
+            "worker-1",
+            "fin_vec_1",
+        ),
+    );
+    let svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'/>";
+    let (staged_svg, svg_abs) = stager
+        .lock()
+        .unwrap()
+        .prepare_staged_target("assets/images/gs_v/asset_v1/vector.svg")
+        .unwrap();
+    std::fs::write(&svg_abs, svg_bytes).unwrap();
+    let (staged_preview, preview_abs) = stager
+        .lock()
+        .unwrap()
+        .prepare_staged_target("assets/images/gs_v/asset_v1/preview.png")
+        .unwrap();
+    std::fs::write(&preview_abs, b"png-preview").unwrap();
+
+    let expected_sha = sceneworks_core::hashing::sha256_file(&svg_abs).unwrap();
+    let mut fact = build_vector_asset_fact(
+        "asset_v1",
+        "gs_v",
+        32,
+        32,
+        "2026-12-05T00:00:00Z",
+        "image_to_svg",
+        "starvector_1b",
+        "starvector_1b_mlx",
+        "logo",
+        None,
+        json!({}),
+        json!({}),
+        None,
+    );
+    fact.as_object_mut().unwrap().insert(
+        sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+        Value::String(staged_svg),
+    );
+    fact.as_object_mut().unwrap().insert(
+        sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY.to_owned(),
+        serde_json::to_value(vec![
+            sceneworks_core::attempt_staging::StagedCompanionFile {
+                staged_path: staged_preview,
+                target_path: "assets/images/gs_v/asset_v1/preview.png".into(),
+            },
+        ])
+        .unwrap(),
+    );
+    let settings = crate::test_env::offline_settings();
+    let api = ApiClient::new(&settings);
+    let publisher = VectorAttemptPublisher {
+        api: &api,
+        job_id: "job_vec_1",
+        result_payload: None,
+        stager: Some(stager.clone()),
+    };
+    assert_eq!(publisher.attempt_id().as_deref(), Some("att_vec_1"));
+    let receipt = publisher
+        .build_execution_receipt(&[fact.clone()])
+        .await
+        .expect("publishable vector output builds verified receipt")
+        .expect("receipt present for publishable output");
+    assert_eq!(receipt.outputs.len(), 1);
+    assert_eq!(receipt.outputs[0].artifact_ids, vec!["asset_v1"]);
+    assert_eq!(receipt.outputs[0].artifact_sha256, vec![expected_sha]);
+    // Receipt validates cleanly against the terminal result shape.
+    let result_obj = json!({
+        "expectedCount": 1,
+        "assetWrites": [fact],
+    });
+    sceneworks_core::execution_receipt::validate_worker_receipt(
+        &receipt,
+        result_obj.as_object().unwrap(),
+    )
+    .expect("vector WorkerExecutionReceipt passes core receipt validator");
+
+    // Non-publishable typed terminal outcomes (empty asset_writes) emit no publication receipt.
+    let none_receipt = publisher
+        .build_execution_receipt(&[])
+        .await
+        .expect("non-publishable outcome succeeds");
+    assert!(none_receipt.is_none());
+}

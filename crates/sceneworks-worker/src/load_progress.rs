@@ -58,7 +58,15 @@ impl Session {
         api: &ApiClient,
         payload: ProgressRequest,
     ) -> WorkerResult<JobSnapshot> {
-        self.post_with_control(api, payload, false).await
+        self.post_with_control(api, payload, false, false).await
+    }
+
+    pub(crate) async fn post_terminal(
+        &self,
+        api: &ApiClient,
+        payload: ProgressRequest,
+    ) -> WorkerResult<JobSnapshot> {
+        self.post_with_control(api, payload, false, true).await
     }
 
     #[cfg(any(test, native_lane))]
@@ -67,7 +75,7 @@ impl Session {
         api: &ApiClient,
         payload: ProgressRequest,
     ) -> WorkerResult<JobSnapshot> {
-        self.post_with_control(api, payload, true).await
+        self.post_with_control(api, payload, true, false).await
     }
 
     async fn post_with_control(
@@ -75,6 +83,7 @@ impl Session {
         api: &ApiClient,
         mut payload: ProgressRequest,
         cancelling: bool,
+        redeliver_terminal: bool,
     ) -> WorkerResult<JobSnapshot> {
         let phase_update = matches!(
             payload.stage,
@@ -142,7 +151,11 @@ impl Session {
             }
         }
         let is_terminal = terminal(&payload.status);
-        let result = crate::progress::post_job_progress(api, &self.job_id, payload).await;
+        let result = if redeliver_terminal && is_terminal {
+            crate::progress::post_job_terminal_with_redelivery(api, &self.job_id, payload).await
+        } else {
+            crate::progress::post_job_progress(api, &self.job_id, payload).await
+        };
         if is_terminal && result.is_ok() {
             // Keep the latch while earlier queued requests drain. The terminal acknowledgement,
             // rather than merely scheduling its POST, ends cancellation's control precedence.

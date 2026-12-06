@@ -25,7 +25,9 @@ use sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1;
 use serde_json::json;
 
 use crate::image_jobs::{image_execution_receipt, image_progress, streaming_result, ImagePlan};
-use crate::{update_job, ApiClient, Settings, WorkerError, WorkerResult};
+#[cfg(native_lane)]
+use crate::update_job;
+use crate::{ApiClient, Settings, WorkerError, WorkerResult};
 
 #[cfg(native_lane)]
 use crate::image_jobs::memory::AutoTierStreamingDisclosure;
@@ -35,6 +37,9 @@ use crate::stream_supervision::ApiStreamControl;
 #[cfg(native_lane)]
 use super::consumer::{
     consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
+};
+use super::staging::{
+    handle_terminal_commit_error, is_cancel_requested_conflict, SharedAttemptStager,
 };
 use super::{
     AttemptAbortReason, AttemptPublisher, BoxFuture, GenerationExecutionReport, GenerationLanePlan,
@@ -91,8 +96,12 @@ impl RouteResolver<ImageRouteContext> for ImageRouteResolver {
     }
 }
 
-/// Legacy [`OutputSink`] preserving existing image asset writing, live preview frames,
-/// per-image lifecycle logs, cancel acknowledgment, and phase metrics (`SW-7057` -> `SW-7059`).
+/// Attempt-aware image [`OutputSink`] (`SW-7059` / APP-5 / §4.4).
+///
+/// Stages image PNGs into the claiming attempt's private `.staging/attempts/<job_id>/<attempt_id>/`
+/// tree when an active [`SharedAttemptStager`] is scoped, emits only slim non-terminal progress
+/// (never streaming `assetWrites` during `Running` or `Canceled`), and cleans ONLY this attempt's
+/// staging directory on cancellation.
 #[cfg(native_lane)]
 pub(crate) struct LegacyImageOutputSink<'a> {
     api: &'a ApiClient,
@@ -105,6 +114,7 @@ pub(crate) struct LegacyImageOutputSink<'a> {
     total: usize,
     cancel: CancelFlag,
     asset_writes: &'a mut Vec<Value>,
+    stager: Option<SharedAttemptStager>,
 }
 
 #[cfg(native_lane)]
@@ -133,6 +143,7 @@ impl<'a> LegacyImageOutputSink<'a> {
             total,
             cancel,
             asset_writes,
+            stager: crate::progress::current_attempt_stager(),
         }
     }
 }
@@ -173,11 +184,9 @@ impl OutputSink for LegacyImageOutputSink<'_> {
 
     fn on_progress(&mut self, update: ProgressUpdate) -> BoxFuture<'_, WorkerResult<()>> {
         Box::pin(async move {
-            let result = if update.slim_step {
-                slim_step_result_with_live_preview(self.plan, update.preview.as_ref())
-            } else {
-                streaming_result(self.plan, self.asset_writes)
-            };
+            // SW-7059 (§4.4): non-terminal progress updates NEVER stream `assetWrites`; outputs
+            // remain privately staged until the winning attempt commits terminal `Completed`.
+            let result = slim_step_result_with_live_preview(self.plan, update.preview.as_ref());
             update_job(
                 self.api,
                 &self.job.id,
@@ -231,8 +240,9 @@ impl OutputSink for LegacyImageOutputSink<'_> {
                     let plan_for_task = self.plan.clone();
                     let adapter_for_task = self.adapter_label.to_owned();
                     let project_path_for_task = self.project_path.to_owned();
+                    let stager_for_task = self.stager.clone();
                     let mut fact = crate::load_progress::spawn_blocking(move || {
-                        crate::image_jobs::write_image_asset(
+                        crate::image_jobs::write_image_asset_staged(
                             &plan_for_task,
                             index,
                             seed,
@@ -242,6 +252,7 @@ impl OutputSink for LegacyImageOutputSink<'_> {
                             &adapter_for_task,
                             raw_settings,
                             &project_path_for_task,
+                            stager_for_task.as_ref(),
                         )
                     })
                     .await
@@ -315,7 +326,15 @@ impl OutputSink for LegacyImageOutputSink<'_> {
     fn on_canceled(&mut self, message: &str) -> BoxFuture<'_, WorkerResult<()>> {
         let message = message.to_owned();
         Box::pin(async move {
-            update_job(
+            // SW-7059 (§4.4): canceled attempt cleans ONLY its own private staging directory
+            // and never publishes partial `assetWrites` into the canceled job snapshot.
+            if let Some(stager) = &self.stager {
+                let _ = stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cleanup();
+            }
+            crate::progress::update_job_terminal_with_redelivery(
                 self.api,
                 &self.job.id,
                 image_progress(
@@ -323,7 +342,7 @@ impl OutputSink for LegacyImageOutputSink<'_> {
                     ProgressStage::Canceled,
                     1.0,
                     &message,
-                    Some(streaming_result(self.plan, self.asset_writes)),
+                    None,
                     self.backend,
                 ),
             )
@@ -436,18 +455,23 @@ pub(crate) async fn consume_image_gen_events(
     }
 }
 
-/// Legacy [`AttemptPublisher`] preserving existing SHA-256 execution receipt verification and
-/// terminal `update_job` publication (`SW-7057` -> `SW-7059`).
-pub(crate) struct LegacyImageAttemptPublisher<'a> {
+/// Attempt-bound [`AttemptPublisher`] (`SW-7059` / APP-5 / §4.4).
+///
+/// Verifies and hashes every staged artifact in output order before terminal commit, posts
+/// terminal `Completed` through the idempotent [`crate::progress::update_job_terminal_with_redelivery`]
+/// transport, transfers staging ownership to the API only on accepted commit, and cleans ONLY
+/// this attempt's staging directory on cancel, pre-commit failure, or 409 supersession.
+pub(crate) struct AttemptImageAttemptPublisher<'a> {
     api: &'a ApiClient,
     settings: &'a Settings,
     job: &'a JobSnapshot,
     plan: &'a ImagePlan,
     backend: &'a str,
     upscale_mult: u32,
+    stager: SharedAttemptStager,
 }
 
-impl<'a> LegacyImageAttemptPublisher<'a> {
+impl<'a> AttemptImageAttemptPublisher<'a> {
     pub(crate) fn new(
         api: &'a ApiClient,
         settings: &'a Settings,
@@ -455,6 +479,7 @@ impl<'a> LegacyImageAttemptPublisher<'a> {
         plan: &'a ImagePlan,
         backend: &'a str,
         upscale_mult: u32,
+        stager: SharedAttemptStager,
     ) -> Self {
         Self {
             api,
@@ -463,16 +488,46 @@ impl<'a> LegacyImageAttemptPublisher<'a> {
             plan,
             backend,
             upscale_mult,
+            stager,
         }
     }
 }
 
-impl AttemptPublisher for LegacyImageAttemptPublisher<'_> {
+impl AttemptPublisher for AttemptImageAttemptPublisher<'_> {
+    fn attempt_id(&self) -> Option<String> {
+        Some(
+            self.stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .attempt_id()
+                .to_owned(),
+        )
+    }
+
     fn build_execution_receipt<'a>(
         &'a self,
         asset_writes: &'a [Value],
     ) -> BoxFuture<'a, WorkerResult<Option<WorkerExecutionReceipt>>> {
         Box::pin(async move {
+            // Always verify and hash all staged artifacts in exact output order before commit,
+            // even on unkeyed claims that cannot publish a trusted execution receipt.
+            let stager_for_verify = self.stager.clone();
+            let verify_writes = asset_writes.to_vec();
+            crate::load_progress::spawn_blocking(move || {
+                let guard = stager_for_verify
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if verify_writes.iter().any(|fact| {
+                    fact.get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+                        .is_some()
+                }) {
+                    guard.verify_and_hash_manifest(&verify_writes)?;
+                }
+                Ok::<_, WorkerError>(())
+            })
+            .await
+            .map_err(|error| crate::task_join_error("verify staged image manifest", error))??;
+
             let has_claim = crate::progress::EXECUTION_CLAIM_CAPABILITY
                 .try_with(|capability| capability.is_some())
                 .unwrap_or(false);
@@ -483,9 +538,24 @@ impl AttemptPublisher for LegacyImageAttemptPublisher<'_> {
             let receipt_project_id = self.plan.request.project_id.clone();
             let receipt_writes = asset_writes.to_vec();
             let receipt_count = (self.plan.image_count / self.upscale_mult.max(1)) as usize;
+            let stager_for_hash = self.stager.clone();
             let receipt = crate::load_progress::spawn_blocking(move || {
                 image_execution_receipt(&receipt_writes, receipt_count, |id, relative| {
-                    Ok(receipt_store.generated_asset_sha256(&receipt_project_id, id, relative)?)
+                    if relative.starts_with(&format!(
+                        "{}/",
+                        sceneworks_core::attempt_staging::ATTEMPT_STAGING_DIR_REL
+                    )) {
+                        stager_for_hash
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .hash_staged_or_public(relative)
+                    } else {
+                        Ok(receipt_store.generated_asset_sha256(
+                            &receipt_project_id,
+                            id,
+                            relative,
+                        )?)
+                    }
                 })
             })
             .await
@@ -499,25 +569,72 @@ impl AttemptPublisher for LegacyImageAttemptPublisher<'_> {
         receipt: &'a TerminalReceipt,
     ) -> BoxFuture<'a, WorkerResult<()>> {
         Box::pin(async move {
-            update_job(self.api, &self.job.id, {
-                let mut terminal = image_progress(
-                    JobStatus::Completed,
-                    ProgressStage::Completed,
-                    1.0,
-                    &receipt.message,
-                    Some(streaming_result(self.plan, &receipt.asset_writes)),
-                    self.backend,
+            let mut terminal = image_progress(
+                JobStatus::Completed,
+                ProgressStage::Completed,
+                1.0,
+                &receipt.message,
+                Some(streaming_result(self.plan, &receipt.asset_writes)),
+                self.backend,
+            );
+            if let Some(execution_receipt) = &receipt.execution_receipt {
+                terminal.extra.insert(
+                    "executionReceipt".to_owned(),
+                    serde_json::to_value(execution_receipt).map_err(WorkerError::Json)?,
                 );
-                if let Some(execution_receipt) = &receipt.execution_receipt {
-                    terminal.extra.insert(
-                        "executionReceipt".to_owned(),
-                        serde_json::to_value(execution_receipt).map_err(WorkerError::Json)?,
-                    );
+            }
+            match crate::progress::update_job_terminal_with_redelivery(
+                self.api,
+                &self.job.id,
+                terminal,
+            )
+            .await
+            {
+                Ok(_) => {
+                    self.stager
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .mark_committed();
+                    Ok(())
                 }
-                terminal
-            })
-            .await?;
-            Ok(())
+                Err(err) if is_cancel_requested_conflict(&err) => {
+                    let _ = self
+                        .stager
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .cleanup();
+                    let _ = crate::progress::update_job_terminal_with_redelivery(
+                        self.api,
+                        &self.job.id,
+                        image_progress(
+                            JobStatus::Canceled,
+                            ProgressStage::Canceled,
+                            1.0,
+                            "Image generation canceled by user.",
+                            None,
+                            self.backend,
+                        ),
+                    )
+                    .await;
+                    Err(WorkerError::Canceled(
+                        "Image generation canceled by user.".to_owned(),
+                    ))
+                }
+                Err(err) => {
+                    handle_terminal_commit_error(&self.stager, &err);
+                    Err(err)
+                }
+            }
+        })
+    }
+
+    fn on_abort<'a>(&'a mut self, _reason: &'a AttemptAbortReason) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let _ = self
+                .stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .cleanup();
         })
     }
 }

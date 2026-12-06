@@ -224,8 +224,6 @@ use super::stream::start_cached_gen_stream_with_request_state_using_prepared;
 #[cfg(not(target_os = "macos"))]
 use super::stream::PreparedRenderPlans;
 #[cfg(not(target_os = "macos"))]
-use super::streaming_result;
-#[cfg(not(target_os = "macos"))]
 use super::tier_quality_rank;
 #[cfg(not(target_os = "macos"))]
 use super::zimage_identity_candle_strength;
@@ -2600,7 +2598,7 @@ async fn generate_candle_registry_stream_using(
                 ProgressStage::LoadingModel,
                 0.0,
                 &disclosure.progress_message("Preparing render."),
-                Some(streaming_result(plan, asset_writes)),
+                Some(super::slim_step_result(plan)),
                 backend,
             ),
         )

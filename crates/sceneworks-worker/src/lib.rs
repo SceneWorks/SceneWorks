@@ -1957,6 +1957,8 @@ struct ClaimedJob {
     job: JobSnapshot,
     portable_model_binding: Option<PortableRouteBinding>,
     execution_claim_capability: Option<String>,
+    attempt_id: Option<String>,
+    attempt_token: Option<String>,
     exact_replay_expected: Option<sceneworks_core::execution_receipt::TrustedExecutionReceipt>,
 }
 
@@ -1999,9 +2001,16 @@ async fn run_job_with_shutdown(
     claimed: ClaimedJob,
 ) -> JobOutcome {
     let capability = claimed.execution_claim_capability.clone();
-    with_execution_claim_capability(
-        capability,
-        run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+    let attempt = crate::generation_lane::staging::AttemptContext::from_claim(
+        claimed.attempt_id.clone(),
+        claimed.attempt_token.clone(),
+    );
+    progress::with_active_attempt(
+        Some(attempt),
+        with_execution_claim_capability(
+            capability,
+            run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+        ),
     )
     .await
 }
@@ -2179,6 +2188,8 @@ async fn poll_once(
         job,
         portable_model_binding: claim.portable_model_binding,
         execution_claim_capability: claim.execution_claim_capability,
+        attempt_id: claim.attempt_id,
+        attempt_token: claim.attempt_token,
         exact_replay_expected: claim.exact_replay_expected,
     }))
 }

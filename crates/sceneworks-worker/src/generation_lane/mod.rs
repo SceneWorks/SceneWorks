@@ -16,6 +16,7 @@
 pub(crate) mod consumer;
 pub(crate) mod image_adapter;
 pub(crate) mod route_resolver;
+pub(crate) mod staging;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -415,11 +416,10 @@ pub(crate) enum AttemptAbortReason {
     Failed { error: String },
 }
 
-/// Frozen terminal publication boundary for [`GenerationLane`] (`SW-7057` -> `SW-7059`).
+/// Frozen terminal publication boundary for [`GenerationLane`] (`SW-7057` / `SW-7059`).
 ///
-/// SW-7057 provides [`image_adapter::LegacyImageAttemptPublisher`] preserving existing
-/// `image_execution_receipt` + terminal `update_job` semantics. SW-7059 replaces this boundary
-/// with attempt-owned atomic commit and idempotent redelivery without colliding with SW-7058.
+/// Implemented by [`image_adapter::AttemptImageAttemptPublisher`], detail, and vector publishers
+/// for attempt-owned atomic commit, pre-commit manifest verification, and idempotent redelivery.
 pub(crate) trait AttemptPublisher: Send {
     /// Optional claiming attempt identifier bound to this publication.
     fn attempt_id(&self) -> Option<String> {

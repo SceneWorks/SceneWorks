@@ -90,9 +90,11 @@ async fn record_http(
         request.remove("portableProofKey");
         request.remove("capability");
         request.remove("executionClaimCapability");
+        request.remove("attemptToken");
     }
     if let Some(response) = response_value.as_object_mut() {
         response.remove("executionClaimCapability");
+        response.remove("attemptToken");
     }
     ledger.rows.lock().expect("HTTP ledger").push(json!({"sequence":sequence,"receivedUnixMs":received,"completedUnixMs":now(),"method":method,"route":route,"request":request_value,"requestBodySha256":sha(&bytes),"response":response_value,"responseBodySha256":sha(&output),"httpStatus":parts.status.as_u16()}));
     // Issue the user cancel after the selected worker POST commits and before its handler continues.
