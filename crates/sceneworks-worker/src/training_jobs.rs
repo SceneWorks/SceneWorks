@@ -1215,6 +1215,12 @@ fn validate_training_target_config_resolved(
     options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<&'static str> {
     let common = &options.common;
+    if plan.target.base_model == "ltx_2_5" && common.gradient_checkpointing {
+        return Err(WorkerError::InvalidPayload(
+            "LTX-2.5 audio/video training does not implement whole-block gradient checkpointing."
+                .to_owned(),
+        ));
+    }
     let ltx_workflow = options
         .ltx_workflow
         .as_ref()
@@ -1467,12 +1473,6 @@ fn validate_training_target_config_resolved(
 
     if descriptor.backend != "candle" {
         return Ok(engine_id);
-    }
-    if plan.target.base_model == "ltx_2_5" && common.gradient_checkpointing {
-        return Err(WorkerError::InvalidPayload(
-            "Candle LTX-2.5 audio/video training does not support gradient checkpointing."
-                .to_owned(),
-        ));
     }
     let kernel = plan.target.kernel.as_str();
     if !matches!(
@@ -8543,7 +8543,7 @@ mod tests {
             .advanced
             .insert("gradientCheckpointing".to_owned(), json!(true));
         assert!(matches!(validate_training_target_config(&ltx25_plan),
-            Err(WorkerError::InvalidPayload(message)) if message.contains("does not support gradient checkpointing")
+            Err(WorkerError::InvalidPayload(message)) if message.contains("gradient checkpointing")
         ));
         let ltx_plan = parse(plan_json(
             dir.path(),

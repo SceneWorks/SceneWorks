@@ -209,6 +209,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn ltx_clip_options_disable_whole_block_checkpointing_on_both_lanes() {
+        for candle in [false, true] {
+            let target = crate::training::effective_training_targets_for_candle(candle)
+                .targets
+                .into_iter()
+                .find(|target| target.id == "ltx_2_5_video_lora")
+                .unwrap();
+            let mut config = target.defaults.clone();
+            assert_eq!(target.limits["gradientCheckpointing"], false);
+            assert_eq!(config.advanced["gradientCheckpointing"], false);
+            crate::training::validate_training_config_for_target(&target, &config).unwrap();
+            config
+                .advanced
+                .insert("gradientCheckpointing".to_owned(), json!(true));
+            assert!(
+                crate::training::validate_training_config_for_target(&target, &config)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("gradient checkpointing")
+            );
+        }
+    }
+
+    #[test]
     fn signed_catalog_profile_selects_saved_media_and_preserves_manual_bundles() {
         let profile =
             json!({"target":"ltx25", "geometry":{"width":512,"height":512,"frames":9,"fps":24}});
