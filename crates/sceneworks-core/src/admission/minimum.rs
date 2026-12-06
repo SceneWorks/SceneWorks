@@ -14,9 +14,8 @@ use serde_json::Value;
 use crate::contracts::{JobType, JsonObject};
 use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::memory_anchor::{
-    gib_to_bytes, inference_canvas, AnchorBackend, DecodeTile, ImageDeriveRequest,
-    MemoryAnchorStore, ModelQuantKey, OptimizedImageScaleRequest, RequestRegime,
-    MLX_OS_APP_RESERVE_GB,
+    gib_to_bytes, inference_canvas, AnchorBackend, MemoryAnchorStore, ModelQuantKey,
+    OptimizedImageScaleRequest, MLX_OS_APP_RESERVE_GB,
 };
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
@@ -327,13 +326,15 @@ impl MinimumProvider for ImageMinimumProvider {
             "text_to_image"
         };
 
+        let mut scale_req = OptimizedImageScaleRequest::new(width, height);
+        scale_req.batch = batch;
+        scale_req.reference_count = reference_count;
+        scale_req.overlay_bytes = overlay_bytes;
+        scale_req.mode = Some(mode.to_owned());
+
         // 1. Measured optimized anchor (preferred; E1 + E2).
         if let Some(opt) = anchors.optimized {
             let facts = opt.resolved_architecture_facts().unwrap_or_default();
-            let mut scale_req = OptimizedImageScaleRequest::new(width, height);
-            scale_req.batch = batch;
-            scale_req.reference_count = reference_count;
-            scale_req.overlay_bytes = overlay_bytes;
             let Some(derived) = opt.scale_optimized_image_peak(&scale_req, facts) else {
                 return Some(MinimumResolution::None {
                     job_kind: Some(MinimumJobKind::Image),
@@ -368,30 +369,23 @@ impl MinimumProvider for ImageMinimumProvider {
             }));
         }
 
-        // 2. D5 interim minimum: derive optimized composition from a resident/staged anchor when
-        //    the row carries component bytes and architecture facts (zero file reads).
+        // 2. D5 interim minimum: derive optimized composition from a derivable resident/staged
+        //    anchor using its recorded component bytes and architecture facts (zero file reads).
         if let Some(base) = anchors.resident.or(anchors.interim_source) {
             if let (Some(components), Some(facts)) = (
                 base.resolved_component_bytes(),
                 base.resolved_architecture_facts(),
             ) {
-                let mut regime = RequestRegime::staged();
-                regime.decode_tile = Some(DecodeTile {
-                    edge: 256,
-                    overlap: 64,
-                });
-                regime.attention_chunk_scores = Some(64 * 1024 * 1024);
-                regime.transformer_window = Some(1);
-                let mut derive_req = ImageDeriveRequest::new(width, height, regime);
-                derive_req.batch = batch;
-                if let Some(derived) = base.derive_phase_peaks(&derive_req, components, facts) {
+                if let Some(derived) =
+                    base.derive_d5_interim_image_minimum(&scale_req, components, facts)
+                {
                     return Some(MinimumResolution::Resolved(ComputedMinimum {
                         job_kind: MinimumJobKind::Image,
                         model_id,
                         tier,
                         backend: backend_key.to_owned(),
                         domain,
-                        minimum_bytes: derived.peak_bytes().saturating_add(overlay_bytes),
+                        minimum_bytes: derived.peak_bytes(),
                         basis: EvidenceBasis::AnchorDerived,
                         source_anchor_id: Some(base.id.clone()),
                         reserve_rule: MinimumReserveRule::BackendDefault,
@@ -1013,6 +1007,7 @@ fn extract_image_overlay_bytes(payload: &JsonObject) -> (u64, bool) {
             if let Some(size) = lora
                 .get("sizeBytes")
                 .or_else(|| lora.get("fileSizeBytes"))
+                .or_else(|| lora.pointer("/source/sizeBytes"))
                 .and_then(Value::as_u64)
                 .filter(|&b| b > 0)
             {
@@ -1728,5 +1723,170 @@ mod tests {
                 "4 GiB Candle card with 2 GiB reserve must emit claim warning, got {other:?}"
             ),
         }
+    }
+
+    /// SW-7418 (MMA-2) AC1: an `edit_image` request derives a minimum from the model quant's
+    /// `text_to_image` anchors with no model directory present on disk.
+    #[test]
+    fn ac1_edit_mode_derives_minimum_from_text_to_image_anchors_without_model_dir() {
+        let store = packaged_memory_anchors().expect("packaged store loads");
+        let registry = MinimumRegistry::default_providers();
+
+        // 1. Two-anchor pair (`qwen_image:candle:q4`, measured anchors are `text_to_image`).
+        let t2i_payload = json_obj(json!({
+            "model": "qwen_image",
+            "mode": "text_to_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+        }));
+        let edit_payload = json_obj(json!({
+            "model": "qwen_image",
+            "mode": "edit_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+            "referenceImages": ["missing-file-never-opened.png"],
+        }));
+        let t2i_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &t2i_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("qwen_image t2i minimum resolves without model dir")
+            .clone();
+        let edit_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &edit_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("qwen_image edit_image minimum derives from t2i anchors without model dir")
+            .clone();
+        assert_eq!(t2i_min.basis, EvidenceBasis::Measured);
+        assert_eq!(edit_min.basis, EvidenceBasis::Measured);
+        assert!(
+            edit_min.minimum_bytes >= t2i_min.minimum_bytes,
+            "edit_image minimum ({}) must not be below text_to_image minimum ({})",
+            edit_min.minimum_bytes,
+            t2i_min.minimum_bytes
+        );
+
+        // 2. D5 interim path (`flux2_dev:candle:q4`, single staged `text_to_image` anchor).
+        let flux_edit = json_obj(json!({
+            "model": "flux2_dev",
+            "mode": "edit_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+            "referenceImages": ["missing-file-never-opened.png"],
+        }));
+        let flux_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &flux_edit,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("flux2_dev edit_image derives D5 interim minimum from t2i anchor without files")
+            .clone();
+        assert_eq!(flux_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(flux_min.minimum_bytes > 0);
+    }
+
+    /// SW-7418 (MMA-2) AC3: a LoRA request adds the LoRA record's recorded `sizeBytes` (or
+    /// `source.sizeBytes`), and stamps `unpriced_overlay = true` when no size is recorded.
+    #[test]
+    fn ac3_lora_request_adds_recorded_lora_size_and_marks_unpriced_when_absent() {
+        let store = packaged_memory_anchors().expect("packaged store loads");
+        let registry = MinimumRegistry::default_providers();
+
+        let base_payload = json_obj(json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+        }));
+        let base_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &base_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("krea_2_turbo base minimum")
+            .clone();
+
+        let lora_size: u64 = 512 * 1024 * 1024;
+        let with_recorded_lora = json_obj(json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+            "loras": [{ "id": "style_lora", "weight": 0.8, "sizeBytes": lora_size }],
+        }));
+        let lora_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &with_recorded_lora,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("krea_2_turbo + recorded LoRA minimum")
+            .clone();
+        assert!(!lora_min.unpriced_overlay);
+        assert_eq!(
+            lora_min.minimum_bytes,
+            base_min.minimum_bytes + lora_size,
+            "recorded LoRA sizeBytes must be added to the denoise phase peak"
+        );
+
+        let with_source_sized_lora = json_obj(json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+            "loras": [{ "id": "style_lora", "source": { "sizeBytes": lora_size } }],
+        }));
+        let source_lora_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &with_source_sized_lora,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("krea_2_turbo + source.sizeBytes LoRA minimum")
+            .clone();
+        assert!(!source_lora_min.unpriced_overlay);
+        assert_eq!(source_lora_min.minimum_bytes, lora_min.minimum_bytes);
+
+        let with_unrecorded_lora = json_obj(json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+            "loras": [{ "id": "legacy_lora", "weight": 0.8 }],
+        }));
+        let unpriced_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &with_unrecorded_lora,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("krea_2_turbo + unrecorded LoRA minimum")
+            .clone();
+        assert!(unpriced_min.unpriced_overlay);
+        assert_eq!(unpriced_min.minimum_bytes, base_min.minimum_bytes);
     }
 }

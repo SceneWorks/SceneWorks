@@ -448,6 +448,11 @@ pub(crate) async fn run_lora_import_job(
         // ingested by URL stops being described more poorly than the same adapter dropped in as a
         // file. `or_insert` semantics: anything already recorded wins.
         apply_adapter_metadata_to_manifest_entry(&mut manifest_entry, &adapter_metadata);
+        // Record the imported adapter's total safetensors size on the manifest entry so
+        // minimum-memory admission can price the LoRA overlay without scanning disk (SW-7418 / E2).
+        if let Some(size_bytes) = safetensors_tree_size_bytes(&target_dir) {
+            manifest_entry.insert("sizeBytes".to_owned(), json!(size_bytes));
+        }
         let manifest_path = lora_manifest_target(settings, &job.payload)?;
         upsert_manifest_entry(&manifest_path, "loras", manifest_entry).await?;
     }
@@ -511,6 +516,43 @@ fn ltx_import_base_model_error(
             "LTX LoRA imports require baseModel ltx_2_3, ltx_2_3_eros, or ltx_2_5; got {other}."
         )),
     }
+}
+
+fn safetensors_tree_size_bytes(path: &Path) -> Option<u64> {
+    if path.is_file() {
+        return std::fs::metadata(path)
+            .ok()
+            .map(|meta| meta.len())
+            .filter(|len| *len > 0);
+    }
+    if !path.is_dir() {
+        return None;
+    }
+    fn walk(dir: &Path, depth: usize, total: &mut u64) {
+        if depth > 4 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if entry_path.is_dir() {
+                walk(&entry_path, depth + 1, total);
+            } else if entry_path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+            {
+                if let Ok(meta) = std::fs::metadata(&entry_path) {
+                    *total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    let mut total = 0u64;
+    walk(path, 0, &mut total);
+    (total > 0).then_some(total)
 }
 
 /// A single `expectedSha256` cannot identify both files in a paired Wan MoE upload. Reject that

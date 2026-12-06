@@ -3632,6 +3632,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
     };
     MemoryAnchor {
         id: "z_image_turbo:candle:q4:sc-15859".to_owned(),
+        model_quant_id: None,
         model_id: "z_image_turbo".to_owned(),
         model_family: "z_image".to_owned(),
         route: "z_image_turbo".to_owned(),
@@ -3641,6 +3642,8 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -3673,6 +3676,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         overall_allocator_envelope_bytes: Z_IMAGE_Q4_STAGED_PEAKS.decode,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
         architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
@@ -5194,6 +5198,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
     // compares, so a well-formed 64-hex literal is representative and cannot go stale.
     let anchor = MemoryAnchor {
         id: "krea_2_turbo:candle:q4".to_owned(),
+        model_quant_id: None,
         model_id: "krea_2_turbo".to_owned(),
         model_family: "krea_2".to_owned(),
         route: "krea_2_turbo".to_owned(),
@@ -5203,6 +5208,8 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -5236,6 +5243,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         overall_allocator_envelope_bytes: 4_000_000_000,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
         architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.

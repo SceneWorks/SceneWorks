@@ -37,6 +37,11 @@
         "path": {
           "type": "string",
           "description": "Local filesystem path for a non-hosted adapter (external/studio-installed LoRAs). Hosted catalog entries use provider + repo instead."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Optional recorded adapter weight size in bytes (SW-7418 / E2). Absent means the adapter is unpriced for minimum-memory overlay addition."
         }
       }
     }
@@ -135,6 +140,11 @@
                 "description": "Optional positive u32 short edge, in pixels, of the canvas used to distil this adapter. The film planner uses it only to choose among otherwise compatible installed accelerator recipes for the requested output canvas; it never changes the render resolution. The Rust parser reads this field as u64 then narrows it to u32, so the schema carries the same upper bound."
               }
             }
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional recorded adapter weight size in bytes (SW-7418 / E2). Absent means the adapter is unpriced for minimum-memory overlay addition."
           },
           "source": { "$ref": "#/$defs/loraSource" }
         }

@@ -2938,3 +2938,29 @@ test("approved MOSS composite ownership stays exact to both models, family and b
  assert.throws(()=>buildStoryBackendScope({moss_image_base:{mlx:7},moss_image_sft:{mlx:7}},{26323:{mlx:7}}),/exactly one owner and one backend/);
  assert.throws(()=>assertCellOwnershipIsBackendScoped([{id:"sibling",modelId:"ideogram_4",backend:"mlx",owningModelStory:26323,owningFamilyStory:26323}],scope),/this cell needs/);
 });
+
+// SW-7418 (MMA-2): shape and invariant checks for two-anchor minimum reporting (zero pinned counts).
+test("memory-matrix.json and memory-matrix.md publish well-formed two-anchor minimum rows", async () => {
+  const matrix = JSON.parse(await readFile("docs/generated/memory-matrix.json", "utf8"));
+  const markdown = await readFile("docs/generated/memory-matrix.md", "utf8");
+  assert.ok(Array.isArray(matrix.modelQuantMinimums) && matrix.modelQuantMinimums.length > 0);
+  assert.ok(markdown.includes("## Two-anchor minimums (SW-7418 / MMA-2)"));
+  const validBases = new Set(["measured", "anchor_derived", "none"]);
+  const seen = new Set();
+  for (const row of matrix.modelQuantMinimums) {
+    assert.ok(!seen.has(row.modelQuantId), `duplicate modelQuantId ${row.modelQuantId}`);
+    seen.add(row.modelQuantId);
+    assert.ok(validBases.has(row.minimumBasis), `${row.modelQuantId}: invalid basis ${row.minimumBasis}`);
+    if (row.minimumBasis === "none") {
+      assert.equal(row.minimumBytes, null, `${row.modelQuantId}: none basis must have null bytes`);
+      assert.equal(row.minimumSource, null, `${row.modelQuantId}: none basis must have null source`);
+    } else {
+      assert.ok(Number.isInteger(row.minimumBytes) && row.minimumBytes > 0, `${row.modelQuantId}: positive minimumBytes`);
+      assert.equal(typeof row.minimumSource, "string", `${row.modelQuantId}: minimumSource`);
+      assert.ok(markdown.includes(`(${row.minimumBytes} B)`), `${row.modelQuantId}: markdown missing exact bytes`);
+    }
+    if (row.minimumBasis === "measured") {
+      assert.equal(row.minimumBytes, row.optimizedPeakBytes, `${row.modelQuantId}: measured basis equals optimizedPeakBytes`);
+    }
+  }
+});

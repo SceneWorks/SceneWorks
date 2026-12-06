@@ -9,6 +9,10 @@ import { fileURLToPath } from "node:url";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
+import {
+  computeModelQuantMinimum,
+  indexModelQuantAnchors,
+} from "./lib/minimum-derivation.mjs";
 import { canonicalSourceText, semanticSourceBody } from "./lib/source-revision.mjs";
 import { routedLanes } from "./check-tier-integrity.mjs";
 import {
@@ -2369,6 +2373,7 @@ export function indexAnchorStore(body) {
   }
   return {
     anchors,
+    modelQuants: indexModelQuantAnchors(store),
     total: (store.anchors ?? []).length,
     analyticOnly: (store.analyticOnly ?? []).length,
   };
@@ -3065,6 +3070,74 @@ export async function buildMatrix({ sourceOverrides = {}, cellFilter = null, pub
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
 
+  // SW-7418 / MMA-2 (E1, AC2, AC3): two-anchor minimum summary per catalog image/video model
+  // quant. Emits every variant/decoder quant anchored for a cell, plus an explicit `none` row for
+  // catalog cells that have no anchor.
+  const modelQuantMinimums = [];
+  const seenQuantIds = new Set();
+  for (const modelSummary of models) {
+    const modality = modelSummary.modality;
+    for (const backend of modelSummary.backends) {
+      const tiers = modelSummary.axes[backend]?.tiers ?? [];
+      for (const tier of tiers) {
+        const matchingPairs = [...anchorStore.modelQuants.values()].filter(
+          (pair) =>
+            pair.modelId === modelSummary.id &&
+            pair.backend === backend &&
+            pair.tier === tier,
+        );
+        if (matchingPairs.length > 0) {
+          for (const pair of matchingPairs) {
+            if (seenQuantIds.has(pair.modelQuantId)) continue;
+            seenQuantIds.add(pair.modelQuantId);
+            const computed = computeModelQuantMinimum(pair);
+            modelQuantMinimums.push({
+              modelQuantId: computed.modelQuantId,
+              modelId: computed.modelId,
+              modality,
+              backend: computed.backend,
+              tier: computed.tier,
+              transformerVariant: computed.transformerVariant,
+              decoder: computed.decoder,
+              residentAnchorId: computed.residentAnchorId,
+              residentPeakBytes: computed.residentPeakBytes,
+              optimizedAnchorId: computed.optimizedAnchorId,
+              optimizedPeakBytes: computed.optimizedPeakBytes,
+              minimumBytes: computed.minimumBytes,
+              minimumBasis: computed.minimumBasis,
+              minimumSource: computed.minimumSource,
+              residentDerivedOptimizedBytes: computed.residentDerivedOptimizedBytes,
+              residentDerivedGapBytes: computed.residentDerivedGapBytes,
+            });
+          }
+        } else {
+          const modelQuantId = `${modelSummary.id}:${backend}:${tier}`;
+          if (seenQuantIds.has(modelQuantId)) continue;
+          seenQuantIds.add(modelQuantId);
+          modelQuantMinimums.push({
+            modelQuantId,
+            modelId: modelSummary.id,
+            modality,
+            backend,
+            tier,
+            transformerVariant: null,
+            decoder: null,
+            residentAnchorId: null,
+            residentPeakBytes: null,
+            optimizedAnchorId: null,
+            optimizedPeakBytes: null,
+            minimumBytes: null,
+            minimumBasis: "none",
+            minimumSource: null,
+            residentDerivedOptimizedBytes: null,
+            residentDerivedGapBytes: null,
+          });
+        }
+      }
+    }
+  }
+  modelQuantMinimums.sort((left, right) => left.modelQuantId.localeCompare(right.modelQuantId));
+
   const modelSlices = Object.fromEntries(
     models.map((model) => [
       model.id,
@@ -3212,6 +3285,7 @@ export async function buildMatrix({ sourceOverrides = {}, cellFilter = null, pub
     coverage: [],
     cells,
     modelSlices,
+    modelQuantMinimums,
   };
   // Validation runs against the FULL resolved cross-product, before anything is elided, so every
   // guard keeps exactly the reach it had when the artifact was the cross-product.
@@ -3374,6 +3448,35 @@ export function renderMarkdown(matrix) {
     );
   }
   lines.push("");
+  const quantMinimums = matrix.modelQuantMinimums ?? [];
+  if (quantMinimums.length > 0) {
+    const formatBytes = (bytes) =>
+      bytes == null ? "—" : `${(bytes / 1_073_741_824).toFixed(2)} GiB (${bytes} B)`;
+    const formatSignedBytes = (bytes) => {
+      if (bytes == null) return "—";
+      const sign = bytes >= 0 ? "+" : "-";
+      const abs = Math.abs(bytes);
+      return `${sign}${(abs / 1_073_741_824).toFixed(2)} GiB (${sign}${abs} B)`;
+    };
+    const measuredCount = quantMinimums.filter((row) => row.minimumBasis === "measured").length;
+    const derivedCount = quantMinimums.filter((row) => row.minimumBasis === "anchor_derived").length;
+    const noneCount = quantMinimums.filter((row) => row.minimumBasis === "none").length;
+    lines.push(
+      "## Two-anchor minimums (SW-7418 / MMA-2)",
+      "",
+      `Each image and video model quant publishes its resident anchor, optimized anchor, and canonical minimum matching \`MemoryAnchorStore::cell_minimum\` byte-for-byte (${measuredCount} measured, ${derivedCount} anchor_derived, ${noneCount} none). The resident-derived vs measured optimized gap is an advisory report (E1), never a CI gate.`,
+      "",
+      "| Model quant | Modality | Resident anchor | Optimized anchor | Minimum | Basis | Source | Resident-derived gap (report) |",
+      "| --- | --- | ---: | ---: | ---: | --- | --- | ---: |",
+    );
+    for (const row of quantMinimums) {
+      const sourceCell = row.minimumSource ? `\`${row.minimumSource}\`` : "—";
+      lines.push(
+        `| \`${row.modelQuantId}\` | ${row.modality} | ${formatBytes(row.residentPeakBytes)} | ${formatBytes(row.optimizedPeakBytes)} | ${formatBytes(row.minimumBytes)} | \`${row.minimumBasis}\` | ${sourceCell} | ${formatSignedBytes(row.residentDerivedGapBytes)} |`,
+      );
+    }
+    lines.push("");
+  }
   return lines.join("\n");
 }
 
