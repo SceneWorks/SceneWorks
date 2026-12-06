@@ -221,9 +221,8 @@ export function deriveJobTitle(job, models = []) {
   // Derive training titles even for saved runs whose server title predates the model label.
   if (job?.type === "lora_train") {
     const loraName = payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)";
-    const modelId = payload.plan?.target?.baseModel ?? payload.baseModel ?? payload.model;
-    const modelName = models.find((model) => model.id === modelId)?.name ?? payload.modelName ?? modelId ?? "(unknown model)";
-    return `Training Run - ${loraName} - ${modelName}`;
+    const modelId = payload.plan?.target?.baseModel ?? payload.baseModel ?? payload.model ?? "(unknown model)";
+    return `Training Run - ${loraName} - ${models.find((model) => model.id === modelId)?.name ?? modelId}`;
   }
   if (job?.title) return job.title;
   const promptTitle = derivePromptJobTitle(job, true);
