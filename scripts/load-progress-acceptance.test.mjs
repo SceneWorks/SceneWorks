@@ -488,7 +488,7 @@ test('qwen4 cleanup removes only the run-owned hub, in the controller and in an 
     assert.deepEqual(await removeQwen4Hubs(path.join(output, 'missing')), []);
   } finally { await rm(output, {recursive:true, force:true}); }
   const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'mlx' \}\}\n\s+shell: bash\n\s+run: \|\n\s+for hub in "\$LOAD_PROGRESS_OUTPUT"\/state\/\*\/data\/qwen4-fresh-hub; do/);
+  assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'mlx' \}\}\n\s+shell: bash\n\s+run: \|\n(?:\s+#.*\n)?\s+shopt -s dotglob nullglob\n\s+for hub in "\$LOAD_PROGRESS_OUTPUT"\/state\/\*\/data\/qwen4-fresh-hub; do/);
   assert.match(workflow, /if: \$\{\{ always\(\) && startsWith\(inputs\.case, 'qwen4_'\) && inputs\.backend == 'cuda' \}\}\n\s+shell: powershell/);
   assert.match(workflow, /Join-Path \(Join-Path \$_\.FullName 'data'\) 'qwen4-fresh-hub'/);
   // The free-disk check runs after the build, right before the native test.

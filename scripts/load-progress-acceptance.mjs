@@ -437,6 +437,8 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     await execute(executable,[filter,'--ignored','--exact','--nocapture','--test-threads=1'],'native');
     const result = JSON.parse(await readFile(path.join(evidence,'case','receipt.json'),'utf8'));
     assert.equal(result.case,env.LOAD_PROGRESS_CASE); assert.equal(result.status,'passed');
+    // The test-only Qwen4 setup stop point (LOAD_PROGRESS_QWEN4_SETUP_ONLY) never counts as acceptance.
+    assert.notEqual(result.setupOnly, true, 'a setup-only run is not an acceptance run');
     if (senseNovaCases.includes(result.case) || QWEN4_CASES.includes(result.case)) {
       assert.equal(result.sourceSha, receipt.sourceSha);
       assert.equal(result.inferenceSha, receipt.inferenceSha);

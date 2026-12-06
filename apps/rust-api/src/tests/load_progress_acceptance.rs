@@ -840,12 +840,15 @@ async fn run(case: &str) {
         assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok(runner));
     } else if case.starts_with("qwen4_") {
         // The cv-validation Actions runner; never the dev Mac, whose GPU is not a CI resource.
-        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-        assert_eq!(
-            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
-            Ok("self-hosted")
-        );
-        assert_ne!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos"));
+        // The setup-only stop point executes no model and downloads no weight, so it may run anywhere.
+        if !qwen4_describer::setup_only() {
+            assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+            assert_eq!(
+                std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+                Ok("self-hosted")
+            );
+            assert_ne!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos"));
+        }
     } else {
         assert_eq!(
             std::env::var("LOAD_PROGRESS_MAC_GO").as_deref(),
@@ -885,6 +888,7 @@ async fn run(case: &str) {
     let qwen4_hub = case
         .starts_with("qwen4_")
         .then(|| qwen4_describer::fresh_hub(&settings));
+    let mut qwen4_app = None;
     let app = if case.starts_with("sensenova_") {
         let tier = case.split('_').nth(1).unwrap();
         let ledger = sensenova_product::publisher_metadata(tier, &root)
@@ -894,9 +898,16 @@ async fn run(case: &str) {
         sensenova_product::configure_metadata(&state, ledger);
         app
     } else if qwen4_hub.is_some() {
-        let ledger = qwen4_describer::publisher_metadata(&root).await.unwrap();
+        // Every row this platform may install is served from real metadata before the app exists.
+        let os = std::env::consts::OS;
+        let ledger = qwen4_describer::publisher_metadata(&root, os)
+            .await
+            .unwrap();
+        receipt["rowsServed"] =
+            json!({ os: qwen4_describer::check_rows_served(&ledger, os).unwrap() });
         let (app, state) = create_app_with_state(settings.clone()).unwrap();
-        sensenova_product::configure_metadata(&state, ledger);
+        let requests = qwen4_describer::configure_metadata(&state, ledger);
+        qwen4_app = Some((state, requests));
         app
     } else {
         create_app(settings.clone()).unwrap()
@@ -966,9 +977,14 @@ async fn run(case: &str) {
             )
             .await;
         }
-        if let (Some(tier), Some((_, hub))) = (case.strip_prefix("qwen4_"), qwen4_hub.as_ref()) {
+        if let (Some(tier), Some((_, hub)), Some((state, _))) = (
+            case.strip_prefix("qwen4_"),
+            qwen4_hub.as_ref(),
+            qwen4_app.as_ref(),
+        ) {
             return qwen4_describer::exercise(
                 &api,
+                state,
                 &worker,
                 &ledger,
                 &root,
@@ -1043,6 +1059,9 @@ async fn run(case: &str) {
     });
     receipt["failure"] = json!(failure);
     receipt["serverJoined"] = json!(matches!(joined, Ok(Ok(()))));
+    if let Some((_, requests)) = &qwen4_app {
+        receipt["metadataRequests"] = json!(requests.lock().unwrap().clone());
+    }
     if let Some((guard, hub)) = qwen4_hub {
         drop(guard);
         receipt["freshHubRemoved"] = json!(std::fs::remove_dir_all(hub).is_ok());

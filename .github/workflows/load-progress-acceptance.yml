@@ -212,6 +212,8 @@ jobs:
         if: ${{ always() && startsWith(inputs.case, 'qwen4_') && inputs.backend == 'mlx' }}
         shell: bash
         run: |
+          # The app state directories are dot-named temp dirs (.tmpXXXXXX).
+          shopt -s dotglob nullglob
           for hub in "$LOAD_PROGRESS_OUTPUT"/state/*/data/qwen4-fresh-hub; do
             if [ -d "$hub" ]; then echo "$hub"; rm -rf -- "$hub"; fi
           done
