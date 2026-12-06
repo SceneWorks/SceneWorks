@@ -8859,3 +8859,160 @@ async fn minimax_h3_image_edit_dataset_trains_up_to_sixteen_ordered_references()
         );
     }
 }
+
+#[tokio::test]
+async fn sw7423_dataset_subject_mask_and_upscale_http_submit_persist_memory_warning() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let hf_hub = temp_dir.path().join("hf-hub");
+    std::fs::create_dir_all(&hf_hub).expect("create isolated hf hub dir");
+
+    // Hold the shared env lock while pinning HF_HUB_CACHE to an isolated temp dir and pinning
+    // both MLX and CUDA capacity caps so this test is deterministic across macOS, Linux, Windows.
+    let _low_cap_env = sceneworks_core::test_env::EnvVars::set_os(&[
+        ("HF_HUB_CACHE", Some(hf_hub.as_os_str())),
+        ("HUGGINGFACE_HUB_CACHE", None),
+        ("HF_HOME", None),
+        ("SCENEWORKS_MLX_MEMORY_CAP_GB", Some("0.25".as_ref())),
+        ("SCENEWORKS_CUDA_VRAM_CAP_GB", Some("2.25".as_ref())),
+    ]);
+
+    let settings = test_settings(&temp_dir);
+    for (repo, rev, files) in [
+        (
+            "SceneWorks/sam3-mlx",
+            "3ed10b164a755c00b1a4d671dde95719c127e1a7",
+            &["model.safetensors", "tokenizer.json"][..],
+        ),
+        (
+            "SceneWorks/real-esrgan-onnx",
+            "09f741bac80a246b407da3ee902bf5f3291b602f",
+            &["real_esrgan_x2.onnx", "real_esrgan_x4.onnx"][..],
+        ),
+    ] {
+        let snapshot = huggingface_repo_cache_path(&settings.data_dir, repo)
+            .expect("hf repo cache path")
+            .join("snapshots")
+            .join(rev);
+        std::fs::create_dir_all(&snapshot).expect("create snapshot dir");
+        for file in files {
+            std::fs::write(snapshot.join(file), b"fixture").expect("write fixture file");
+        }
+    }
+
+    let app = create_app(settings).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"Dataset Warning Project").await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+
+    let (status, upload) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/training/uploads"),
+        "sample.png",
+        "image/png",
+        PNG_32X32,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upload}");
+    let staged_path = upload["file"]["path"]
+        .as_str()
+        .expect("staged path")
+        .to_owned();
+
+    let (status, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "Warning set",
+            "items": [{ "path": staged_path, "displayName": "sample.png" }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{dataset}");
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let item_id = dataset["items"][0]["id"]
+        .as_str()
+        .expect("item id")
+        .to_owned();
+    let base = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+
+    // 1. DatasetSubjectMask below capacity -> accepted with persisted Submit memoryWarning.
+    let (status, mask_job) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/subject-mask-jobs"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mask_job}");
+    assert_eq!(mask_job["type"], "dataset_subject_mask");
+    assert_eq!(
+        mask_job["memoryWarning"]["phase"], "submit",
+        "DatasetSubjectMask must emit a submit-phase memoryWarning below capacity: {mask_job}"
+    );
+    assert!(
+        mask_job["memoryWarning"]["minimumBytes"].as_u64().unwrap()
+            > mask_job["memoryWarning"]["budgetBytes"].as_u64().unwrap()
+    );
+    assert!(mask_job["payload"].get("memoryWarning").is_none());
+
+    // 2. DatasetUpscale below capacity -> accepted with persisted Submit memoryWarning.
+    let (status, upscale_job) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/upscale-jobs"),
+        json!({ "factor": 4, "itemIds": [item_id] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upscale_job}");
+    assert_eq!(upscale_job["type"], "dataset_upscale");
+    assert_eq!(
+        upscale_job["memoryWarning"]["phase"], "submit",
+        "DatasetUpscale must emit a submit-phase memoryWarning below capacity: {upscale_job}"
+    );
+    assert!(
+        upscale_job["memoryWarning"]["minimumBytes"]
+            .as_u64()
+            .unwrap()
+            > upscale_job["memoryWarning"]["budgetBytes"]
+                .as_u64()
+                .unwrap()
+    );
+    assert!(upscale_job["payload"].get("memoryWarning").is_none());
+
+    drop(_low_cap_env);
+
+    // Negative control: ample capacity -> neither endpoint attaches a memoryWarning.
+    let _high_cap_env = sceneworks_core::test_env::EnvVars::set_os(&[
+        ("HF_HUB_CACHE", Some(hf_hub.as_os_str())),
+        ("HUGGINGFACE_HUB_CACHE", None),
+        ("HF_HOME", None),
+        ("SCENEWORKS_MLX_MEMORY_CAP_GB", Some("64".as_ref())),
+        ("SCENEWORKS_CUDA_VRAM_CAP_GB", Some("64".as_ref())),
+    ]);
+    let (status, mask_ok) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/subject-mask-jobs"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mask_ok}");
+    assert!(
+        mask_ok["memoryWarning"].is_null(),
+        "ample capacity must not warn on DatasetSubjectMask: {mask_ok}"
+    );
+
+    let (status, upscale_ok) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/upscale-jobs"),
+        json!({ "factor": 4, "itemIds": [item_id] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upscale_ok}");
+    assert!(
+        upscale_ok["memoryWarning"].is_null(),
+        "ample capacity must not warn on DatasetUpscale: {upscale_ok}"
+    );
+}

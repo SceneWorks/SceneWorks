@@ -501,13 +501,14 @@ fn capture_case() {
         &settings.gpu_id,
         |gpu_id| async move { crate::gpu::nvidia_compute_cap(&gpu_id).await },
     ));
-    let admitted = runtime.block_on(crate::yue2_admission::check(
+    let admitted = runtime.block_on(crate::yue2_admission::check_with_kind(
         contract::MODEL_ID,
         &entry,
         &request,
         Yue2LoadFacts::of(tier, &load.spec),
         Some(pins),
         &settings.gpu_id,
+        Some(spec.kind),
     ));
     let admitted = match admitted {
         Ok(admitted) => admitted,

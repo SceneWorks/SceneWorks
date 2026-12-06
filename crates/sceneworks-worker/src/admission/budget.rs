@@ -1099,19 +1099,16 @@ impl HostRamBudget {
                         )
                         .with_source("windows:Win32_OperatingSystem"));
                     }
-                    String::from_utf8_lossy(&output.stdout)
-                        .trim()
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|kib| kib.checked_mul(1024))
-                        .ok_or_else(|| {
+                    parse_windows_kib_output(&String::from_utf8_lossy(&output.stdout)).ok_or_else(
+                        || {
                             BudgetUnavailable::new(
                                 BudgetDomain::HostRam,
                                 "windows_host_probe_parse_failed",
                                 "FreePhysicalMemory output could not be parsed as KiB",
                             )
                             .with_source("windows:Win32_OperatingSystem")
-                        })
+                        },
+                    )
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -1476,6 +1473,18 @@ pub(crate) async fn probe_host_ram_pre_guard_snapshot(
     ))
 }
 
+/// Parse a Windows `Win32_OperatingSystem` KiB output (`FreePhysicalMemory` or
+/// `TotalVisibleMemorySize`) into bytes. Returns `None` on empty, zero, non-numeric, or
+/// overflowing input.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_windows_kib_output(text: &str) -> Option<u64> {
+    text.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&kib| kib > 0)
+        .and_then(|kib| kib.checked_mul(1024))
+}
+
 /// Probe the co-located host's total physical host-RAM capacity for API submit-time checks on
 /// [`BudgetDomain::HostRam`] jobs (`SW-7423`, `D9 a`, `E4`).
 pub fn probe_local_host_ram_total_capacity(
@@ -1520,7 +1529,48 @@ pub fn probe_local_host_ram_total_capacity(
             0,
         ))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize",
+            ])
+            .output()
+            .map_err(|error| {
+                BudgetUnavailable::new(
+                    BudgetDomain::HostRam,
+                    "windows_host_total_probe_failed",
+                    format!("TotalVisibleMemorySize probe failed: {error}"),
+                )
+                .with_source("windows:Win32_OperatingSystem")
+            })?;
+        if !output.status.success() {
+            return Err(BudgetUnavailable::new(
+                BudgetDomain::HostRam,
+                "windows_host_total_probe_nonzero",
+                "TotalVisibleMemorySize PowerShell probe exited non-zero",
+            )
+            .with_source("windows:Win32_OperatingSystem"));
+        }
+        let total_bytes = parse_windows_kib_output(&String::from_utf8_lossy(&output.stdout))
+            .ok_or_else(|| {
+                BudgetUnavailable::new(
+                    BudgetDomain::HostRam,
+                    "windows_host_total_probe_parse_failed",
+                    "TotalVisibleMemorySize output could not be parsed as KiB",
+                )
+                .with_source("windows:Win32_OperatingSystem")
+            })?;
+        Ok(sceneworks_core::admission::HostCapacity::new(
+            BudgetDomain::HostRam,
+            total_bytes,
+            0,
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         Err(BudgetUnavailable::new(
             BudgetDomain::HostRam,

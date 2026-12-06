@@ -3379,4 +3379,148 @@ mod minimum_admission_pre_guard_tests {
             }
         }
     }
+
+    #[test]
+    fn sw7423_yue2_default_create_uses_cfg_false_with_zero_pre_guard_refusal_between_kv_budgets() {
+        // Default YuE2 `create` (`planning` omitted -> Full, `cfgScale` omitted -> 1.0) must set
+        // `cfg = false` (1 KV branch), mirroring `yue2_admission::shape_of`. A live budget strictly
+        // between the 1-branch and 2-branch KV budgets must NOT refuse before the source guard.
+        let default_payload = json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "create",
+                "tier": "q4",
+                "lyrics": "[verse]\nhello world",
+                "semanticSampling": { "maxTokens": 12000 }
+            }
+        });
+        let two_branch_payload = json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "create",
+                "tier": "q4",
+                "cfgScale": 1.5,
+                "lyrics": "[verse]\nhello world",
+                "semanticSampling": { "maxTokens": 12000 }
+            }
+        });
+        let planning_off_payload = json!({
+            "model": "yue2",
+            "yue2": {
+                "kind": "create",
+                "tier": "q4",
+                "planning": "off",
+                "lyrics": "[verse]\nhello world",
+                "semanticSampling": { "maxTokens": 12000 }
+            }
+        });
+        let registry = crate::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        for (backend, domain) in [
+            ("candle", BudgetDomain::DeviceVram),
+            ("mlx", BudgetDomain::UnifiedMemory),
+        ] {
+            let min_1_branch = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &JobType::AudioGenerate,
+                    default_payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("default create minimum")
+                .clone();
+            let min_2_branch = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &JobType::AudioGenerate,
+                    two_branch_payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("2-branch create minimum")
+                .clone();
+            let min_planning_off = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &JobType::AudioGenerate,
+                    planning_off_payload.as_object().unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("planning-off default cfg minimum")
+                .clone();
+            assert!(
+                min_1_branch.minimum_bytes < min_2_branch.minimum_bytes,
+                "{backend}: default create (cfg=false, 1 branch = {}) must be strictly smaller than cfg=true (2 branches = {})",
+                min_1_branch.minimum_bytes,
+                min_2_branch.minimum_bytes,
+            );
+            // When planning is explicitly `off` without cover and `cfgScale` is omitted, default
+            // guidance is 1.01 (`cfg = true`, 2 KV branches), strictly above 1-branch `planning: off, cfgScale: 1.0`.
+            let planning_off_no_cfg = registry
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &JobType::AudioGenerate,
+                    json!({
+                        "model": "yue2",
+                        "yue2": {
+                            "kind": "create",
+                            "tier": "q4",
+                            "planning": "off",
+                            "cfgScale": 1.0,
+                            "lyrics": "[verse]\nhello world",
+                            "semanticSampling": { "maxTokens": 12000 }
+                        }
+                    })
+                    .as_object()
+                    .unwrap(),
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("planning-off cfg=1.0 minimum")
+                .clone();
+            assert!(
+                min_planning_off.minimum_bytes > planning_off_no_cfg.minimum_bytes,
+                "{backend}: planning=off with omitted cfgScale must default to cfg=true (1.01)"
+            );
+
+            // Live budget strictly between the 1-branch and 2-branch KV budgets:
+            let mid_budget_bytes = min_1_branch.minimum_bytes
+                + (min_2_branch.minimum_bytes - min_1_branch.minimum_bytes) / 2;
+            assert!(mid_budget_bytes > min_1_branch.minimum_bytes);
+            assert!(mid_budget_bytes < min_2_branch.minimum_bytes);
+
+            let mut job_default = stub_job(JobType::AudioGenerate, default_payload.clone());
+            let budget_mid = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, mid_budget_bytes, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let mut handler_ran = false;
+            execute_pre_guard_sequence_with_stubs(
+                &mut job_default,
+                backend,
+                1,
+                &budget_mid,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| {
+                    handler_ran = true;
+                    assert!(
+                        job.memory_warning.is_none(),
+                        "{backend}: default create between 1-branch and 2-branch budgets must fit without warning"
+                    );
+                },
+            )
+            .expect("default YuE2 create between 1-branch and 2-branch KV budgets must NOT refuse before source guard");
+            assert!(handler_ran);
+        }
+    }
 }

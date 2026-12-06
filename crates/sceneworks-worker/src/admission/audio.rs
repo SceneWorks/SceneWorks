@@ -592,9 +592,15 @@ fn evaluate_yue_catalog_refusal(ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVe
         else {
             return LegacyRefusalVerdict::Allow;
         };
-        // `live_budget_bytes` already accounts for free + reclaimable - reserve.
-        let free_gb = bytes_to_gib(live_bytes.saturating_add(ctx.reserve_bytes));
-        let total_gb = bytes_to_gib(total_bytes);
+        // `live_budget_bytes` is already net usable VRAM (`free + reclaimable - reserve`),
+        // whereas `yue_admission::decide` subtracts `fit_gate::dedicated_vram_reserve()` from
+        // `free_gb`. Reconstruct raw free VRAM with `dedicated_vram_reserve()` so `decide`
+        // evaluates against the exact net `live_bytes`.
+        let dedicated_reserve_bytes =
+            gib_to_bytes_rounded(crate::fit_gate::dedicated_vram_reserve().gb);
+        let free_bytes = live_bytes.saturating_add(dedicated_reserve_bytes);
+        let free_gb = bytes_to_gib(free_bytes);
+        let total_gb = bytes_to_gib(total_bytes.max(free_bytes));
         (
             YueLane::Dedicated,
             YueBudget::DedicatedVram {
@@ -673,6 +679,15 @@ fn evaluate_yue2_catalog_refusal(
         .and_then(|s| s.max_tokens)
         .map(u64::from)
         .unwrap_or_else(|| u64::from(SEMANTIC_TOKEN_DEFAULTS.1));
+    let planning_off = spec.planning == Some(Planning::Off) && spec.cover.is_none();
+    let guidance = spec.cfg_scale.unwrap_or(
+        if planning_off || matches!(spec.kind, Yue2JobKind::FromPlan) {
+            1.01
+        } else {
+            1.0
+        },
+    );
+    let cfg = guidance != 1.0;
     let planning = match spec.planning {
         Some(Planning::Off) => Yue2Planning::Off,
         _ => Yue2Planning::Sample {
@@ -684,7 +699,7 @@ fn evaluate_yue2_catalog_refusal(
         _ => Yue2Work::Generate {
             planning,
             semantic_max_tokens: sem_max,
-            cfg: spec.cfg_scale.is_none_or(|scale| scale > 1.0),
+            cfg,
         },
     };
     let decoder_bytes = match spec.decoder.unwrap_or(Decoder::Standard) {
@@ -718,9 +733,12 @@ fn evaluate_yue2_catalog_refusal(
         else {
             return LegacyRefusalVerdict::Allow;
         };
+        let dedicated_reserve_bytes =
+            gib_to_bytes_rounded(crate::fit_gate::dedicated_vram_reserve().gb);
+        let free_bytes = live_bytes.saturating_add(dedicated_reserve_bytes);
         Yue2Budget::Dedicated {
-            free_bytes: live_bytes.saturating_add(ctx.reserve_bytes),
-            total_bytes,
+            free_bytes,
+            total_bytes: total_bytes.max(free_bytes),
             reclaimable_bytes: 0,
             host_available_bytes: None,
             gpu_id: "0".to_owned(),

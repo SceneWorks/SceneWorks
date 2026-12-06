@@ -1693,11 +1693,15 @@ fn gb(bytes: u64) -> f64 {
     bytes as f64 / BYTES_PER_GIB
 }
 
-/// Pure decision with an optional measured/derived audio minimum override (`SW-7423`, `D4`, `E6`).
+/// Pure decision with an optional measured/derived audio minimum override (`SW-7423`, `D4`, `E5`, `E6`).
 ///
-/// Under `D4`, when a measured optimized audio anchor exists and the live budget covers its scaled
-/// minimum, admission does not refuse for memory: if the lane's own candidate search still fits,
-/// the cheapest-cost fitting controls win; otherwise admission selects [`Yue2Controls::optimized`].
+/// - Under `D4`, when a measured optimized audio anchor exists and the live budget covers its scaled
+///   minimum, admission does not refuse for memory: if the lane's own candidate search still fits,
+///   the cheapest-cost fitting controls win; otherwise admission selects [`Yue2Controls::optimized`].
+/// - Under `E5`, when a measured optimized audio anchor exists and the live budget is BELOW its
+///   scaled minimum, yet today's rule admits the request, controls are upgraded to
+///   [`Yue2Controls::optimized`] (preserving explicit pins) so the job runs in its lowest-memory
+///   equivalent composition.
 pub(crate) fn decide_with_minimum(
     model: &str,
     shape: &Yue2Shape,
@@ -1706,9 +1710,6 @@ pub(crate) fn decide_with_minimum(
     measured_minimum_bytes: Option<u64>,
 ) -> Yue2Admission {
     let decision = decide(model, shape, budget, other_live);
-    if !matches!(decision, Yue2Admission::Refuse(_)) {
-        return decision;
-    }
     let (Some(min_bytes), Some(budget)) = (measured_minimum_bytes, budget) else {
         return decision;
     };
@@ -1737,35 +1738,52 @@ pub(crate) fn decide_with_minimum(
             reclaimed.saturating_sub(dedicated_reserve_bytes()) >= min_bytes
         }
     };
-    if !live_covers_minimum {
-        return decision;
-    }
     let backend = budget.backend();
     let controls = Yue2Controls::optimized(backend, shape.pins);
-    match estimate(shape, backend, controls, budget.compute_cap()) {
-        Ok(est) => {
-            let needs_evict = match budget {
-                Yue2Budget::Unified {
-                    capacity_bytes,
-                    resident_bytes,
-                    ..
-                } => {
-                    capacity_bytes
-                        .saturating_sub(other_live)
-                        .saturating_sub(*resident_bytes)
-                        < min_bytes
+    match decision {
+        Yue2Admission::Refuse(_) => {
+            if !live_covers_minimum {
+                return decision;
+            }
+            match estimate(shape, backend, controls, budget.compute_cap()) {
+                Ok(est) => {
+                    let needs_evict = match budget {
+                        Yue2Budget::Unified {
+                            capacity_bytes,
+                            resident_bytes,
+                            ..
+                        } => {
+                            capacity_bytes
+                                .saturating_sub(other_live)
+                                .saturating_sub(*resident_bytes)
+                                < min_bytes
+                        }
+                        Yue2Budget::Dedicated { free_bytes, .. } => {
+                            free_bytes.saturating_sub(dedicated_reserve_bytes()) < min_bytes
+                        }
+                    };
+                    if needs_evict {
+                        Yue2Admission::AdmitAfterEvict(est)
+                    } else {
+                        Yue2Admission::Admit(est)
+                    }
                 }
-                Yue2Budget::Dedicated { free_bytes, .. } => {
-                    free_bytes.saturating_sub(dedicated_reserve_bytes()) < min_bytes
-                }
-            };
-            if needs_evict {
-                Yue2Admission::AdmitAfterEvict(est)
-            } else {
-                Yue2Admission::Admit(est)
+                Err(_) => decision,
             }
         }
-        Err(_) => decision,
+        Yue2Admission::Admit(_) if !live_covers_minimum => {
+            match estimate(shape, backend, controls, budget.compute_cap()) {
+                Ok(est) => Yue2Admission::Admit(est),
+                Err(_) => decision,
+            }
+        }
+        Yue2Admission::AdmitAfterEvict(_) if !live_covers_minimum => {
+            match estimate(shape, backend, controls, budget.compute_cap()) {
+                Ok(est) => Yue2Admission::AdmitAfterEvict(est),
+                Err(_) => decision,
+            }
+        }
+        admitted => admitted,
     }
 }
 
@@ -2360,6 +2378,57 @@ pub(crate) fn transcription_source_bytes(frames: u64, rate: u32, channels: u16) 
         .saturating_add(1 << 20)
 }
 
+/// Look up and scale the measured optimized `"yue2_transcription"` audio anchor for `seconds`
+/// (`SW-7423`, `D4`).
+pub(crate) fn transcription_measured_minimum_bytes(
+    store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
+    backend: Yue2Backend,
+    seconds: u64,
+) -> Option<u64> {
+    let anchor_backend = match backend {
+        Yue2Backend::Metal => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        Yue2Backend::Cuda | Yue2Backend::Cpu => {
+            sceneworks_core::memory_anchor::AnchorBackend::Candle
+        }
+    };
+    let tokens = seconds
+        .clamp(1, TRANSCRIPTION_WINDOW_SECS)
+        .saturating_mul(MERT_FRAMES_PER_SEC);
+    let anchors = store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
+        "yue2_transcription",
+        anchor_backend,
+        "f32",
+        Some("transcribe"),
+    ));
+    let req = sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(tokens);
+    anchors.optimized?.scale_optimized_peak(&req)
+}
+
+/// Pure transcription admission decision honoring `D4` (`SW-7423`):
+/// - If the live host/unified budget covers the analytic estimate `analytic_needed`, admit it.
+/// - Otherwise, if a measured `"yue2_transcription"` anchor exists and the live host/unified
+///   budget covers `measured_min + source_bytes`, admit without refusing after the source guard.
+///
+/// Returns the lease bytes to reserve on admission, or `None` to refuse.
+pub(crate) fn transcription_admits_with_minimum(
+    analytic_needed: u64,
+    source_bytes: u64,
+    budget: &Yue2Budget,
+    other_live: u64,
+    measured_minimum_bytes: Option<u64>,
+) -> Option<u64> {
+    if transcription_host_fit(analytic_needed, budget, other_live) {
+        return Some(analytic_needed);
+    }
+    let min_bytes = measured_minimum_bytes?;
+    let measured_needed = min_bytes.saturating_add(source_bytes);
+    if transcription_host_fit(measured_needed, budget, other_live) {
+        Some(measured_needed)
+    } else {
+        None
+    }
+}
+
 pub(crate) async fn check_transcription(
     entry: &Value,
     seconds: u64,
@@ -2382,18 +2451,26 @@ pub(crate) async fn check_transcription(
         )
     })?;
     let (other_device, other_host) = live_residency_bytes();
-    if !transcription_host_fit(needed, &budget, other_device + other_host) {
+    let measured_minimum_bytes = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .and_then(|store| transcription_measured_minimum_bytes(store, budget.backend(), seconds));
+    let Some(lease_bytes) = transcription_admits_with_minimum(
+        needed,
+        source_bytes,
+        &budget,
+        other_device + other_host,
+        measured_minimum_bytes,
+    ) else {
         return Err(WorkerError::InvalidPayload(format!(
                 "yue2: transcription needs {:.2} GiB of host memory for SheetSage2 + MERT-v2, one window and source buffers; the host pool cannot admit it",
                 gb(needed)
             )));
-    }
+    };
     static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     live_leases()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .insert(id, (0, needed, std::thread::current().id()));
+        .insert(id, (0, lease_bytes, std::thread::current().id()));
     Ok(TranscriptionLease { id })
 }
 
@@ -2853,11 +2930,94 @@ async fn evict_for_admission(gpu_id: &str) -> Result<(), WorkerError> {
     Ok(())
 }
 
+/// Derive the canonical `(mode, tokens, batch)` anchor lookup key for a YuE2 render request
+/// (`SW-7423`). Aligns identically with [`sceneworks_core::admission::yue2_anchor_mode`] so
+/// `"create"`, `"cover"`, `"from_plan"`, `"render_version"`, `"plan"`, and `"decode"` match
+/// between pre-guard minimum computation and post-guard [`check`].
+pub(crate) fn anchor_lookup_params(
+    request: &GenerationRequest,
+    shape: &Yue2Shape,
+    explicit_kind: Option<sceneworks_core::yue2_score::jobs::Yue2JobKind>,
+) -> (&'static str, u64, u32) {
+    let song = request.audio.as_ref().and_then(|a| a.song.as_ref());
+    match shape.work {
+        Yue2Work::PlanOnly { planning } => {
+            let max_t = match planning {
+                Yue2Planning::Sample { max_tokens } => max_tokens,
+                Yue2Planning::Supplied { abc_tokens } => abc_tokens,
+                Yue2Planning::Off => 0,
+            };
+            let mode = explicit_kind
+                .map(sceneworks_core::admission::yue2_anchor_mode)
+                .unwrap_or("plan");
+            (mode, (shape.text_tokens + max_t).clamp(1, CONTEXT), 1u32)
+        }
+        Yue2Work::DecodeCached { frames } => {
+            let mode = explicit_kind
+                .map(sceneworks_core::admission::yue2_anchor_mode)
+                .unwrap_or("decode");
+            (mode, frames.clamp(1, CONTEXT), 1u32)
+        }
+        Yue2Work::Generate {
+            planning,
+            semantic_max_tokens,
+            cfg,
+        } => {
+            let mode = explicit_kind
+                .map(sceneworks_core::admission::yue2_anchor_mode)
+                .unwrap_or_else(|| {
+                    if song.is_some_and(|s| s.cover.is_some()) {
+                        "cover"
+                    } else if song.is_some_and(|s| s.plan.is_some()) {
+                        "from_plan"
+                    } else if song.is_some_and(|s| s.score.is_some()) {
+                        "render_version"
+                    } else {
+                        "create"
+                    }
+                });
+            (
+                mode,
+                (shape.semantic_prefix(planning) + semantic_max_tokens).clamp(1, CONTEXT),
+                if cfg { 2 } else { 1 },
+            )
+        }
+    }
+}
+
+/// Look up and scale the measured optimized audio anchor for a YuE2 render request (`SW-7423`).
+pub(crate) fn measured_minimum_for_request(
+    store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
+    model: &str,
+    backend: Yue2Backend,
+    request: &GenerationRequest,
+    shape: &Yue2Shape,
+    explicit_kind: Option<sceneworks_core::yue2_score::jobs::Yue2JobKind>,
+) -> Option<u64> {
+    let anchor_backend = match backend {
+        Yue2Backend::Metal => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        Yue2Backend::Cuda | Yue2Backend::Cpu => {
+            sceneworks_core::memory_anchor::AnchorBackend::Candle
+        }
+    };
+    let (mode, tokens, batch) = anchor_lookup_params(request, shape, explicit_kind);
+    let anchors = store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
+        model,
+        anchor_backend,
+        shape.tier.key(),
+        Some(mode),
+    ));
+    let req =
+        sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(tokens).with_batch(batch);
+    anchors.optimized?.scale_optimized_peak(&req)
+}
+
 /// The pre-load gate a YuE2 job runs: price `request` as `load` will run it, choose the memory
 /// controls the request leaves free against the live budget, and refuse before anything loads when
 /// it cannot fit. A render that fits only once the cached generator is evicted evicts it first (on
 /// Metal and on CUDA). Call it with the exact request the job will send, the exact load it will
 /// make, and — when the job knows which memory controls its user set — those as `pins`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn check(
     model: &str,
     manifest_entry: &Value,
@@ -2865,6 +3025,20 @@ pub(crate) async fn check(
     load: Yue2LoadFacts,
     pins: Option<Yue2Pins>,
     gpu_id: &str,
+) -> Result<Yue2Admitted, WorkerError> {
+    check_with_kind(model, manifest_entry, request, load, pins, gpu_id, None).await
+}
+
+/// Same as [`check`], carrying the job's explicit [`sceneworks_core::yue2_score::jobs::Yue2JobKind`]
+/// so mode-specific measured audio anchors match `compute_yue2_minimum` identically (`SW-7423`).
+pub(crate) async fn check_with_kind(
+    model: &str,
+    manifest_entry: &Value,
+    request: &GenerationRequest,
+    load: Yue2LoadFacts,
+    pins: Option<Yue2Pins>,
+    gpu_id: &str,
+    explicit_kind: Option<sceneworks_core::yue2_score::jobs::Yue2JobKind>,
 ) -> Result<Yue2Admitted, WorkerError> {
     // A request that cannot be priced fails closed BEFORE the hardware is probed.
     let shape = shape_of(manifest_entry, request, load, pins, load.ar).map_err(|why| {
@@ -2876,43 +3050,8 @@ pub(crate) async fn check(
     let budget = live_budget(gpu_id).await;
     let (other_device, other_host) = live_residency_bytes();
     let measured_minimum_bytes = budget.as_ref().and_then(|b| {
-        let anchor_backend = match b.backend() {
-            Yue2Backend::Metal => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
-            Yue2Backend::Cuda | Yue2Backend::Cpu => {
-                sceneworks_core::memory_anchor::AnchorBackend::Candle
-            }
-        };
-        let (mode, tokens, batch) = match shape.work {
-            Yue2Work::PlanOnly { planning } => {
-                let max_t = match planning {
-                    Yue2Planning::Sample { max_tokens } => max_tokens,
-                    Yue2Planning::Supplied { abc_tokens } => abc_tokens,
-                    Yue2Planning::Off => 0,
-                };
-                ("plan", (shape.text_tokens + max_t).clamp(1, CONTEXT), 1u32)
-            }
-            Yue2Work::DecodeCached { frames } => ("decode", frames.clamp(1, CONTEXT), 1u32),
-            Yue2Work::Generate {
-                planning,
-                semantic_max_tokens,
-                cfg,
-            } => (
-                "create",
-                (shape.semantic_prefix(planning) + semantic_max_tokens).clamp(1, CONTEXT),
-                if cfg { 2 } else { 1 },
-            ),
-        };
         let store = sceneworks_core::memory_anchor::packaged_memory_anchors()?;
-        let anchors =
-            store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
-                model,
-                anchor_backend,
-                shape.tier.key(),
-                Some(mode),
-            ));
-        let req = sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(tokens)
-            .with_batch(batch);
-        anchors.optimized?.scale_optimized_peak(&req)
+        measured_minimum_for_request(store, model, b.backend(), request, &shape, explicit_kind)
     });
     let estimate = match decide_with_minimum(
         model,

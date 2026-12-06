@@ -37,11 +37,11 @@ pub use features::{
 };
 pub use minimum::{
     evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
-    evaluate_submit_capacity_with_minimum, AudioMinimumProvider, ComputedMinimum, HostCapacity,
-    ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict, MinimumJobKind,
-    MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution,
-    OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility, RefusalRuleContext,
-    RefusalRuleProvider, SubmitCapacityDecision,
+    evaluate_submit_capacity_with_minimum, yue2_anchor_mode, AudioMinimumProvider, ComputedMinimum,
+    HostCapacity, ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict,
+    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
+    MinimumResolution, OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility,
+    RefusalRuleContext, RefusalRuleProvider, SubmitCapacityDecision,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{

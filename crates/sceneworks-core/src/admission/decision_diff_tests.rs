@@ -197,7 +197,7 @@ fn dual_domain_plan(
 }
 
 #[test]
-fn adm7_public_cell_decision_diff_covers_all_25_families_with_zero_unapproved_new_refusals() {
+fn adm7_public_cell_decision_diff_covers_all_28_families_with_zero_unapproved_new_refusals() {
     assert_eq!(
         AdmissionRouteFamily::ALL.len(),
         28,

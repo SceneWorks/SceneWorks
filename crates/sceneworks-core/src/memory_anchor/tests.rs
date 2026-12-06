@@ -6071,3 +6071,67 @@ fn sw7423_audio_anchor_two_anchor_lookup_and_e2_linear_token_scaling() {
         Some(large)
     );
 }
+
+#[test]
+fn sw7423_validate_audio_anchors_rejects_inconsistent_bounds() {
+    let base_anchor = || AudioMemoryAnchor {
+        id: "yue2:candle:q4:create:optimized".to_owned(),
+        model_id: "yue2".to_owned(),
+        backend: AnchorBackend::Candle,
+        tier: "q4".to_owned(),
+        mode: "create".to_owned(),
+        anchor_role: AnchorRole::Optimized,
+        anchor_tokens: 4_000,
+        anchor_duration_secs: Some(60),
+        peak_bytes: 4_000_000_000,
+        host_peak_bytes: None,
+        bytes_per_token: 65_536,
+        fixed_floor_bytes: Some(3_000_000_000),
+        max_tokens: Some(16_384),
+        source: None,
+    };
+    let make_store = |anchor: AudioMemoryAnchor| {
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        store.audio_anchors = vec![anchor];
+        store
+    };
+
+    // Valid baseline passes.
+    assert!(validate_audio_anchors(&make_store(base_anchor())).is_ok());
+
+    // max_tokens == Some(0) is rejected.
+    let mut zero_cap = base_anchor();
+    zero_cap.max_tokens = Some(0);
+    let err = validate_audio_anchors(&make_store(zero_cap))
+        .expect_err("max_tokens == Some(0) must be rejected");
+    assert!(err.contains("maxTokens"), "unexpected error: {err}");
+
+    // fixed_floor_bytes > peak_bytes is rejected.
+    let mut floor_over_peak = base_anchor();
+    floor_over_peak.fixed_floor_bytes = Some(floor_over_peak.peak_bytes + 1);
+    let err = validate_audio_anchors(&make_store(floor_over_peak))
+        .expect_err("fixed_floor_bytes > peak_bytes must be rejected");
+    assert!(err.contains("fixedFloorBytes"), "unexpected error: {err}");
+
+    // eff_anchor_tokens * bytes_per_token > peak_bytes is rejected.
+    let mut token_bytes_over_peak = base_anchor();
+    token_bytes_over_peak.anchor_tokens = 10_000;
+    token_bytes_over_peak.bytes_per_token = 500_000;
+    token_bytes_over_peak.peak_bytes = 4_000_000_000;
+    let err = validate_audio_anchors(&make_store(token_bytes_over_peak))
+        .expect_err("eff_anchor_tokens * bytes_per_token > peak_bytes must be rejected");
+    assert!(
+        err.contains("effective token bytes"),
+        "unexpected error: {err}"
+    );
+
+    // When max_tokens caps anchor_tokens so eff_anchor_tokens * bytes_per_token <= peak_bytes,
+    // validation succeeds.
+    let mut capped_valid = base_anchor();
+    capped_valid.anchor_tokens = 20_000;
+    capped_valid.max_tokens = Some(4_000);
+    capped_valid.bytes_per_token = 1_000_000;
+    capped_valid.peak_bytes = 4_000_000_000;
+    capped_valid.fixed_floor_bytes = Some(4_000_000_000);
+    assert!(validate_audio_anchors(&make_store(capped_valid)).is_ok());
+}

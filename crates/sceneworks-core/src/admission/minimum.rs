@@ -963,6 +963,21 @@ fn compute_yue_minimum(
     })
 }
 
+/// Canonical snake_case audio-anchor mode key for a [`crate::yue2_score::jobs::Yue2JobKind`]
+/// (`SW-7423`). Shared between pre-guard minimum computation and post-guard `yue2_admission::check`.
+pub const fn yue2_anchor_mode(kind: crate::yue2_score::jobs::Yue2JobKind) -> &'static str {
+    use crate::yue2_score::jobs::Yue2JobKind;
+    match kind {
+        Yue2JobKind::Create => "create",
+        Yue2JobKind::Plan => "plan",
+        Yue2JobKind::FromPlan => "from_plan",
+        Yue2JobKind::Cover => "cover",
+        Yue2JobKind::RenderVersion => "render_version",
+        Yue2JobKind::Decode => "decode",
+        Yue2JobKind::Transcribe => "transcribe",
+    }
+}
+
 fn compute_yue2_minimum(
     payload: &JsonObject,
     yue2_block: &Value,
@@ -1069,7 +1084,7 @@ fn compute_yue2_minimum(
         .tier
         .map(|t| t.as_str().to_owned())
         .unwrap_or_else(|| "bf16".to_owned());
-    let mode = spec.kind.as_str();
+    let mode = yue2_anchor_mode(spec.kind);
     let domain = if anchor_backend == AnchorBackend::Mlx {
         BudgetDomain::UnifiedMemory
     } else {
@@ -1089,13 +1104,20 @@ fn compute_yue2_minimum(
         .and_then(|s| s.max_tokens)
         .map(u64::from)
         .unwrap_or_else(|| u64::from(SEMANTIC_TOKEN_DEFAULTS.1));
-    let planning_off = spec.planning == Some(Planning::Off);
+    let planning_off = spec.planning == Some(Planning::Off) && spec.cover.is_none();
     let supplied_score_bytes = spec
         .score
         .as_deref()
         .or_else(|| spec.cover.as_ref().and_then(|c| c.score.as_deref()))
         .map_or(0, str::len) as u64;
-    let cfg = spec.cfg_scale.is_none_or(|scale| scale > 1.0);
+    let guidance = spec.cfg_scale.unwrap_or(
+        if planning_off || matches!(spec.kind, Yue2JobKind::FromPlan) {
+            1.01
+        } else {
+            1.0
+        },
+    );
+    let cfg = guidance != 1.0;
     let tokens = match spec.kind {
         Yue2JobKind::Plan => prompt_bytes.saturating_add(abc_max).min(context),
         Yue2JobKind::Decode => sem_max.min(context),

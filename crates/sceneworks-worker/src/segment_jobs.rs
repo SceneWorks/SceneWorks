@@ -243,7 +243,13 @@ pub(crate) async fn run_image_segment_job(
     let (model_path, tokenizer_path) = require_segmenter_weights(settings)?;
     // SW-7423 (MMA-7): route SAM3 segmentation through AdmissionPipeline on its minimum (zero new
     // refusals: warns below minimum and continues).
-    let _ = crate::admission::utility::check_sam3_segmentation_admission(settings, job).await;
+    if let Some(crate::admission::utility::UtilityMinimumOutcome::AdmitWithWarning {
+        warning,
+        ..
+    }) = crate::admission::utility::check_sam3_segmentation_admission(settings, job).await
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
 
     update_job(
         api,

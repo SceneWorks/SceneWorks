@@ -6285,6 +6285,31 @@ fn validate_audio_anchors(store: &MemoryAnchorStore) -> Result<(), String> {
                 anchor.id
             ));
         }
+        if anchor.max_tokens == Some(0) {
+            return Err(format!(
+                "audio memory anchor {} has zero maxTokens",
+                anchor.id
+            ));
+        }
+        if let Some(floor) = anchor.fixed_floor_bytes {
+            if floor > anchor.peak_bytes {
+                return Err(format!(
+                    "audio memory anchor {} has fixedFloorBytes ({floor}) exceeding peakBytes ({})",
+                    anchor.id, anchor.peak_bytes
+                ));
+            }
+        }
+        let eff_anchor_tokens = anchor
+            .max_tokens
+            .map_or(anchor.anchor_tokens, |cap| anchor.anchor_tokens.min(cap));
+        let token_bytes =
+            u128::from(eff_anchor_tokens).saturating_mul(u128::from(anchor.bytes_per_token));
+        if token_bytes > u128::from(anchor.peak_bytes) {
+            return Err(format!(
+                "audio memory anchor {} has effective token bytes ({token_bytes}) exceeding peakBytes ({})",
+                anchor.id, anchor.peak_bytes
+            ));
+        }
         let key = (
             anchor.model_id.clone(),
             anchor.backend,
