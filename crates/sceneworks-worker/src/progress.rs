@@ -407,7 +407,9 @@ where
                     return Err(WorkerError::Canceled(message));
                 }
                 let value = value?;
-                if canceled && !keep_ok_after_cancel {
+                if (canceled || crate::memory_guard::oom_cancel_requested())
+                    && !keep_ok_after_cancel
+                {
                     mark_job_canceled(api, job_id, cancel_message).await?;
                     return Err(WorkerError::Canceled(cancel_message.to_owned()));
                 }
@@ -1367,5 +1369,145 @@ mod shutdown_flag_tests {
             assert!(engine_cancel.is_cancelled());
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn heartbeat_until_resolved_rejects_partial_ok_after_oom_cancel_before_heartbeat_tick() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        use std::sync::Arc;
+
+        use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
+
+        struct FlipProbe {
+            pressure: AtomicU8,
+            footprint_bytes: u64,
+        }
+        impl MemoryProbe for FlipProbe {
+            fn sample(&self) -> MemorySample {
+                let pressure = match self.pressure.load(Ordering::SeqCst) {
+                    2 => MemoryPressureLevel::Critical,
+                    1 => MemoryPressureLevel::Warning,
+                    _ => MemoryPressureLevel::Normal,
+                };
+                MemorySample {
+                    pressure,
+                    footprint_bytes: self.footprint_bytes,
+                }
+            }
+        }
+
+        let gib = 1_u64 << 30;
+        let (base_url, posts) = crate::tests::spawn_no_user_cancel_capture_stub().await;
+        let mut settings = crate::tests::test_settings(base_url, None);
+        // Very long heartbeat interval so the blocking task observes the guard's direct CancelFlag
+        // trip and returns `Ok(partial)` BEFORE the next heartbeat tick sets local `canceled`.
+        settings.heartbeat_seconds = 15;
+        let api = ApiClient::new(&settings);
+
+        let probe = Arc::new(FlipProbe {
+            pressure: AtomicU8::new(0),
+            footprint_bytes: 72 * gib,
+        });
+        let session = crate::memory_guard::MlxMemoryGuardSession::start(
+            "job-hb-oom",
+            "mlx-worker-1",
+            crate::memory_guard::JobMemoryContext {
+                minimum_bytes: Some(60 * gib),
+                budget_bytes: Some(48 * gib),
+            },
+            Arc::clone(&probe) as Arc<dyn MemoryProbe>,
+            Duration::from_millis(5),
+            None,
+        );
+        let handle = session.handle();
+
+        let probe_for_flip = Arc::clone(&probe);
+        let settings_first = settings.clone();
+        let outcome = crate::memory_guard::with_active_memory_guard(Some(handle), async move {
+            let cancel = gen_core::CancelFlag::new();
+            let task_cancel = cancel.clone();
+            let task = tokio::task::spawn_blocking(move || -> WorkerResult<&'static str> {
+                // Trigger critical pressure after a short beat so the memory guard trips `cancel`
+                // directly, then return `Ok("partial")` immediately before any heartbeat tick.
+                std::thread::sleep(Duration::from_millis(10));
+                probe_for_flip.pressure.store(2, Ordering::SeqCst);
+                for _ in 0..100 {
+                    if task_cancel.is_cancelled() {
+                        return Ok("partial");
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Ok("completed_without_cancel")
+            });
+            run_blocking_with_heartbeat(
+                &api,
+                &settings_first,
+                "job-hb-oom",
+                Some(cancel),
+                "Canceled.",
+                "oom partial test",
+                no_cancel_ack(),
+                task,
+            )
+            .await
+        })
+        .await;
+
+        let err = outcome.expect_err("Ok(partial) after OOM cancel must fail, not succeed");
+        assert!(
+            matches!(err, WorkerError::OutOfMemory(ref oom) if oom.peak_footprint_bytes == 72 * gib),
+            "expected intercepted WorkerError::OutOfMemory, got: {err:?}"
+        );
+        assert!(
+            posts.lock().expect("posts lock").iter().all(|body| body
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                != Some("canceled")),
+            "OOM cancel interception must not post JobStatus::Canceled"
+        );
+        let (oom, intercepted) = session.finish();
+        assert!(oom.is_some());
+        assert!(intercepted);
+
+        // Companion check: `run_blocking_with_heartbeat_keeping_ok` still preserves `Ok` when
+        // `keep_ok_after_cancel` is true.
+        let session_keep = crate::memory_guard::MlxMemoryGuardSession::start(
+            "job-hb-keep",
+            "mlx-worker-1",
+            crate::memory_guard::JobMemoryContext::default(),
+            Arc::new(FlipProbe {
+                pressure: AtomicU8::new(2),
+                footprint_bytes: 72 * gib,
+            }),
+            Duration::from_millis(5),
+            None,
+        );
+        let handle_keep = session_keep.handle();
+        for _ in 0..40 {
+            if handle_keep.is_oom_triggered() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let api_keep = ApiClient::new(&settings);
+        let keep_res =
+            crate::memory_guard::with_active_memory_guard(Some(handle_keep), async move {
+                let cancel = gen_core::CancelFlag::new();
+                let task = tokio::task::spawn_blocking(move || Ok::<_, WorkerError>("finished"));
+                run_blocking_with_heartbeat_keeping_ok(
+                    &api_keep,
+                    &settings,
+                    "job-hb-keep",
+                    Some(cancel),
+                    "Canceled.",
+                    "oom keep-ok test",
+                    no_cancel_ack(),
+                    task,
+                )
+                .await
+            })
+            .await;
+        assert_eq!(keep_res.expect("keep_ok preserves Ok"), "finished");
+        let _ = session_keep.finish();
     }
 }

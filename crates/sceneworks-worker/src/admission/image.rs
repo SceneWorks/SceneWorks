@@ -247,6 +247,7 @@ pub fn admit_image_plan(
     let request = input.into_admission_request();
     match AdmissionPipeline::admit_plan(&request, budget) {
         AdmissionDecision::Admit(admitted) => {
+            super::record_admitted_memory_context(&admitted);
             tracing::info!(
                 event = "image_admission_plan_admitted",
                 route = %admitted.route_id,
@@ -286,6 +287,7 @@ pub fn admit_image_run(
     let request = input.into_admission_request();
     match AdmissionPipeline::admit_run(plan_admitted, &request, budget) {
         AdmissionDecision::Admit(admitted) => {
+            super::record_admitted_memory_context(&admitted);
             tracing::info!(
                 event = "image_admission_run_admitted",
                 route = %admitted.route_id,
@@ -1123,7 +1125,11 @@ pub fn admit_mlx_residency_policy(
     )
     .with_profile(&profile);
     let budget = SnapshotBackendBudget::single("mlx", probe, 0, MarginPolicy::ZERO);
-    AdmissionPipeline::admit_plan(&request, &budget)
+    let decision = AdmissionPipeline::admit_plan(&request, &budget);
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        super::record_admitted_memory_context(admitted);
+    }
+    decision
 }
 
 /// Evaluate Candle bespoke base/catalog or uncataloged floor admission (`Resident` -> `Sequential`
@@ -1211,7 +1217,11 @@ pub fn admit_candle_base_load(
     )
     .with_profile(&profile);
     let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
-    AdmissionPipeline::admit_plan(&request, &budget)
+    let decision = AdmissionPipeline::admit_plan(&request, &budget);
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        super::record_admitted_memory_context(admitted);
+    }
+    decision
 }
 
 /// Evaluate a Candle conditioning-overlay weights floor through [`AdmissionPipeline`]

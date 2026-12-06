@@ -1994,6 +1994,37 @@ fn run_mlx_oom_watchdog_loop(
     }
 }
 
+/// Reconcile the MLX worker OOM handoff file after an MLX worker child exits (SW-7426 / E12 /
+/// D13).
+///
+/// - If the last-resort watchdog already recorded an [`OutOfMemoryFailure`], preserves it and
+///   ensures any lingering handoff file is removed.
+/// - Otherwise, if the child was terminated by `SIGKILL` (`AbnormalExit::Signal(9)`, e.g. macOS
+///   Jetsam killing the worker before the ~10s watchdog grace elapsed) while a matching-`child_pid`
+///   handoff file exists, promotes its [`OutOfMemoryFailure`] with `worker_restarted = true`.
+/// - Unconditionally clears the handoff file on MLX worker exit so no stale handoff survives
+///   across restarts (including pre-grace crashes or app shutdown).
+#[cfg(any(target_os = "macos", test))]
+fn reconcile_mlx_oom_handoff_on_exit(
+    child_pid: u32,
+    handoff_path: &Path,
+    abnormal_exit: Option<AbnormalExit>,
+    watchdog_oom: Option<sceneworks_core::memory_guard::OutOfMemoryFailure>,
+) -> Option<sceneworks_core::memory_guard::OutOfMemoryFailure> {
+    let handoff = sceneworks_core::memory_guard::read_mlx_oom_guard_state(handoff_path);
+    let promoted = watchdog_oom.or_else(|| {
+        if abnormal_exit != Some(AbnormalExit::Signal(9)) {
+            return None;
+        }
+        handoff
+            .as_ref()
+            .filter(|state| state.worker_pid == child_pid)
+            .map(|state| state.failure.clone().with_worker_restarted(true))
+    });
+    sceneworks_core::memory_guard::clear_mlx_oom_guard_state(handoff_path);
+    promoted
+}
+
 /// `http://host:port` → `host:port` for the local API (sc-18182). Split out as a
 /// pure function so the `http://`-only rule and the trailing-slash trim are
 /// testable directly — asserting them through `post_loopback_json`'s error string
@@ -2197,6 +2228,14 @@ fn supervise_worker(
                     continue;
                 }
             };
+            #[cfg(target_os = "macos")]
+            if label == "mlx" {
+                // Clear any stale OOM handoff left behind by a previous dead/restarted MLX worker
+                // before spawning the new child.
+                sceneworks_core::memory_guard::clear_mlx_oom_guard_state(
+                    &sceneworks_core::app_paths::mlx_oom_guard_file(&config_dir()),
+                );
+            }
             let spawned = command.spawn();
             let (mut events, child) = match spawned {
                 Ok(pair) => pair,
@@ -2283,7 +2322,7 @@ fn supervise_worker(
             // active job fails with the exact same error before this supervisor respawns the
             // worker.
             #[cfg(target_os = "macos")]
-            let (oom_slot, oom_stop, oom_watchdog_thread) = if label == "mlx" {
+            let (oom_handoff_path, oom_slot, oom_stop, oom_watchdog_thread) = if label == "mlx" {
                 let oom_slot = std::sync::Arc::new(Mutex::new(
                     None::<sceneworks_core::memory_guard::OutOfMemoryFailure>,
                 ));
@@ -2294,6 +2333,7 @@ fn supervise_worker(
                 let watchdog_log_path = log_path.clone();
                 let watchdog_log_file = log_file.clone();
                 let handoff_path = sceneworks_core::app_paths::mlx_oom_guard_file(&config_dir());
+                let watchdog_handoff_path = handoff_path.clone();
                 let handle = std::thread::Builder::new()
                     .name("mlx-oom-last-resort-watchdog".to_owned())
                     .spawn(move || {
@@ -2301,7 +2341,7 @@ fn supervise_worker(
                             sceneworks_core::memory_guard::SystemMemoryProbe::for_pid(child_pid);
                         run_mlx_oom_watchdog_loop(
                             child_pid,
-                            &handoff_path,
+                            &watchdog_handoff_path,
                             &probe,
                             sceneworks_core::memory_guard::MLX_OOM_LAST_RESORT_GRACE,
                             sceneworks_core::memory_guard::MLX_MEMORY_GUARD_POLL_INTERVAL,
@@ -2335,9 +2375,9 @@ fn supervise_worker(
                         );
                     })
                     .ok();
-                (Some(oom_slot), Some(oom_stop), handle)
+                (Some(handoff_path), Some(oom_slot), Some(oom_stop), handle)
             } else {
-                (None, None, None)
+                (None, None, None, None)
             };
             #[cfg(not(target_os = "macos"))]
             let _ = child_pid;
@@ -2393,7 +2433,17 @@ fn supervise_worker(
                 if let Some(handle) = oom_watchdog_thread {
                     let _ = handle.join();
                 }
-                oom_slot.and_then(|slot| slot.lock().expect("oom slot lock").take())
+                let watchdog_oom =
+                    oom_slot.and_then(|slot| slot.lock().expect("oom slot lock").take());
+                match oom_handoff_path {
+                    Some(path) => reconcile_mlx_oom_handoff_on_exit(
+                        child_pid,
+                        &path,
+                        abnormal_exit,
+                        watchdog_oom,
+                    ),
+                    None => watchdog_oom,
+                }
             };
             #[cfg(not(target_os = "macos"))]
             let oom_termination: Option<
@@ -6101,5 +6151,119 @@ mod mlx_oom_last_resort_tests {
         let _ = api_child.wait();
         let _ = worker2.kill();
         let _ = worker2.wait();
+    }
+
+    #[test]
+    fn mlx_oom_handoff_reconciles_pre_grace_sigkill_promotion_and_clears_stale_files() {
+        use super::reconcile_mlx_oom_handoff_on_exit;
+
+        let gib = 1_u64 << 30;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handoff_path = sceneworks_core::app_paths::mlx_oom_guard_file(dir.path());
+        let oom = OutOfMemoryFailure::new("mlx", 86 * gib, Some(72 * gib), Some(64 * gib));
+
+        // 1. Pre-grace Jetsam SIGKILL (Signal(9)) with matching child PID promotes the handoff's
+        //    typed OutOfMemoryFailure (`worker_restarted = true`) and clears the file.
+        write_mlx_oom_guard_state(
+            &handoff_path,
+            &MlxOomGuardState {
+                worker_pid: 4242,
+                worker_id: "mlx-worker-local-test".to_owned(),
+                job_id: "job-jetsam".to_owned(),
+                triggered_at_unix_ms: 1_700_000_000_000,
+                failure: oom.clone(),
+            },
+        )
+        .expect("write handoff");
+        let promoted = reconcile_mlx_oom_handoff_on_exit(
+            4242,
+            &handoff_path,
+            Some(AbnormalExit::Signal(9)),
+            None,
+        )
+        .expect("Signal(9) with matching handoff must promote OOM failure");
+        assert!(promoted.worker_restarted);
+        assert_eq!(promoted.peak_footprint_bytes, 86 * gib);
+        assert_eq!(promoted.minimum_bytes, Some(72 * gib));
+        assert_eq!(promoted.budget_bytes, Some(64 * gib));
+        assert!(
+            read_mlx_oom_guard_state(&handoff_path).is_none(),
+            "handoff must be cleared after Signal(9) promotion"
+        );
+
+        // 2. Signal(9) with mismatched worker PID does NOT falsely promote another PID's handoff,
+        //    yet still clears the stale handoff file.
+        write_mlx_oom_guard_state(
+            &handoff_path,
+            &MlxOomGuardState {
+                worker_pid: 9999,
+                worker_id: "mlx-worker-old".to_owned(),
+                job_id: "job-stale".to_owned(),
+                triggered_at_unix_ms: 1_700_000_000_000,
+                failure: oom.clone(),
+            },
+        )
+        .expect("write stale handoff");
+        assert!(
+            reconcile_mlx_oom_handoff_on_exit(
+                4242,
+                &handoff_path,
+                Some(AbnormalExit::Signal(9)),
+                None,
+            )
+            .is_none(),
+            "mismatched-PID handoff must not be promoted"
+        );
+        assert!(
+            read_mlx_oom_guard_state(&handoff_path).is_none(),
+            "stale handoff must still be cleared on exit"
+        );
+
+        // 3. Pre-grace non-SIGKILL crash or clean shutdown clears the handoff without promoting.
+        for exit in [Some(AbnormalExit::ExitCode(1)), None] {
+            write_mlx_oom_guard_state(
+                &handoff_path,
+                &MlxOomGuardState {
+                    worker_pid: 4242,
+                    worker_id: "mlx-worker-local-test".to_owned(),
+                    job_id: "job-crash".to_owned(),
+                    triggered_at_unix_ms: 1_700_000_000_000,
+                    failure: oom.clone(),
+                },
+            )
+            .expect("write handoff");
+            assert!(
+                reconcile_mlx_oom_handoff_on_exit(4242, &handoff_path, exit, None).is_none(),
+                "non-SIGKILL exit {exit:?} must not promote handoff"
+            );
+            assert!(
+                read_mlx_oom_guard_state(&handoff_path).is_none(),
+                "handoff must be cleared on exit {exit:?}"
+            );
+        }
+
+        // 4. When the watchdog already recorded an OOM failure, reconcile preserves it and cleans
+        //    up any leftover handoff file.
+        write_mlx_oom_guard_state(
+            &handoff_path,
+            &MlxOomGuardState {
+                worker_pid: 4242,
+                worker_id: "mlx-worker-local-test".to_owned(),
+                job_id: "job-watchdog".to_owned(),
+                triggered_at_unix_ms: 1_700_000_000_000,
+                failure: oom.clone(),
+            },
+        )
+        .expect("write handoff");
+        let watchdog_oom = OutOfMemoryFailure::new("mlx", 95 * gib, Some(72 * gib), Some(64 * gib))
+            .with_worker_restarted(true);
+        let kept = reconcile_mlx_oom_handoff_on_exit(
+            4242,
+            &handoff_path,
+            Some(AbnormalExit::Signal(9)),
+            Some(watchdog_oom.clone()),
+        );
+        assert_eq!(kept, Some(watchdog_oom));
+        assert!(read_mlx_oom_guard_state(&handoff_path).is_none());
     }
 }

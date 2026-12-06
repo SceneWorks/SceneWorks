@@ -499,9 +499,7 @@ async fn run_utility_job_inner(
         let (oom_failure, oom_cancel_intercepted) = session.finish();
         if let Some(oom) = oom_failure {
             crate::memory_guard::drop_cached_models_after_oom().await;
-            if result.is_err() || oom_cancel_intercepted {
-                result = Err((oom.summary_message(), WorkerError::OutOfMemory(oom)));
-            }
+            result = reconcile_oom_guard_result(result, oom, oom_cancel_intercepted);
         }
     }
     // Model uploads are retry inputs: the model importer releases them only after durable
@@ -522,6 +520,31 @@ async fn run_utility_job_inner(
     // the active job's truthful failure and the supervisor's replacement.
     if settings.gpu_id != "mlx" || mlx_worker_recovery::global().can_claim() {
         let _ = heartbeat(api, settings, WorkerStatus::Idle, None).await;
+    }
+}
+
+/// Reconcile a dispatched job's `result` against a triggered MLX [`OutOfMemoryFailure`].
+///
+/// Fatal process-poisoning faults (`WorkerError::ProcessPoisoned`) and 409 attempt-conflict errors
+/// (`is_attempt_conflict`) must never be overwritten by `OutOfMemory`, so fatal-fault recycle
+/// latching and attempt-ownership conflict semantics stay intact.
+fn reconcile_oom_guard_result(
+    result: Result<(), (&'static str, WorkerError)>,
+    oom: crate::memory_guard::OutOfMemoryFailure,
+    oom_cancel_intercepted: bool,
+) -> Result<(), (&'static str, WorkerError)> {
+    let preserve_existing_error = matches!(&result, Err((_, WorkerError::ProcessPoisoned(_))))
+        || matches!(
+            &result,
+            Err((_, error)) if crate::generation_lane::staging::is_attempt_conflict(error)
+        );
+    if preserve_existing_error {
+        return result;
+    }
+    if result.is_err() || oom_cancel_intercepted {
+        Err((oom.summary_message(), WorkerError::OutOfMemory(oom)))
+    } else {
+        result
     }
 }
 
@@ -1792,4 +1815,82 @@ async fn cancel_barrier_409_finalizes_standalone_job_canceled_and_survives_idle_
     assert!(recovery.can_claim());
 
     server.abort();
+}
+
+#[cfg(test)]
+#[test]
+fn reconcile_oom_guard_result_preserves_process_poisoned_and_attempt_conflict() {
+    let gib = 1_u64 << 30;
+    let oom = crate::memory_guard::OutOfMemoryFailure::new(
+        "mlx",
+        90 * gib,
+        Some(76 * gib),
+        Some(64 * gib),
+    );
+
+    // 1. Fatal ProcessPoisoned must never be overwritten by OutOfMemory (even when intercepted).
+    let poisoned = reconcile_oom_guard_result(
+        Err((
+            "Image generation failed.",
+            WorkerError::ProcessPoisoned("metal command buffer wedged".to_owned()),
+        )),
+        oom.clone(),
+        true,
+    );
+    assert!(
+        matches!(
+            poisoned,
+            Err(("Image generation failed.", WorkerError::ProcessPoisoned(ref msg)))
+                if msg == "metal command buffer wedged"
+        ),
+        "ProcessPoisoned must be preserved: {poisoned:?}"
+    );
+
+    // 2. 409 attempt conflict must never be overwritten by OutOfMemory.
+    let conflict = reconcile_oom_guard_result(
+        Err((
+            "Image generation failed.",
+            WorkerError::Api {
+                status: reqwest::StatusCode::CONFLICT,
+                code: Some("attempt_superseded".to_owned()),
+                detail: "attempt was superseded".to_owned(),
+            },
+        )),
+        oom.clone(),
+        true,
+    );
+    assert!(
+        matches!(
+            conflict,
+            Err((_, ref err)) if crate::generation_lane::staging::is_attempt_conflict(err)
+        ),
+        "409 attempt conflict must be preserved: {conflict:?}"
+    );
+
+    // 3. Cooperative Canceled (or generic engine error) converts to typed OutOfMemory.
+    let converted = reconcile_oom_guard_result(
+        Err((
+            "Image generation failed.",
+            WorkerError::Canceled("stopped at eval".to_owned()),
+        )),
+        oom.clone(),
+        false,
+    );
+    assert!(
+        matches!(
+            converted,
+            Err((msg, WorkerError::OutOfMemory(ref actual)))
+                if msg == oom.summary_message() && actual == &oom
+        ),
+        "cooperative cancel must become OutOfMemory: {converted:?}"
+    );
+
+    // 4. Ok(()) becomes OutOfMemory only when a Canceled write was intercepted.
+    let intercepted_ok = reconcile_oom_guard_result(Ok(()), oom.clone(), true);
+    assert!(matches!(
+        intercepted_ok,
+        Err((_, WorkerError::OutOfMemory(ref actual))) if actual == &oom
+    ));
+    let clean_ok = reconcile_oom_guard_result(Ok(()), oom, false);
+    assert!(clean_ok.is_ok());
 }

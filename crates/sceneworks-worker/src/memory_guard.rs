@@ -449,6 +449,96 @@ tokio::task_local! {
     static ACTIVE_MEMORY_GUARD: Option<MlxMemoryGuardHandle>;
 }
 
+thread_local! {
+    /// Per-thread fallback for [`ACTIVE_MEMORY_GUARD`], installed by
+    /// [`crate::load_progress::Context::install`] (and [`install_thread_memory_guard`]) so owner OS
+    /// threads (`generator_cache`, `transform_cache`, `refine_model_cache`) and instrumented
+    /// `spawn_blocking` closures propagate Run-phase admission context cleanly with full test
+    /// isolation.
+    static THREAD_MEMORY_GUARD: std::cell::RefCell<Option<MlxMemoryGuardHandle>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Process-wide fallback for single-active-job worker execution (production non-test builds) so
+/// even uninstrumented `spawn_blocking` or OS threads outside [`ACTIVE_MEMORY_GUARD`] and
+/// [`THREAD_MEMORY_GUARD`] still reach the active job's memory guard.
+static PROCESS_ACTIVE_MEMORY_GUARD: Mutex<Option<MlxMemoryGuardHandle>> = Mutex::new(None);
+
+pub(crate) struct ThreadMemoryGuardScope {
+    previous: Option<MlxMemoryGuardHandle>,
+}
+
+impl Drop for ThreadMemoryGuardScope {
+    fn drop(&mut self) {
+        THREAD_MEMORY_GUARD.with(|slot| *slot.borrow_mut() = self.previous.take());
+    }
+}
+
+pub(crate) fn install_thread_memory_guard(
+    guard: Option<MlxMemoryGuardHandle>,
+) -> ThreadMemoryGuardScope {
+    ThreadMemoryGuardScope {
+        previous: THREAD_MEMORY_GUARD.with(|slot| slot.replace(guard)),
+    }
+}
+
+#[cfg_attr(test, allow(dead_code))]
+struct ProcessActiveGuardScope<'a> {
+    slot: &'a Mutex<Option<MlxMemoryGuardHandle>>,
+    installed: Option<MlxMemoryGuardHandle>,
+}
+
+#[cfg_attr(test, allow(dead_code))]
+impl<'a> ProcessActiveGuardScope<'a> {
+    fn install_in(
+        slot: &'a Mutex<Option<MlxMemoryGuardHandle>>,
+        guard: Option<MlxMemoryGuardHandle>,
+    ) -> Self {
+        if let Some(ref handle) = guard {
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle.clone());
+        }
+        Self {
+            slot,
+            installed: guard,
+        }
+    }
+}
+
+impl Drop for ProcessActiveGuardScope<'_> {
+    fn drop(&mut self) {
+        if let Some(ref installed) = self.installed {
+            let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(&current.inner, &installed.inner))
+            {
+                *slot = None;
+            }
+        }
+    }
+}
+
+fn resolve_active_memory_guard_with_fallback(
+    fallback: &Mutex<Option<MlxMemoryGuardHandle>>,
+) -> Option<MlxMemoryGuardHandle> {
+    if let Ok(guard) = ACTIVE_MEMORY_GUARD.try_with(Clone::clone) {
+        return guard;
+    }
+    if let Some(guard) = THREAD_MEMORY_GUARD.with(|slot| slot.borrow().clone()) {
+        return Some(guard);
+    }
+    fallback
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Resolve the active job's MLX memory guard from the current Tokio task, installed thread context,
+/// or process-wide active-job fallback.
+pub(crate) fn current_active_memory_guard() -> Option<MlxMemoryGuardHandle> {
+    resolve_active_memory_guard_with_fallback(&PROCESS_ACTIVE_MEMORY_GUARD)
+}
+
 /// Scope `guard` as the active job's memory guard for the duration of `future`.
 pub(crate) async fn with_active_memory_guard<F>(
     guard: Option<MlxMemoryGuardHandle>,
@@ -457,16 +547,21 @@ pub(crate) async fn with_active_memory_guard<F>(
 where
     F: Future,
 {
+    // In production a worker runs one job at a time; install the process-wide fallback so any
+    // blocking/owner OS thread without an explicit `load_progress::Context` still updates the
+    // active guard. In tests keep the process-wide slot untouched so parallel unit tests never
+    // cross-contaminate one another.
+    #[cfg(not(test))]
+    let _process_guard =
+        ProcessActiveGuardScope::install_in(&PROCESS_ACTIVE_MEMORY_GUARD, guard.clone());
     ACTIVE_MEMORY_GUARD.scope(guard, future).await
 }
 
 /// Register `flag` on the active job's MLX memory guard (if any).
 pub(crate) fn register_active_cancel_flag(flag: &gen_core::CancelFlag) {
-    let _ = ACTIVE_MEMORY_GUARD.try_with(|guard| {
-        if let Some(guard) = guard {
-            guard.register_cancel_flag(flag);
-        }
-    });
+    if let Some(guard) = current_active_memory_guard() {
+        guard.register_cancel_flag(flag);
+    }
 }
 
 /// Record the active job's known minimum and/or budget (bytes) on the active MLX memory guard.
@@ -474,48 +569,29 @@ pub(crate) fn record_active_job_memory_context(
     minimum_bytes: Option<u64>,
     budget_bytes: Option<u64>,
 ) {
-    let _ = ACTIVE_MEMORY_GUARD.try_with(|guard| {
-        if let Some(guard) = guard {
-            guard.update_memory_context(minimum_bytes, budget_bytes);
-        }
-    });
+    if let Some(guard) = current_active_memory_guard() {
+        guard.update_memory_context(minimum_bytes, budget_bytes);
+    }
 }
 
 /// Whether the active job's MLX memory guard has triggered cooperative OOM cancellation.
 pub(crate) fn oom_cancel_requested() -> bool {
-    ACTIVE_MEMORY_GUARD
-        .try_with(|guard| {
-            guard
-                .as_ref()
-                .is_some_and(MlxMemoryGuardHandle::is_oom_triggered)
-        })
-        .unwrap_or(false)
+    current_active_memory_guard()
+        .as_ref()
+        .is_some_and(MlxMemoryGuardHandle::is_oom_triggered)
 }
 
 /// Current cooperative cancel reason for the active job.
 #[allow(dead_code)]
 pub(crate) fn active_cancel_reason() -> CancelReason {
-    ACTIVE_MEMORY_GUARD
-        .try_with(|guard| {
-            guard.as_ref().map_or(
-                CancelReason::UserOrShutdown,
-                MlxMemoryGuardHandle::cancel_reason,
-            )
-        })
-        .unwrap_or(CancelReason::UserOrShutdown)
+    current_active_memory_guard()
+        .map_or(CancelReason::UserOrShutdown, |guard| guard.cancel_reason())
 }
 
 /// Intercept a downstream `JobStatus::Canceled` write for `job_id` when the active MLX memory
 /// guard triggered cancellation due to critical memory pressure.
 pub(crate) fn intercept_oom_cancel_for_job(job_id: &str) -> Option<OutOfMemoryFailure> {
-    ACTIVE_MEMORY_GUARD
-        .try_with(|guard| {
-            guard
-                .as_ref()
-                .and_then(|guard| guard.intercept_cancel_for_job(job_id))
-        })
-        .ok()
-        .flatten()
+    current_active_memory_guard().and_then(|guard| guard.intercept_cancel_for_job(job_id))
 }
 
 /// Extract any already-known minimum / budget bytes from the job record (e.g. from MMA-1's
@@ -573,9 +649,12 @@ pub(crate) async fn drop_cached_models_after_oom() {
         return;
     }
 
+    #[cfg(native_lane)]
     let generator = crate::generator_cache::evict_cached_generator()
         .await
         .unwrap_or(false);
+    #[cfg(not(native_lane))]
+    let generator = false;
     let transform = crate::transform_cache::evict_resident_transform()
         .await
         .unwrap_or(false);
@@ -1092,5 +1171,174 @@ mod tests {
         assert_eq!(result.minimum_bytes, Some(48 * gib));
         assert_eq!(result.budget_bytes, Some(40 * gib));
         assert_eq!(final_oom, Some(result));
+    }
+
+    #[tokio::test]
+    async fn admission_context_propagates_across_image_dual_domain_and_spawn_blocking() {
+        use gen_core::{MemoryCacheState, MemoryStrategy, MemoryStrategyParameters};
+        use sceneworks_core::admission::{
+            AdmissionDecision, AdmissionPhase, AdmissionRouteFamily, BudgetDomain, DomainBudget,
+            EvidenceBasis, EvidenceCoverage, MarginPolicy, MemoryBudgetSnapshot,
+            RouteFailurePolicy,
+        };
+
+        use crate::admission::admit_dual_domain_bytes;
+        use crate::admission::image::{
+            admit_image_plan, admit_image_run, admit_mlx_residency_policy, ImagePlanAdmissionInput,
+            SnapshotBackendBudget,
+        };
+
+        let gib = 1_u64 << 30;
+        let probe = Arc::new(StubMemoryProbe::new(
+            MemoryPressureLevel::Critical,
+            70 * gib,
+        ));
+        let session = MlxMemoryGuardSession::start(
+            "job-ctx-prop",
+            "mlx-worker-1",
+            JobMemoryContext::default(),
+            probe,
+            Duration::from_millis(5),
+            None,
+        );
+        let handle = session.handle();
+
+        // Wait briefly for the guard thread to record the initial critical sample so
+        // `handle.oom_failure()` reflects every context update immediately.
+        for _ in 0..40 {
+            if handle.is_oom_triggered() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(handle.is_oom_triggered());
+
+        let handle_for_scope = handle.clone();
+        let handle_for_body = handle.clone();
+        with_active_memory_guard(Some(handle_for_scope), async move {
+            // 1. Primary image Plan admission propagates minimum + budget.
+            let plan_input = ImagePlanAdmissionInput {
+                route_id: "flux1_dev".to_owned(),
+                backend: "mlx".to_owned(),
+                tier: "q4".to_owned(),
+                domain: BudgetDomain::UnifiedMemory,
+                strategy: MemoryStrategy::Resident,
+                parameters: MemoryStrategyParameters::default(),
+                predicted_peak_bytes: Some(24 * gib),
+                evidence_basis: EvidenceBasis::Measured,
+                evidence_coverage: EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                is_new_recipe: false,
+                recipe_id: None,
+                exact_replay: None,
+                failure_policy: RouteFailurePolicy::legacy_ordinary(),
+                tried_tiers: vec!["q4".to_owned()],
+                suggestions: Vec::new(),
+                fallback_candidates: Vec::new(),
+            };
+            let plan_budget = SnapshotBackendBudget::single(
+                "mlx",
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::UnifiedMemory, 48 * gib, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let plan_admitted = admit_image_plan(&plan_input, &plan_budget).expect("plan admits");
+            let oom = handle_for_body
+                .oom_failure()
+                .expect("oom snapshot after plan");
+            assert_eq!(oom.minimum_bytes, Some(24 * gib));
+            assert_eq!(oom.budget_bytes, Some(48 * gib));
+
+            // 2. MLX residency policy propagates minimum + budget.
+            let residency =
+                admit_mlx_residency_policy("flux1_dev", Some(30.0), Some(20.0), true, Some(64.0));
+            assert!(matches!(residency, AdmissionDecision::Admit(_)));
+            let oom = handle_for_body
+                .oom_failure()
+                .expect("oom snapshot after residency");
+            assert_eq!(oom.minimum_bytes, Some(30 * gib));
+            assert_eq!(oom.budget_bytes, Some(64 * gib));
+
+            // 3. Dual-domain admission propagates binding minimum + budget.
+            let dual_snapshot = MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::UnifiedMemory, 56 * gib, 0, 0, 0),
+                MemoryCacheState::Warm,
+            )
+            .with_domain(DomainBudget::new(BudgetDomain::HostRam, 64 * gib, 0, 0, 0));
+            let dual_budget =
+                SnapshotBackendBudget::single("mlx", Ok(dual_snapshot), 0, MarginPolicy::ZERO);
+            let dual = admit_dual_domain_bytes(
+                AdmissionRouteFamily::VideoScail2Plural,
+                AdmissionPhase::Run,
+                "scail2_14b",
+                "mlx",
+                "plural",
+                "scail2_plural_fit",
+                BudgetDomain::UnifiedMemory,
+                34 * gib,
+                16 * gib,
+                EvidenceBasis::Measured,
+                &dual_budget,
+            );
+            assert!(matches!(dual, AdmissionDecision::Admit(_)));
+            let oom = handle_for_body
+                .oom_failure()
+                .expect("oom snapshot after dual-domain");
+            assert_eq!(oom.minimum_bytes, Some(34 * gib));
+            assert_eq!(oom.budget_bytes, Some(56 * gib));
+
+            // 4. Run-phase image admission on a `spawn_blocking` OS thread (propagated via
+            //    `load_progress::Context`, the exact carrier `generator_cache` / `cache_thread`
+            //    use for owner OS threads) updates the active guard cleanly.
+            let ctx = crate::load_progress::Context::capture();
+            let mut run_input = plan_input.clone();
+            run_input.predicted_peak_bytes = Some(28 * gib);
+            let run_budget = SnapshotBackendBudget::single(
+                "mlx",
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::UnifiedMemory, 44 * gib, 0, 0, 0),
+                    MemoryCacheState::Warm,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            tokio::task::spawn_blocking(move || {
+                let _installed = ctx.install();
+                admit_image_run(&plan_admitted, &run_input, &run_budget).expect("run admits");
+            })
+            .await
+            .expect("spawn_blocking joins");
+            let oom = handle_for_body
+                .oom_failure()
+                .expect("oom snapshot after spawn_blocking run");
+            assert_eq!(oom.minimum_bytes, Some(28 * gib));
+            assert_eq!(oom.budget_bytes, Some(44 * gib));
+        })
+        .await;
+
+        // 5. Bare `spawn_blocking` thread without `load_progress::Context` resolves through the
+        //    process-wide fallback scope (`ProcessActiveGuardScope`) and cleans up on drop.
+        let fallback_slot: Arc<Mutex<Option<MlxMemoryGuardHandle>>> = Arc::new(Mutex::new(None));
+        {
+            let _scope = ProcessActiveGuardScope::install_in(&fallback_slot, Some(handle.clone()));
+            let slot_for_blocking = Arc::clone(&fallback_slot);
+            tokio::task::spawn_blocking(move || {
+                let guard = resolve_active_memory_guard_with_fallback(&slot_for_blocking)
+                    .expect("blocking thread must resolve process-wide fallback guard");
+                guard.update_memory_context(Some(36 * gib), Some(52 * gib));
+            })
+            .await
+            .expect("blocking fallback joins");
+        }
+        assert!(
+            resolve_active_memory_guard_with_fallback(&fallback_slot).is_none(),
+            "dropping ProcessActiveGuardScope must clear the fallback slot"
+        );
+        let (final_oom, _) = session.finish();
+        let final_oom = final_oom.expect("final oom");
+        assert_eq!(final_oom.minimum_bytes, Some(36 * gib));
+        assert_eq!(final_oom.budget_bytes, Some(52 * gib));
     }
 }
