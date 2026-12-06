@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn all_option_combinations_fit_joycaptions_actual_batch_contract() {
-        let asset = include_str!("../../sceneworks-worker/src/image_batch_describe_v1.txt")
+        let asset = include_str!("../../sceneworks-core/src/image_batch_describe_v1.txt")
             .replace("\r\n", "\n");
         let section = |name: &str| {
             asset

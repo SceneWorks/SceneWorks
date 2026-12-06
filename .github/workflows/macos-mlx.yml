@@ -375,6 +375,8 @@ jobs:
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Prune stale inference artifacts from restored cache
+        run: node scripts/ci/prune-stale-inference-cache.mjs
       - name: Ensure Metal compiler
         # The hosted image ships Xcode but not necessarily the Metal toolchain component,
         # and mlx-sys's build script shells out to `xcrun metal`. Same step the inference
@@ -417,7 +419,7 @@ jobs:
       # default member, not just the worker. A step failure aborts the job, so tests first
       # would mean an unrelated red test skips the lint entirely.
       - name: Clippy (macOS default feature set, every default member)
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --features sceneworks-rust-api/worker-test-support -- -D warnings
       # sceneworks-memory-adapter is NOT a workspace default member, so the step above
       # cannot reach it. Its Candle twin is guarded on windows-candle.yml.
       - name: Clippy the MLX memory adapter (memory-mlx-adapter)
@@ -494,6 +496,8 @@ jobs:
         with:
           shared-key: macos-checks
           save-if: false
+      - name: Prune stale inference artifacts from restored cache
+        run: node scripts/ci/prune-stale-inference-cache.mjs
       - name: Ensure Metal compiler
         run: |
           if ! xcrun --find metal >/dev/null 2>&1; then
@@ -516,7 +520,7 @@ jobs:
           CARGO_NET_OFFLINE: "false"
         run: cargo fetch --locked
       - name: Workspace tests except the worker
-        run: node scripts/unit-hf-sandbox.mjs -- cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options
+        run: node scripts/unit-hf-sandbox.mjs -- cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support
 
   # THE REQUIRED CHECK. Branch protection requires the context "macOS build, lint and workspace
   # tests (hosted)", which `macos-checks` reported before the split. This cheap Linux job now

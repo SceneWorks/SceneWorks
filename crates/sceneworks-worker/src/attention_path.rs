@@ -31,7 +31,7 @@
 //! whether the kernel actually ran.
 use std::sync::Mutex;
 
-use runtime_cuda::attention::{
+use crate::inference_runtime::cuda::attention::{
     self, AttentionPathCounts, Int8AttentionConfig, KCentering, LossyAttentionOptIns, PvPrecision,
     SolConfig, SolSelection,
 };
@@ -353,7 +353,7 @@ pub(crate) static TOGGLE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new
 mod tests {
     use super::TOGGLE_TEST_LOCK as TOGGLE;
     use super::*;
-    use runtime_cuda::attention::{LossyServe, SharedAttentionRouting};
+    use crate::inference_runtime::cuda::attention::{LossyServe, SharedAttentionRouting};
     use sceneworks_core::options::lossy_attention::{
         KernelServeWire, ProviderAttentionRouting, SharedAttentionFacts,
     };

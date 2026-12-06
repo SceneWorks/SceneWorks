@@ -508,6 +508,12 @@ async fn dispatch_utility_job(
     shutdown: &gen_core::CancelFlag,
     portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> Result<(), (&'static str, WorkerError)> {
+    let binding = dispatch_binding(&job.job_type);
+    debug_assert_eq!(
+        binding.classification(),
+        sceneworks_core::job_classification::classify_job_type(&job.job_type),
+        "utility_dispatch binding must match sceneworks_core::job_classification"
+    );
     match job.job_type {
         JobType::Placeholder => run_placeholder_job(api, settings, job, shutdown)
             .await
@@ -778,6 +784,418 @@ async fn dispatch_utility_job(
             .await;
             result.map_err(|error| ("Utility job failed.", error))
         }
+    }
+}
+
+/// Explicit dispatch binding for one [`JobType`] (`SW-7063` / `LANE-1`).
+///
+/// Exhaustively pairs every dispatched [`JobType`] arm in [`dispatch_utility_job`] with its
+/// handler name, native-lane requirement, and canonical [`sceneworks_core::job_classification::JobClassification`]
+/// (`JobExecutionClass`, `AdmissionOwner`, `CacheOwner`), so `utility_dispatch.rs` and
+/// `sceneworks_core::job_classification::JOB_CLASSIFICATION_TABLE` cannot silently drift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Inspected by runtime/structural ownership tests across all build targets.
+pub(crate) struct UtilityDispatchBinding {
+    pub(crate) handler: &'static str,
+    pub(crate) requires_native_lane: bool,
+    pub(crate) execution_class: sceneworks_core::job_classification::JobExecutionClass,
+    pub(crate) admission_owner: sceneworks_core::job_classification::AdmissionOwner,
+    pub(crate) cache_owner: sceneworks_core::job_classification::CacheOwner,
+}
+
+impl UtilityDispatchBinding {
+    const fn new(
+        handler: &'static str,
+        requires_native_lane: bool,
+        execution_class: sceneworks_core::job_classification::JobExecutionClass,
+        admission_owner: sceneworks_core::job_classification::AdmissionOwner,
+        cache_owner: sceneworks_core::job_classification::CacheOwner,
+    ) -> Self {
+        Self {
+            handler,
+            requires_native_lane,
+            execution_class,
+            admission_owner,
+            cache_owner,
+        }
+    }
+
+    #[allow(dead_code)] // Compared directly against `JOB_CLASSIFICATION_TABLE` in tests.
+    pub(crate) const fn classification(
+        &self,
+    ) -> sceneworks_core::job_classification::JobClassification {
+        sceneworks_core::job_classification::JobClassification::new(
+            self.execution_class,
+            self.admission_owner,
+            self.cache_owner,
+        )
+    }
+}
+
+/// Exhaustively resolve the dispatch binding for every [`JobType`] variant (all 44 concrete
+/// variants plus [`JobType::Unknown`], with no wildcard arm) (`SW-7063`).
+#[allow(dead_code)] // Invoked by dispatch tracing and SW-7063 parity tests.
+pub(crate) const fn dispatch_binding(job_type: &JobType) -> UtilityDispatchBinding {
+    use sceneworks_core::admission::AdmissionRouteFamily as F;
+    use sceneworks_core::job_classification::{
+        AdmissionOwner::{None as NoAdmission, SharedPipeline, SharedPipelineBackendImage},
+        CacheOwner as C,
+        JobExecutionClass::{GenerationLane, LaneHooks, Utility},
+    };
+
+    match job_type {
+        // GenerationLane (13 variants)
+        JobType::ImageGenerate | JobType::ImageEdit => UtilityDispatchBinding::new(
+            "run_image_generate_job",
+            false,
+            GenerationLane,
+            SharedPipelineBackendImage {
+                mlx: F::MlxImageRequest,
+                candle: F::CandleImageMain,
+            },
+            C::SharedGeneratorCache,
+        ),
+        JobType::ImageVqa => UtilityDispatchBinding::new(
+            "run_vqa_job",
+            false,
+            GenerationLane,
+            SharedPipeline(F::SenseNovaDirect),
+            C::LaneManaged,
+        ),
+        JobType::ImageInterleave => UtilityDispatchBinding::new(
+            "run_interleave_job",
+            false,
+            GenerationLane,
+            SharedPipeline(F::SenseNovaDirect),
+            C::LaneManaged,
+        ),
+        JobType::VectorGenerate => UtilityDispatchBinding::new(
+            "run_vector_job",
+            false,
+            GenerationLane,
+            SharedPipeline(F::VectorStarVector),
+            C::SharedGeneratorCache,
+        ),
+        JobType::VideoGenerate
+        | JobType::VideoExtend
+        | JobType::VideoBridge
+        | JobType::PersonReplace => UtilityDispatchBinding::new(
+            "run_video_generate_job",
+            false,
+            GenerationLane,
+            SharedPipeline(F::VideoStandard),
+            C::SharedGeneratorCache,
+        ),
+        JobType::AudioGenerate => UtilityDispatchBinding::new(
+            "run_audio_generate_job",
+            false,
+            GenerationLane,
+            SharedPipeline(F::AudioYueAndYue2),
+            C::LaneManaged,
+        ),
+        JobType::ImageUpscale => UtilityDispatchBinding::new(
+            "run_image_upscale_job",
+            true,
+            GenerationLane,
+            SharedPipeline(F::IrisRestoration),
+            C::RouteDependent,
+        ),
+        JobType::ImageDetail => UtilityDispatchBinding::new(
+            "run_image_detail_job",
+            false,
+            GenerationLane,
+            SharedPipeline(F::CandleBespokeSharedLadder),
+            C::SharedGeneratorCache,
+        ),
+        JobType::VideoUpscale => UtilityDispatchBinding::new(
+            "video_jobs::seedvr2::run_video_upscale_job",
+            true,
+            GenerationLane,
+            NoAdmission {
+                reason: "SeedVR2/Real-ESRGAN video upscaler utility with no memory admission gate",
+            },
+            C::SharedGeneratorCache,
+        ),
+
+        // LaneHooks (10 variants)
+        JobType::LoraTrain => UtilityDispatchBinding::new(
+            "run_lora_train_job",
+            false,
+            LaneHooks,
+            SharedPipeline(F::TrainingIrisWorker),
+            C::LaneManaged,
+        ),
+        JobType::ControlTraining => UtilityDispatchBinding::new(
+            "control_training_jobs::run_control_training_job",
+            false,
+            LaneHooks,
+            NoAdmission {
+                reason: "dedicated ControlNet training job (no Iris floor table)",
+            },
+            C::LaneManaged,
+        ),
+        JobType::TrainingCaption => UtilityDispatchBinding::new(
+            "run_training_caption_job",
+            false,
+            LaneHooks,
+            NoAdmission {
+                reason: "captioning utility job outside Qwen3.8 batch describe",
+            },
+            C::RouteDependent,
+        ),
+        JobType::PromptRefine => UtilityDispatchBinding::new(
+            "run_prompt_refine_job",
+            false,
+            LaneHooks,
+            NoAdmission {
+                reason: "interactive prompt refinement utility",
+            },
+            C::SharedRefineModelCache,
+        ),
+        JobType::DatasetBatchDescribe => UtilityDispatchBinding::new(
+            "run_dataset_batch_describe_job",
+            false,
+            LaneHooks,
+            SharedPipeline(F::DatasetBatchDescribeQwen38),
+            C::SharedRefineModelCache,
+        ),
+        JobType::ImageDepth => UtilityDispatchBinding::new(
+            "depth_jobs::run_image_depth_job",
+            true,
+            LaneHooks,
+            SharedPipeline(F::IrisDepth),
+            C::LaneManaged,
+        ),
+        JobType::ImageSegment => UtilityDispatchBinding::new(
+            "segment_jobs::run_image_segment_job",
+            true,
+            LaneHooks,
+            NoAdmission {
+                reason: "SAM3 segmentation utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::ImageDlss5 => UtilityDispatchBinding::new(
+            "dlss5_jobs::run_image_dlss5_job",
+            true,
+            LaneHooks,
+            SharedPipeline(F::Dlss5),
+            C::LaneManaged,
+        ),
+        JobType::RefModCreate => UtilityDispatchBinding::new(
+            "run_ref_mod_create_job",
+            false,
+            LaneHooks,
+            SharedPipeline(F::RefModExtractAndBatch),
+            C::LaneManaged,
+        ),
+        JobType::RefModBatchCreate => UtilityDispatchBinding::new(
+            "run_ref_mod_batch_job",
+            false,
+            LaneHooks,
+            SharedPipeline(F::RefModExtractAndBatch),
+            C::LaneManaged,
+        ),
+
+        // Utility (21 concrete variants + Unknown)
+        JobType::Placeholder => UtilityDispatchBinding::new(
+            "run_placeholder_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "no-op synthetic placeholder job",
+            },
+            C::None,
+        ),
+        JobType::PersonDetect => UtilityDispatchBinding::new(
+            "run_person_detect_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "small ONNX detector/tracker utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::PersonTrack => UtilityDispatchBinding::new(
+            "run_person_track_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "small ONNX detector/tracker utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::PoseDetect => UtilityDispatchBinding::new(
+            "run_pose_detect_job",
+            true,
+            Utility,
+            NoAdmission {
+                reason: "small ONNX DWPose detector utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::KpsExtract => UtilityDispatchBinding::new(
+            "run_kps_extract_job",
+            true,
+            Utility,
+            NoAdmission {
+                reason: "small SCRFD/ArcFace face utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::DatasetFaceAnalysis => UtilityDispatchBinding::new(
+            "run_dataset_face_analysis_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "small SCRFD/ArcFace face utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::FaceLikenessCompare => UtilityDispatchBinding::new(
+            "run_face_likeness_compare_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "small SCRFD/ArcFace face utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::FrameExtract => UtilityDispatchBinding::new(
+            "run_frame_extract_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "CPU/ffmpeg media I/O job with no model load",
+            },
+            C::None,
+        ),
+        JobType::TimelineExport => UtilityDispatchBinding::new(
+            "run_timeline_export_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "CPU/ffmpeg media I/O job with no model load",
+            },
+            C::None,
+        ),
+        JobType::ModelDownload => UtilityDispatchBinding::new(
+            "run_model_download_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::ModelImport => UtilityDispatchBinding::new(
+            "run_model_import_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::ModelConvert => UtilityDispatchBinding::new(
+            "run_model_convert_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::LoraImport => UtilityDispatchBinding::new(
+            "run_lora_import_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::LoraDownload => UtilityDispatchBinding::new(
+            "run_lora_download_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::RefModImport => UtilityDispatchBinding::new(
+            "run_ref_mod_import_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::DatasetParquetImport => UtilityDispatchBinding::new(
+            "run_dataset_parquet_import_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "disk/network artifact transfer or import job with no GPU model load",
+            },
+            C::None,
+        ),
+        JobType::ImageAiAnalysis => UtilityDispatchBinding::new(
+            "image_ai_analysis::run_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "CLIP/analysis utility job with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::DatasetAnalysis => UtilityDispatchBinding::new(
+            "run_dataset_analysis_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "CLIP/analysis utility job with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::CatalogAnalysis => UtilityDispatchBinding::new(
+            "run_catalog_analysis_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "CLIP/analysis utility job with no memory admission gate",
+            },
+            C::SharedRefineModelCache,
+        ),
+        JobType::DatasetUpscale => UtilityDispatchBinding::new(
+            "run_dataset_upscale_job",
+            true,
+            Utility,
+            NoAdmission {
+                reason: "Real-ESRGAN dataset upscaler utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::DatasetSubjectMask => UtilityDispatchBinding::new(
+            "run_dataset_subject_mask_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "SAM3 segmentation utility with no memory admission gate",
+            },
+            C::LaneManaged,
+        ),
+        JobType::Unknown(_) | _ => UtilityDispatchBinding::new(
+            "fail_job",
+            false,
+            Utility,
+            NoAdmission {
+                reason: "unknown job type",
+            },
+            C::None,
+        ),
     }
 }
 

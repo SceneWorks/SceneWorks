@@ -948,43 +948,13 @@ pub(crate) fn prefix_kv_cache_surcharge_bytes(
     {
         return None;
     }
-    #[cfg(target_os = "macos")]
-    {
-        use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
-        let tier = match tier_quant {
-            None => provider::quant::Tier::Bf16,
-            Some(gen_core::Quant::Q8) => provider::quant::Tier::Q8,
-            Some(gen_core::Quant::Q4) => provider::quant::Tier::Q4,
-            // No other tier is installable on this route; pricing one would be a guess.
-            Some(_) => return None,
-        };
-        Some(
-            provider::memory_strategy::derived::prefix_kv_cache_demand_bytes(
-                tier,
-                width,
-                height,
-                reference_count,
-                negative_branch,
-            ),
-        )
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let _ = tier_quant;
-        Some(
-            runtime_cuda::memory_helpers::qwen_image_2_1::memory_strategy::prefix_kv_cache_demand_bytes(
-                width,
-                height,
-                reference_count,
-                negative_branch,
-            ),
-        )
-    }
-    #[cfg(not(native_lane))]
-    {
-        let _ = (tier_quant, width, height, reference_count, negative_branch);
-        None
-    }
+    crate::inference_runtime::qwen_image_2_1_prefix_kv_cache_demand_bytes(
+        tier_quant,
+        width,
+        height,
+        reference_count,
+        negative_branch,
+    )
 }
 
 /// Whether a request evaluates the true-CFG NEGATIVE prompt branch, the input the prefix-KV-cache
@@ -3076,7 +3046,7 @@ mod tests {
         );
         #[cfg(target_os = "macos")]
         {
-            use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
+            use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1 as provider;
             for (quant, tier) in [
                 (None, provider::quant::Tier::Bf16),
                 (Some(gen_core::Quant::Q8), provider::quant::Tier::Q8),

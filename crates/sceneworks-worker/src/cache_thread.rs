@@ -908,56 +908,134 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
 pub(crate) fn release_backend_cache_after_evict() {
-    // No allocator call against a device a typed fault has poisoned.
-    if crate::owner_device_cleanup_allowed() {
-        mlx_rs::memory::clear_cache();
-    }
+    crate::inference_runtime::clear_backend_cache_for_production();
 }
 
-/// A CUDA graph's parameter/upload caches can keep the context alive after the model is dropped.
-/// Finish its queued asynchronous frees and return cached-free pool pages before acknowledging
-/// eviction. Dropping the model alone does not guarantee driver-visible free VRAM in that case.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
-pub(crate) fn release_backend_cache_after_evict() {
-    release_cuda_backend_cache_after_evict();
+/// Explicit ownership record for every resident model/session cache in `sceneworks-worker`
+/// (`SW-7063` / `LANE-3`), aligned 1-to-1 with [`sceneworks_core::job_classification::CacheOwner`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) struct WorkerCacheDescriptor {
+    pub(crate) id: &'static str,
+    pub(crate) owner: sceneworks_core::job_classification::CacheOwner,
+    pub(crate) symbol_path: &'static str,
+    pub(crate) evict_hook: &'static str,
+    pub(crate) policy: &'static str,
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn release_cuda_backend_cache_after_evict() {
-    use runtime_cuda::media::candle_core::cuda::cudarc::driver::result;
+/// Complete inventory of resident model/session caches in `sceneworks-worker` (`SW-7063` / `LANE-3`).
+/// Every static `OnceLock` cache that holds loaded model weights or ONNX/MLX/Candle inference
+/// sessions MUST be registered here with an explicit [`CacheOwner`] and eviction hook.
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) const WORKER_RESIDENT_CACHES: &[WorkerCacheDescriptor] = &[
+    WorkerCacheDescriptor {
+        id: "generator_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedGeneratorCache,
+        symbol_path: "generator_cache::GENERATOR_WORKER",
+        evict_hook: "generator_cache::evict_cached_generator",
+        policy: "single-resident dedicated cache thread; idle-evicted; exact residency reported to admission",
+    },
+    WorkerCacheDescriptor {
+        id: "transform_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedTransformCache,
+        symbol_path: "transform_cache::TRANSFORM_WORKER",
+        evict_hook: "transform_cache::evict_resident_transform",
+        policy: "single-resident dedicated cache thread for image-to-image restoration transforms; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "refine_model_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedRefineModelCache,
+        symbol_path: "refine_model_cache::REFINE_WORKER",
+        evict_hook: "refine_model_cache::evict_resident_refiner",
+        policy: "single-resident dedicated cache thread with evict-before-load for text/vision LLMs; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "real_esrgan_upscalers",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "upscale_jobs::UPSCALERS",
+        evict_hook: "upscale_jobs::evict_cached_upscalers",
+        policy: "lane-managed Real-ESRGAN ONNX session cache keyed by (factor, path); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_yolo_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_jobs::DETECTOR",
+        evict_hook: "person_jobs::evict_cached_detector",
+        policy: "lane-managed YOLO11 detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "pose_dwpose_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "pose_jobs::DETECTOR",
+        evict_hook: "pose_jobs::evict_cached_detector",
+        policy: "lane-managed DWPose ONNX detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "kps_scrfd_weights",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "kps_jobs::WEIGHTS",
+        evict_hook: "kps_jobs::evict_cached_weights",
+        policy: "lane-managed parsed SCRFD checkpoint cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam2",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment::PREDICTOR",
+        evict_hook: "person_segment::evict_cached_predictor",
+        policy: "lane-managed SAM2 video predictor cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam3",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment_sam3::WEIGHTS|person_segment_sam3_candle::WEIGHTS",
+        evict_hook: "person_segment_sam3::evict_cached_weights|person_segment_sam3_candle::evict_cached_weights",
+        policy: "lane-managed parsed SAM3 checkpoint cache (MLX on macOS, Candle off-Mac); reset on poison",
+    },
+];
 
-    if !crate::owner_device_cleanup_allowed() {
-        return;
-    }
-    // Stay on the cache owner's existing context. With no current context, its last reference
-    // already went away (or this was a CPU model); creating a new device here would be unnecessary.
-    match result::ctx::get_current() {
-        Ok(Some(_)) => {}
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(%error, "Could not inspect CUDA context after cache eviction");
-            return;
+/// Evict all initialized `CacheOwner::LaneManaged` static caches linked into this build and
+/// release backend cache pages if any resident entry was dropped (`SW-7063` / `LANE-3`).
+/// Returns the number of caches that actually held and released resident entries.
+#[allow(dead_code)] // Shared eviction hook invoked by lifecycle cleanup and tests.
+pub(crate) fn evict_lane_managed_caches() -> usize {
+    #[allow(unused_mut)]
+    let mut evicted = 0usize;
+    #[cfg(native_lane)]
+    {
+        if crate::upscale_jobs::evict_cached_upscalers() {
+            evicted += 1;
+        }
+        if crate::person_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+        if crate::pose_jobs::evict_cached_detector() {
+            evicted += 1;
         }
     }
-    if let Err(error) = result::ctx::synchronize() {
-        tracing::warn!(%error, "Could not synchronize CUDA cache eviction");
-        return;
-    }
-    // The per-GPU worker's CUDA_VISIBLE_DEVICES maps its physical card to logical device 0,
-    // just as runtime_cuda::media::default_device does. Use the current pool, including a custom
-    // pool, and trim only unused pages; other resident models' live allocations remain valid.
-    if let Some(pool) = runtime_cuda::media::cuda_mempool::MemPool::device_current(0) {
-        if !pool.trim() {
-            tracing::warn!("Could not trim CUDA memory pool after cache eviction");
+    #[cfg(target_os = "macos")]
+    {
+        if crate::kps_jobs::evict_cached_weights() {
+            evicted += 1;
+        }
+        if crate::person_segment::evict_cached_predictor() {
+            evicted += 1;
+        }
+        if crate::person_segment_sam3::evict_cached_weights() {
+            evicted += 1;
         }
     }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        if crate::person_segment_sam3_candle::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    if evicted > 0 {
+        release_backend_cache_after_evict();
+    }
+    evicted
 }
-
-// Ordinary unit seams own no CUDA/Metal allocations and must not initialize a device.
-#[cfg(any(test, not(native_lane)))]
-pub(crate) fn release_backend_cache_after_evict() {}
 
 #[cfg(test)]
 mod tests {
@@ -1040,51 +1118,7 @@ mod tests {
     #[test]
     #[ignore = "requires an isolated CUDA device"]
     fn cuda_eviction_returns_freed_pages_with_a_retained_context() {
-        use runtime_cuda::media::candle_core::cuda::cudarc::driver::{result, CudaContext};
-        use runtime_cuda::media::cuda_mempool::MemPool;
-
-        struct RestoreThreshold(MemPool, u64);
-        impl Drop for RestoreThreshold {
-            fn drop(&mut self) {
-                assert!(self.0.set_release_threshold(self.1));
-                result::ctx::synchronize().expect("restore pool synchronization");
-                assert!(self.0.trim());
-            }
-        }
-
-        let context = CudaContext::new(0).expect("CUDA context");
-        let stream = context.default_stream();
-        let pool = MemPool::device_current(0).expect("current CUDA pool");
-        let _restore = RestoreThreshold(pool, pool.release_threshold().expect("release threshold"));
-        let live = stream.alloc_zeros::<u8>(4096).expect("live allocation");
-        const BYTES: usize = 256 * 1024 * 1024;
-        // Exercise both queued frees under the default policy and a pool retaining free pages.
-        for threshold in [0, u64::MAX] {
-            assert!(pool.set_release_threshold(threshold));
-            let model = stream.alloc_zeros::<u8>(BYTES).expect("model allocation");
-            stream.synchronize().expect("allocation completion");
-            drop(model);
-            // No synchronization here: admission must see completed frees after cleanup itself.
-            let reserved = pool.reserved().expect("reserved before cleanup");
-            let (free_before, _) = result::mem_get_info().expect("free before cleanup");
-
-            release_cuda_backend_cache_after_evict();
-
-            let after = pool.reserved().expect("reserved after cleanup");
-            assert!(reserved.saturating_sub(after) >= BYTES as u64);
-            let (free_after, _) = result::mem_get_info().expect("free after cleanup");
-            assert!(free_after.saturating_sub(free_before) >= BYTES);
-            println!(
-                "threshold={threshold} released_pool_bytes={} driver_free_increase={}",
-                reserved - after,
-                free_after - free_before,
-            );
-        }
-        assert!(stream
-            .clone_dtoh(&live)
-            .expect("live allocation survives")
-            .iter()
-            .all(|b| *b == 0));
+        crate::inference_runtime::cuda::verify_cuda_eviction_returns_freed_pages_with_a_retained_context();
     }
     struct DropProbe(Arc<AtomicUsize>);
 

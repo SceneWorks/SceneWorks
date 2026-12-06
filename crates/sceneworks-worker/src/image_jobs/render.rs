@@ -563,10 +563,9 @@ pub(super) fn build_render_request(
     Ok(request)
 }
 
-/// The always-planned `ENG-2` shared-driver image engine ids whose requests compile a pre-load
-/// [`gen_core::RenderPlan`] (or two-pass [`gen_core::MultiPassRenderPlan`] under Hires.fix) before
-/// load (`SW-6933`, `SW-6936`, `SW-6945`, `SW-6946`, `SW-6947`, `SW-6948`).
-pub(super) fn is_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
+/// Legacy always-planned `ENG-2` shared-driver image engine ids retained as a fallback when no
+/// registry entry is linked (`SW-6933`, `SW-6936`, `SW-6945`, `SW-6946`, `SW-6947`, `SW-6948`).
+fn is_legacy_unconditionally_preload_planned_engine(engine_id: &str) -> bool {
     matches!(
         engine_id,
         "flux1_schnell"
@@ -602,6 +601,48 @@ pub(super) fn is_unconditionally_preload_planned_engine(engine_id: &str) -> bool
     )
 }
 
+/// Non-`ENG-2` routes (`ENG-4` multi-phase Krea, `ENG-5` SANA-Sprint, `ENG-6` FLUX.3 flow-map,
+/// `ENG-7` Ideogram / Bernini) that own specialized planning/pricing contracts outside the `ENG-2`
+/// shared single/two-pass Hires.fix cohort even when they register their own
+/// [`gen_core::RenderPlanRegistration`].
+fn is_non_eng2_specialized_engine(engine_id: &str) -> bool {
+    matches!(
+        engine_id,
+        "sana_sprint_1600m"
+            | "krea_2_raw"
+            | "krea_2_turbo"
+            | "krea_2_edit"
+            | "krea_2_turbo_edit"
+            | "krea_2_turbo_control"
+            | "flux3_klein"
+            | "flux3_klein_base"
+            | "ideogram_4"
+            | "ideogram_4_turbo"
+            | "bernini"
+    )
+}
+
+/// Whether `engine_id` unconditionally compiles a pre-load [`gen_core::RenderPlan`] (or two-pass
+/// [`gen_core::MultiPassRenderPlan`] under Hires.fix) before load in `registry` (`SW-7066` /
+/// `PAT-3`).
+///
+/// Derived directly from [`gen_core::ProviderRegistry::render_plan_registration`] for any
+/// non-conditional, non-specialized registered route so a newly registered `FamilyModel` route in
+/// an existing class automatically uses `CompileRenderPlan` without editing a hardcoded engine-id
+/// list. Falls back to the legacy `ENG-2` cohort list when a route is not registered in `registry`.
+pub(super) fn is_unconditionally_preload_planned_engine_in(
+    registry: &gen_core::ProviderRegistry,
+    engine_id: &str,
+) -> bool {
+    if is_conditionally_preload_planned_engine(engine_id)
+        || is_non_eng2_specialized_engine(engine_id)
+    {
+        return false;
+    }
+    registry.render_plan_registration(engine_id).is_some()
+        || is_legacy_unconditionally_preload_planned_engine(engine_id)
+}
+
 /// Conditionally-planned `ENG-2` engine ids (`"kolors"`, `"sdxl"`) that register a pre-load
 /// render planner for curated shared-driver sampler/scheduler requests without ControlNet,
 /// IP-Adapter, InstantID, mask, or `ENG-5` acceleration (`lcm`/`lightning`/`hyper`), and return
@@ -611,10 +652,24 @@ pub(super) fn is_conditionally_preload_planned_engine(engine_id: &str) -> bool {
 }
 
 /// Whether `engine_id` participates in `ENG-2` pre-load [`gen_core::RenderPlan`] /
-/// [`gen_core::MultiPassRenderPlan`] compilation (`SW-6948`).
-pub(crate) fn is_eng2_preload_planned_engine(engine_id: &str) -> bool {
-    is_unconditionally_preload_planned_engine(engine_id)
+/// [`gen_core::MultiPassRenderPlan`] compilation in `registry` (`SW-6948`, `SW-7066`).
+pub(crate) fn is_eng2_preload_planned_engine_in(
+    registry: &gen_core::ProviderRegistry,
+    engine_id: &str,
+) -> bool {
+    if is_non_eng2_specialized_engine(engine_id) {
+        return false;
+    }
+    registry.render_plan_registration(engine_id).is_some()
+        || is_unconditionally_preload_planned_engine_in(registry, engine_id)
         || is_conditionally_preload_planned_engine(engine_id)
+}
+
+/// Whether `engine_id` participates in `ENG-2` pre-load [`gen_core::RenderPlan`] /
+/// [`gen_core::MultiPassRenderPlan`] compilation in the process-wide media registry (`SW-6948`,
+/// `SW-7066`).
+pub(crate) fn is_eng2_preload_planned_engine(engine_id: &str) -> bool {
+    is_eng2_preload_planned_engine_in(crate::inference_runtime::media(), engine_id)
 }
 
 pub(super) use crate::generation_error;
@@ -660,7 +715,7 @@ pub(super) fn compile_render_plan(
         .compile_render_plan(engine_id, spec, request)
         .map_err(|error| preload_plan_error(engine_id, error))?;
     if plan.is_none()
-        && is_unconditionally_preload_planned_engine(engine_id)
+        && is_unconditionally_preload_planned_engine_in(registry, engine_id)
         && !route_allows_optional_preload_plan(engine_id, request)
     {
         return Err(WorkerError::Engine(format!(
@@ -2695,6 +2750,61 @@ mod hires_report_tests {
                 "{excluded_route} must NOT be in the ENG-2 pre-load planned cohort"
             );
         }
+
+        // SW-7066 / PAT-3: an unseen FamilyModel route registered with a RenderPlanRegistration
+        // automatically participates in pre-load RenderPlan compilation with zero hardcoded edits.
+        fn pat3_fixture_descriptor() -> gen_core::ModelDescriptor {
+            gen_core::ModelDescriptor {
+                id: "pat3_demo_z_image",
+                family: "z-image",
+                backend: "mlx",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities::default(),
+                denoiser_output_latent_space: None,
+                control_kinds: None,
+                encoder_contract: None,
+                required_components: &[],
+            }
+        }
+        fn pat3_fixture_load(
+            _spec: &gen_core::LoadSpec,
+        ) -> gen_core::Result<Box<dyn gen_core::Generator>> {
+            Err(gen_core::Error::Unsupported("fixture only".into()))
+        }
+        fn pat3_fixture_plan(
+            _spec: &gen_core::LoadSpec,
+            _req: &gen_core::GenerationRequest,
+        ) -> gen_core::Result<Option<gen_core::RenderPlan>> {
+            Ok(None)
+        }
+        let pat3_registry = gen_core::ProviderRegistryBuilder::new()
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: pat3_fixture_descriptor,
+                load: pat3_fixture_load,
+                footprint: None,
+            })
+            .register_render_plan(gen_core::RenderPlanRegistration {
+                provider_id: "pat3_demo_z_image",
+                compile: pat3_fixture_plan,
+            })
+            .build()
+            .expect("build pat3 fixture registry");
+        assert!(
+            !is_legacy_unconditionally_preload_planned_engine("pat3_demo_z_image"),
+            "pat3_demo_z_image must not appear in legacy hardcoded list"
+        );
+        assert!(
+            is_unconditionally_preload_planned_engine_in(&pat3_registry, "pat3_demo_z_image"),
+            "registered RenderPlanRegistration must derive unconditional preload planning"
+        );
+        assert!(
+            is_eng2_preload_planned_engine_in(&pat3_registry, "pat3_demo_z_image"),
+            "registered RenderPlanRegistration must derive ENG-2 preload planning"
+        );
+        assert!(
+            !is_eng2_preload_planned_engine_in(&pat3_registry, "pat3_unregistered_route"),
+            "unregistered route without planner stays unplanned"
+        );
 
         // 2. Single-pass ENG-2 compilation with low_res_start across all ENG-2 base families.
         type SinglePassRouteCase<'a> = (

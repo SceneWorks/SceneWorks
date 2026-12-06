@@ -19,202 +19,28 @@
 //! rows (E29), never from constants here; a `pendingArtifact` tier resolves to nothing.
 
 use super::ImageRequest;
-use crate::model_jobs::huggingface_pinned_snapshot_dir;
-use crate::{JsonObject, Path, PathBuf, Settings, Value, WorkerError, WorkerResult};
-use gen_core::{LoadSpec, Quant, WeightsSource};
-use sceneworks_core::model_artifacts::artifact_selection::{
-    is_pending_artifact_download, model_download_for_variant,
+#[cfg(test)]
+use crate::Value;
+use crate::{JsonObject, Path, PathBuf, Settings, WorkerError, WorkerResult};
+use gen_core::LoadSpec;
+#[cfg(test)]
+use gen_core::{Quant, WeightsSource};
+
+#[cfg(native_lane)]
+pub(crate) use sceneworks_core::minimax_h3_image::is_model;
+#[cfg(any(test, native_lane))]
+pub(crate) use sceneworks_core::minimax_h3_image::tier_of_dir;
+#[cfg(test)]
+use sceneworks_core::minimax_h3_image::{
+    co_requisite_rows, primary_row, DIT_COMPONENT, MODEL_ID, TEXT_ENCODER_COMPONENT,
 };
 
-/// The catalog and engine id.
-pub(crate) const MODEL_ID: &str = "minimax_h3_image";
-/// The staged DiT component (the tier's `transformer_diffusers/`).
-pub(crate) const DIT_COMPONENT: &str = "transformer_diffusers";
-/// The staged text-encoder component (MiniMax-H3's tier directory).
-pub(crate) const TEXT_ENCODER_COMPONENT: &str = "text_encoder";
-/// The tier-agnostic co-requisite whose snapshot is the load root (`vae_diffusers/`).
-const ROOT_COMPONENT: &str = "image_vae";
-/// Tiers, densest first: an unselected request takes the densest installed one.
-/// Shared with the API, which freezes the same choice into an unselected request.
-use sceneworks_core::training::MINIMAX_H3_IMAGE_BASE_TIERS as TIERS;
-
-/// Whether `model` is this route.
-pub(crate) fn is_model(model: &str) -> bool {
-    model == MODEL_ID
-}
-
-/// The engine's load quant for a tier: `None` for the dense upstream checkpoint.
-pub(crate) fn tier_quant(tier: &str) -> Option<Quant> {
-    match tier {
-        "q8" => Some(Quant::Q8),
-        "q4" => Some(Quant::Q4),
-        _ => None,
-    }
-}
-
-fn entry_value(entry: &JsonObject) -> Value {
-    Value::Object(entry.clone())
-}
-
-/// The installable primary row for `tier`, or `None` when the catalog declares none or it is
-/// still a `pendingArtifact` placeholder.
-fn primary_row(entry: &JsonObject, tier: &str) -> Option<Value> {
-    model_download_for_variant(&entry_value(entry), tier)
-        .filter(|row| !is_pending_artifact_download(row))
-}
-
-fn row_identity(row: &Value) -> Option<(&str, &str)> {
-    Some((
-        row.get("repo").and_then(Value::as_str)?,
-        row.get("revision").and_then(Value::as_str)?,
-    ))
-}
-
-/// The tier subdirectory a packed row's `files` name (`q8/transformer_diffusers/*` ⇒ `q8`), or
-/// `None` for the upstream row whose DiT sits at the snapshot root.
-fn row_tier_subdir(row: &Value) -> Option<String> {
-    let first = row.get("files")?.as_array()?.first()?.as_str()?;
-    let (head, _) = first.split_once('/')?;
-    (head != DIT_COMPONENT && sceneworks_core::ids::is_safe_id(head)).then(|| head.to_owned())
-}
-
-/// Where `tier`'s directory is in the cache, or `None` when the tier is not declared, pending, or
-/// its pinned snapshot is absent. The directory need not hold a complete DiT; see [`installed`].
-pub(crate) fn tier_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Option<PathBuf> {
-    let row = primary_row(entry, tier)?;
-    let (repo, revision) = row_identity(&row)?;
-    let snapshot = huggingface_pinned_snapshot_dir(data_dir, repo, revision)?;
-    Some(match row_tier_subdir(&row) {
-        Some(subdir) => snapshot.join(subdir),
-        None => snapshot,
-    })
-}
-
-/// `tier`'s directory when the tier is INSTALLED: its `transformer_diffusers/config.json` is present
-/// and every file selector its catalog row declares (`transformer_diffusers/*` and
-/// `pdd_fused_heads.safetensors` for bf16, `{tier}/transformer_diffusers/*` for q8/q4) matches a file
-/// in the pinned snapshot. The one installed-ness rule for this model: the render and training
-/// loaders resolve through it and the API freezes an unselected request's tier with it
-/// ([`installed_render_tier`]), so a partial install cannot be one tier to the API and another to
-/// the loader.
-fn installed_tier_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Option<PathBuf> {
-    let row = primary_row(entry, tier)?;
-    let dir = tier_dir(data_dir, entry, tier)?;
-    if !dir.join(DIT_COMPONENT).join("config.json").is_file() {
-        return None;
-    }
-    let (repo, revision) = row_identity(&row)?;
-    let snapshot = huggingface_pinned_snapshot_dir(data_dir, repo, revision)?;
-    let root = glob::Pattern::escape(&snapshot.to_string_lossy());
-    let complete = row
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .all(|selector| {
-            glob::glob(&format!("{root}/{selector}"))
-                .is_ok_and(|mut paths| paths.any(|path| path.is_ok_and(|path| path.is_file())))
-        });
-    complete.then_some(dir)
-}
-
-/// The tier an unselected render loads on this host: the densest installed one, by the same rule
-/// [`resolve_tier_dir`] applies. The API freezes it into the request as `advanced.mlxQuantize`.
-pub(crate) fn installed_render_tier(entry: &JsonObject, data_dir: &Path) -> Option<&'static str> {
-    TIERS
-        .into_iter()
-        .find(|tier| installed_tier_dir(data_dir, entry, tier).is_some())
-}
-
-/// The tier a resolved directory IS, read back from the catalog rows: the upstream snapshot root
-/// is bf16, `<re-host snapshot>/{q8,q4}` is that tier. `None` for any other directory.
-pub(crate) fn tier_of_dir(entry: &JsonObject, dir: &Path) -> Option<&'static str> {
-    if entry.get("id").and_then(Value::as_str) != Some(MODEL_ID) {
-        return None;
-    }
-    TIERS.into_iter().find(|tier| {
-        let Some(row) = primary_row(entry, tier) else {
-            return false;
-        };
-        let Some((repo, revision)) = row_identity(&row) else {
-            return false;
-        };
-        let snapshot = match row_tier_subdir(&row) {
-            Some(subdir) => {
-                if dir.file_name().and_then(|name| name.to_str()) != Some(subdir.as_str()) {
-                    return false;
-                }
-                dir.parent()
-            }
-            None => Some(dir),
-        };
-        snapshot.is_some_and(|snapshot| snapshot_names(snapshot, repo, revision))
-    })
-}
-
-/// Whether `snapshot` is `…/models--<org>--<name>/snapshots/<revision>`.
-fn snapshot_names(snapshot: &Path, repo: &str, revision: &str) -> bool {
-    let named = |path: Option<&Path>, want: &str| {
-        path.and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == want)
-    };
-    named(Some(snapshot), revision)
-        && named(snapshot.parent(), "snapshots")
-        && named(
-            snapshot.parent().and_then(Path::parent),
-            &format!("models--{}", repo.replace('/', "--")),
-        )
-}
-
-/// The tier this request was admitted with, read the way admission reads it
-/// (`requested_runtime_variant`): the job's top-level `variant` first, then a named
-/// `advanced.quantTier`, then the `advanced.mlxQuantize` bit count (`<= 0` or `>= 9` ⇒ bf16,
-/// `1..=4` ⇒ q4, `5..=8` ⇒ q8), else — the key absent — the tier the worker's portable guard
-/// verified and froze (`advanced.__portableBoundTier`). `None` only when none of them names a
-/// tier, which leaves the densest installed tier.
 fn explicit_tier(request: &ImageRequest) -> WorkerResult<Option<&'static str>> {
-    explicit_tier_in(request.variant.as_deref(), &request.advanced)
-}
-
-/// [`explicit_tier`] over a job's top-level `variant` and its `advanced` object.
-fn explicit_tier_in(
-    variant: Option<&str>,
-    advanced: &JsonObject,
-) -> WorkerResult<Option<&'static str>> {
-    use sceneworks_core::model_artifacts::artifact_selection::requested_runtime_variant_typed;
-    use sceneworks_core::payload_util::QuantSelection;
-    let named = requested_runtime_variant_typed(
-        variant,
-        sceneworks_core::image_request::authored_quant_tier(advanced),
-        None,
-    );
-    if let Some(name) = named {
-        return TIERS
-            .into_iter()
-            .find(|tier| *tier == name)
-            .map(Some)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!(
-                    "{MODEL_ID} has no `{name}` tier; its tiers are {}",
-                    TIERS.join(", ")
-                ))
-            });
-    }
-    let bits = match sceneworks_core::payload_util::quant_selection(advanced) {
-        QuantSelection::Explicit(bits) | QuantSelection::Bound(bits) => bits,
-        QuantSelection::Unselected | QuantSelection::Null => return Ok(None),
-        QuantSelection::Malformed(value) => {
-            return Err(WorkerError::InvalidPayload(format!(
-                "{MODEL_ID} advanced.mlxQuantize must be an integer bit count, got {value}"
-            )))
-        }
-    };
-    let tier = requested_runtime_variant_typed(None, None, Some(bits));
-    Ok(TIERS
-        .into_iter()
-        .find(|name| Some(*name) == tier.as_deref()))
+    sceneworks_core::minimax_h3_image::explicit_tier_in(
+        request.variant.as_deref(),
+        &request.advanced,
+    )
+    .map_err(WorkerError::InvalidPayload)
 }
 
 /// The tier directory this request renders from (see the module docs): an explicit tier is honoured
@@ -234,23 +60,13 @@ pub(crate) fn resolve_weights_dir(
 
 /// The tier directory a render of `payload` (an image job payload carrying its
 /// `modelManifestEntry`) loads, exactly as [`resolve_weights_dir`] resolves it.
+#[cfg(test)]
 pub(crate) fn render_tier_dir(
     payload: &JsonObject,
     data_dir: &Path,
 ) -> WorkerResult<Option<PathBuf>> {
-    let entry = payload
-        .get("modelManifestEntry")
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!("{MODEL_ID} request has no catalog entry"))
-        })?;
-    let empty = JsonObject::new();
-    let advanced = payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let variant = payload.get("variant").and_then(Value::as_str);
-    resolve_tier_dir(entry, data_dir, explicit_tier_in(variant, advanced)?)
+    sceneworks_core::minimax_h3_image::render_tier_dir(payload, data_dir)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// [`resolve_weights_dir`] for a caller that already knows the explicit tier (or `None`): an
@@ -262,108 +78,8 @@ pub(crate) fn resolve_tier_dir(
     data_dir: &Path,
     explicit: Option<&str>,
 ) -> WorkerResult<Option<PathBuf>> {
-    let installed_dir = |tier: &str| installed_tier_dir(data_dir, entry, tier);
-    if let Some(tier) = explicit {
-        if let Some(dir) = installed_dir(tier) {
-            return Ok(Some(dir));
-        }
-        let declared = primary_row(entry, tier).is_some();
-        return Err(WorkerError::InvalidPayload(if declared {
-            format!(
-                "{MODEL_ID} tier {tier} is not installed; install it in Model Manager or pick an \
-                 installed tier (an explicit tier selection is never substituted with another)"
-            )
-        } else {
-            format!(
-                "{MODEL_ID} tier {tier} is not published yet; pick an installed tier (an explicit \
-                 tier selection is never substituted with another)"
-            )
-        }));
-    }
-    Ok(TIERS.into_iter().find_map(installed_dir))
-}
-
-/// The load root: the pinned snapshot of the tier-agnostic `image_vae` co-requisite, which must
-/// hold `vae_diffusers/` and `tokenizer/`.
-fn load_root(data_dir: &Path, entry: &JsonObject) -> WorkerResult<PathBuf> {
-    let row = co_requisite_rows(entry, ROOT_COMPONENT)
-        .next()
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{MODEL_ID}: the catalog entry declares no `{ROOT_COMPONENT}` co-requisite — the \
-                 model manifest entry is misconfigured"
-            ))
-        })?;
-    let (repo, revision) = row_identity(row).ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "{MODEL_ID}: the `{ROOT_COMPONENT}` co-requisite declares no repo/revision"
-        ))
-    })?;
-    let root = huggingface_pinned_snapshot_dir(data_dir, repo, revision)
-        .filter(|root| {
-            root.join("vae_diffusers").join("config.json").is_file()
-                && root.join("tokenizer").join("tokenizer.json").is_file()
-        })
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{MODEL_ID}: its image VAE and tokenizer ({repo}) are not installed — install \
-                 {MODEL_ID} from the Model Manager"
-            ))
-        })?;
-    Ok(root)
-}
-
-fn co_requisite_rows<'a>(
-    entry: &'a JsonObject,
-    component: &'a str,
-) -> impl Iterator<Item = &'a Value> + 'a {
-    entry
-        .get("downloads")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(move |row| {
-            row.get("coRequisite").and_then(Value::as_bool) == Some(true)
-                && row.get("componentId").and_then(Value::as_str) == Some(component)
-        })
-}
-
-/// MiniMax-H3's text encoder at `tier`: the tier-scoped `text_encoder` co-requisite row (one per
-/// tier on this host — the catalog is already narrowed to the running OS), its pinned snapshot
-/// narrowed by `subdir`.
-fn text_encoder_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> WorkerResult<PathBuf> {
-    let row = co_requisite_rows(entry, TEXT_ENCODER_COMPONENT)
-        .find(|row| {
-            row.get("variant")
-                .and_then(Value::as_str)
-                .is_some_and(|variant| variant.eq_ignore_ascii_case(tier))
-        })
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{MODEL_ID}: no `text_encoder` co-requisite is declared for the {tier} tier — the \
-                 model manifest entry is misconfigured"
-            ))
-        })?;
-    let (repo, revision) = row_identity(row).ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "{MODEL_ID}: the {tier} `text_encoder` co-requisite declares no repo/revision"
-        ))
-    })?;
-    let subdir = row
-        .get("subdir")
-        .and_then(Value::as_str)
-        .unwrap_or(TEXT_ENCODER_COMPONENT);
-    let dir = huggingface_pinned_snapshot_dir(data_dir, repo, revision)
-        .map(|snapshot| crate::safe_join(&snapshot, subdir))
-        .transpose()?
-        .filter(|dir| dir.join("config.json").is_file())
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{MODEL_ID}: its {tier} text encoder ({repo}/{subdir}, shared with MiniMax-H3) is \
-                 not installed — install {MODEL_ID}'s {tier} tier from the Model Manager"
-            ))
-        })?;
-    Ok(dir)
+    sceneworks_core::minimax_h3_image::resolve_tier_dir(entry, data_dir, explicit)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Re-root a spec built on a [`resolve_weights_dir`] tier directory onto the upstream snapshot, and
@@ -379,121 +95,32 @@ pub(crate) fn attach_components(
 
 /// [`attach_components`] against an app data directory.
 fn attach_components_in(
-    mut spec: LoadSpec,
+    spec: LoadSpec,
     entry: &JsonObject,
     data_dir: &Path,
 ) -> WorkerResult<LoadSpec> {
-    let WeightsSource::Dir(dir) = &spec.weights else {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{MODEL_ID}: expected a resolved tier directory, not a single file"
-        )));
-    };
-    let tier_directory = dir.clone();
-    let tier = tier_of_dir(entry, &tier_directory).ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "{MODEL_ID}: {} is not one of this model's declared tier directories",
-            tier_directory.display()
-        ))
-    })?;
-    let root = load_root(data_dir, entry)?;
-    let text_encoder = text_encoder_dir(data_dir, entry, tier)?;
-    spec.weights = WeightsSource::Dir(root);
-    spec.quantize = tier_quant(tier);
-    let mut spec = spec.with_component(TEXT_ENCODER_COMPONENT, WeightsSource::Dir(text_encoder));
-    if tier != "bf16" {
-        spec = spec.with_component(
-            DIT_COMPONENT,
-            WeightsSource::Dir(tier_directory.join(DIT_COMPONENT)),
-        );
-    }
-    Ok(spec)
+    sceneworks_core::minimax_h3_image::attach_components_in(spec, entry, data_dir)
+        .map_err(WorkerError::InvalidPayload)
 }
 
-/// The trainer's [`LoadSpec`] for a MiniMax-H3-Image LoRA/LoKr run (SW-7103): the shipped catalog
-/// entry narrowed to this OS, the tier [`resolve_tier_dir`] picks for `explicit` (the plan's
-/// `advanced.baseTier`; `None` = densest installed), re-rooted and staged by [`attach_components`]
-/// exactly as a render of that tier is — so the trainer sees the same snapshot root, DiT tier,
-/// text encoder and load quant the generator does. Refuses when no tier is installed.
+/// The trainer's [`LoadSpec`] for a MiniMax-H3-Image LoRA/LoKr run (SW-7103).
 pub(crate) fn training_load_spec(
     data_dir: &Path,
     explicit: Option<&str>,
 ) -> WorkerResult<LoadSpec> {
-    let mut entry =
-        crate::training_jobs::builtin_model_manifest_entry(MODEL_ID).ok_or_else(|| {
-            WorkerError::InvalidPayload(format!("{MODEL_ID} has no builtin catalog entry"))
-        })?;
-    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
-        &mut entry,
-        std::env::consts::OS,
-    );
-    let entry = entry.as_object().cloned().ok_or_else(|| {
-        WorkerError::InvalidPayload(format!("{MODEL_ID} catalog entry is not an object"))
-    })?;
-    training_load_spec_in(&entry, data_dir, explicit)
-}
-
-/// The tier a MiniMax-H3-Image training run trains over, and that tier's directory (bf16: the
-/// upstream snapshot root; q8/q4: `<re-host>/{tier}`): exactly what [`training_load_spec`] loads
-/// for `explicit`, refused the same way when that tier or one of its components is not installed.
-/// The API freezes both into the plan (`advanced.baseTier`, `target.baseModelPath`) so its source
-/// binding names the tier the trainer loads.
-pub(crate) fn training_base(
-    data_dir: &Path,
-    explicit: Option<&str>,
-) -> WorkerResult<(&'static str, PathBuf)> {
-    let mut entry =
-        crate::training_jobs::builtin_model_manifest_entry(MODEL_ID).ok_or_else(|| {
-            WorkerError::InvalidPayload(format!("{MODEL_ID} has no builtin catalog entry"))
-        })?;
-    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
-        &mut entry,
-        std::env::consts::OS,
-    );
-    let entry = entry.as_object().cloned().ok_or_else(|| {
-        WorkerError::InvalidPayload(format!("{MODEL_ID} catalog entry is not an object"))
-    })?;
-    training_base_in(&entry, data_dir, explicit)
-}
-
-/// [`training_base`] against an already-narrowed catalog entry.
-fn training_base_in(
-    entry: &JsonObject,
-    data_dir: &Path,
-    explicit: Option<&str>,
-) -> WorkerResult<(&'static str, PathBuf)> {
-    training_load_spec_in(entry, data_dir, explicit)?;
-    let dir = resolve_tier_dir(entry, data_dir, explicit)?.ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "{MODEL_ID} training needs an installed tier — install {MODEL_ID} from the Model \
-             Manager"
-        ))
-    })?;
-    let tier = tier_of_dir(entry, &dir).ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "{MODEL_ID}: {} is not one of this model's declared tier directories",
-            dir.display()
-        ))
-    })?;
-    Ok((tier, dir))
+    sceneworks_core::minimax_h3_image::training_load_spec(data_dir, explicit)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// [`training_load_spec`] against an already-narrowed catalog entry.
+#[cfg(test)]
 fn training_load_spec_in(
     entry: &JsonObject,
     data_dir: &Path,
     explicit: Option<&str>,
 ) -> WorkerResult<LoadSpec> {
-    let tier_directory = resolve_tier_dir(entry, data_dir, explicit)?.ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "{MODEL_ID} training needs an installed tier — install {MODEL_ID} from the Model \
-             Manager"
-        ))
-    })?;
-    attach_components_in(
-        LoadSpec::new(WeightsSource::Dir(tier_directory)),
-        entry,
-        data_dir,
-    )
+    sceneworks_core::minimax_h3_image::training_load_spec_in(entry, data_dir, explicit)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 #[cfg(test)]

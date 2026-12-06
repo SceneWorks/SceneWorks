@@ -976,7 +976,7 @@ mod tests {
         let implementations = [
             (
                 TypedResolverEntrypoint::WorkerSnapshot,
-                "crates/sceneworks-worker/src/model_jobs/hf_snapshot.rs",
+                "crates/sceneworks-core/src/hf_snapshot.rs",
                 &["ModelArtifactResolver::new(", "discover_source_snapshot("][..],
             ),
             (

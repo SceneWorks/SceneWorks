@@ -134,15 +134,8 @@ mod plural {
         // its model, memory and driver count only when it is that same physical device.
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
         let class = {
-            use runtime_cuda::media::candle_core::cuda::cudarc::driver::result;
             let (class, queried) = cuda_class(output)?;
-            result::init().ok()?;
-            let device = result::device::get(0).ok()?;
-            let native = result::device::get_name(device).ok()?;
-            let uuid = result::device::get_uuid(device)
-                .ok()?
-                .bytes
-                .map(|byte| byte as u8);
+            let (native, uuid) = crate::inference_runtime::cuda::device_0_name_and_uuid()?;
             if native != class.device || cuda_uuid_text(uuid) != queried {
                 return None;
             }

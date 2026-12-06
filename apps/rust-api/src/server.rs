@@ -49,10 +49,11 @@ use crate::startup::{
 use crate::tickets::TicketStore;
 use crate::{
     create_app_with_pending_startup_maintenance_with_shutdowns, env_path_or, env_string,
-    open_bind_override_enabled, parent_death, parent_pid_to_watch, seed_mode_for_config_dir,
-    should_warn_open_bind, shutdown_signal, spawn_inprocess_utility_worker, DEFAULT_API_HOST,
-    DEFAULT_CORS_ORIGINS,
+    open_bind_override_enabled, seed_mode_for_config_dir, should_warn_open_bind, shutdown_signal,
+    DEFAULT_API_HOST, DEFAULT_CORS_ORIGINS,
 };
+#[cfg(feature = "worker")]
+use crate::{parent_death, parent_pid_to_watch, spawn_inprocess_utility_worker};
 
 #[derive(Clone)]
 pub struct Settings {
@@ -781,6 +782,15 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let run_utility_inprocess = settings.run_utility_inprocess;
+    #[cfg(not(feature = "worker"))]
+    if run_utility_inprocess {
+        return Err(
+            "SCENEWORKS_RUN_UTILITY_INPROCESS=true requires an embedded worker build \
+             (`worker` feature); this binary was compiled API-only."
+                .into(),
+        );
+    }
+    #[cfg(feature = "worker")]
     let utility_data_dir = settings.data_dir.clone();
     // Bind before any readiness-critical filesystem/SQLite initialization and
     // before background-safe network-volume sweeps. The socket can accept as
@@ -920,6 +930,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Conversion recovery is readiness-critical for the utility worker, not for
     // HTTP. Keep polling the already-ready server while the worker initializes.
+    #[cfg(feature = "worker")]
     let utility_worker = if run_utility_inprocess {
         tokio::select! {
             worker = spawn_inprocess_utility_worker(port, utility_data_dir) => Some(worker?),
@@ -945,6 +956,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     shutdown_catalog_scans(&state).await;
     serve_result?;
 
+    #[cfg(feature = "worker")]
     if let Some(worker) = utility_worker {
         worker.shutdown().await;
     }
@@ -975,34 +987,45 @@ async fn shutdown_catalog_scans(state: &AppState) {
 /// shell's graceful teardown — so without this a worker would orphan to launchd
 /// with its multi-GB MLX model resident.
 pub async fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
-    // GPU-worker path of the shared binary (SCENEWORKS_WORKER_ONLY=1): no in-process
-    // log buffer — its stdout is captured by the desktop wrapper / Docker.
-    sceneworks_core::observability::init_logging();
-    if let Some(home) = sceneworks_core::hf_home::ensure_default_huggingface_home() {
-        tracing::info!(
-            event = "hf_home_defaulted",
-            home = %home.display(),
-            "SceneWorks Rust worker defaulting HF_HOME"
-        );
+    #[cfg(not(feature = "worker"))]
+    {
+        Err(
+            "SCENEWORKS_WORKER_ONLY=1 requires an embedded worker build (`worker` feature); \
+             this binary was compiled API-only."
+                .into(),
+        )
     }
-    // Race the worker against the parent-death watchdog on every platform. The
-    // desktop sets SCENEWORKS_PARENT_PID to its own PID; a force-quit/crash skips
-    // the shell's graceful teardown, and a graceful quit on Windows TerminateProcess-
-    // kills only the `auto` supervisor — never its per-GPU/CPU children. Without this
-    // watchdog those children orphan, holding multi-GB CUDA contexts and a jobs.db
-    // handle until the next launch reaps them (and the reap only knows the supervisor
-    // PID, so the children accumulated unbounded). Unset (server/Docker) -> the
-    // watchdog future stays pending and never fires.
-    tokio::select! {
-        result = sceneworks_worker::run() => result?,
-        _ = parent_death(parent_pid_to_watch()) => {
+    #[cfg(feature = "worker")]
+    {
+        // GPU-worker path of the shared binary (SCENEWORKS_WORKER_ONLY=1): no in-process
+        // log buffer — its stdout is captured by the desktop wrapper / Docker.
+        sceneworks_core::observability::init_logging();
+        if let Some(home) = sceneworks_core::hf_home::ensure_default_huggingface_home() {
             tracing::info!(
-                event = "worker_parent_gone",
-                "SceneWorks Rust worker: watched parent process gone, exiting"
+                event = "hf_home_defaulted",
+                home = %home.display(),
+                "SceneWorks Rust worker defaulting HF_HOME"
             );
         }
+        // Race the worker against the parent-death watchdog on every platform. The
+        // desktop sets SCENEWORKS_PARENT_PID to its own PID; a force-quit/crash skips
+        // the shell's graceful teardown, and a graceful quit on Windows TerminateProcess-
+        // kills only the `auto` supervisor — never its per-GPU/CPU children. Without this
+        // watchdog those children orphan, holding multi-GB CUDA contexts and a jobs.db
+        // handle until the next launch reaps them (and the reap only knows the supervisor
+        // PID, so the children accumulated unbounded). Unset (server/Docker) -> the
+        // watchdog future stays pending and never fires.
+        tokio::select! {
+            result = sceneworks_worker::run() => result?,
+            _ = parent_death(parent_pid_to_watch()) => {
+                tracing::info!(
+                    event = "worker_parent_gone",
+                    "SceneWorks Rust worker: watched parent process gone, exiting"
+                );
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

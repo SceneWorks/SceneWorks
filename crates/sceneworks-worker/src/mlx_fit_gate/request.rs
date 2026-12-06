@@ -41,7 +41,9 @@ pub(crate) fn clip_windows_for_spec(
     negative: &str,
 ) -> u32 {
     if engine_id == "sdxl" {
-        use runtime_macos::utilities::sdxl::{load_tokenizer, LDM_TOKENIZER_COMPONENT};
+        use crate::inference_runtime::mlx::utilities::sdxl::{
+            load_tokenizer, LDM_TOKENIZER_COMPONENT,
+        };
         let root = match &spec.weights {
             WeightsSource::Dir(root) => Some(root),
             WeightsSource::File(_) => match spec.components.get(LDM_TOKENIZER_COMPONENT) {
@@ -617,31 +619,14 @@ pub(super) fn mlx_prefix_kv_cache_shed_transient_bytes(
     if !sceneworks_core::jobs_store::is_qwen_image_2_1_model(engine_id) {
         return None;
     }
-    #[cfg(target_os = "macos")]
-    {
-        use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
-        let tier = match tier_quant {
-            None => provider::quant::Tier::Bf16,
-            Some(gen_core::Quant::Q8) => provider::quant::Tier::Q8,
-            Some(gen_core::Quant::Q4) => provider::quant::Tier::Q4,
-            Some(_) => return None,
-        };
-        let derived = provider::memory_strategy::derived::request_transient_budget_bytes;
-        Some(derived(
-            tier,
-            inputs.width,
-            inputs.height,
-            provider::memory_strategy::derived::TABLE_CONDITIONING_TOKENS,
-            inputs.reference_count,
-            inputs.negative_branch,
-            forced_tile_edge,
-        ))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (tier_quant, inputs, forced_tile_edge);
-        None
-    }
+    crate::inference_runtime::qwen_image_2_1_request_transient_budget_bytes(
+        tier_quant,
+        inputs.width,
+        inputs.height,
+        inputs.reference_count,
+        inputs.negative_branch,
+        forced_tile_edge,
+    )
 }
 
 impl MlxRequestAdmission {

@@ -515,7 +515,13 @@ pub fn max_describe_prompt_chars(model: Option<&str>) -> usize {
     }
 }
 
-/// The section of the describe prompt asset (`image_batch_describe_v1.txt`, owned by the worker)
+/// The shared batch describer prompt asset (`image_batch_describe_v1.txt`): `[SYSTEM]` is the
+/// default editable instruction for the Vision Captioner, `[JOYCAPTION_SYSTEM]` for JoyCaption,
+/// `[OUTPUT]` / `[JOYCAPTION_OUTPUT]` are the fixed JSON output contracts, and `[USER]` is the
+/// user turn.
+pub const IMAGE_BATCH_DESCRIBE_ASSET: &str = include_str!("image_batch_describe_v1.txt");
+
+/// The section of the describe prompt asset (`image_batch_describe_v1.txt`)
 /// that holds `model`'s default editable instruction: `[SYSTEM]` for the Vision Captioner,
 /// `[JOYCAPTION_SYSTEM]` (the same rules condensed to JoyCaption's prompt limit) for JoyCaption.
 pub fn default_instruction_section(model: Option<&str>) -> &'static str {
@@ -600,14 +606,8 @@ mod tests {
                 include_str!("../../sceneworks-worker/src/image_describe_tags_v1.txt"),
                 "SYSTEM",
             ),
-            (
-                include_str!("../../sceneworks-worker/src/image_batch_describe_v1.txt"),
-                "SYSTEM",
-            ),
-            (
-                include_str!("../../sceneworks-worker/src/image_batch_describe_v1.txt"),
-                "JOYCAPTION_SYSTEM",
-            ),
+            (IMAGE_BATCH_DESCRIBE_ASSET, "SYSTEM"),
+            (IMAGE_BATCH_DESCRIBE_ASSET, "JOYCAPTION_SYSTEM"),
         ] {
             let prompt = render_scene_observation(&prompt_asset_section(asset, section), true);
             assert!(prompt.contains("## TEXT"));

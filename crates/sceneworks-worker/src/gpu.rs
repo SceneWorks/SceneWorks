@@ -1333,28 +1333,7 @@ pub(crate) fn fallback_gpu(gpu_id: &str) -> DiscoveredGpu {
     }
 }
 
-// Preserve the existing trim/"0" parser and all legacy truthy values. The one
-// explicit preparation scope is narrower, never a way to enable GPU work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UtilityJobScope {
-    Disabled,
-    All,
-    ModelDownload,
-}
-
-pub(crate) fn utility_job_scope(value: Option<&str>) -> UtilityJobScope {
-    match value.map(str::trim) {
-        Some("0") => UtilityJobScope::Disabled,
-        Some("model_download") => UtilityJobScope::ModelDownload,
-        _ => UtilityJobScope::All,
-    }
-}
-
-// Settings and the API's in-process override already trim/default the id. Keep
-// the exact CPU identity used by discovery and utilization (not case-folding).
-pub(crate) fn is_cpu_worker(gpu_id: &str) -> bool {
-    gpu_id == "cpu"
-}
+pub(crate) use sceneworks_core::worker_scope::{is_cpu_worker, utility_job_scope, UtilityJobScope};
 
 pub(crate) fn worker_capabilities_for_scope(
     gpu: &DiscoveredGpu,

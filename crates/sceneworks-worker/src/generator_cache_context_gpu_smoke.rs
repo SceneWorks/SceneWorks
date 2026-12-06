@@ -18,7 +18,9 @@
 //!   generator_cache_context -- --ignored --nocapture
 //! ```
 
-use runtime_cuda::media::candle_core::cuda::cudarc::driver::{result, CudaContext};
+use crate::inference_runtime::cuda::media::candle_core::cuda::cudarc::driver::{
+    result, CudaContext,
+};
 
 /// A thread that has never bound a context cannot take a VRAM snapshot; one that holds the lease
 /// can; and the lease must outlive the snapshots, because releasing the last reference destroys the

@@ -1,7 +1,7 @@
 //! Shared case-insensitive Parquet field extraction, with explicit coercion policy.
 use parquet::record::{Field, Row};
 
-pub(crate) fn find_field<'a>(row: &'a Row, aliases: &[&str]) -> Option<&'a Field> {
+pub fn find_field<'a>(row: &'a Row, aliases: &[&str]) -> Option<&'a Field> {
     row.get_column_iter()
         .find(|(name, _)| {
             aliases
@@ -11,7 +11,7 @@ pub(crate) fn find_field<'a>(row: &'a Row, aliases: &[&str]) -> Option<&'a Field
         .map(|(_, field)| field)
 }
 
-pub(crate) fn row_string_alias(row: &Row, aliases: &[&str]) -> Option<String> {
+pub fn row_string_alias(row: &Row, aliases: &[&str]) -> Option<String> {
     match find_field(row, aliases)? {
         Field::Str(value) => Some(value.clone()),
         Field::Bytes(value) => std::str::from_utf8(value.data()).ok().map(str::to_owned),
@@ -20,18 +20,18 @@ pub(crate) fn row_string_alias(row: &Row, aliases: &[&str]) -> Option<String> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum MetadataField<T> {
+pub enum MetadataField<T> {
     Missing,
     Invalid,
     Value(T),
 }
 
-pub(crate) fn row_u32_alias(row: &Row, aliases: &[&str]) -> MetadataField<u32> {
+pub fn row_u32_alias(row: &Row, aliases: &[&str]) -> MetadataField<u32> {
     row_u32_with_policy(row, aliases, true)
 }
 
 /// Integer-only import columns and coercible catalog metadata intentionally remain distinct.
-pub(crate) fn row_u32_with_policy(
+pub fn row_u32_with_policy(
     row: &Row,
     aliases: &[&str],
     coerce_metadata: bool,
@@ -62,7 +62,7 @@ pub(crate) fn row_u32_with_policy(
     }
 }
 
-pub(crate) fn row_f64_alias(row: &Row, aliases: &[&str]) -> MetadataField<f64> {
+pub fn row_f64_alias(row: &Row, aliases: &[&str]) -> MetadataField<f64> {
     let Some(field) = find_field(row, aliases) else {
         return MetadataField::Missing;
     };
@@ -89,7 +89,7 @@ pub(crate) fn row_f64_alias(row: &Row, aliases: &[&str]) -> MetadataField<f64> {
     }
 }
 
-pub(crate) fn row_probability_alias(row: &Row, aliases: &[&str]) -> MetadataField<f64> {
+pub fn row_probability_alias(row: &Row, aliases: &[&str]) -> MetadataField<f64> {
     match row_f64_alias(row, aliases) {
         MetadataField::Value(value) if (0.0..=1.0).contains(&value) => MetadataField::Value(value),
         MetadataField::Value(_) => MetadataField::Invalid,

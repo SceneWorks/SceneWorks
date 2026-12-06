@@ -9,12 +9,12 @@ use parquet::data_type::{ByteArray, ByteArrayType, Int32Type};
 use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::parser::parse_message_type;
+use sceneworks_core::catalog_parquet_scanner::MAX_PARQUET_SHARDS;
 use sceneworks_core::catalog_store::{
     catalog_timestamp_now, CatalogProcessingLease, CatalogProcessingProgress,
     CatalogProcessingState, CatalogRecordFilter, CatalogRegistry, CatalogSearchRequest,
     CatalogSourceConfig, NewCatalogRecord,
 };
-use sceneworks_worker::catalog_parquet_scanner::MAX_PARQUET_SHARDS;
 use tower::ServiceExt as _;
 
 use super::support::*;

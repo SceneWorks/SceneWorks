@@ -15,8 +15,10 @@
 
 pub(crate) mod consumer;
 pub(crate) mod image_adapter;
+pub(crate) mod modality_resolvers;
 pub(crate) mod route_resolver;
 pub(crate) mod staging;
+pub(crate) mod video_adapter;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -96,7 +98,7 @@ pub(crate) trait RouteResolver<Req>: Send + Sync {
 /// Watchdog and cadence policy parameterizing the shared `StreamSupervisor`-backed consumer
 /// (`LANE-4`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Fields are consumed by consumer.rs (native_lane / tests / SW-7058).
+#[allow(dead_code)] // Fields are consumed by consumer.rs (native_lane / tests / SW-7058 / SW-7062).
 pub(crate) struct WatchdogPolicy {
     /// Heartbeat interval pumped by [`crate::stream_supervision::StreamSupervisor`].
     pub(crate) heartbeat_interval: Duration,
@@ -107,6 +109,13 @@ pub(crate) struct WatchdogPolicy {
     /// Optional stall timeout when no stream event arrives while the producer is active.
     /// `None` preserves silent cold-load behavior where multi-GB model loads run between heartbeats.
     pub(crate) stall_timeout: Option<Duration>,
+    /// Optional separate stall timeout before the first denoise step arrives (covers cold loads
+    /// and preparation phases whose budgets differ from step-to-step timeouts, e.g. video).
+    /// When `None`, `stall_timeout` applies to both pre-step and post-step phases.
+    pub(crate) load_stall_timeout: Option<Duration>,
+    /// Optional cooperative grace window to wait for producer wind-down after a stall trips
+    /// cancellation before abandoning a wedged native task.
+    pub(crate) stall_grace: Option<Duration>,
 }
 
 impl WatchdogPolicy {
@@ -116,17 +125,41 @@ impl WatchdogPolicy {
             progress_tick_interval: None,
             cancel_poll_min_interval: Duration::from_secs(2),
             stall_timeout: None,
+            load_stall_timeout: None,
+            stall_grace: None,
         }
     }
 
-    #[cfg(test)]
+    #[allow(dead_code)] // Used by video/sensenova/tests across platforms.
     pub(crate) fn with_stall_timeout(mut self, timeout: Duration) -> Self {
         self.stall_timeout = Some(timeout);
         self
     }
 
+    #[allow(dead_code)] // Used by video_jobs/wan.rs (`native_lane`) and tests.
+    pub(crate) fn with_load_and_step_stall_timeout(
+        mut self,
+        load_timeout: Duration,
+        step_timeout: Duration,
+    ) -> Self {
+        self.load_stall_timeout = Some(load_timeout);
+        self.stall_timeout = Some(step_timeout);
+        self
+    }
+
+    #[allow(dead_code)] // Used by video_jobs/wan.rs (`native_lane`) and tests.
+    pub(crate) fn with_stall_grace(mut self, grace: Duration) -> Self {
+        self.stall_grace = Some(grace);
+        self
+    }
+
     pub(crate) fn with_progress_tick(mut self, interval: Duration) -> Self {
         self.progress_tick_interval = Some(interval);
+        self
+    }
+
+    pub(crate) fn with_cancel_poll_min_interval(mut self, interval: Duration) -> Self {
+        self.cancel_poll_min_interval = interval;
         self
     }
 }
@@ -171,9 +204,13 @@ pub(crate) enum TypedGenerationOutput {
 /// Typed execution report returned directly from a generation run rather than read via `&self`
 /// getters (`PIPE-12`).
 #[derive(Clone, Debug, Default)]
-#[allow(dead_code)] // Frozen PIPE-12 / SW-7059 seam fields.
+#[allow(dead_code)] // Frozen PIPE-12 / SW-7059 / SW-7062 seam fields.
 pub(crate) struct GenerationExecutionReport {
     pub(crate) effective_steps: Option<u32>,
+    pub(crate) actual_outer_steps: u32,
+    pub(crate) reported_final_steps: Option<u32>,
+    pub(crate) chunks_delivered: u64,
+    pub(crate) terminal_chunk_delivered: bool,
     pub(crate) outputs: Vec<TypedGenerationOutput>,
     pub(crate) asset_writes: Vec<Value>,
     pub(crate) warnings: Vec<String>,

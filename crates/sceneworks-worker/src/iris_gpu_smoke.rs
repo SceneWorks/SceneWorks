@@ -634,7 +634,12 @@ async fn iris_worker_gpu_smoke_restore() {
             .map(|(_, body)| body["result"].clone())
             .expect("the job posted a completed result");
         let asset = &result["assetWrites"][0];
-        let path = PathBuf::from(&project.path).join(asset["mediaPath"].as_str().expect("path"));
+        let media_rel = asset
+            .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+            .or_else(|| asset.get("mediaPath"))
+            .and_then(Value::as_str)
+            .expect("path");
+        let path = PathBuf::from(&project.path).join(media_rel);
         let decoded = image::open(&path).expect("restored asset opens").to_rgb8();
         assert_eq!(decoded.dimensions(), expected);
         let restored = gen_core::Image {

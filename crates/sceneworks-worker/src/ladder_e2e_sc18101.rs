@@ -525,9 +525,9 @@ fn c1_unmeasured_cell_engages_a_deep_rung_and_renders() {
 
     // Re-base the process-global high-water mark so the sampled peak is THIS render's, on top of
     // the already-resident weights, rather than the load's.
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
-    let resident_before = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
+    let resident_before = crate::inference_runtime::mlx::active_memory_bytes();
     let started = std::time::Instant::now();
     let image = match generator
         .generate(&request, &mut |_| {})
@@ -537,9 +537,9 @@ fn c1_unmeasured_cell_engages_a_deep_rung_and_renders() {
         other => panic!("expected images, got {other:?}"),
     };
     let elapsed = started.elapsed();
-    let observed_peak_bytes = mlx_rs::memory::get_peak_memory() as u64;
-    mlx_rs::memory::clear_cache();
-    let resident_after = mlx_rs::memory::get_active_memory() as u64;
+    let observed_peak_bytes = crate::inference_runtime::mlx::peak_memory_bytes();
+    crate::inference_runtime::mlx::clear_cache();
+    let resident_after = crate::inference_runtime::mlx::active_memory_bytes();
 
     let path = out_dir().join(format!(
         "c1-{engine}-{tier}-{width}x{height}-{}.png",
