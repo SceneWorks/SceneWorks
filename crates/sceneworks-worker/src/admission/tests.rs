@@ -2927,16 +2927,17 @@ fn sw7054_video_audio_training_and_utility_admission_paths_flow_through_pipeline
         "budget_probe_unavailable"
     );
 
-    // Utility: DLSS 5 & Batch Describe Qwen3.8 admit probe-unavailable and refuse over-budget.
+    // Utility: DLSS 5 & Batch Describe admit probe-unavailable and refuse over-budget.
     assert!(utility::admit_dlss5(2.0, None).admitted().is_some());
     assert!(utility::admit_dlss5(2.0, Some(1.0)).refusal().is_some());
+    let qwen38 = &sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER;
     assert!(
-        utility::admit_batch_describe_qwen38("mlx", "q4", None, Some(32.0))
+        utility::admit_tiered_describer("mlx", qwen38, "q4", None, Some(32.0))
             .admitted()
             .is_some()
     );
     assert!(
-        utility::admit_batch_describe_qwen38("mlx", "q4", Some(40.0), Some(32.0))
+        utility::admit_tiered_describer("mlx", qwen38, "q4", Some(40.0), Some(32.0))
             .refusal()
             .is_some()
     );
@@ -3015,4 +3016,40 @@ fn sw7054_ap9_mig2_dead_full_finetune_deleted_and_api_uses_unified_admission() {
         api_train.contains("admission::training::admit_iris_training_api"),
         "apps/rust-api/src/training.rs must route Iris training preflight through admission::training"
     );
+}
+
+/// Each tiered describer's admission is recorded under its own route and load stage: a Qwen4
+/// refusal never carries Qwen3.8's labels, and Qwen3.8 keeps the ones it had.
+#[test]
+fn tiered_describer_admissions_record_their_own_route_labels() {
+    use sceneworks_core::dataset_batch_describe::{QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER};
+    for (describer, route_id, stage_id) in [
+        (
+            &QWEN38_27B_DESCRIBER,
+            "qwen38_27b_describer",
+            "qwen38_describer_load",
+        ),
+        (
+            &QWEN4_35B_A3B_DESCRIBER,
+            "qwen4_35b_a3b_describer",
+            "qwen4_describer_load",
+        ),
+    ] {
+        let refused =
+            utility::admit_tiered_describer("candle", describer, "bf16", Some(40.0), Some(32.0));
+        let refusal = refused.refusal().expect("an over-budget tier is refused");
+        assert_eq!(refusal.binding_phase, stage_id);
+        assert!(
+            refusal
+                .message
+                .starts_with(&format!("{route_id} (bf16) refused")),
+            "{}",
+            refusal.message
+        );
+        let admitted =
+            utility::admit_tiered_describer("candle", describer, "q4", Some(20.0), Some(32.0));
+        let plan = admitted.admitted().expect("a tier that fits is admitted");
+        assert_eq!(plan.route_id, route_id);
+        assert_eq!(plan.binding_stage_id, stage_id);
+    }
 }

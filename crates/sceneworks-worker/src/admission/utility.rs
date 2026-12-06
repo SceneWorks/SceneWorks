@@ -8,8 +8,8 @@
 //! - Iris-3B Monocular Depth (`depth_jobs.rs`, `AdmissionRouteFamily::IrisDepth`).
 //! - DLSS 5 (`dlss5_jobs.rs`, `AdmissionRouteFamily::Dlss5`).
 //! - StarVector (`vector_admission.rs`, `AdmissionRouteFamily::VectorStarVector`).
-//! - Dataset Batch Describe Qwen3.8 (`batch_describe_jobs.rs`,
-//!   `AdmissionRouteFamily::DatasetBatchDescribeQwen38`).
+//! - Dataset Batch Describe on every tiered describer (`batch_describe_jobs.rs`,
+//!   `AdmissionRouteFamily::DatasetBatchDescribeQwen38`), labelled per describer.
 //! - RefMod Create & Batch (`refmod_engine.rs`, `AdmissionRouteFamily::RefModExtractAndBatch`,
 //!   separating discrete `DeviceVram` and `HostRam`).
 
@@ -17,6 +17,10 @@ use gen_core::{MemoryCacheState, MemoryStrategy};
 use sceneworks_core::admission::{
     AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRouteFamily, BudgetDomain,
     BudgetUnavailable, DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+};
+
+use sceneworks_core::dataset_batch_describe::{
+    TieredDescriber, QWEN38_27B_DESCRIBER_MODEL_ID, QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
 };
 
 use super::budget::gib_to_bytes_rounded;
@@ -312,14 +316,52 @@ pub fn starvector_contract_refusal(
         .with_reason_code(reason_code)
 }
 
-/// Admit Dataset Batch Describe Qwen3.8 through [`AdmissionPipeline`]
-/// (`AdmissionRouteFamily::DatasetBatchDescribeQwen38`, admits unpriced and probe-unavailable).
-pub fn admit_batch_describe_qwen38(
+/// The labels a tiered describer's admission records: its route id, its load stage (a refusal's
+/// `binding_phase`), and the reason code and detail of an unavailable budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DescriberAdmissionLabels {
+    pub route_id: &'static str,
+    pub stage_id: &'static str,
+    pub budget_unavailable_code: &'static str,
+    pub budget_unavailable_detail: &'static str,
+}
+
+/// The admission labels of `describer`. A describer without its own row is labelled by its catalog
+/// id.
+pub fn describer_admission_labels(describer: &TieredDescriber) -> DescriberAdmissionLabels {
+    match describer.model_id {
+        QWEN38_27B_DESCRIBER_MODEL_ID => DescriberAdmissionLabels {
+            route_id: "qwen38_27b_describer",
+            stage_id: "qwen38_describer_load",
+            budget_unavailable_code: "qwen38_budget_unavailable",
+            budget_unavailable_detail: "Qwen3.8 describer memory budget is unavailable",
+        },
+        QWEN4_35B_A3B_DESCRIBER_MODEL_ID => DescriberAdmissionLabels {
+            route_id: "qwen4_35b_a3b_describer",
+            stage_id: "qwen4_describer_load",
+            budget_unavailable_code: "qwen4_budget_unavailable",
+            budget_unavailable_detail: "Qwen4 describer memory budget is unavailable",
+        },
+        model_id => DescriberAdmissionLabels {
+            route_id: model_id,
+            stage_id: "tiered_describer_load",
+            budget_unavailable_code: "tiered_describer_budget_unavailable",
+            budget_unavailable_detail: "Tiered describer memory budget is unavailable",
+        },
+    }
+}
+
+/// Admit Dataset Batch Describe on a tiered describer through [`AdmissionPipeline`]
+/// (`AdmissionRouteFamily::DatasetBatchDescribeQwen38`, admits unpriced and probe-unavailable),
+/// recorded under the describer's own [labels](describer_admission_labels).
+pub fn admit_tiered_describer(
     backend: &'static str,
+    describer: &TieredDescriber,
     tier: &str,
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
 ) -> AdmissionDecision {
+    let labels = describer_admission_labels(describer);
     let domain = if backend == "mlx" {
         BudgetDomain::UnifiedMemory
     } else {
@@ -342,8 +384,8 @@ pub fn admit_batch_describe_qwen38(
             EvidenceBasis::Floor,
             Err(BudgetUnavailable::new(
                 domain,
-                "qwen38_budget_unavailable",
-                "Qwen3.8 describer memory budget is unavailable",
+                labels.budget_unavailable_code,
+                labels.budget_unavailable_detail,
             )),
         ),
         (None, Some(avail)) => (
@@ -359,8 +401,8 @@ pub fn admit_batch_describe_qwen38(
             EvidenceBasis::Unpriced,
             Err(BudgetUnavailable::new(
                 domain,
-                "qwen38_budget_unavailable",
-                "Qwen3.8 describer memory budget is unavailable",
+                labels.budget_unavailable_code,
+                labels.budget_unavailable_detail,
             )),
         ),
     };
@@ -368,10 +410,10 @@ pub fn admit_batch_describe_qwen38(
     admit_single_stage_bytes(
         AdmissionRouteFamily::DatasetBatchDescribeQwen38,
         AdmissionPhase::Plan,
-        "qwen38_27b_describer",
+        labels.route_id,
         backend,
         tier,
-        "qwen38_describer_load",
+        labels.stage_id,
         domain,
         needed_bytes,
         evidence_basis,

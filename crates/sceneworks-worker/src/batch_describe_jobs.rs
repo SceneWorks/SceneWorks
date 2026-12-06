@@ -331,8 +331,9 @@ pub(crate) fn describer_fit_refusal(
         "candle"
     };
     let decision = crate::admission::with_refusal_message(
-        crate::admission::utility::admit_batch_describe_qwen38(
+        crate::admission::utility::admit_tiered_describer(
             backend,
+            describer,
             tier,
             needed_gb,
             available_gb,
