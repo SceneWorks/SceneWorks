@@ -4307,15 +4307,20 @@ mod ffmpeg_cleanup_error_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn local_cancel_reaps_the_child_while_the_worker_api_is_unresponsive() {
-        let _env = crate::test_env::isolate_hf_cache();
         let scratch = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut settings = crate::test_env::offline_settings();
         settings.data_dir = scratch.path().join("data");
+        let _cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            settings.data_dir.clone(),
+            scratch.path().join("hub"),
+        );
         settings.api_url = format!("http://{}", listener.local_addr().unwrap());
         // Holding an unanswered connection allows the API heartbeat to remain pending.
+        let (connected, contact) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             let _socket = listener.accept().await.unwrap();
+            let _ = connected.send(());
             std::future::pending::<()>().await;
         });
         let api = ApiClient::new(&settings);
@@ -4336,6 +4341,7 @@ mod ffmpeg_cleanup_error_tests {
         );
         let stop = async {
             let pid = tokio::time::timeout(Duration::from_secs(2), async {
+                contact.await.unwrap();
                 loop {
                     if let Some(pid) = std::fs::read_to_string(&pid_file)
                         .ok()
