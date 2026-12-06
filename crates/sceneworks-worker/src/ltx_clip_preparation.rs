@@ -5,10 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::converters::ltx::training as native;
-#[cfg(target_os = "macos")]
-use runtime_macos::converters::ltx::training as native;
 use sceneworks_core::{
     contracts::{JobSnapshot, JobStatus, ProgressStage},
     hashing::sha256_digest_from_hex,
@@ -24,6 +20,7 @@ use crate::{
     api_client::ApiClient,
     error::{WorkerError, WorkerResult},
     image_jobs::backend_label,
+    inference_runtime::converters::ltx::training as native,
     media_jobs::{run_ffmpeg, FfmpegContext},
     paths::resolve_dataset_item_path,
     progress::{no_cancel_ack, run_blocking_with_heartbeat, update_job},
