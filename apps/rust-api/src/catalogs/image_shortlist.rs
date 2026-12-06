@@ -11,6 +11,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use sceneworks_core::catalog_image_fetch::verify_catalog_image_bytes;
 use sceneworks_core::catalog_local_sources::{
     require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind, LOCAL_IMAGE_SOURCE_KIND,
 };
@@ -22,7 +23,6 @@ use sceneworks_core::training_store::{
     validate_protected_dataset_destination, CaptionInput, ExternalTrainingDatasetItemInput,
     TrainingDatasetCreateInput, TrainingDatasetItemInput,
 };
-use sceneworks_worker::catalog_image_fetch::verify_catalog_image_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
