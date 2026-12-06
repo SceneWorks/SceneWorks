@@ -2694,6 +2694,8 @@ fn run_prepared_video_generation_with_receipts(
                     "candle"
                 },
                 predicted_peak_bytes: ctx.predicted_peak_bytes,
+                minimum_bytes: None,
+                minimum_basis: None,
             }),
         }),
         // Either channel count is the same contract violation. `ImagesRgba` (sc-24111) is
@@ -3255,6 +3257,26 @@ pub(super) async fn generate_video_using(
     // Bind fitted curves to the same request mode `VideoRequest::from_payload` resolves. The
     // promoted LTX curve is T2V; every other mode falls back until its own curve exists.
     let admission_mode = sceneworks_core::video_request::payload_video_mode(&job.payload);
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
+    let has_payload_loras = job
+        .payload
+        .get("loras")
+        .and_then(Value::as_array)
+        .is_some_and(|loras| !loras.is_empty());
+    let payload_overlay_bytes =
+        sceneworks_core::admission::extract_payload_overlay_bytes(&job.payload);
+    let admission_overlay_bytes = if payload_overlay_bytes > 0 {
+        payload_overlay_bytes
+    } else if has_payload_loras {
+        gen_core::adapter_stack_resident_bytes(
+            &input.adapters,
+            gen_core::AdapterResidencyMode::Additive,
+        )
+        .unwrap_or(0)
+    } else {
+        0
+    };
     // No closure lookup here (sc-22738): a packaged curve or anchor matches this request on its
     // identity alone, whether or not the provider's compile closure has moved since capture.
 
@@ -3298,6 +3320,9 @@ pub(super) async fn generate_video_using(
             .clone()
             .map(|experts| (experts, input.model_dir.clone()));
         let fit_gpu = settings.gpu_id.clone();
+        let warning_api = api.clone();
+        let warning_settings = settings.clone();
+        let warning_job_id = job.id.clone();
         let host_probe_runtime = tokio::runtime::Handle::current();
         crate::load_progress::spawn(async move {
             let mut spec = video_load_spec(&input);
@@ -3708,14 +3733,21 @@ pub(super) async fn generate_video_using(
                     fps: input.fps,
                     runtime: None,
                     headroom_bytes: spec_headroom_bytes,
+                    overlay_bytes: admission_overlay_bytes,
+                    manifest_entry: (!admission_manifest_entry.is_empty())
+                        .then_some(&admission_manifest_entry),
+                    exact_replay_pinned,
                 };
                 // Evidence is the preflight: an unsupported request stays direct generation without
                 // attempting a platform memory probe that could fail independently of admission.
-                let admission_runtime = if sparse_bound.is_some()
+                let resolved_minimum =
+                    crate::video_admission::resolve_video_request_minimum(&admission_inputs);
+                let packaged_or_sparse = sparse_bound.is_some()
                     || crate::video_admission::packaged_video_evidence_covers_request(
                         generator,
                         &admission_inputs,
-                    ) {
+                    );
+                let admission_runtime = if packaged_or_sparse {
                     crate::video_admission::live_video_runtime_state(
                         engine_id,
                         cache_state,
@@ -3723,6 +3755,16 @@ pub(super) async fn generate_video_using(
                         provider_resident_bytes,
                         generator.retained_weight_bytes(),
                     )?
+                } else if resolved_minimum.is_some() {
+                    crate::video_admission::live_video_runtime_state(
+                        engine_id,
+                        cache_state,
+                        load_policy,
+                        provider_resident_bytes,
+                        generator.retained_weight_bytes(),
+                    )
+                    .ok()
+                    .flatten()
                 } else {
                     None
                 };
@@ -3803,7 +3845,16 @@ pub(super) async fn generate_video_using(
                         crate::video_admission::admit_video_host_bytes(needed, available)?;
                     }
                 }
+                let run_memory_warning = outcome.memory_warning.clone();
                 let context = apply_video_admission_outcome(&mut request, outcome)?;
+                if let Some(warning) = run_memory_warning {
+                    host_probe_runtime.block_on(crate::progress::report_memory_warning(
+                        &warning_api,
+                        &warning_settings,
+                        &warning_job_id,
+                        &warning,
+                    ));
+                }
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 let proof_observation_error = std::cell::RefCell::new(None);
                 let mut on_progress = |progress: Progress| {
@@ -3849,10 +3900,31 @@ pub(super) async fn generate_video_using(
                         receipt_scope,
                     )
                 };
-                let result = match &plural_fit {
+                let mut result = match &plural_fit {
                     Some(fit) => fit.with_execution(generate),
                     None => generate(),
                 };
+                if let (Ok(ref mut decoded), Some(ref min)) = (&mut result, &resolved_minimum) {
+                    match &mut decoded.memory_decision {
+                        Some(stamp) => {
+                            stamp.minimum_bytes = Some(min.minimum_bytes);
+                            stamp.minimum_basis = Some(min.basis);
+                        }
+                        None => {
+                            decoded.memory_decision = Some(super::VideoMemoryDecisionStamp {
+                                strategy: gen_core::MemoryStrategy::Resident,
+                                backend: if cfg!(target_os = "macos") {
+                                    "mlx"
+                                } else {
+                                    "candle"
+                                },
+                                predicted_peak_bytes: min.minimum_bytes,
+                                minimum_bytes: Some(min.minimum_bytes),
+                                minimum_basis: Some(min.basis),
+                            });
+                        }
+                    }
+                }
                 let mut primary_checkpoint_facts = None;
                 let mut low_checkpoint_facts = None;
                 let mut same_codec_experts = false;

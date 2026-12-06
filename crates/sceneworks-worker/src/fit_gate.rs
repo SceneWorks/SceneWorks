@@ -254,8 +254,11 @@ pub(crate) const SVD_VALIDATED_VRAM_GB: f64 = 32.0;
 ///
 /// The real run reached 17.521 GiB in the UNet stage. Rounding that observation up to 18 GB avoids
 /// claiming the validated tuple can run on a 16 GB card while leaving room for cards between the
-/// measured peak and the 32 GB validation card.
-pub(crate) const SVD_VALIDATED_PROFILE_MIN_VRAM_GB: f64 = 18.0;
+/// measured peak and the 32 GB validation card. Kept strictly as an input of today's SVD refusal
+/// rule (`E10`); re-exported from [`sceneworks_core::admission::SVD_VALIDATED_PROFILE_MIN_VRAM_GB`]
+/// so the core pre-guard seam and worker refusal rule never drift.
+pub(crate) const SVD_VALIDATED_PROFILE_MIN_VRAM_GB: f64 =
+    sceneworks_core::admission::SVD_VALIDATED_PROFILE_MIN_VRAM_GB;
 
 /// Whether a request on a 32 GB-or-smaller card crosses the real-hardware boundary established by
 /// sc-14625: 1024x576, 25 frames, decode chunk 8, and 25 steps.

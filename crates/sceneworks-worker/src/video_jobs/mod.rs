@@ -144,6 +144,8 @@ struct VideoMemoryDecisionStamp {
     strategy: gen_core::MemoryStrategy,
     backend: &'static str,
     predicted_peak_bytes: u64,
+    minimum_bytes: Option<u64>,
+    minimum_basis: Option<sceneworks_core::admission::EvidenceBasis>,
 }
 
 struct DecodedVideo {
@@ -1301,12 +1303,14 @@ fn record_video_memory_decision(
     decision: Option<&VideoMemoryDecisionStamp>,
 ) -> Value {
     if let (Some(raw), Some(stamp)) = (raw_settings.as_object_mut(), decision) {
-        sceneworks_core::admission::stamp_memory_strategy_rung(
+        sceneworks_core::admission::stamp_memory_strategy_rung_with_minimum(
             raw,
             stamp.strategy,
             stamp.backend,
             None,
             Some(stamp.predicted_peak_bytes),
+            stamp.minimum_bytes,
+            stamp.minimum_basis,
         );
     }
     raw_settings

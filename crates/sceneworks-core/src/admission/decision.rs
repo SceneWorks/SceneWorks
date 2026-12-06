@@ -785,6 +785,29 @@ pub fn stamp_memory_strategy_rung(
     tier: Option<&str>,
     predicted_peak_bytes: Option<u64>,
 ) {
+    stamp_memory_strategy_rung_with_minimum(
+        target,
+        strategy,
+        backend,
+        tier,
+        predicted_peak_bytes,
+        None,
+        None,
+    );
+}
+
+/// Stamp a route-selected [`MemoryStrategy`] rung together with the computed minimum and evidence
+/// basis into `advanced.memoryStrategy` (or `rawAdapterSettings.memoryStrategy`) through the
+/// single canonical stamp writer (`ADM-5`, `OPT-8`, `E5`, `SW-7420`).
+pub fn stamp_memory_strategy_rung_with_minimum(
+    target: &mut JsonObject,
+    strategy: MemoryStrategy,
+    backend: &str,
+    tier: Option<&str>,
+    predicted_peak_bytes: Option<u64>,
+    minimum_bytes: Option<u64>,
+    minimum_basis: Option<EvidenceBasis>,
+) {
     let mut obj = JsonObject::new();
     obj.insert(
         "rung".to_owned(),
@@ -796,6 +819,15 @@ pub fn stamp_memory_strategy_rung(
     }
     if let Some(peak) = predicted_peak_bytes {
         obj.insert("pricedPeakBytes".to_owned(), json!(peak));
+    }
+    if let Some(minimum_bytes) = minimum_bytes {
+        obj.insert("minimumBytes".to_owned(), json!(minimum_bytes));
+    }
+    if let Some(minimum_basis) = minimum_basis {
+        obj.insert(
+            "minimumBasis".to_owned(),
+            Value::String(minimum_basis.as_key().to_owned()),
+        );
     }
     write_memory_strategy_value(target, Value::Object(obj));
 }

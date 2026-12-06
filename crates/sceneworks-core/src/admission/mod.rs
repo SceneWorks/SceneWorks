@@ -27,9 +27,9 @@ pub use budget::{
     MarginPolicy, MemoryBudgetSnapshot,
 };
 pub use decision::{
-    memory_decision_rung, stamp_memory_decision, stamp_memory_strategy_rung, AdmissionDecision,
-    AdmissionRefusal, AdmissionRequest, AdmittedPlan, MemoryWarning, MemoryWarningPhase,
-    MEMORY_STRATEGY_KEY,
+    memory_decision_rung, stamp_memory_decision, stamp_memory_strategy_rung,
+    stamp_memory_strategy_rung_with_minimum, AdmissionDecision, AdmissionRefusal, AdmissionRequest,
+    AdmittedPlan, MemoryWarning, MemoryWarningPhase, MEMORY_STRATEGY_KEY,
 };
 pub use features::{
     discover_equivalent_candidates, parse_strategy_rung_key, strategy_rung_key, CandidateFeature,
@@ -39,12 +39,16 @@ pub use minimum::{
     compute_training_resident_peak_bytes, evaluate_pre_guard_minimum,
     evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
     evaluate_submit_capacity_with_minimum, extract_llm_vlm_scale_request,
-    find_llm_vlm_manifest_entry, llm_vlm_catalog_floor_gb, llm_vlm_catalog_floor_gb_from_entry,
-    resolve_llm_vlm_target, ComputedMinimum, HostCapacity, ImageMinimumProvider,
-    IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider, LlmVlmTarget,
-    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
-    MinimumResolution, PreGuardDecision, PreGuardRefusalEligibility, RefusalRuleContext,
-    RefusalRuleProvider, SubmitCapacityDecision, TrainingMinimumProvider,
+    extract_payload_overlay_bytes, find_llm_vlm_manifest_entry, llm_vlm_catalog_floor_gb,
+    llm_vlm_catalog_floor_gb_from_entry, payload_has_exact_replay_memory_pin,
+    resolve_llm_vlm_target, resolve_video_minimum_from_store,
+    resolve_video_minimum_from_store_with_manifest, ComputedMinimum, HostCapacity,
+    ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider,
+    LlmVlmTarget, MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry,
+    MinimumReserveRule, MinimumResolution, PreGuardDecision, PreGuardRefusalEligibility,
+    RefusalRuleContext, RefusalRuleProvider, ResolvedVideoAnchorMinimum, SubmitCapacityDecision,
+    TrainingMinimumProvider, VideoMinimumProvider, VideoMinimumQuery,
+    SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{

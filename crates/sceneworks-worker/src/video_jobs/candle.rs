@@ -11,8 +11,9 @@ use super::{
         LTX_BUNDLE_PRE_BF16_REVISION, LTX_BUNDLE_REPO, LTX_BUNDLE_REVISION,
     },
     mochi::{
-        ensure_mochi_bf16_present, ensure_mochi_q8_present, mochi_precheck_dir, mochi_tier_quant,
-        mochi_vram_precheck, resolve_mochi_model_dir, validate_mochi_mode, MOCHI_REPO,
+        ensure_mochi_bf16_present, ensure_mochi_q8_present, mochi_precheck_dir,
+        mochi_tier_label_for_dir, mochi_tier_quant, mochi_vram_precheck_with_replay_pin,
+        resolve_mochi_model_dir, validate_mochi_mode, MOCHI_REPO,
     },
     scail2::{scail2_engine_video_mode, scail2_raw_settings, SCAIL2_REPO, SCAIL2_REVISION},
     svd::{resolved_svd_f32, resolved_svd_i32, svd_raw_settings, svd_steps, SVD_REPO},
@@ -641,7 +642,27 @@ pub(super) fn svd_vram_preflight(
     let decode_chunk_size =
         resolved_svd_i32(request, "decodeChunkSize", "decodeChunkSize", 8, 1, 64) as u32;
     let steps = svd_steps(request);
-    match crate::vram_gate::svd_fit_error(
+    let mut pin_payload = sceneworks_core::contracts::JsonObject::new();
+    pin_payload.insert(
+        "advanced".to_owned(),
+        Value::Object(request.advanced.clone()),
+    );
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&pin_payload);
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "svd",
+        "candle",
+        "fp16",
+        request.width,
+        request.height,
+        frames,
+        "image_to_video",
+        None,
+        None,
+        0,
+        exact_replay_pinned,
+    );
+    match crate::vram_gate::svd_fit_error_with_minimum(
         frames,
         decode_chunk_size,
         steps,
@@ -649,6 +670,7 @@ pub(super) fn svd_vram_preflight(
         request.height,
         gpu_id,
         budget,
+        minimum.as_ref(),
     ) {
         Some(error) => Err(error),
         None => Ok(SvdVramPreflight {
@@ -728,7 +750,7 @@ pub(super) struct MochiVramPreflight {
 ///
 /// `budget` arrives resolved so this stays free of the GPU probe and is unit-testable without CUDA. No
 /// budget signal ⇒ admits. `Err` is the actionable pre-denoise rejection.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn mochi_vram_preflight(
     model_label: &str,
     tier_dir: &Path,
@@ -738,7 +760,45 @@ pub(super) fn mochi_vram_preflight(
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
 ) -> WorkerResult<MochiVramPreflight> {
-    match crate::vram_gate::mochi_fit_error(
+    mochi_vram_preflight_with_replay_pin(
+        model_label,
+        tier_dir,
+        frames,
+        width,
+        height,
+        gpu_id,
+        budget,
+        false,
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mochi_vram_preflight_with_replay_pin(
+    model_label: &str,
+    tier_dir: &Path,
+    frames: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<crate::vram_gate::VramBudget>,
+    exact_replay_pinned: bool,
+) -> WorkerResult<MochiVramPreflight> {
+    let tier = mochi_tier_label_for_dir(tier_dir);
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "mochi_1",
+        "candle",
+        tier,
+        width,
+        height,
+        frames,
+        "text_to_video",
+        None,
+        None,
+        0,
+        exact_replay_pinned,
+    );
+    match crate::vram_gate::mochi_fit_error_with_minimum(
         model_label,
         crate::mlx_fit_gate::mochi_resident_bytes(tier_dir),
         frames,
@@ -746,6 +806,7 @@ pub(super) fn mochi_vram_preflight(
         height,
         gpu_id,
         budget,
+        minimum.as_ref(),
     ) {
         Some(error) => Err(error),
         None => Ok(MochiVramPreflight {
@@ -812,6 +873,7 @@ pub(super) fn candle_video_offload_policy(engine_id: &str) -> OffloadPolicy {
 /// `budget` arrives resolved so this stays free of the GPU probe and is unit-testable without CUDA. No
 /// budget signal (or an exempt engine) ⇒ admits. `Err` is the actionable pre-load rejection.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn wan_vram_preflight(
     engine_id: &str,
     manifest_entry: &JsonObject,
@@ -828,10 +890,12 @@ pub(super) fn wan_vram_preflight(
         0,
         gpu_id,
         budget,
+        None,
     )
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
 fn wan_vram_preflight_with_adapter_bytes(
     engine_id: &str,
     manifest_entry: &JsonObject,
@@ -840,8 +904,9 @@ fn wan_vram_preflight_with_adapter_bytes(
     adapter_bytes: u64,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<PathBuf> {
-    match crate::vram_gate::wan_video_fit_error_with_adapter_bytes(
+    match crate::vram_gate::wan_video_fit_error_with_adapter_bytes_and_minimum(
         engine_id,
         manifest_entry,
         tier_key,
@@ -849,6 +914,7 @@ fn wan_vram_preflight_with_adapter_bytes(
         adapter_bytes,
         gpu_id,
         budget,
+        minimum,
     ) {
         Some(error) => Err(error),
         None => Ok(model_dir),
@@ -941,6 +1007,7 @@ fn vace_fun_cold_load_admission(
     model_dir: PathBuf,
     adapters: &[AdapterSpec],
     gpu_id: &str,
+    minimum: Option<crate::admission::ComputedMinimum>,
 ) -> WorkerResult<crate::generator_cache::GeneratorColdLoadAdmission> {
     let adapter_stage_bytes = vace_fun_adapter_stage_bytes(adapters)?;
     let gpu_id = gpu_id.to_owned();
@@ -958,11 +1025,12 @@ fn vace_fun_cold_load_admission(
                             .to_owned(),
                     )
                 })?;
-            match crate::vram_gate::video_weights_fit_error(
+            match crate::vram_gate::video_weights_fit_error_with_minimum(
                 "wan2_2_vace_fun_14b",
                 weight_bytes,
                 &gpu_id,
                 Some(budget),
+                minimum.as_ref(),
             ) {
                 Some(error) => Err(error),
                 None => Ok(()),
@@ -1036,11 +1104,16 @@ async fn admit_candle_ltx(
     engine_id: &'static str,
     bytes: u64,
     settings: &Settings,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<()> {
     let budget = candle_video_vram_budget(settings).await;
-    if let Some(error) =
-        crate::vram_gate::video_weights_fit_error(engine_id, bytes, &settings.gpu_id, budget)
-    {
+    if let Some(error) = crate::vram_gate::video_weights_fit_error_with_minimum(
+        engine_id,
+        bytes,
+        &settings.gpu_id,
+        budget,
+        minimum,
+    ) {
         return Err(error);
     }
     Ok(())
@@ -1101,6 +1174,7 @@ pub(super) fn scail2_cold_load_plan(
     resolved: ResolvedCandleScail2Model,
     adapter_bytes: u64,
     gpu_id: &str,
+    minimum: Option<crate::admission::ComputedMinimum>,
 ) -> Scail2ColdLoadPlan {
     let manifest_entry = manifest_entry.clone();
     let gpu_id = gpu_id.to_owned();
@@ -1110,12 +1184,13 @@ pub(super) fn scail2_cold_load_plan(
         // dropped. The helper owns a private bounded runtime, so it cannot deadlock the async worker
         // that is awaiting this cache job, and it deliberately bypasses the heartbeat's stale cache.
         let budget = crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id).ok();
-        match crate::vram_gate::scail2_video_fit_error_with_adapter_bytes(
+        match crate::vram_gate::scail2_video_fit_error_with_adapter_bytes_and_minimum(
             &manifest_entry,
             tier_key,
             adapter_bytes,
             &gpu_id,
             budget,
+            minimum.as_ref(),
         ) {
             Some(error) => Err(error),
             None => Ok(()),
@@ -1270,7 +1345,9 @@ pub(super) async fn prepare_candle_video_route(
         // MUST stay ahead of the fetches: that ordering IS the story. Below this point the user has
         // already paid ~13-20 GiB for an answer that was knowable here. Pinned by
         // `generate_candle_video_using_refuses_before_paying_for_the_tier_download`.
-        mochi_vram_precheck(
+        let exact_replay_pinned =
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
+        mochi_vram_precheck_with_replay_pin(
             &request.model,
             engine_id,
             mochi_precheck_dir(settings, request).as_deref(),
@@ -1279,6 +1356,7 @@ pub(super) async fn prepare_candle_video_route(
             request.height,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?;
         ensure_mochi_q8_present(api, settings, job, request).await?;
         ensure_mochi_bf16_present(api, settings, job, request).await?;
@@ -1368,11 +1446,13 @@ pub(super) async fn prepare_candle_video_route(
             request.model
         )));
     }
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
     let (model_dir, wan_quant) = if is_mochi {
         // `resolve_mochi_model_dir` already returned the TIER dir. The VRAM fit gate (sc-12306) runs
         // here, and the quant marker comes back OUT of it — see `mochi_vram_preflight` for why the
         // marker is bundled into the gated return rather than read alongside a free-standing check.
-        let MochiVramPreflight { quant } = mochi_vram_preflight(
+        let MochiVramPreflight { quant } = mochi_vram_preflight_with_replay_pin(
             engine_id,
             &snapshot_dir,
             frames,
@@ -1380,6 +1460,7 @@ pub(super) async fn prepare_candle_video_route(
             request.height,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?;
         (snapshot_dir, quant)
     } else if let Some((dir, quant)) = ltx_tier {
@@ -1397,13 +1478,29 @@ pub(super) async fn prepare_candle_video_route(
         // card that cannot fit the job is refused without first paying for the Lightning fetch. A no-op
         // for `ltx`/`svd`, which are exempt from THIS Wan gate — SVD already passed its bespoke
         // frame-aware hardware-class preflight above; see `vram_gate::wan_weight_components`.
-        let dir = wan_vram_preflight(
+        let tier_key = candle_wan_tier_key(quant);
+        let wan_minimum = crate::admission::video::compute_video_minimum_for_request(
+            &request.model,
+            "candle",
+            tier_key,
+            request.width,
+            request.height,
+            frames,
+            &request.mode,
+            None,
+            None,
+            0,
+            exact_replay_pinned,
+        );
+        let dir = wan_vram_preflight_with_adapter_bytes(
             engine_id,
             &request.model_manifest_entry,
-            candle_wan_tier_key(quant),
+            tier_key,
             dir,
+            0,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            wan_minimum.as_ref(),
         )?;
         (dir, quant)
     };
@@ -1590,6 +1687,19 @@ async fn execute_candle_registry_video_route(
             tier_key,
         )?;
         if user_adapter_bytes > 0 {
+            let wan_minimum = crate::admission::video::compute_video_minimum_for_request(
+                &request.model,
+                "candle",
+                tier_key,
+                request.width,
+                request.height,
+                frames,
+                &request.mode,
+                None,
+                None,
+                user_adapter_bytes,
+                exact_replay_pinned,
+            );
             // Final pre-load gate: keep the early base-only check above so a hopeless card still avoids
             // downloads, then re-read live VRAM after adapters resolve and charge their exact residual.
             model_dir = wan_vram_preflight_with_adapter_bytes(
@@ -1600,6 +1710,7 @@ async fn execute_candle_registry_video_route(
                 user_adapter_bytes,
                 &settings.gpu_id,
                 candle_video_vram_budget(settings).await,
+                wan_minimum.as_ref(),
             )?;
         }
     }
@@ -1688,7 +1799,27 @@ async fn execute_candle_registry_video_route(
         // one-shot cold-load admission closure, which is `Send` but intentionally not `Sync`; an
         // async helper taking `&VideoGenInput` would therefore make the worker loop future non-`Send`.
         let resident_bytes = ltx_resident_weight_bytes(&input)?;
-        admit_candle_ltx(input.engine_id, resident_bytes, settings).await?;
+        let ltx_tier_key = candle_wan_tier_key(input.quant);
+        let ltx_minimum = crate::admission::video::compute_video_minimum_for_request(
+            &request.model,
+            "candle",
+            ltx_tier_key,
+            input.width,
+            input.height,
+            input.frames,
+            &request.mode,
+            input.memory_transformer_variant,
+            input.memory_decoder,
+            0,
+            exact_replay_pinned,
+        );
+        admit_candle_ltx(
+            input.engine_id,
+            resident_bytes,
+            settings,
+            ltx_minimum.as_ref(),
+        )
+        .await?;
     }
     let raw_settings = candle_video_raw_settings(request, &repo);
     let decoded = generate_video_using(
@@ -1813,11 +1944,25 @@ fn comfyui_wan_admission_bytes(paths: &ComfyuiWanPaths) -> u64 {
 /// Sequential expert swapping is explicit at the load seam below, but a 24–32 GB card must not admit
 /// a pair whose on-disk weights alone already exceed its live budget.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn comfyui_wan_vram_preflight(
     paths: ComfyuiWanPaths,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
 ) -> WorkerResult<ComfyuiWanPaths> {
+    comfyui_wan_vram_preflight_with_minimum(paths, gpu_id, budget, None)
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn comfyui_wan_vram_preflight_with_minimum(
+    paths: ComfyuiWanPaths,
+    gpu_id: &str,
+    budget: Option<crate::vram_gate::VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<ComfyuiWanPaths> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return Ok(paths);
+    }
     let Some(budget) = budget else {
         return Ok(paths);
     };
@@ -2148,10 +2293,16 @@ pub(super) async fn generate_candle_wan_comfyui(
         )
     })?;
     // Admission happens before `generate_video` reaches the uncached external-expert load.
-    let paths = comfyui_wan_vram_preflight(
+    let comfyui_minimum = crate::admission::video::compute_video_minimum_for_payload(
+        &job.job_type,
+        &job.payload,
+        "candle",
+    );
+    let paths = comfyui_wan_vram_preflight_with_minimum(
         paths,
         &settings.gpu_id,
         candle_video_vram_budget(settings).await,
+        comfyui_minimum.as_ref(),
     )?;
     let input = VideoGenInput {
         engine_id: WAN_COMFYUI_T2V_ENGINE,
@@ -2619,6 +2770,19 @@ pub(super) async fn generate_candle_scail2(
                     "SCAIL-2 cannot determine the size of the requested adapter stack.".to_owned(),
                 )
             })?;
+    let scail2_minimum = crate::admission::video::compute_video_minimum_for_request(
+        &request.model,
+        "candle",
+        resolved.tier.key(),
+        request.width,
+        request.height,
+        wan_frame_count(request.raw_frame_count()),
+        &request.mode,
+        None,
+        None,
+        adapter_bytes,
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+    );
     let Scail2ColdLoadPlan {
         model_dir,
         quant,
@@ -2628,6 +2792,7 @@ pub(super) async fn generate_candle_scail2(
         resolved,
         adapter_bytes,
         &settings.gpu_id,
+        scail2_minimum,
     );
     let negative_prompt = non_empty_negative_prompt(request);
     let conditioning =
@@ -2809,6 +2974,19 @@ pub(super) async fn generate_candle_scail2_replace(
                     "SCAIL-2 cannot determine the size of the requested adapter stack.".to_owned(),
                 )
             })?;
+    let scail2_minimum = crate::admission::video::compute_video_minimum_for_request(
+        &request.model,
+        "candle",
+        resolved.tier.key(),
+        request.width,
+        request.height,
+        wan_frame_count(request.raw_frame_count()),
+        &request.mode,
+        None,
+        None,
+        adapter_bytes,
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+    );
     let Scail2ColdLoadPlan {
         model_dir,
         quant,
@@ -2818,6 +2996,7 @@ pub(super) async fn generate_candle_scail2_replace(
         resolved,
         adapter_bytes,
         &settings.gpu_id,
+        scail2_minimum,
     );
     let negative_prompt = non_empty_negative_prompt(request);
     let (conditioning, status) =
@@ -3004,10 +3183,25 @@ async fn generate_candle_wan_vace_engine(
     )?;
     let negative_prompt = non_empty_negative_prompt(request);
     let cold_load_admission = if engine_id == "wan2_2_vace_fun_14b" {
+        let adapter_stage_bytes = vace_fun_adapter_stage_bytes(&adapters)?;
+        let vace_minimum = crate::admission::video::compute_video_minimum_for_request(
+            &request.model,
+            "candle",
+            "bf16",
+            request.width,
+            request.height,
+            wan_frame_count(request.raw_frame_count()),
+            &request.mode,
+            None,
+            None,
+            adapter_stage_bytes,
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+        );
         Some(vace_fun_cold_load_admission(
             model_dir.clone(),
             &adapters,
             &settings.gpu_id,
+            vace_minimum,
         )?)
     } else {
         None

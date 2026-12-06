@@ -85,6 +85,9 @@ fn admit_video_fixture(
                 provider_resident_bytes: resident,
             }),
             headroom_bytes: 0,
+            overlay_bytes: 0,
+            manifest_entry: None,
+            exact_replay_pinned: false,
         },
     )
 }
@@ -2459,6 +2462,7 @@ fn production_admission_handoff_drives_provider_safety_and_lifecycle() {
                 gen_core::MemoryStrategy::BoundedDecode,
             )),
             refusal: None,
+            memory_warning: None,
         },
     )
     .expect("selected admission reaches the loaded input");

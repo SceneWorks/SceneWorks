@@ -21,9 +21,10 @@ use crate::loop_utility;
 use crate::memory_anchor::{
     gib_to_bytes, inference_canvas, AnchorBackend, MemoryAnchorStore, ModelQuantKey,
     OptimizedImageScaleRequest, OptimizedLlmVlmScaleRequest, OptimizedTrainingScaleRequest,
-    TrainingAnchorKey, TrainingAnchorMode, DEDICATED_VRAM_ALLOCATOR_SLACK_GB,
-    MLX_OS_APP_RESERVE_GB,
+    OptimizedVideoScaleRequest, TrainingAnchorKey, TrainingAnchorMode,
+    DEDICATED_VRAM_ALLOCATOR_SLACK_GB, MLX_OS_APP_RESERVE_GB,
 };
+use crate::memory_calibration::{Ltx25Decoder, Ltx25TransformerVariant};
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
 use crate::training::iris::{
@@ -31,6 +32,7 @@ use crate::training::iris::{
     IrisObjective,
 };
 use crate::training::{parse_training_bucket_config, ResolutionBucketConfig, TrainingConfig};
+use crate::video_request::video_frame_count;
 
 use super::{
     AdmissionPhase, AdmissionRefusal, BackendBudget, BudgetDomain, DomainBudget, EvidenceBasis,
@@ -38,6 +40,13 @@ use super::{
 };
 
 const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
+
+/// Smallest physical-card class (GiB) that can contain the measured SVD-XT default-profile peak
+/// (17.521 GiB in UNet on RTX PRO 4500, sc-14625).
+///
+/// Retained as the input of today's Candle SVD refusal rule (`E10`) and as the pre-campaign
+/// `EvidenceBasis::Floor` fallback when no SVD anchor exists in the packaged store yet.
+pub const SVD_VALIDATED_PROFILE_MIN_VRAM_GB: f64 = 18.0;
 
 /// Job kind axis for minimum providers (`REQUIREMENTS.md` §4, `E2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -221,13 +230,14 @@ impl MinimumRegistry {
 
     /// Default provider set for the workspace.
     ///
-    /// Registers [`ImageMinimumProvider`], [`TrainingMinimumProvider`] (covering LoRA across every
-    /// trainable family, full fine-tune, Iris-3B, and ControlNet training; `SW-7422`), and
-    /// [`LlmVlmMinimumProvider`] (`SW-7421`). Subsequent lane items (`MMA-4`, `MMA-7`) register
-    /// their providers here.
+    /// Registers [`ImageMinimumProvider`], [`VideoMinimumProvider`] (`SW-7420`),
+    /// [`TrainingMinimumProvider`] (covering LoRA across every trainable family, full fine-tune,
+    /// Iris-3B, and ControlNet training; `SW-7422`), and [`LlmVlmMinimumProvider`] (`SW-7421`).
+    /// Subsequent lane items (`MMA-7`) register their providers here.
     pub fn default_providers() -> Self {
         Self::new(vec![
             Box::new(ImageMinimumProvider),
+            Box::new(VideoMinimumProvider),
             Box::new(TrainingMinimumProvider),
             Box::new(LlmVlmMinimumProvider),
         ])
@@ -426,6 +436,675 @@ impl MinimumProvider for ImageMinimumProvider {
         })
     }
 }
+
+/// Pure, catalog-only query for resolving a video cell's minimum from a [`MemoryAnchorStore`]
+/// (`SW-7420` / `MMA-4`, `E1`, `E2`, `D5`, `E7`).
+///
+/// Shared by [`VideoMinimumProvider`] (API submit + worker pre-guard) and the worker's post-load /
+/// pre-load video admission paths so every admission phase prices the exact same byte minimum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoMinimumQuery<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub tier: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub mode: &'a str,
+    pub transformer_variant: Option<Ltx25TransformerVariant>,
+    pub decoder: Option<Ltx25Decoder>,
+    pub overlay_bytes: u64,
+}
+
+/// Resolved video minimum from the anchor store (`SW-7420` / `MMA-4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedVideoAnchorMinimum {
+    pub minimum_bytes: u64,
+    pub basis: EvidenceBasis,
+    pub source_anchor_id: String,
+    /// Total component bytes recorded on the source anchor row, when present (used for imported
+    /// ComfyUI Wan family-cell weight delta adjustment under `E2`).
+    pub source_component_total_bytes: Option<u64>,
+}
+
+/// Resolve one video request's minimum memory bytes from `store` without touching model files or
+/// loader-closure currency (`SW-7420` / `MMA-4`, `E1`, `E2`, `D5`, `E7`).
+///
+/// 1. Measured optimized anchor (`anchors.optimized`): scaled via
+///    [`crate::memory_anchor::MemoryAnchor::scale_optimized_video_peak`] (bounded terms fixed,
+///    geometry terms scaled by `area * latent_frames`). Returns [`EvidenceBasis::Measured`] at
+///    exact anchor geometry/mode/zero-overlay, else [`EvidenceBasis::AnchorDerived`].
+/// 2. D5 interim video minimum (`anchors.resident.or(anchors.interim_source)`): derived via
+///    [`crate::memory_anchor::MemoryAnchor::derive_d5_interim_video_minimum`] when the anchor is
+///    derivable (`underived_reason.is_none()`). Returns [`EvidenceBasis::AnchorDerived`].
+pub fn resolve_video_minimum_from_store(
+    store: &MemoryAnchorStore,
+    query: &VideoMinimumQuery<'_>,
+) -> Option<ResolvedVideoAnchorMinimum> {
+    if query.width == 0 || query.height == 0 || query.frames == 0 {
+        return None;
+    }
+    let (transformer_variant, decoder) = if query.model_id == "ltx_2_5" {
+        (query.transformer_variant, query.decoder)
+    } else {
+        (None, None)
+    };
+    let canonical_mode = canonical_video_anchor_mode(query.model_id, query.mode);
+    let key = ModelQuantKey::video(
+        query.model_id,
+        query.backend,
+        query.tier,
+        transformer_variant,
+        decoder,
+    );
+    let anchors = store.anchors_for_model_quant(&key);
+
+    if let Some(opt) = anchors.optimized {
+        let facts = opt.resolved_architecture_facts().unwrap_or_default();
+        let mut scale_req =
+            OptimizedVideoScaleRequest::new(query.width, query.height, query.frames);
+        scale_req.overlay_bytes = query.overlay_bytes;
+        scale_req.mode = Some(canonical_mode.to_owned());
+        let derived = opt.scale_optimized_video_peak(&scale_req, facts)?;
+        let exact_anchor_match = query.width == opt.geometry.width
+            && query.height == opt.geometry.height
+            && query.frames == opt.geometry.frames
+            && query.overlay_bytes == 0
+            && canonical_mode == opt.mode;
+        let basis = if exact_anchor_match {
+            EvidenceBasis::Measured
+        } else {
+            EvidenceBasis::AnchorDerived
+        };
+        let source_component_total_bytes = opt.resolved_component_bytes().map(|c| {
+            c.conditioning
+                .saturating_add(c.transformer)
+                .saturating_add(c.decoder)
+        });
+        return Some(ResolvedVideoAnchorMinimum {
+            minimum_bytes: derived.peak_bytes(),
+            basis,
+            source_anchor_id: opt.id.clone(),
+            source_component_total_bytes,
+        });
+    }
+
+    if let Some(base) = anchors.resident.or(anchors.interim_source) {
+        if base.underived_reason.is_none() {
+            if let Some(derived) = base.derive_d5_interim_video_minimum(
+                query.width,
+                query.height,
+                query.frames,
+                Some(canonical_mode),
+                query.overlay_bytes,
+            ) {
+                let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
+                    c.conditioning
+                        .saturating_add(c.transformer)
+                        .saturating_add(c.decoder)
+                });
+                return Some(ResolvedVideoAnchorMinimum {
+                    minimum_bytes: derived.peak_bytes(),
+                    basis: EvidenceBasis::AnchorDerived,
+                    source_anchor_id: base.id.clone(),
+                    source_component_total_bytes,
+                });
+            }
+        }
+    }
+
+    None
+}
+
+/// Resolve a video cell's minimum from `store`, falling back to the `wan_2_2_t2v_14b` family cell
+/// adjusted by the import record's weight delta for ComfyUI / external Wan checkpoints (`E2`).
+///
+/// Shared by pre-guard (`VideoMinimumProvider`) and post-load (`video_admission`) so both phases
+/// resolve identical minimums for built-in and external Wan checkpoints.
+pub fn resolve_video_minimum_from_store_with_manifest(
+    store: &MemoryAnchorStore,
+    query: &VideoMinimumQuery<'_>,
+    manifest_entry: Option<&JsonObject>,
+) -> Option<ResolvedVideoAnchorMinimum> {
+    if let Some(resolved) = resolve_video_minimum_from_store(store, query) {
+        return Some(resolved);
+    }
+    if is_external_wan_video_checkpoint_entry(query.model_id, manifest_entry) {
+        let family_query = VideoMinimumQuery {
+            model_id: "wan_2_2_t2v_14b",
+            backend: query.backend,
+            tier: query.tier,
+            width: query.width,
+            height: query.height,
+            frames: query.frames,
+            mode: query.mode,
+            transformer_variant: None,
+            decoder: None,
+            overlay_bytes: query.overlay_bytes,
+        };
+        if let Some(resolved) = resolve_video_minimum_from_store(store, &family_query) {
+            let adjusted = adjust_external_video_minimum_bytes_for_entry(
+                resolved.minimum_bytes,
+                resolved.source_component_total_bytes,
+                manifest_entry,
+            );
+            return Some(ResolvedVideoAnchorMinimum {
+                minimum_bytes: adjusted,
+                basis: EvidenceBasis::AnchorDerived,
+                source_anchor_id: resolved.source_anchor_id,
+                source_component_total_bytes: resolved.source_component_total_bytes,
+            });
+        }
+    }
+    None
+}
+
+/// Video-lane [`MinimumProvider`] (`SW-7420` / `MMA-4`, `E1`, `E2`, `D5`, `E7`, `E10`).
+///
+/// Covers every video route (`VideoGenerate`, `VideoExtend`, `VideoBridge`, `VideoUpscale`) —
+/// Wan, LTX-2.3, LTX-2.5, MiniMax-H3, SCAIL-2, VACE-Fun, Bernini, Krea Realtime, Mochi, SVD,
+/// ComfyUI Wan (external Wan checkpoints via the `wan_2_2_t2v_14b` family cell), and SeedVR2 video
+/// upscale — from catalog and anchor-store data alone with zero model-file reads.
+pub struct VideoMinimumProvider;
+
+impl MinimumProvider for VideoMinimumProvider {
+    fn job_kind(&self) -> MinimumJobKind {
+        MinimumJobKind::Video
+    }
+
+    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
+        if !matches!(
+            ctx.job_type,
+            JobType::VideoGenerate
+                | JobType::VideoExtend
+                | JobType::VideoBridge
+                | JobType::VideoUpscale
+        ) {
+            return None;
+        }
+        let backend_key = normalize_backend(ctx.backend)?;
+        let anchor_backend = match backend_key {
+            "mlx" => AnchorBackend::Mlx,
+            "candle" => AnchorBackend::Candle,
+            _ => {
+                return Some(MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::Video),
+                    reason: format!("unsupported backend {}", ctx.backend),
+                });
+            }
+        };
+        let domain = match anchor_backend {
+            AnchorBackend::Mlx => BudgetDomain::UnifiedMemory,
+            AnchorBackend::Candle => BudgetDomain::DeviceVram,
+        };
+        let Some(model_id) = extract_video_model_id(ctx.job_type, ctx.payload) else {
+            return Some(MinimumResolution::None {
+                job_kind: Some(MinimumJobKind::Video),
+                reason: "video payload names no catalog model id".to_owned(),
+            });
+        };
+        let tier = extract_video_tier(ctx.payload, &model_id);
+        let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
+        let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
+        let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
+        let (transformer_variant, decoder) = extract_ltx25_axes(ctx.payload, &model_id);
+        let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
+        let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
+
+        if let Some(store) = ctx.store {
+            let manifest_entry = ctx
+                .payload
+                .get("modelManifestEntry")
+                .and_then(Value::as_object);
+            let query = VideoMinimumQuery {
+                model_id: &model_id,
+                backend: anchor_backend,
+                tier: &tier,
+                width,
+                height,
+                frames,
+                mode: &mode,
+                transformer_variant,
+                decoder,
+                overlay_bytes,
+            };
+            if let Some(resolved) =
+                resolve_video_minimum_from_store_with_manifest(store, &query, manifest_entry)
+            {
+                return Some(MinimumResolution::Resolved(ComputedMinimum {
+                    job_kind: MinimumJobKind::Video,
+                    model_id,
+                    tier,
+                    backend: backend_key.to_owned(),
+                    domain,
+                    minimum_bytes: resolved.minimum_bytes,
+                    basis: resolved.basis,
+                    source_anchor_id: Some(resolved.source_anchor_id),
+                    reserve_rule: MinimumReserveRule::BackendDefault,
+                    exact_replay_pinned,
+                    unpriced_overlay,
+                }));
+            }
+        }
+
+        // Pre-campaign Candle SVD floor (`E3`, `E10`): when no SVD anchor is retained in the store
+        // yet, expose the 18 GiB validated-profile physical-card floor (`EvidenceBasis::Floor`) so
+        // pre-guard admission can refuse impossible cards before resolving or downloading the
+        // 9.56 GB SVD snapshot. As soon as an SVD anchor exists in the store, the anchor above
+        // supersedes this floor automatically and the 18 GiB constant stays strictly inside
+        // today's SVD refusal rule.
+        if model_id == "svd" && anchor_backend == AnchorBackend::Candle {
+            return Some(MinimumResolution::Resolved(ComputedMinimum {
+                job_kind: MinimumJobKind::Video,
+                model_id,
+                tier,
+                backend: backend_key.to_owned(),
+                domain,
+                minimum_bytes: gib_to_bytes(SVD_VALIDATED_PROFILE_MIN_VRAM_GB),
+                basis: EvidenceBasis::Floor,
+                source_anchor_id: None,
+                reserve_rule: MinimumReserveRule::IncludedInMinimum,
+                exact_replay_pinned,
+                unpriced_overlay,
+            }));
+        }
+
+        Some(MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::Video),
+            reason: format!(
+                "no optimized or derivable video anchor for {model_id} ({backend_key}/{tier})"
+            ),
+        })
+    }
+}
+
+fn canonical_video_anchor_mode<'a>(model_id: &str, mode: &'a str) -> &'a str {
+    let trimmed = mode.trim();
+    if model_id == "scail2_14b" {
+        return match trimmed {
+            "animate_character" => "animation",
+            "replace_person" => "replacement",
+            _ => trimmed,
+        };
+    }
+    trimmed
+}
+
+fn extract_video_model_id(job_type: &JobType, payload: &JsonObject) -> Option<String> {
+    let extracted = extract_image_model_id(payload);
+    if matches!(job_type, JobType::VideoUpscale) {
+        return match extracted {
+            None => Some("seedvr2_upscaler".to_owned()),
+            Some(ref id)
+                if id.eq_ignore_ascii_case("seedvr2")
+                    || id.eq_ignore_ascii_case("seedvr2_3b")
+                    || id.eq_ignore_ascii_case("seedvr2_upscaler") =>
+            {
+                Some("seedvr2_upscaler".to_owned())
+            }
+            Some(other) => Some(other),
+        };
+    }
+    extracted
+}
+
+fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
+    let top_variant = payload
+        .get("variant")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let advanced = payload.get("advanced").and_then(Value::as_object);
+    let named_tier = advanced
+        .and_then(|adv| {
+            adv.get("quantTier")
+                .or_else(|| adv.get("quant"))
+                .or_else(|| adv.get("quantization"))
+                .or_else(|| adv.get("precision"))
+        })
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let bits = advanced
+        .and_then(|adv| adv.get("mlxQuantize"))
+        .and_then(Value::as_i64);
+
+    if let Some(tier) = requested_runtime_variant_typed(top_variant, named_tier, bits) {
+        return tier;
+    }
+    if let Some(downloads) = payload
+        .get("modelManifestEntry")
+        .and_then(|entry| entry.get("downloads"))
+        .and_then(Value::as_array)
+    {
+        if let Some(variant) = downloads
+            .iter()
+            .find(|row| row.get("default").and_then(Value::as_bool) == Some(true))
+            .or_else(|| {
+                downloads
+                    .iter()
+                    .find(|row| row.get("coRequisite").and_then(Value::as_bool) != Some(true))
+            })
+            .and_then(|row| row.get("variant"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return variant.to_ascii_lowercase();
+        }
+    }
+    match model_id {
+        "svd" | "seedvr2_upscaler" | "seedvr2_3b" | "seedvr2" => "fp16".to_owned(),
+        "wan_2_2_vace_fun_14b" | "wan_vace" => "bf16".to_owned(),
+        _ => "q4".to_owned(),
+    }
+}
+
+fn extract_video_dimensions(
+    job_type: &JobType,
+    payload: &JsonObject,
+    model_id: &str,
+) -> (u32, u32) {
+    if matches!(job_type, JobType::VideoUpscale) {
+        let target_w = payload
+            .get("targetWidth")
+            .or_else(|| payload.get("width"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0);
+        let target_h = payload
+            .get("targetHeight")
+            .or_else(|| payload.get("height"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0);
+        if let (Some(w), Some(h)) = (target_w, target_h) {
+            return (w, h);
+        }
+        if let Some(target_res) = payload
+            .get("targetResolution")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0)
+        {
+            let long_edge = target_res.saturating_mul(16).div_ceil(9);
+            return (long_edge, target_res);
+        }
+        let scale = payload
+            .get("factor")
+            .or_else(|| payload.get("scale"))
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(2.0);
+        let src_w = payload
+            .get("sourceWidth")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0);
+        let src_h = payload
+            .get("sourceHeight")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0);
+        if let (Some(sw), Some(sh)) = (src_w, src_h) {
+            return (
+                ((f64::from(sw) * scale).round() as u32).max(1),
+                ((f64::from(sh) * scale).round() as u32).max(1),
+            );
+        }
+        return (1920, 1080);
+    }
+
+    let width = payload
+        .get("width")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0);
+    let height = payload
+        .get("height")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0);
+    if let (Some(w), Some(h)) = (width, height) {
+        return (w, h);
+    }
+    if let Some(res) = payload
+        .get("modelManifestEntry")
+        .and_then(|entry| entry.get("defaults"))
+        .and_then(|defaults| defaults.get("resolution"))
+        .and_then(Value::as_str)
+    {
+        if let Some((w, h)) = res.split_once('x').or_else(|| res.split_once('X')) {
+            if let (Ok(w), Ok(h)) = (w.trim().parse::<u32>(), h.trim().parse::<u32>()) {
+                if w > 0 && h > 0 {
+                    return (width.unwrap_or(w), height.unwrap_or(h));
+                }
+            }
+        }
+    }
+    let (default_w, default_h) = match model_id {
+        "svd" => (1024, 576),
+        "mochi_1" | "bernini" => (848, 480),
+        "wan_2_2" | "scail2_14b" | "wan_2_2_vace_fun_14b" | "krea_realtime_14b" => (832, 480),
+        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" => (1280, 720),
+        "minimax_h3" | "minimax_h3_ref" => (1344, 768),
+        _ => (768, 512),
+    };
+    (width.unwrap_or(default_w), height.unwrap_or(default_h))
+}
+
+fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str) -> u32 {
+    if matches!(job_type, JobType::VideoUpscale) {
+        // SeedVR2 streams in bounded temporal worker windows (max 64 frames per GPU chunk).
+        const SEEDVR2_WINDOW_MAX_FRAMES: u32 = 64;
+        let explicit = payload
+            .get("frames")
+            .or_else(|| payload.get("frameCount"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&v| v > 0);
+        return explicit
+            .unwrap_or(SEEDVR2_WINDOW_MAX_FRAMES)
+            .min(SEEDVR2_WINDOW_MAX_FRAMES)
+            .max(1);
+    }
+
+    let advanced = payload.get("advanced").and_then(Value::as_object);
+    if model_id == "svd" {
+        let num_frames = advanced
+            .and_then(|adv| adv.get("numFrames"))
+            .or_else(|| payload.get("frames"))
+            .or_else(|| {
+                payload
+                    .get("modelManifestEntry")
+                    .and_then(|e| e.get("numFrames"))
+            })
+            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
+            .unwrap_or(25)
+            .clamp(1, 25);
+        return num_frames as u32;
+    }
+
+    if let Some(explicit_frames) = payload
+        .get("frames")
+        .or_else(|| advanced.and_then(|adv| adv.get("numFrames")))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)
+    {
+        return video_frame_count(model_id, explicit_frames);
+    }
+
+    let defaults = payload
+        .get("modelManifestEntry")
+        .and_then(|e| e.get("defaults"));
+    let (default_dur, default_fps) = match model_id {
+        "ltx_2_5" | "ltx_2_3" | "ltx_2_3_eros" => (6.0, 25u32),
+        "wan_2_2" => (5.0, 24u32),
+        "wan_2_2_t2v_14b"
+        | "wan_2_2_i2v_14b"
+        | "wan_2_2_vace_fun_14b"
+        | "scail2_14b"
+        | "bernini" => (5.0, 16u32),
+        "krea_realtime_14b" => (4.0, 24u32),
+        "minimax_h3" | "minimax_h3_ref" => (5.1667, 24u32),
+        "mochi_1" => (5.0, 30u32),
+        _ => (5.0, 24u32),
+    };
+    let explicit_duration = payload
+        .get("duration")
+        .and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()))
+        .filter(|v| v.is_finite() && *v > 0.0);
+    let auto_duration_max = if model_id == "ltx_2_5"
+        && explicit_duration.is_none()
+        && advanced
+            .and_then(|adv| adv.get("autoDuration"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        advanced
+            .and_then(|adv| adv.get("autoDurationMaxSeconds"))
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    } else {
+        None
+    };
+    let duration = explicit_duration
+        .or(auto_duration_max)
+        .or_else(|| {
+            defaults
+                .and_then(|d| d.get("duration"))
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0)
+        })
+        .unwrap_or(default_dur)
+        .clamp(1.0, 30.0);
+    let fps = payload
+        .get("fps")
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
+        .or_else(|| defaults.and_then(|d| d.get("fps")).and_then(Value::as_u64))
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(default_fps)
+        .clamp(1, 60);
+    let raw_frames = (duration * f64::from(fps)).round().max(1.0) as u32;
+    video_frame_count(model_id, raw_frames)
+}
+
+fn extract_video_mode(job_type: &JobType, payload: &JsonObject, model_id: &str) -> String {
+    match job_type {
+        JobType::VideoUpscale => return "video_upscale".to_owned(),
+        JobType::VideoExtend => return "extend_clip".to_owned(),
+        JobType::VideoBridge => return "video_bridge".to_owned(),
+        _ => {}
+    }
+    if let Some(mode) = payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return canonical_video_anchor_mode(model_id, mode).to_owned();
+    }
+    if model_id == "svd"
+        || payload
+            .get("sourceAssetId")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    {
+        "image_to_video".to_owned()
+    } else {
+        "text_to_video".to_owned()
+    }
+}
+
+fn extract_ltx25_axes(
+    payload: &JsonObject,
+    model_id: &str,
+) -> (Option<Ltx25TransformerVariant>, Option<Ltx25Decoder>) {
+    if model_id != "ltx_2_5" {
+        return (None, None);
+    }
+    let advanced = payload.get("advanced").and_then(Value::as_object);
+    let variant = match advanced
+        .and_then(|adv| adv.get("transformerVariant"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        Some("dev") => Ltx25TransformerVariant::Dev,
+        _ => Ltx25TransformerVariant::Distilled,
+    };
+    let decoder = match advanced
+        .and_then(|adv| adv.get("vaeDecoder"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        Some("diffusion") | Some("diffvae") => Ltx25Decoder::DiffVae,
+        _ => Ltx25Decoder::Conv,
+    };
+    (Some(variant), Some(decoder))
+}
+
+fn is_external_wan_video_checkpoint_entry(model_id: &str, entry: Option<&JsonObject>) -> bool {
+    let family = entry.and_then(|e| e.get("family")).and_then(Value::as_str);
+    let is_wan_family = family == Some("wan-video");
+    if model_id.starts_with("external_base_") {
+        return is_wan_family || family.is_none();
+    }
+    let has_external_layout = entry.is_some_and(|e| {
+        e.get("components").and_then(Value::as_array).is_some() || e.get("checkpointPlan").is_some()
+    });
+    is_wan_family
+        && has_external_layout
+        && !matches!(
+            model_id,
+            "wan_2_2" | "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b" | "wan_2_2_vace_fun_14b" | "wan_vace"
+        )
+}
+
+fn adjust_external_video_minimum_bytes_for_entry(
+    family_minimum_bytes: u64,
+    family_component_total_bytes: Option<u64>,
+    entry: Option<&JsonObject>,
+) -> u64 {
+    let Some(family_bytes) = family_component_total_bytes.filter(|&b| b > 0) else {
+        return family_minimum_bytes;
+    };
+    let direct_bytes = entry
+        .and_then(|e| {
+            e.get("sizeBytes")
+                .or_else(|| e.get("fileSizeBytes"))
+                .or_else(|| e.get("checkpointPlan").and_then(|cp| cp.get("totalBytes")))
+        })
+        .and_then(Value::as_u64)
+        .filter(|&b| b > 0);
+    let component_sum = entry
+        .and_then(|e| e.get("components"))
+        .and_then(Value::as_array)
+        .map(|components| {
+            components
+                .iter()
+                .filter_map(|c| {
+                    c.get("sizeBytes")
+                        .or_else(|| c.get("fileSizeBytes"))
+                        .and_then(Value::as_u64)
+                })
+                .sum::<u64>()
+        })
+        .filter(|&b| b > 0);
+    let Some(import_bytes) = direct_bytes.or(component_sum) else {
+        return family_minimum_bytes;
+    };
+    if import_bytes >= family_bytes {
+        family_minimum_bytes.saturating_add(import_bytes - family_bytes)
+    } else {
+        family_minimum_bytes
+            .saturating_sub(family_bytes - import_bytes)
+            .max(1)
+    }
+}
+
+/// Iris-3B training [`MinimumProvider`] (`SW-7417`, `E3`, `E10`).
 
 /// Unified training-lane [`MinimumProvider`] (`SW-7422` / `MMA-6`, `E1`, `E2`, `E3`, `E4`, `E10`).
 ///
@@ -1929,12 +2608,24 @@ fn extract_image_overlay_bytes(payload: &JsonObject) -> (u64, bool) {
     (total, unpriced)
 }
 
+/// Extract recorded LoRA/overlay byte size from a job payload (`E2`, catalog-only).
+pub fn extract_payload_overlay_bytes(payload: &JsonObject) -> u64 {
+    extract_image_overlay_bytes(payload).0
+}
+
 fn has_exact_replay_memory_pin(payload: &JsonObject) -> bool {
     let facts = RouteOptionFacts::from_payload_syntax(payload);
     matches!(
         facts.memory_strategy,
         RouteField::Valid(ref strategy) if strategy.exact_replay_pin().is_some()
     )
+}
+
+/// Whether `payload` carries an exact-replay rung pin (`advanced.memoryStrategy` bound as
+/// `exact_replay_memory_pin`, `E5`). Replay-pinned requests keep today's refusal and composition
+/// behavior.
+pub fn payload_has_exact_replay_memory_pin(payload: &JsonObject) -> bool {
+    has_exact_replay_memory_pin(payload)
 }
 
 #[cfg(test)]
@@ -3654,5 +4345,447 @@ mod tests {
                 .expect("mixed-case image_describe resolves");
         assert!(describe_target.is_vision_task);
         assert_eq!(describe_target.image_count, 1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn synthetic_video_optimized_anchor(
+        template: &crate::memory_anchor::MemoryAnchor,
+        model_id: &str,
+        family: &str,
+        backend: AnchorBackend,
+        tier: &str,
+        mode: &str,
+        width: u32,
+        height: u32,
+        frames: u32,
+        denoise_peak: u64,
+    ) -> crate::memory_anchor::MemoryAnchor {
+        let mut anchor = template.clone();
+        anchor.id = format!(
+            "{model_id}:{}:{tier}:base:base:fixture-opt:imc-01",
+            backend.as_key()
+        );
+        anchor.model_quant_id = Some(format!("{model_id}:{}:{tier}", backend.as_key()));
+        anchor.model_id = model_id.to_owned();
+        anchor.model_family = family.to_owned();
+        anchor.route = model_id.to_owned();
+        anchor.provider = model_id.to_owned();
+        anchor.backend = backend;
+        anchor.tier = tier.to_owned();
+        anchor.transformer_variant = None;
+        anchor.decoder = None;
+        anchor.anchor_role = Some(crate::memory_anchor::AnchorRole::Optimized);
+        anchor.mode = mode.to_owned();
+        anchor.overlay = None;
+        anchor.reference_count = 0;
+        anchor.underived_reason = None;
+        anchor.geometry = crate::memory_anchor::AnchorGeometry {
+            width,
+            height,
+            frames,
+            fps: None,
+        };
+        anchor.phase_active_peak_bytes = crate::memory_anchor::AnchorPhaseBytes {
+            conditioning: denoise_peak / 2,
+            denoise: denoise_peak,
+            decode: denoise_peak * 3 / 4,
+        };
+        anchor.phase_allocator_envelope_bytes = Some(anchor.phase_active_peak_bytes);
+        anchor.overall_allocator_envelope_bytes = denoise_peak;
+        anchor.component_bytes = Some(ComponentBytes {
+            conditioning: 4_000_000_000,
+            transformer: 10_000_000_000,
+            decoder: 1_000_000_000,
+        });
+        anchor.architecture_facts = Some(ArchitectureFacts {
+            attention_heads: Some(32),
+            head_dim: Some(128),
+            transformer_blocks: Some(40),
+            patch_size: Some(2),
+            latent_channels: Some(16),
+            vae_spatial_scale: Some(8),
+            vae_temporal_scale: Some(4),
+            activation_dtype_width: Some(2),
+        });
+        anchor
+    }
+
+    #[test]
+    fn e2_video_optimized_anchor_scales_geometries_and_returns_exact_peak_at_anchor() {
+        let store = packaged_memory_anchors().expect("packaged store loads");
+        let registry = MinimumRegistry::default_providers();
+
+        // 1. Packaged optimized anchor: ltx_2_3 MLX q8 (704x1280, 177 frames, text_to_video).
+        let anchor_payload = json_obj(json!({
+            "model": "ltx_2_3",
+            "mode": "text_to_video",
+            "width": 704,
+            "height": 1280,
+            "frames": 177,
+            "variant": "q8",
+        }));
+        let larger_payload = json_obj(json!({
+            "model": "ltx_2_3",
+            "mode": "text_to_video",
+            "width": 1280,
+            "height": 1280,
+            "frames": 241,
+            "variant": "q8",
+        }));
+        let min_anchor = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &anchor_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("ltx_2_3 MLX q8 anchor min")
+            .clone();
+        let min_larger = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &larger_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("ltx_2_3 MLX q8 larger min")
+            .clone();
+
+        let opt = store
+            .optimized_anchor_for(&ModelQuantKey::video(
+                "ltx_2_3",
+                AnchorBackend::Mlx,
+                "q8",
+                None,
+                None,
+            ))
+            .expect("ltx_2_3 MLX q8 optimized anchor");
+        assert_eq!(min_anchor.basis, EvidenceBasis::Measured);
+        assert_eq!(
+            min_anchor.minimum_bytes,
+            opt.measured_peak_bytes(),
+            "scaling back to anchor geometry must return exact anchor peak"
+        );
+        assert_eq!(min_larger.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            min_larger.minimum_bytes > min_anchor.minimum_bytes,
+            "larger video geometry must yield larger minimum: {} vs {}",
+            min_larger.minimum_bytes,
+            min_anchor.minimum_bytes
+        );
+
+        // 2. Packaged optimized anchor: ltx_2_5 MLX bf16 distilled/conv (1280x704, 145 frames)
+        //    + D5 interim Candle bf16.
+        let ltx25_mlx = json_obj(json!({
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "width": 1280,
+            "height": 704,
+            "frames": 145,
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
+        }));
+        let ltx25_mlx_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &ltx25_mlx,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("ltx_2_5 MLX bf16 min")
+            .clone();
+        assert_eq!(ltx25_mlx_min.basis, EvidenceBasis::Measured);
+        let ltx25_candle_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &ltx25_mlx,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("ltx_2_5 Candle bf16 D5 interim min")
+            .clone();
+        assert_eq!(ltx25_candle_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(ltx25_candle_min.minimum_bytes > 0);
+
+        // 3. Packaged scail2_14b Candle q4 (mode animate_character canonicalizes to animation).
+        let scail_payload = json_obj(json!({
+            "model": "scail2_14b",
+            "mode": "animate_character",
+            "width": 832,
+            "height": 480,
+            "frames": 77,
+            "variant": "q4",
+        }));
+        let scail_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &scail_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("scail2_14b Candle q4 min")
+            .clone();
+        assert_eq!(scail_min.basis, EvidenceBasis::Measured);
+    }
+
+    #[test]
+    fn e2_video_provider_covers_comfyui_wan_family_delta_video_upscale_and_svd_floor() {
+        let mut fixture_store = packaged_memory_anchors().expect("packaged store").clone();
+        let template = fixture_store
+            .anchors
+            .iter()
+            .find(|a| a.geometry.frames > 1)
+            .expect("video anchor template")
+            .clone();
+        fixture_store.anchors.push(synthetic_video_optimized_anchor(
+            &template,
+            "wan_2_2_t2v_14b",
+            "wan-video",
+            AnchorBackend::Candle,
+            "q8",
+            "text_to_video",
+            1280,
+            720,
+            81,
+            24 * BYTES_PER_GIB,
+        ));
+        fixture_store.anchors.push(synthetic_video_optimized_anchor(
+            &template,
+            "seedvr2_upscaler",
+            "seedvr2",
+            AnchorBackend::Mlx,
+            "fp16",
+            "video_upscale",
+            1920,
+            1080,
+            64,
+            14 * BYTES_PER_GIB,
+        ));
+        let registry = MinimumRegistry::default_providers();
+
+        // ComfyUI Wan (external_base_* with family "wan-video") resolves via wan_2_2_t2v_14b
+        // and adjusts by the import record's weight byte delta.
+        let comfyui_payload = json_obj(json!({
+            "model": "external_base_wan_custom",
+            "mode": "text_to_video",
+            "width": 1280,
+            "height": 720,
+            "frames": 81,
+            "variant": "q8",
+            "modelManifestEntry": {
+                "id": "external_base_wan_custom",
+                "family": "wan-video",
+                "sizeBytes": 17_000_000_000u64
+            }
+        }));
+        let comfyui_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &comfyui_payload,
+                "candle",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("ComfyUI Wan resolves via wan_2_2_t2v_14b family cell")
+            .clone();
+        assert_eq!(comfyui_min.model_id, "external_base_wan_custom");
+        assert_eq!(comfyui_min.basis, EvidenceBasis::AnchorDerived);
+        // Family component total is 15 GB, import size is 17 GB -> +2 GB delta over 24 GiB.
+        assert_eq!(
+            comfyui_min.minimum_bytes,
+            24 * BYTES_PER_GIB + 2_000_000_000
+        );
+
+        // Video upscale (JobType::VideoUpscale) defaults to seedvr2_upscaler fp16.
+        let upscale_payload = json_obj(json!({
+            "targetWidth": 1920,
+            "targetHeight": 1080,
+            "frames": 64
+        }));
+        let upscale_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &upscale_payload,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("VideoUpscale resolves seedvr2_upscaler minimum")
+            .clone();
+        assert_eq!(upscale_min.model_id, "seedvr2_upscaler");
+        assert_eq!(upscale_min.basis, EvidenceBasis::Measured);
+        assert_eq!(upscale_min.minimum_bytes, 14 * BYTES_PER_GIB);
+
+        // SVD Candle pre-campaign floor when unanchored; anchor supersedes immediately when added.
+        let svd_payload = json_obj(json!({
+            "model": "svd",
+            "mode": "image_to_video",
+            "width": 1024,
+            "height": 576
+        }));
+        let svd_floor = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &svd_payload,
+                "candle",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("SVD Candle pre-campaign floor")
+            .clone();
+        assert_eq!(svd_floor.basis, EvidenceBasis::Floor);
+        assert_eq!(svd_floor.minimum_bytes, 18 * BYTES_PER_GIB);
+        assert_eq!(
+            svd_floor.reserve_rule,
+            MinimumReserveRule::IncludedInMinimum
+        );
+
+        // Add an SVD optimized anchor -> anchor immediately replaces the 18 GiB floor (E10).
+        fixture_store.anchors.push(synthetic_video_optimized_anchor(
+            &template,
+            "svd",
+            "svd",
+            AnchorBackend::Candle,
+            "fp16",
+            "image_to_video",
+            1024,
+            576,
+            25,
+            16 * BYTES_PER_GIB,
+        ));
+        let svd_measured = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &svd_payload,
+                "candle",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("SVD measured anchor supersedes floor")
+            .clone();
+        assert_eq!(svd_measured.basis, EvidenceBasis::Measured);
+        assert_eq!(svd_measured.minimum_bytes, 16 * BYTES_PER_GIB);
+        assert_eq!(
+            svd_measured.reserve_rule,
+            MinimumReserveRule::BackendDefault
+        );
+
+        // Real VideoUpscalePanel payload shape ("model": "seedvr2_3b", "engine": "seedvr2",
+        // "factor": 4) resolves "seedvr2_upscaler" at "fp16" with factor-scaled dimensions.
+        let panel_2x = json_obj(json!({
+            "sourceAssetId": "vid_1",
+            "model": "seedvr2_3b",
+            "engine": "seedvr2",
+            "factor": 2,
+            "sourceWidth": 960,
+            "sourceHeight": 540,
+            "frames": 64,
+            "softness": 0
+        }));
+        let panel_2x_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &panel_2x,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("VideoUpscalePanel 2x resolves seedvr2_upscaler fp16")
+            .clone();
+        assert_eq!(panel_2x_min.model_id, "seedvr2_upscaler");
+        assert_eq!(panel_2x_min.tier, "fp16");
+        assert_eq!(panel_2x_min.basis, EvidenceBasis::Measured);
+        assert_eq!(panel_2x_min.minimum_bytes, 14 * BYTES_PER_GIB);
+
+        let panel_4x = json_obj(json!({
+            "sourceAssetId": "vid_1",
+            "model": "seedvr2_3b",
+            "engine": "seedvr2",
+            "factor": 4,
+            "sourceWidth": 960,
+            "sourceHeight": 540,
+            "frames": 64,
+            "softness": 0
+        }));
+        let panel_4x_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &panel_4x,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("VideoUpscalePanel 4x resolves seedvr2_upscaler fp16")
+            .clone();
+        assert_eq!(panel_4x_min.model_id, "seedvr2_upscaler");
+        assert_eq!(panel_4x_min.tier, "fp16");
+        assert_eq!(panel_4x_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            panel_4x_min.minimum_bytes > panel_2x_min.minimum_bytes,
+            "factor=4 (3840x2160) must scale above factor=2 (1920x1080): {} vs {}",
+            panel_4x_min.minimum_bytes,
+            panel_2x_min.minimum_bytes
+        );
+
+        let seedvr2_alias = json_obj(json!({
+            "model": "seedvr2",
+            "targetWidth": 1920,
+            "targetHeight": 1080,
+            "frames": 64
+        }));
+        let seedvr2_alias_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoUpscale,
+                &seedvr2_alias,
+                "mlx",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("seedvr2 alias resolves seedvr2_upscaler fp16")
+            .clone();
+        assert_eq!(seedvr2_alias_min.model_id, "seedvr2_upscaler");
+        assert_eq!(seedvr2_alias_min.tier, "fp16");
+
+        // SCAIL-2 replace_person maps to canonical anchor mode "replacement".
+        fixture_store.anchors.retain(|a| {
+            !(a.model_id == "scail2_14b" && a.backend == AnchorBackend::Candle && a.tier == "q4")
+        });
+        fixture_store.anchors.push(synthetic_video_optimized_anchor(
+            &template,
+            "scail2_14b",
+            "scail2",
+            AnchorBackend::Candle,
+            "q4",
+            "replacement",
+            832,
+            480,
+            77,
+            20 * BYTES_PER_GIB,
+        ));
+        let scail_replace = json_obj(json!({
+            "model": "scail2_14b",
+            "mode": "replace_person",
+            "width": 832,
+            "height": 480,
+            "frames": 77,
+            "variant": "q4"
+        }));
+        let scail_replace_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::VideoGenerate,
+                &scail_replace,
+                "candle",
+                Some(&fixture_store),
+            ))
+            .resolved()
+            .expect("scail2_14b replace_person resolves against replacement anchor")
+            .clone();
+        assert_eq!(scail_replace_min.basis, EvidenceBasis::Measured);
+        assert_eq!(scail_replace_min.minimum_bytes, 20 * BYTES_PER_GIB);
     }
 }

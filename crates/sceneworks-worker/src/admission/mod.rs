@@ -16,33 +16,40 @@ pub use sceneworks_core::admission::{
     compute_training_resident_peak_bytes, discover_equivalent_candidates,
     evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
     evaluate_submit_capacity_with_minimum, extract_llm_vlm_scale_request,
-    find_llm_vlm_manifest_entry, llm_vlm_catalog_floor_gb, llm_vlm_catalog_floor_gb_from_entry,
-    memory_decision_rung, parse_strategy_rung_key, resolve_llm_vlm_target, route_admission_profile,
-    stamp_memory_decision, stamp_memory_strategy_rung, strategy_rung_key, AdmissionDecision,
-    AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest, AdmissionRouteFamily,
-    AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable, CandidateFeature,
-    ComputedMinimum, DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit,
-    EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity,
-    ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider,
-    LlmVlmTarget, MarginPolicy, MemoryBudgetSnapshot, MemoryWarning, MemoryWarningPhase,
-    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
-    MinimumResolution, PreGuardDecision, PreGuardRefusalEligibility, PricedPlan, PricingError,
-    PricingOutcome, PricingPlan, RefusalRuleContext, RefusalRuleProvider, RouteAdmissionProfile,
-    RouteFailurePolicy, SubmitCapacityDecision, TrainingMinimumProvider, MEMORY_STRATEGY_KEY,
+    extract_payload_overlay_bytes, find_llm_vlm_manifest_entry, llm_vlm_catalog_floor_gb,
+    llm_vlm_catalog_floor_gb_from_entry, memory_decision_rung, parse_strategy_rung_key,
+    payload_has_exact_replay_memory_pin, resolve_llm_vlm_target, resolve_video_minimum_from_store,
+    resolve_video_minimum_from_store_with_manifest, route_admission_profile, stamp_memory_decision,
+    stamp_memory_strategy_rung, stamp_memory_strategy_rung_with_minimum, strategy_rung_key,
+    AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
+    AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
+    CandidateFeature, ComputedMinimum, DiscoveredEquivalentCandidates, DomainBudget,
+    EvaluationOrder, EvictionCredit, EvidenceBasis, EvidenceCoverage, ExactReplayPin,
+    FailurePosture, HostCapacity, ImageMinimumProvider, IrisTrainingMinimumProvider,
+    LegacyRefusalVerdict, LlmVlmMinimumProvider, LlmVlmTarget, MarginPolicy, MemoryBudgetSnapshot,
+    MemoryWarning, MemoryWarningPhase, MinimumJobKind, MinimumLookupContext, MinimumProvider,
+    MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
+    PreGuardRefusalEligibility, PricedPlan, PricingError, PricingOutcome, PricingPlan,
+    RefusalRuleContext, RefusalRuleProvider, ResolvedVideoAnchorMinimum, RouteAdmissionProfile,
+    RouteFailurePolicy, SubmitCapacityDecision, TrainingMinimumProvider, VideoMinimumProvider,
+    VideoMinimumQuery, MEMORY_STRATEGY_KEY, SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
 
-/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7421`, `SW-7422`, `E3`, `D8`, `D12`).
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7420`, `SW-7421`, `SW-7422`, `E3`, `D8`, `D12`).
 ///
 /// Registers Iris training (`CatalogOnly`), non-Iris training (`DeferredToLane`: LoRA across
-/// every trainable family, full fine-tune, and ControlNet), image jobs (`DeferredToLane`), and
-/// LLM/VLM lanes (`CatalogOnly` for tiered describers, Loop, and SenseNova; `DeferredToLane` for
-/// all other LLM/VLM lanes).
+/// every trainable family, full fine-tune, and ControlNet), Candle SVD (`CatalogOnly`), image
+/// jobs (`DeferredToLane`), non-SVD video jobs (`DeferredToLane`), and LLM/VLM lanes
+/// (`CatalogOnly` for tiered describers, Loop, and SenseNova; `DeferredToLane` for all other
+/// LLM/VLM lanes).
 pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
     vec![
         Box::new(training::IrisTrainingRefusalRuleProvider),
         Box::new(training::TrainingDeferredRefusalRuleProvider),
         Box::new(training::ImageDeferredRefusalRuleProvider),
         Box::new(utility::LlmVlmRefusalRuleProvider),
+        Box::new(video::SvdRefusalRuleProvider),
+        Box::new(video::VideoDeferredRefusalRuleProvider),
     ]
 }
 
