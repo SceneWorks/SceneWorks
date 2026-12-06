@@ -324,17 +324,20 @@ fn output_range(
     if duration.saturating_add(1) < target {
         return Err("too_short");
     }
-    if duration <= target.saturating_add(1) {
-        return Ok(shot);
-    }
-    if !profile.trim_end {
+    let (end_us, end_frame) = if duration <= target.saturating_add(1) {
+        (shot.end_us, shot.end_frame)
+    } else if profile.trim_end {
+        let end_us = shot.start_us + target;
+        let end_frame = timeline.partition_point(|&pts| pts < end_us);
+        (end_us, end_frame)
+    } else {
         return Err("end_trim_required");
-    }
-    let end_us = shot.start_us + target;
-    let end_frame = timeline.partition_point(|&pts| pts < end_us);
+    };
     Ok(VideoShot {
         end_us,
         end_frame,
+        duration_us: end_us - shot.start_us,
+        frame_count: end_frame - shot.start_frame,
         ..shot
     })
 }
@@ -651,6 +654,14 @@ pub(crate) async fn export_video_dataset(
 ) -> Result<Response<Body>, ApiError> {
     let token = CancellationToken::new();
     let _cancel = CancelOnDrop(token.clone());
+    let config = state.settings.config_dir.clone();
+    let scratch = catalog_call(move || {
+        let config = canonical_source_directory(&config)?;
+        let registry = CatalogRegistry::new(&config);
+        crate::catalogs::validate_catalog_source_roots(&registry, &config, None)?;
+        Ok(config)
+    })
+    .await?;
     let (archive, size, filename) = project_call(state, move |store| {
         let (dataset, root, _) = store.training_dataset_for_plan(&project_id, &dataset_id)?;
         if dataset.modality != TrainingModality::Video {
@@ -658,8 +669,16 @@ pub(crate) async fn export_video_dataset(
                 "Choose a video training dataset.".to_owned(),
             ));
         }
-        // Temporary file is app-owned and unlinked with the response file handle.
-        let mut archive = tempfile::tempfile()?;
+        // Accept aliases above the known workspace root (for example /var on
+        // macOS), then descend through the dataset without following links.
+        let workspace = PathBuf::from(store.get_project(&project_id)?.path);
+        let dataset_path = root.strip_prefix(&workspace).map_err(io::Error::other)?;
+        let clips = CatalogDirectory::open(&workspace.canonicalize()?)?
+            .directory(&dataset_path.join("videos"), false)?;
+
+        // Keep export staging inside checked app storage, independent of the
+        // process temporary directory and every attached catalog source.
+        let mut archive = tempfile::tempfile_in(&scratch)?;
         let mut zip = zip::ZipWriter::new(&mut archive);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
@@ -669,13 +688,16 @@ pub(crate) async fn export_video_dataset(
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .filter(|_| path.extension().is_some_and(|extension| extension == "mp4"))
+                .filter(|name| {
+                    path == FsPath::new("videos").join(name)
+                        && path.extension().is_some_and(|extension| extension == "mp4")
+                })
                 .ok_or_else(|| {
                     ProjectStoreError::BadRequest(
                         "The video dataset contains an invalid clip name.".to_owned(),
                     )
                 })?;
-            let mut file = open_source_file(&root, &item.path)?;
+            let mut file = clips.open_file(name)?;
             let size = file.metadata()?.len();
             zip.start_file(name, options.large_file(size >= u64::from(u32::MAX)))
                 .map_err(io::Error::other)?;

@@ -8,7 +8,8 @@ mod inspect;
 mod training_dataset;
 
 pub(crate) use captions::{
-    get_video_caption, persist_completed_motion_caption, queue_motion_caption, update_video_caption,
+    get_video_caption, persist_completed_motion_caption, queue_motion_caption, require_shot_route,
+    update_video_caption,
 };
 #[cfg(test)]
 pub(crate) use curation::edit_shot;

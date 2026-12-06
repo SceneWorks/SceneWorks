@@ -23,15 +23,7 @@ pub(crate) async fn create_prompt_refine_job(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<PromptRefineRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
-    if payload.task.as_deref().is_some_and(|task| {
-        task.trim().eq_ignore_ascii_case(
-            sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_DESCRIBE_TASK,
-        )
-    }) {
-        return Err(ApiError::bad_request(
-            "Submit a catalog shot through its video caption route.",
-        ));
-    }
+    crate::catalogs::local_videos::require_shot_route(payload.task.as_deref())?;
     let effective = sceneworks_core::request_validation::resolve(
         "promptRefine",
         &to_json_object(&payload)?,

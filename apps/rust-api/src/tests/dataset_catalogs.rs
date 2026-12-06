@@ -4871,13 +4871,50 @@ async fn create_video_catalog_fixture(
     (prefix, source, page["items"].as_array().unwrap().clone())
 }
 
+const VIDEO_EXPORT_FIXTURE_ROOT: &str = "SW_7456_VIDEO_EXPORT_FIXTURE_ROOT";
+
+#[cfg(unix)]
+#[test]
+fn local_video_export_keeps_an_attached_ambient_temp_folder_read_only() {
+    let fixture = tempfile::tempdir().unwrap();
+    let ambient = fixture.path().join("protected-temp");
+    std::fs::create_dir(&ambient).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::dataset_catalogs::local_video_dataset_build_checks_kept_ranges_exports_and_replays_offline", "--nocapture"])
+        .env(VIDEO_EXPORT_FIXTURE_ROOT, fixture.path())
+        .env("TMPDIR", &ambient)
+        .env("TMP", &ambient)
+        .env("TEMP", &ambient)
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}
+{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[tokio::test]
 async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offline() {
     if !super::film_harness::ffmpeg_reachable() {
         return;
     }
-    let temporary = tempfile::tempdir().unwrap();
-    let (app, state) = create_app_with_state(test_settings(&temporary)).unwrap();
+    let temporary = match std::env::var_os(VIDEO_EXPORT_FIXTURE_ROOT) {
+        Some(base) => tempfile::tempdir_in(base).unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
+    let settings = test_settings(&temporary);
+    #[cfg(unix)]
+    let settings = {
+        let mut settings = settings;
+        let actual = temporary.path().join("workspace-storage");
+        std::fs::create_dir(&actual).unwrap();
+        std::os::unix::fs::symlink(actual, &settings.data_dir).unwrap();
+        settings.data_dir = settings.data_dir.join("aliased-data");
+        settings
+    };
+    let (app, state) = create_app_with_state(settings).unwrap();
     let (prefix, source, records) =
         create_video_catalog_fixture(&app, &state, &temporary, true).await;
     let mut captioned_record = None;
@@ -4956,6 +4993,8 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
         .unwrap();
     assert_eq!(chosen["outputRange"]["endFrame"], 9);
     assert_eq!(chosen["outputRange"]["endUs"], 375_000);
+    assert_eq!(chosen["outputRange"]["frameCount"], 9);
+    assert_eq!(chosen["outputRange"]["durationUs"], 375_000);
     assert_eq!(chosen["caption"], "First shot in black");
 
     let mut portable = profile.clone();
@@ -5005,6 +5044,7 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
     let first = &dataset["items"][0];
     assert_eq!(first["id"], captioned_record);
     assert_eq!(first["videoSource"]["selectedRange"]["endUs"], 375_000);
+    assert_eq!(first["videoSource"]["selectedRange"], chosen["outputRange"]);
     assert_eq!(first["videoSource"]["profile"]["geometry"]["frames"], 9);
     assert_eq!(first["videoSource"]["contentHash"], chosen["sourceHash"]);
     let item_path = first["path"].as_str().unwrap();
@@ -5051,6 +5091,29 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
     assert_eq!(updated["modality"], "video");
     assert_eq!(updated["items"][0]["videoSource"], first["videoSource"]);
 
+    #[cfg(unix)]
+    let protected =
+        if std::env::var_os(VIDEO_EXPORT_FIXTURE_ROOT).is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let ambient = std::env::temp_dir();
+            let sentinel = ambient.join("existing-source.txt");
+            std::fs::write(&sentinel, b"protected source").unwrap();
+            let (status, registered) = request(app.clone(), "POST", "/api/v1/catalogs", json!({
+            "name":"Unrelated read-only source", "path":temporary.path().join("other-catalog"),
+            "sourceConfig":{"kind":"local_images","paths":[ambient],"options":{}},
+        })).await;
+            assert_eq!(status, StatusCode::CREATED, "{registered}");
+            wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 1).await;
+            let directory = File::open(&ambient).unwrap();
+            directory
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(86_400))
+                .unwrap();
+            let before = directory.metadata().unwrap();
+            std::fs::set_permissions(&ambient, std::fs::Permissions::from_mode(0o555)).unwrap();
+            Some((ambient, directory, before, sentinel))
+        } else {
+            None
+        };
     let response = app
         .clone()
         .oneshot(
@@ -5061,10 +5124,16 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
         .await
         .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     assert_eq!(archive.len(), 4);
     {
@@ -5117,6 +5186,14 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
     .unwrap();
     assert_eq!(text, "Edited black shot\n");
     assert_eq!(archive.by_index(3).unwrap().size(), 0);
+    #[cfg(unix)]
+    if let Some((ambient, directory, before, sentinel)) = protected {
+        let after = directory.metadata().unwrap();
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        assert_eq!(std::fs::read_dir(&ambient).unwrap().count(), 1);
+        assert_eq!(std::fs::read(sentinel).unwrap(), b"protected source");
+        std::fs::set_permissions(ambient, before.permissions()).unwrap();
+    }
 }
 
 #[tokio::test]
@@ -5138,6 +5215,50 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
     let caption_path = format!("{prefix}/records/{record_id}/video-caption");
     let queue =
         json!({"expectedContentHash":hash, "model":QWEN4_35B_A3B_DESCRIBER_REPO, "variant":"q4"});
+    let route = if cfg!(target_os = "macos") {
+        TestPortableRoute::MlxMacos
+    } else if cfg!(windows) {
+        TestPortableRoute::CandleWindows
+    } else {
+        TestPortableRoute::CandleLinux
+    };
+
+    let (status, failing) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{failing}");
+    let failed_id = failing["id"].as_str().unwrap();
+    let worker = "failing-motion-worker";
+    let claim =
+        claim_job_as_worker_on_route(&app, failed_id, worker, &["gpu", "prompt_refine"], route)
+            .await;
+    let (status, failed) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{failed_id}/progress"),
+        with_attempt_claim(
+            json!({"status":"failed","stage":"failed","progress":0.2,"message":"Caption failed.",
+            "workerId":worker,"error":"Test failure"}),
+            &claim,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{failed}");
+    for action in ["duplicate", "retry"] {
+        for changes in [
+            json!({}),
+            json!({"task":"refine","prompt":"Convert to normal prompt"}),
+        ] {
+            let (status, denied) = request(
+                app.clone(),
+                "POST",
+                &format!("/api/v1/jobs/{failed_id}/{action}"),
+                json!({"payloadChanges":changes}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{denied}");
+            assert_eq!(denied["code"], "catalog_video_caption_required");
+        }
+    }
+
     for (index, generated) in [
         "The subject moves right.",
         "The camera pans left.",
@@ -5149,6 +5270,9 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
         let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
         assert_eq!(status, StatusCode::CREATED, "{queued}");
         let job_id = queued["id"].as_str().unwrap();
+        assert_ne!(job_id, failed_id);
+        let (_, current) = request(app.clone(), "GET", &caption_path, Value::Null).await;
+        assert_eq!(current["jobId"], job_id);
         let job = state.jobs_store.get_job(job_id).unwrap();
         let samples = job.payload["imagePaths"].as_array().unwrap();
         assert_eq!(samples.len(), 6);
@@ -5189,13 +5313,6 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
             .await;
             assert_eq!(status, StatusCode::OK, "{updated}");
         }
-        let route = if cfg!(target_os = "macos") {
-            TestPortableRoute::MlxMacos
-        } else if cfg!(windows) {
-            TestPortableRoute::CandleWindows
-        } else {
-            TestPortableRoute::CandleLinux
-        };
         let worker = format!("motion-worker-{index}");
         let claim =
             claim_job_as_worker_on_route(&app, job_id, &worker, &["gpu", "prompt_refine"], route)
@@ -5216,5 +5333,24 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
         if index == 1 {
             assert_eq!(view["manual"], "Manual description");
         }
+    }
+
+    let (status, normal) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompts/refine",
+        json!({
+            "task":"refine", "prompt":"A short description of a tree."
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{normal}");
+    for action in ["duplicate", "retry"] {
+        let (status, denied) = request(app.clone(), "POST",
+            &format!("/api/v1/jobs/{}/{action}", normal["id"].as_str().unwrap()),
+            json!({"payloadChanges":{"task":" VIDEO_MOTION_DESCRIBE ", "imagePaths":["/untrusted/local/frame.jpg"]}}),
+        ).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{denied}");
+        assert_eq!(denied["code"], "catalog_video_caption_required");
     }
 }

@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { catalogsApi } from "../api/catalogsResources.js";
+import { deferred } from "../testUtils/async.js";
 import { CatalogVideoDataset } from "./CatalogVideoDataset.jsx";
 import { CatalogVideoCaption } from "./CatalogVideoCaption.jsx";
 
@@ -84,4 +85,60 @@ it("shows a generated suggestion without overwriting the displayed manual captio
   expect(JSON.parse(caption.mock.calls.find((call) => call[3].method === "POST")[3].body)).toEqual({ expectedContentHash: "checked" });
   expect(container.querySelector("textarea").value).toBe("Original manual caption.");
   expect(container.textContent).toContain("The camera moves to the right.");
+});
+
+it("keeps the saved caption and polls the latest job after an older GET completes", async () => {
+  vi.useFakeTimers();
+  try {
+    const stale = deferred();
+    const newest = deferred();
+    let count = 0;
+    let preSaveSignal;
+    vi.mocked(catalogsApi.videoCaption).mockImplementation(async (_catalog, _record, _token, options) => {
+      if (options.method === "PUT") return { manual: "My saved caption", jobStatus: "running" };
+      count += 1;
+      if (count === 1) return { manual: "Previous caption", jobStatus: "running" };
+      if (count === 2) {
+        preSaveSignal = options.signal;
+        return stale.promise;
+      }
+      return newest.promise;
+    });
+    const record = { id: "record1", metadata: { acquisition: { contentHash: "checked" }, videoShot: { startFrame: 0, endFrame: 12 } } };
+    await act(async () => root.render(<CatalogVideoCaption catalogId="cat1" record={record} token="token" />));
+    await act(async () => vi.advanceTimersByTimeAsync(1300));
+    expect(count).toBe(2);
+    const input = container.querySelector("textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(input, "My saved caption");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save caption");
+    expect(input.value).toBe("My saved caption");
+    expect(preSaveSignal.aborted).toBe(true);
+    expect(count).toBe(3);
+    await act(async () => stale.resolve({ manual: "Previous caption", generated: "Old job", jobStatus: "completed" }));
+    expect(input.value).toBe("My saved caption");
+    expect(container.textContent).toContain("Motion description queued");
+    await act(async () => newest.resolve({ manual: "My saved caption", generated: "Latest job", jobStatus: "completed" }));
+    expect(input.value).toBe("My saved caption");
+    expect(container.textContent).not.toContain("Old job");
+    expect(container.textContent).toContain("Latest job");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retains the current shot caption after a previous shot's read resolves", async () => {
+  const previous = deferred();
+  const record = (hash) => ({
+    id: "same-start-frame",
+    metadata: { acquisition: { contentHash: hash }, videoShot: { startFrame: 0, endFrame: 12 } },
+  });
+  vi.mocked(catalogsApi.videoCaption).mockReturnValueOnce(previous.promise)
+    .mockResolvedValueOnce({ manual: "Current shot" });
+  await act(async () => root.render(<CatalogVideoCaption catalogId="cat1" record={record("old-range")} token="token" />));
+  await act(async () => root.render(<CatalogVideoCaption catalogId="cat1" record={record("new-range")} token="token" />));
+  await act(async () => previous.resolve({ manual: "Previous shot" }));
+  expect(container.querySelector("textarea").value).toBe("Current shot");
 });

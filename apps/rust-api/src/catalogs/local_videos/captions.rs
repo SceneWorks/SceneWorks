@@ -25,6 +25,18 @@ use crate::{create_generation_job, public_job_snapshot, ApiError, ApiJson, AppSt
 
 const MAX_CAPTION_CHARS: usize = 8_000;
 
+pub(crate) fn require_shot_route(task: Option<&str>) -> Result<(), ApiError> {
+    if task.is_some_and(|task| task.trim().eq_ignore_ascii_case(VIDEO_MOTION_DESCRIBE_TASK)) {
+        return Err(ApiError::typed(
+            StatusCode::BAD_REQUEST,
+            "Open the shot in Dataset Catalogs to generate or retry its motion description.",
+            "catalog_video_caption_required",
+            json!({"field":"task"}),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ShotCaption {
