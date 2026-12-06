@@ -94,13 +94,6 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
-/// Maximum images/rows submitted together to `TextLlm::generate_batch` for batch-capable
-/// describers (`SW-7359`: Qwen3.8-27B hybrid continuous batching). The engine's own per-slot
-/// memory admission (`select_qwen35_batch_concurrency`) admits up to `B <= 8` concurrent slots
-/// when memory allows and clamps cleanly down to `B = 1` on tight cards without refusal.
-#[cfg(native_lane)]
-pub(crate) const BATCH_DESCRIBE_CHUNK_SIZE: usize = 8;
-
 /// Longest error kept on a failed item (an engine error can embed a long backtrace).
 #[cfg(native_lane)]
 const MAX_ITEM_ERROR_CHARS: usize = 1_000;
@@ -1045,8 +1038,9 @@ pub(crate) trait BatchDescriber: Send + Sync {
     ) -> DescribeFuture;
 
     /// Preferred chunk size for [`Self::describe_batch`] and [`Self::condense_batch`] (`SW-7359`).
-    /// `1` (the default) keeps the single-item loop unchanged; a continuous-batching describer
-    /// returns `4..=8` so the engine decodes admitted chunks together.
+    /// Production describers keep the default of `1` so each image's result and progress are
+    /// published before starting the next image. This also checks cancellation between images
+    /// and bounds the memory held for vision and decode.
     fn batch_chunk_size(&self) -> usize {
         1
     }
@@ -1735,14 +1729,6 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 )
             },
         ))
-    }
-
-    fn batch_chunk_size(&self) -> usize {
-        if self.model == DescribeModel::Qwen38 {
-            BATCH_DESCRIBE_CHUNK_SIZE
-        } else {
-            1
-        }
     }
 
     fn describe_batch(
