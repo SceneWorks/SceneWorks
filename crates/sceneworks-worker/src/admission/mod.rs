@@ -72,6 +72,21 @@ pub(crate) fn with_refusal_message(
     }
 }
 
+/// Record an admitted plan's priced peak (minimum) and effective domain budget on the active
+/// MLX memory guard (if any) so an OOM failure names the exact admitted bounds.
+pub(crate) fn record_admitted_memory_context(admitted: &AdmittedPlan) {
+    let budget_bytes = admitted
+        .budget_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.domain(admitted.binding_domain))
+        .map(DomainBudget::effective_bytes)
+        .filter(|bytes| *bytes > 0);
+    crate::memory_guard::record_active_job_memory_context(
+        (admitted.priced_peak_bytes > 0).then_some(admitted.priced_peak_bytes),
+        budget_bytes,
+    );
+}
+
 /// Evaluate one single-domain byte demand through [`AdmissionPipeline`] using the canonical
 /// [`route_admission_profile`] for `family`.
 #[allow(clippy::too_many_arguments)]
@@ -109,7 +124,7 @@ pub(crate) fn admit_single_stage_bytes(
     );
     let request = AdmissionRequest::new(route_id, backend, tier, domain, vec![candidate])
         .with_profile(&profile);
-    match phase {
+    let decision = match phase {
         AdmissionPhase::Plan => AdmissionPipeline::admit_plan(&request, budget),
         AdmissionPhase::Run => {
             // Single-phase Run callers evaluate directly against the live snapshot.
@@ -126,7 +141,11 @@ pub(crate) fn admit_single_stage_bytes(
                 other => other,
             }
         }
+    };
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        record_admitted_memory_context(admitted);
     }
+    decision
 }
 
 /// Evaluate a dual-domain (`DeviceVram`/`UnifiedMemory` + separate `HostRam`) byte demand through
@@ -191,7 +210,7 @@ pub(crate) fn admit_dual_domain_bytes(
     let request = AdmissionRequest::new(route_id, backend, tier, device_domain, vec![candidate])
         .with_profile(&profile);
     let decision = AdmissionPipeline::admit_plan(&request, budget);
-    if phase == AdmissionPhase::Run {
+    let decision = if phase == AdmissionPhase::Run {
         match decision {
             AdmissionDecision::Admit(mut admitted) => {
                 admitted.phase = AdmissionPhase::Run;
@@ -205,7 +224,11 @@ pub(crate) fn admit_dual_domain_bytes(
         }
     } else {
         decision
+    };
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        record_admitted_memory_context(admitted);
     }
+    decision
 }
 
 // ---------------------------------------------------------------------------------------------

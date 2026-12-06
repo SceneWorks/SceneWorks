@@ -7148,4 +7148,82 @@ fn native_quant_none_preserves_static_prediction_and_requires_no_request_geometr
     );
 }
 
+#[tokio::test]
+async fn video_admission_propagates_memory_context_from_spawn_blocking_thread() {
+    use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
+
+    struct CriticalProbe(u64);
+    impl MemoryProbe for CriticalProbe {
+        fn sample(&self) -> MemorySample {
+            MemorySample {
+                pressure: MemoryPressureLevel::Critical,
+                footprint_bytes: self.0,
+            }
+        }
+    }
+
+    let session = crate::memory_guard::MlxMemoryGuardSession::start(
+        "job-video-ctx",
+        "mlx-worker-1",
+        crate::memory_guard::JobMemoryContext::default(),
+        std::sync::Arc::new(CriticalProbe(60 * GIB)),
+        std::time::Duration::from_millis(5),
+        None,
+    );
+    let handle = session.handle();
+    for _ in 0..40 {
+        if handle.is_oom_triggered() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(handle.is_oom_triggered());
+
+    let expected_context =
+        crate::memory_guard::with_active_memory_guard(Some(handle.clone()), async move {
+            let ctx = crate::load_progress::Context::capture();
+            tokio::task::spawn_blocking(move || {
+                let _installed = ctx.install();
+                let generator = fixture_generator(Some(fixture_contract(
+                    20,
+                    4,
+                    &[MemoryStrategy::StagedResidency],
+                )));
+                let outcome = admit_video_generation_with_curves(
+                    &generator,
+                    inputs(241, budget(128.0), 18 * GIB),
+                    None,
+                );
+                assert!(outcome.refusal.is_none(), "{outcome:?}");
+                outcome.context.expect("video admission context")
+            })
+            .await
+            .expect("spawn_blocking joins")
+        })
+        .await;
+
+    let (final_oom, _) = session.finish();
+    let final_oom = final_oom.expect("typed OOM failure recorded");
+    assert!(
+        expected_context.predicted_peak_bytes > 0,
+        "video admission must price a non-zero predicted peak"
+    );
+    assert!(
+        final_oom
+            .minimum_bytes
+            .is_some_and(|min| min >= expected_context.predicted_peak_bytes),
+        "video admission must propagate total minimum bytes to the active guard: {final_oom:?}"
+    );
+    assert_eq!(
+        final_oom.budget_bytes,
+        Some(
+            expected_context
+                .budget
+                .effective_bytes()
+                .min(expected_context.budget.total_bytes)
+        ),
+        "video admission must propagate effective budget bytes to the active guard"
+    );
+}
+
 mod carrier_contracts;

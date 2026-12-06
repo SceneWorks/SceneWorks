@@ -10490,3 +10490,57 @@ fn qwen_image_2_1_turbo_image_jobs_are_claimed_by_the_mlx_and_the_candle_worker(
         }
     }
 }
+
+/// SW-7426 (AC3 / D13): when the desktop app terminates ONLY the MLX worker process after
+/// critical memory pressure persists past the grace period, `fail_worker_jobs_terminated_with_oom`
+/// fails the active job with the exact same typed `OutOfMemoryFailure` error text and structured
+/// `result.outOfMemory` payload as an in-process cooperative stop, and releases the worker slot so
+/// the restarted worker can claim the next job.
+#[test]
+fn sw7426_fail_worker_jobs_terminated_with_oom_persists_same_typed_error_and_releases_worker() {
+    use sceneworks_core::memory_guard::{OutOfMemoryFailure, OUT_OF_MEMORY_RESULT_KEY};
+
+    let gib = 1_u64 << 30;
+    let store = store("sw7426-oom-terminated");
+    register_gpu_worker(&store, "mlx-worker-local", "mlx", image_caps());
+    let job1 = store
+        .create_job(image_job(object(json!({ "prompt": "oom run" }))))
+        .expect("job1 creates");
+    let claimed1 = store
+        .claim_portable("mlx-worker-local")
+        .expect("claim ok")
+        .expect("claims job1");
+    assert_eq!(claimed1.id, job1.id);
+
+    let oom = OutOfMemoryFailure::new("mlx", 92 * gib, Some(80 * gib), Some(64 * gib))
+        .with_worker_restarted(true);
+    let failed = store
+        .fail_worker_jobs_terminated_with_oom("mlx-worker-local", Some(9), None, None, Some(&oom))
+        .expect("termination persists");
+    assert_eq!(failed.len(), 1);
+    let failed_job = &failed[0];
+    assert_eq!(failed_job.id, job1.id);
+    assert_eq!(failed_job.status, JobStatus::Failed);
+    assert_eq!(failed_job.message, oom.summary_message());
+    assert_eq!(failed_job.error.as_deref(), Some(oom.to_string().as_str()));
+    let stored_oom: OutOfMemoryFailure = serde_json::from_value(
+        failed_job
+            .result
+            .get(OUT_OF_MEMORY_RESULT_KEY)
+            .cloned()
+            .expect("result.outOfMemory populated"),
+    )
+    .expect("valid OutOfMemoryFailure");
+    assert_eq!(stored_oom, oom);
+
+    // Restarted worker re-registers and claims the next queued job cleanly.
+    register_gpu_worker(&store, "mlx-worker-local", "mlx", image_caps());
+    let job2 = store
+        .create_job(image_job(object(json!({ "prompt": "after restart" }))))
+        .expect("job2 creates");
+    let claimed2 = store
+        .claim_portable("mlx-worker-local")
+        .expect("claim2 ok")
+        .expect("restarted worker claims job2");
+    assert_eq!(claimed2.id, job2.id);
+}

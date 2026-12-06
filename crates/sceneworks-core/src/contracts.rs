@@ -991,6 +991,11 @@ pub struct WorkerTerminationRequest {
     /// Bounded panic text written by the generator owner before aborting, when available.
     #[serde(default)]
     pub panic_message: Option<String>,
+    /// Typed out-of-memory failure reported when the desktop supervisor terminates and restarts an
+    /// MLX worker whose critical memory pressure outlasted the cooperative-cancel grace period
+    /// (SW-7426 / E12 / D13).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_memory: Option<crate::memory_guard::OutOfMemoryFailure>,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }

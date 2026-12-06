@@ -110,6 +110,14 @@ pub fn gpu_telemetry_file(config_dir: &Path) -> PathBuf {
     config_dir.join("gpu_telemetry.json")
 }
 
+/// Filename (under [`AppPaths::config_dir`]) where the MLX worker records an active in-process
+/// critical-pressure out-of-memory cancel handoff for the desktop supervisor's last-resort
+/// watchdog (SW-7426 / E12 / D13). Written atomically when critical pressure trips cooperative
+/// cancel and removed as soon as the job finishes winding down.
+pub fn mlx_oom_guard_file(config_dir: &Path) -> PathBuf {
+    config_dir.join("mlx_oom_guard.json")
+}
+
 /// Filename (under [`AppPaths::config_dir`]) of the durable UI preference store. Written by the
 /// API's `PUT /api/v1/ui-preferences` (`apps/rust-api/src/preferences.rs`), which owns its shape;
 /// this only names the file so a *reader* outside that module can find it.

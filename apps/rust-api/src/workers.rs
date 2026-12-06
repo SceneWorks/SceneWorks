@@ -447,11 +447,12 @@ pub(crate) async fn worker_terminated(
     ApiJson(payload): ApiJson<WorkerTerminationRequest>,
 ) -> Result<Json<Option<JobSnapshot>>, ApiError> {
     let failed = store_call(state.clone(), move |store, _timeout| {
-        store.fail_worker_jobs_terminated(
+        store.fail_worker_jobs_terminated_with_oom(
             &worker_id,
             payload.signal,
             payload.exit_code,
             payload.panic_message.as_deref(),
+            payload.out_of_memory.as_ref(),
         )
     })
     .await?;

@@ -2636,6 +2636,18 @@ fn admit_video_generation_with_curves_and_profiles(
                     )),
                 };
             }
+            let total_minimum_bytes = context
+                .predicted_peak_bytes
+                .saturating_add(attributable_resident_bytes);
+            let total_budget_bytes = context
+                .budget
+                .effective_bytes()
+                .saturating_add(attributable_resident_bytes)
+                .min(context.budget.total_bytes);
+            crate::memory_guard::record_active_job_memory_context(
+                (total_minimum_bytes > 0).then_some(total_minimum_bytes),
+                (total_budget_bytes > 0).then_some(total_budget_bytes),
+            );
             VideoAdmissionOutcome {
                 memory: contract.generation_memory(&selected.selection),
                 context: Some(context),

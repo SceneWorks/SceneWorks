@@ -334,5 +334,9 @@ pub fn admit_yue2_transcription(
         .with_failure_policy(RouteFailurePolicy::fail_closed_new_recipe());
     request.host_ram_probe_unavailable =
         Some(sceneworks_core::admission::FailurePosture::RefuseOnProbeUnavailable);
-    AdmissionPipeline::admit_plan(&request, &budget)
+    let decision = AdmissionPipeline::admit_plan(&request, &budget);
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        super::record_admitted_memory_context(admitted);
+    }
+    decision
 }
