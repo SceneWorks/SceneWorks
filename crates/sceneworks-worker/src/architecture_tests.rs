@@ -1166,18 +1166,13 @@ fn the_family_allow_list_scanner_recognises_the_shapes_it_must_judge() {
     );
 }
 
-/// sc-21534 — the pre-loader source guard (sc-19708) can re-verify a multi-GB resolved bundle,
-/// which outlasts the API's 90s stale-worker timeout. `run_utility_job` must therefore await the
-/// guard's blocking task through the `heartbeat_while_blocking` keepalive (whose behavior is
-/// pinned by `heartbeat_while_blocking_keeps_worker_live_through_a_long_pass`), never bare —
-/// a bare `.await` is exactly how the Krea bf16 lost-heartbeat incident swept a healthy worker.
-/// Source-structure assertion in the same style as the dispatch-matrix test above: behavior lives
-/// in the wrapper's own test; this pins the wiring at initial admission and after a cold fetch.
 /// SW-F394 (E7, E11): a describer tier the worker cannot hold is refused before the source guard,
-/// whose first pass may hash-verify the whole tier. Behaviour is pinned by
-/// `an_unfit_describer_tier_is_refused_before_any_file_is_verified_or_loaded`; this pins the order.
+/// whose first pass may hash-verify the whole tier or download it. Behaviour is pinned by
+/// `an_unfit_describer_tier_is_refused_before_the_source_guard_runs`; this pins the order, and
+/// that the refusal ends the job (its result is propagated with `?`, never discarded).
 #[test]
 fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
+    const CALL: &str = "refuse_unfit_describer_before_verification(";
     let code = code_without_comments_or_literals(UTILITY_DISPATCH);
     let function = code
         .split_once("async fn run_utility_job_inner(")
@@ -1186,12 +1181,45 @@ fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
     let (before_guard, _) = function
         .split_once("begin_source_guard_before_fetch_cancelable(")
         .expect("run_utility_job must admit every job through the source guard");
+    let (lead, call) = before_guard
+        .split_once(CALL)
+        .expect("the describer fit refusal must run before the source guard");
+    // The statement opens with the call itself: no `let _ =` or other binding discards it.
+    let opening = lead.rsplit([';', '{', '}']).next().unwrap_or_default();
     assert!(
-        before_guard.contains("refuse_unfit_describer_before_verification("),
-        "the describer fit refusal must run before the source guard"
+        !opening.contains('=') && !opening.contains("let"),
+        "the describer fit refusal must not be bound or discarded: `{}`",
+        opening.trim()
+    );
+    // The statement (to its `;` outside any bracket; `call` starts inside the call's `(`) ends
+    // in `?`.
+    let mut depth = 1i32;
+    let end = call
+        .char_indices()
+        .find(|&(_, c)| {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            c == ';' && depth == 0
+        })
+        .map(|(index, _)| index)
+        .expect("the describer fit refusal statement must end");
+    assert!(
+        call[..end].trim_end().ends_with('?'),
+        "the describer fit refusal's result must be propagated with `?`: `{CALL}{}`",
+        &call[..end]
     );
 }
 
+/// sc-21534 — the pre-loader source guard (sc-19708) can re-verify a multi-GB resolved bundle,
+/// which outlasts the API's 90s stale-worker timeout. `run_utility_job` must therefore await the
+/// guard's blocking task through the `heartbeat_while_blocking` keepalive (whose behavior is
+/// pinned by `heartbeat_while_blocking_keeps_worker_live_through_a_long_pass`), never bare —
+/// a bare `.await` is exactly how the Krea bf16 lost-heartbeat incident swept a healthy worker.
+/// Source-structure assertion in the same style as the dispatch-matrix test above: behavior lives
+/// in the wrapper's own test; this pins the wiring at initial admission and after a cold fetch.
 #[test]
 fn the_source_guard_await_is_wrapped_in_the_heartbeat_keepalive() {
     let code = code_without_comments_or_literals(UTILITY_DISPATCH);

@@ -350,10 +350,10 @@ async fn run_utility_job_inner(
         crate::batch_describe_jobs::refuse_unfit_describer_before_verification(settings, &job)
             .await
             .map_err(|error| {
-                let label = if job.job_type == JobType::DatasetBatchDescribe {
-                    "Dataset batch describe failed."
-                } else {
-                    "Prompt refinement failed."
+                let label = match job.job_type {
+                    JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
+                    JobType::TrainingCaption => "Training captioning failed.",
+                    _ => "Prompt refinement failed.",
                 };
                 (label, error)
             })?;

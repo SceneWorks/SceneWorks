@@ -11,6 +11,8 @@ pub(super) struct RefineCompletion {
     pub(super) done_message: &'static str,
     pub(super) qwen_rewriter: Option<crate::qwen_prompt_rewrite::Rewriter>,
     pub(super) h3_expand: Option<H3ExpandReply>,
+    /// The folder a tiered describer loaded (SW-F394), recorded as `executionIdentity.weightsDir`.
+    pub(super) describer_weights_dir: Option<String>,
     pub(super) image_reference_count: usize,
     pub(super) emits_json: bool,
     pub(super) output: gen_core::core_llm::TextLlmOutput,
@@ -32,6 +34,7 @@ pub(super) async fn finalize_refine_job(
         done_message,
         qwen_rewriter,
         h3_expand,
+        describer_weights_dir,
         image_reference_count,
         emits_json,
         output,
@@ -96,6 +99,7 @@ pub(super) async fn finalize_refine_job(
             kv_cache,
         );
         record_loop_tier(job, &model, &mut result);
+        record_describer_weights_dir(describer_weights_dir.as_deref(), &mut result);
         let mut progress = refine_progress(
             JobStatus::Failed,
             ProgressStage::Failed,
@@ -210,6 +214,7 @@ pub(super) async fn finalize_refine_job(
         kv_cache,
     );
     record_loop_tier(job, &model, &mut result);
+    record_describer_weights_dir(describer_weights_dir.as_deref(), &mut result);
     if let Some(block) = rewrite_suggestion {
         result.insert("rewriteSuggestion".to_owned(), Value::Object(block));
     }
@@ -248,6 +253,18 @@ pub(super) async fn finalize_refine_job(
     )
     .await?;
     Ok(())
+}
+
+// SW-F394: a tiered describer's executed weights folder, beside the model (as the expander's).
+fn record_describer_weights_dir(dir: Option<&str>, result: &mut JsonObject) {
+    if let (Some(dir), Some(identity)) = (
+        dir,
+        result
+            .get_mut("executionIdentity")
+            .and_then(Value::as_object_mut),
+    ) {
+        identity.insert("weightsDir".to_owned(), Value::from(dir));
+    }
 }
 
 // Keep the selected source tier next to the executed model and backend.
@@ -324,6 +341,7 @@ mod tests {
                     max_new_tokens: 4096,
                     done_message: "done",
                     qwen_rewriter: None,
+                    describer_weights_dir: None,
                     h3_expand: Some(H3ExpandReply {
                         workflow: crate::minimax_h3_image_prompt_expand::Workflow::TextToImage,
                         aspect: gen_core::core_llm::minimax_h3_image_pe::AspectSelection::Adaptive,
@@ -365,6 +383,69 @@ mod tests {
         }
     }
 
+    /// SW-F394: "Prompt from image" on a tiered describer names the tier folder it loaded on
+    /// `executionIdentity.weightsDir`, beside the model. No model runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_describer_result_names_the_tier_folder_it_loaded() {
+        const STAMP: &str = "2026-12-05T00:00:00Z";
+        const LOADED: &str = "/hub/models--SceneWorks--qwen4-35b-a3b-heretic-mlx/snapshots/rev/q8";
+        use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_REPO as QWEN4;
+        let (api_url, posts) = crate::test_api_stub::smoke_api(
+            crate::test_api_stub::smoke_job("", "prompt_refine", None, None, "w", STAMP),
+            crate::test_api_stub::smoke_worker("", "job_describe", STAMP),
+            None,
+        )
+        .await;
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = Settings::for_test(temp.path().to_path_buf());
+        settings.api_url = api_url;
+        let api = ApiClient::new(&settings);
+        let job: JobSnapshot = serde_json::from_value(crate::test_api_stub::smoke_job(
+            "job_describe",
+            "prompt_refine",
+            None,
+            None,
+            "w",
+            STAMP,
+        ))
+        .unwrap();
+        finalize_refine_job(
+            &api,
+            &job,
+            RefineCompletion {
+                task: RefineTask::ImageDescribe,
+                original_prompt: String::new(),
+                target_model_id: None,
+                model: QWEN4.to_owned(),
+                thinking_mode_name: "enabled",
+                max_new_tokens: 4096,
+                done_message: "done",
+                qwen_rewriter: None,
+                describer_weights_dir: Some(LOADED.to_owned()),
+                h3_expand: None,
+                image_reference_count: 1,
+                emits_json: false,
+                output: gen_core::core_llm::TextLlmOutput {
+                    text: "A red circle on a white ground.".to_owned(),
+                    finish_reason: Some(gen_core::core_llm::FinishReason::Stop),
+                    ..Default::default()
+                },
+                kv_cache: Value::Null,
+            },
+        )
+        .await
+        .expect("the description completes");
+        let posts = posts.lock().unwrap().clone();
+        let result = posts
+            .iter()
+            .rev()
+            .find(|(_, body)| body["status"] == "completed")
+            .map(|(_, body)| body["result"].clone())
+            .expect("a completed result");
+        assert_eq!(result["executionIdentity"]["weightsDir"], LOADED);
+        assert_eq!(result["executionIdentity"]["model"], QWEN4);
+    }
+
     /// Finalize one expansion reply against a stub API; the completed result, or the error.
     async fn finalize_expansion(
         output: gen_core::core_llm::TextLlmOutput,
@@ -402,6 +483,7 @@ mod tests {
                 max_new_tokens: 4096,
                 done_message: "done",
                 qwen_rewriter: None,
+                describer_weights_dir: None,
                 h3_expand: Some(H3ExpandReply {
                     workflow: crate::minimax_h3_image_prompt_expand::Workflow::TextToImage,
                     aspect: gen_core::core_llm::minimax_h3_image_pe::AspectSelection::Adaptive,

@@ -288,6 +288,54 @@ async fn evict_resident_refiner_on(worker: &mpsc::Sender<RefineJob>) -> WorkerRe
         .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_dropped.to_owned()))
 }
 
+/// Whether the refine cache holds a model loaded from the folder `source`, under any load options,
+/// asked without evicting or loading anything. A describer's early memory refusal leaves such a
+/// job to its handler, which reuses a warm model with no memory check.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) async fn refiner_resident_from(source: &Path) -> WorkerResult<bool> {
+    match REFINE_WORKER.get() {
+        Some(worker) => refiner_resident_from_on(worker, source).await,
+        None => Ok(false),
+    }
+}
+
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(any(test, all(not(target_os = "macos"), feature = "backend-candle"))),
+    allow(dead_code)
+)]
+async fn refiner_resident_from_on(
+    worker: &mpsc::Sender<RefineJob>,
+    source: &Path,
+) -> WorkerResult<bool> {
+    let key = RefineModelCacheKey::new(
+        &LoadSpec {
+            source: source.to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+        &ModelRequirements::default(),
+    );
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<bool>();
+    let job: RefineJob = Box::new(move |cache| {
+        let resident = match cache.access_for(&key) {
+            (cache_thread::CacheAccess::Warm, _) => true,
+            (cache_thread::CacheAccess::Cold, Some(resident)) => resident.source == key.source,
+            (cache_thread::CacheAccess::Cold, None) => false,
+        };
+        let _ = reply_tx.send(resident);
+    });
+    worker
+        .send(job)
+        .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_stopped.to_owned()))?;
+    reply_rx
+        .await
+        .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_dropped.to_owned()))
+}
+
 /// Ask the cache thread what a load of `spec`/`reqs` would find, evicting nothing:
 /// [`CacheAccess::Warm`] when that exact model is already resident (the job reuses it and needs no
 /// new memory), else [`CacheAccess::Cold`] with the weights source of a different resident
@@ -531,6 +579,43 @@ pub(crate) mod tests {
             }))
             .expect("query the global refine cache");
         reply_rx.await.expect("global cache state")
+    }
+
+    /// SW-F394: a describer's early memory refusal asks whether the cache holds a model loaded from
+    /// the tier's folder, under any load options, without evicting it.
+    #[cfg(native_lane)]
+    #[tokio::test]
+    async fn the_resident_check_matches_the_folder_under_any_load_options() {
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let resident = |source: &'static str| {
+            let tx = tx.clone();
+            async move {
+                refiner_resident_from_on(&tx, Path::new(source))
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(
+            !resident("/models/stub").await,
+            "an empty cache holds nothing"
+        );
+        let (seed_tx, seed_rx) = tokio::sync::oneshot::channel();
+        tx.send(Box::new(move |cache: &mut RefineModelCache| {
+            let key = RefineModelCacheKey::new(
+                &spec("/models/stub"),
+                &ModelRequirements::default().with_constraint(Constraint::Json),
+            );
+            cache.install(key, Box::new(StubLlm));
+            seed_tx.send(()).expect("ack cache seed");
+        }))
+        .expect("seed cache entry");
+        seed_rx.await.expect("cache seed ack");
+        assert!(resident("/models/stub").await, "same folder, other options");
+        assert!(!resident("/models/other").await, "another folder");
+        assert!(resident("/models/stub").await, "the check evicted nothing");
+        drop(tx);
+        worker.join().expect("cache worker exits");
     }
 
     /// SW-7102: the explicit eviction drops the resident model on the cache's own thread and says

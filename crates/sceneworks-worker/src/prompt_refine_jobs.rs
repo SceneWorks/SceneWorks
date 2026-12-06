@@ -1019,6 +1019,26 @@ pub(crate) fn vision_describer_floor_check(
     Some((describer, tier))
 }
 
+/// The Loop tier a prompt-refine job loads, read from the payload as [`parse_refine_request`] reads
+/// it: a job that names SenseNova-Loop as its model on any task but the MiniMax-H3-Image expansion
+/// (which loads its own expander). `None` for every other job, and for a payload the handler
+/// refuses anyway.
+#[cfg(native_lane)]
+pub(crate) fn loop_refine_tier(payload: &JsonObject) -> Option<&'static str> {
+    let payload =
+        sceneworks_core::request_validation::resolve("promptRefine", payload, &JsonObject::new())
+            .ok()?;
+    let task = RefineTask::from_payload(payload.get("task").and_then(Value::as_str));
+    let model = crate::payload::trimmed_string(payload.get("model"))?;
+    if task == RefineTask::MiniMaxH3ImageExpand
+        || model != sceneworks_core::loop_utility::MODEL_REPO
+        || sceneworks_core::dataset_batch_describe::tiered_describer(Some(model)).is_some()
+    {
+        return None;
+    }
+    crate::loop_utility::job_tier(&payload).ok()
+}
+
 #[cfg(native_lane)]
 pub(crate) async fn run_prompt_refine_job(
     api: &ApiClient,
@@ -1104,6 +1124,10 @@ pub(crate) async fn run_prompt_refine_job(
     // `generator_cache`). `with_cached_refiner` runs the closure ON that thread, so the `!Send`
     // provider never crosses a thread boundary; only the `String` result comes back. Wrapping it in a
     // The spawned task is joined by the shared stream supervisor, including on cancel/API failure.
+    // SW-F394: a tiered describer's result names the folder it loaded (its tier's own folder).
+    let describer_weights_dir =
+        sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model))
+            .map(|_| weights_dir.to_string_lossy().into_owned());
     let refine_spec = crate::block_draft::with_block_draft(
         gen_core::core_llm::LoadSpec {
             source: weights_dir.to_string_lossy().into_owned(),
@@ -1499,6 +1523,7 @@ pub(crate) async fn run_prompt_refine_job(
             done_message,
             qwen_rewriter,
             h3_expand: h3_expand_reply,
+            describer_weights_dir,
             image_reference_count,
             emits_json,
             output,

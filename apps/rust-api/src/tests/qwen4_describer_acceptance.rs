@@ -786,6 +786,10 @@ pub(super) async fn refuse_missing_tier(api: &Api, inputs: &Inputs, tier: &str) 
     Ok(json!({"tier": missing, "refusals": refusals}))
 }
 
+/// The longest a memory refusal may take on the worker: hashing even the 34 GB q4 tier takes
+/// minutes.
+const UNFIT_REFUSAL_MAX_MS: u64 = 30_000;
+
 /// (c) The installed tier, on a worker that believes it has less memory than the tier's floor, is
 /// refused before any weights load: the job fails with the memory message, describes nothing and
 /// reports no weight-loading progress.
@@ -836,6 +840,17 @@ async fn refuse_unfit_tier(
             loads.is_empty() && !loading,
             format!("{name}: files were verified or loaded before the refusal: {loads:?}"),
         )?;
+        // And fast: the worker's own job time is far below what hashing the tier takes. With a
+        // verdict already recorded for the tier the guard is fast too, so the order itself is
+        // pinned by the worker's dispatcher test; this bounds the whole refusal.
+        let metrics = api
+            .json("GET", &format!("/api/v1/jobs/{id}/metrics"), Value::Null)
+            .await?;
+        let total_ms = metrics["totalMs"].as_u64();
+        require(
+            total_ms.is_some_and(|ms| ms < UNFIT_REFUSAL_MAX_MS),
+            format!("{name}: the refusal was not fast: totalMs {total_ms:?}"),
+        )?;
         if route == inputs.batch {
             let items = api
                 .json(
@@ -849,9 +864,24 @@ async fn refuse_unfit_tier(
                 format!("{name}: an image was described"),
             )?;
         }
-        refusals.push(json!({"job": id, "message": done["message"], "error": done["error"]}));
+        let message = &done["message"];
+        let error = &done["error"];
+        refusals.push(json!({"job": id, "message": message, "error": error, "totalMs": total_ms}));
     }
     Ok(json!({"capGb": UNFIT_CAP_GB, "refusals": refusals}))
+}
+
+/// The worker loaded `tier`'s own folder: the result's `executionIdentity.weightsDir` ends in it
+/// (either path separator).
+fn ran_tier(name: &str, result: &Value, tier: &str) -> Result<()> {
+    let dir = result["executionIdentity"]["weightsDir"]
+        .as_str()
+        .map(|dir| dir.replace('\\', "/"));
+    require(
+        dir.as_deref()
+            .is_some_and(|dir| dir.trim_end_matches('/').ends_with(&format!("/{tier}"))),
+        format!("{name}: did not load the {tier} folder: {dir:?}"),
+    )
 }
 
 /// (b) Create Prompt Batch from Dataset in `mode` (Fast: thinking off, Thorough: thinking on).
@@ -886,6 +916,7 @@ async fn describe_batch(
             && result["failedCount"] == 0,
         format!("{name}: wrong model, tier, mode or counts: {result}"),
     )?;
+    ran_tier(&name, result, tier)?;
     let page = api
         .json(
             "GET",
@@ -951,12 +982,11 @@ async fn describe_from_images(
         let run = execute(api, worker, &job, "completed", root, name, tier).await?;
         let result = &run["result"];
         let text = field(result, "refinedPrompt")?.trim();
-        // The refine result names the model that ran, not its tier: `execute` already proved the
-        // worker's route loads this tier's own files.
         require(
             !text.contains("<think>") && result["executionIdentity"]["model"] == DESCRIBER.repo,
             format!("{name}: leaked reasoning or another model ran"),
         )?;
+        ran_tier(name, result, tier)?;
         if name == "prompt-from-image" {
             require(
                 super::sensenova_product::grounded(text, 0),
