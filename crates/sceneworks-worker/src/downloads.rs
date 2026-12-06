@@ -1304,12 +1304,21 @@ async fn download_hash_state(context: &DownloadContext<'_>, path: &Path) -> Work
     download_hash_state_raw(context.api, context.settings, context.job_id, path).await
 }
 
+/// Every file [`download_hash_state_raw`] re-read, so a test can count the re-reads of its own.
+#[cfg(test)]
+static HASH_STATE_REBUILDS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 async fn download_hash_state_raw(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     path: &Path,
 ) -> WorkerResult<Sha256> {
+    #[cfg(test)]
+    HASH_STATE_REBUILDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(path.to_path_buf());
     let path = path.to_path_buf();
     let handle = crate::load_progress::spawn_blocking(move || -> WorkerResult<Sha256> {
         let file = std::fs::File::open(&path).map_err(WorkerError::Io)?;
@@ -1380,6 +1389,10 @@ async fn download_file_inner(
 ) -> WorkerResult<Option<String>> {
     let mut expected_size = expected_size;
     let mut restarted_after_416 = false;
+    // The digest of the bytes this call has written so far and how many: a resume within this
+    // call continues it instead of re-reading the whole partial from disk. Only a partial that
+    // existed before this call (or one whose length no longer matches) is hashed from disk.
+    let mut carried_hash: Option<(Sha256, u64)> = None;
     // A fresh download discards any earlier partial first, so every byte a resume below continues
     // from was written by this download.
     let mut resume = DownloadResumeState::new()?;
@@ -1503,10 +1516,10 @@ async fn download_file_inner(
         if progress.total_bytes.is_none() {
             progress.total_bytes = expected_size;
         }
-        let mut hasher = if appending {
-            download_hash_state(context, dest).await?
-        } else {
-            Sha256::new()
+        let mut hasher = match carried_hash.take() {
+            Some((hasher, hashed)) if appending && hashed == existing_bytes => hasher,
+            _ if appending => download_hash_state(context, dest).await?,
+            _ => Sha256::new(),
         };
         let mut written_bytes = if appending { existing_bytes } else { 0 };
         let mut output = if appending {
@@ -1565,6 +1578,7 @@ async fn download_file_inner(
             }
         }
         output.flush().await?;
+        carried_hash = Some((hasher.clone(), written_bytes));
         if stalled {
             // Resume from the bytes already on disk. As long as each stalled attempt
             // advances the on-disk count, keep going; only a source stuck at the same
@@ -3688,12 +3702,17 @@ mod atomic_cache_publication_tests {
     }
 
     /// A transfer whose connection drops mid-body again and again still completes, resuming each
-    /// time from the bytes on disk, and the finished file passes its digest check.
+    /// time from the bytes on disk, and the finished file passes its digest check. The partial is
+    /// hashed from disk once, for the bytes an earlier run left, not again on every resume.
     #[tokio::test]
     async fn a_download_resumes_through_repeated_mid_body_drops() {
         let dir = tempfile::tempdir().expect("tempdir");
         let target = dir.path().join("model-00001-of-00002.safetensors");
         let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        // A partial from an earlier run: the only bytes this download hashes from disk.
+        tokio::fs::write(partial_download_path(&target), &bytes[..4 * 1024])
+            .await
+            .expect("seed an earlier partial");
         let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
         publish_fixture(&target, &url, &bytes)
             .await
@@ -3701,6 +3720,15 @@ mod atomic_cache_publication_tests {
         assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
         let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
         assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        // Each resume continued the running digest: the partial was read once, for the earlier
+        // run's bytes, never again after a drop.
+        let rebuilds = HASH_STATE_REBUILDS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.starts_with(dir.path()))
+            .count();
+        assert_eq!(rebuilds, 1, "{connections} connections");
         server.abort();
     }
 
