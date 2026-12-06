@@ -197,7 +197,26 @@ pub mod network_policy;
 pub mod test_env;
 
 pub mod appearance;
+pub mod catalog_image_fetch;
+pub mod catalog_parquet_scanner;
+pub mod hf_snapshot;
+pub mod iris_curricula;
+pub mod iris_restore;
+pub mod iris_task_training;
+pub mod iris_training;
+pub mod minimax_h3_image;
+#[cfg(any(test, feature = "test-support"))]
+pub mod minimax_h3_import_fixture;
+pub mod parquet_row;
+pub mod produced_artifacts;
+pub mod public_source_fetch;
+pub mod text_encoder_selection;
+pub mod training_continuation;
+pub mod training_engine;
+pub mod training_paths;
+pub mod vector_asset;
 pub mod worker_proof;
+pub mod worker_scope;
 
 pub mod generation_contracts;
 #[cfg(test)]

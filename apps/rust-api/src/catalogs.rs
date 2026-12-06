@@ -18,6 +18,10 @@ use sceneworks_core::catalog_local_sources::{
     canonical_source_directory, is_read_only_local_source, require_disjoint_catalog_paths,
     CatalogDirectory, LOCAL_IMAGE_SOURCE_KIND, LOCAL_VIDEO_SOURCE_KIND,
 };
+use sceneworks_core::catalog_parquet_scanner::{
+    validate_catalog_parquet_scan_plan_with_cancel, AttachedCatalogParquetScanDriver,
+    CatalogParquetScanError, CatalogParquetScanOptions,
+};
 use sceneworks_core::catalog_store::{
     AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings,
     CatalogBulkReviewResult, CatalogContractState, CatalogError, CatalogFacet,
@@ -32,10 +36,6 @@ use sceneworks_core::training::{CaptionSource, TrainingDataset, TrainingDatasetS
 use sceneworks_core::training_store::{
     CaptionInput, ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput,
     TrainingDatasetItemInput,
-};
-use sceneworks_worker::catalog_parquet_scanner::{
-    validate_catalog_parquet_scan_plan_with_cancel, AttachedCatalogParquetScanDriver,
-    CatalogParquetScanError, CatalogParquetScanOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -863,7 +863,7 @@ async fn acquire_materialization_source(
         .get("url")
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::conflict("Catalog record has no available image source"))?;
-    let verified = sceneworks_worker::catalog_image_fetch::fetch_verified_catalog_image(
+    let verified = sceneworks_core::catalog_image_fetch::fetch_verified_catalog_image(
         url,
         MAX_MATERIALIZED_IMAGE_BYTES,
     )
@@ -902,7 +902,7 @@ fn verified_cached_source(
     }
     let bytes = fs::read(&canonical)
         .map_err(|_| ApiError::conflict("Catalog cache image could not be read"))?;
-    let verified = sceneworks_worker::catalog_image_fetch::verify_catalog_image_bytes(
+    let verified = sceneworks_core::catalog_image_fetch::verify_catalog_image_bytes(
         bytes,
         MAX_MATERIALIZED_IMAGE_BYTES,
     )

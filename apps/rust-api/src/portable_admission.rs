@@ -1816,7 +1816,10 @@ async fn capture_portable_model_binding_inner(
             crate::inprocess_worker_gpu_id(std::env::var("SCENEWORKS_RUST_WORKER_GPU_ID").ok());
         let scope = std::env::var("SCENEWORKS_UTILITY_JOBS").ok();
         if !state.settings.run_utility_inprocess
-            || !sceneworks_worker::api_utility_supports_image_analysis(&gpu, scope.as_deref())
+            || !sceneworks_core::worker_scope::api_utility_supports_image_analysis(
+                &gpu,
+                scope.as_deref(),
+            )
         {
             return Err(ApiError::model_artifact_conflict(
                 "Open this image in the installed SceneWorks desktop app. Image analysis requires its in-process CPU worker with all utility jobs enabled.",
@@ -4429,7 +4432,7 @@ fn verify_produced_local_source(
     let root = confine_artifact_path(root, &allowed_local_roots(state))
         .map_err(|error| incomplete(error.to_string()))?;
     let marker = root.join(".sceneworks-produced-artifact.json");
-    let receipt: sceneworks_worker::ProducedArtifactReceipt =
+    let receipt: sceneworks_core::produced_artifacts::ProducedArtifactReceipt =
         serde_json::from_slice(&std::fs::read(marker).map_err(|error| {
             incomplete(format!(
                 "local model producer receipt is unavailable: {error}"
@@ -4514,7 +4517,7 @@ fn verify_produced_local_source(
         }
     }
     // The whole-tree fingerprint is read at most once per host while every file keeps its stamp.
-    sceneworks_worker::verify_produced_artifact_receipt(
+    sceneworks_core::produced_artifacts::verify_produced_artifact_receipt(
         &verified_source_cache(state),
         &root,
         &producer.id,
@@ -4866,16 +4869,14 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.code, Some("image_analysis_local_worker_unavailable"));
-        assert!(!sceneworks_worker::api_utility_supports_image_analysis(
-            "mlx", None
-        ));
-        assert!(!sceneworks_worker::api_utility_supports_image_analysis(
-            "cpu",
-            Some("model_download")
-        ));
-        assert!(sceneworks_worker::api_utility_supports_image_analysis(
-            "cpu", None
-        ));
+        assert!(!sceneworks_core::worker_scope::api_utility_supports_image_analysis("mlx", None));
+        assert!(
+            !sceneworks_core::worker_scope::api_utility_supports_image_analysis(
+                "cpu",
+                Some("model_download")
+            )
+        );
+        assert!(sceneworks_core::worker_scope::api_utility_supports_image_analysis("cpu", None));
     }
 
     use super::*;

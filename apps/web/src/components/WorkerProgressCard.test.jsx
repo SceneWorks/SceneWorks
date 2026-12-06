@@ -64,9 +64,21 @@ describe("deriveJobTitle", () => {
     expect(deriveJobTitle({ title: "Override", type: "image_generate" })).toBe("Override");
   });
 
-  it("formats lora_train jobs with the LoRA name", () => {
-    const job = { type: "lora_train", payload: { loraName: "kelsie-v3" } };
-    expect(deriveJobTitle(job)).toBe("Training Run — kelsie-v3");
+  it("formats saved lora_train jobs with the LoRA and catalog model names", () => {
+    const job = { type: "lora_train", title: "Training Run — kelsie-v3",
+      payload: { loraName: "kelsie-v3", plan: { target: { baseModel: "sdxl" } } } };
+    const models = [{ id: "sdxl", name: "SDXL" }];
+    expect(deriveJobTitle(job, models)).toBe("Training Run - kelsie-v3 - SDXL");
+    expect(deriveFullJobTitle(job, models)).toBe("Training Run - kelsie-v3 - SDXL");
+  });
+
+  it.each([
+    { plan: { target: { baseModel: "sdxl" } } },
+    { baseModel: "sdxl" },
+    { model: "sdxl" },
+  ])("keeps the saved model identity when the catalog is unavailable: %j", (payload) => {
+    expect(deriveJobTitle({ type: "lora_train", payload: { outputName: "Saved LoRA", ...payload } }))
+      .toBe("Training Run - Saved LoRA - sdxl");
   });
 
   it("formats captioning jobs with the dataset name", () => {
@@ -108,7 +120,7 @@ describe("deriveJobTitle", () => {
 
   it("falls back to (unnamed) when no subject is present", () => {
     const job = { type: "lora_train", payload: {} };
-    expect(deriveJobTitle(job)).toBe("Training Run — (unnamed LoRA)");
+    expect(deriveJobTitle(job)).toBe("Training Run - (unnamed LoRA) - (unknown model)");
   });
 });
 

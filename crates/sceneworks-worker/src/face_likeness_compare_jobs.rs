@@ -34,10 +34,8 @@ use std::path::PathBuf;
 // same cfg-gated split the scorer (face_likeness.rs) and sibling job modules use. The whole module
 // only exists under these two configs; on the plain Linux parity build (no `backend-candle`) `Image`
 // is intentionally absent and only the unsupported stub at the bottom is compiled.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use gen_core::Image;
-#[cfg(target_os = "macos")]
-use runtime_macos::media::Image;
+#[cfg(native_lane)]
+use crate::inference_runtime::MediaImage as Image;
 
 #[cfg(native_lane)]
 use crate::face_likeness::FaceLikenessScorer;

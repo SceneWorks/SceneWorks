@@ -16,15 +16,16 @@ pub(crate) fn resolved_video_numeric_tier(
     // floor); deriving from `LoadSpec.quantize` would misprice their normal prepacked loads, whose
     // request-side quant hint is deliberately `None`.
     #[cfg(target_os = "macos")]
-    if let Some(tier) =
-        runtime_macos::resolved_video_memory_numeric_tier(engine_id, spec).map_err(|error| {
-            crate::provider_error(error, |error| {
-                WorkerError::InvalidPayload(format!(
-                    "{engine_id} admission cannot resolve the provider-owned numeric tier: {error}"
-                ))
-            })
-        })?
-    {
+    if let Some(tier) = crate::inference_runtime::mlx::resolved_video_memory_numeric_tier(
+        engine_id, spec,
+    )
+    .map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!(
+                "{engine_id} admission cannot resolve the provider-owned numeric tier: {error}"
+            ))
+        })
+    })? {
         return Ok(tier);
     }
     if engine_id != "ltx_2_3" {

@@ -1998,6 +1998,57 @@ fn supervised_h3_cpu_preparation_returns_the_task_result_without_cancel() {
     assert_eq!(result.expect("the prepared result reaches the caller"), 42);
 }
 
+/// When cancel or shutdown arrives while imported-checkpoint preparation is blocked in filesystem
+/// I/O (unable to reach its next cooperative checkpoint), supervision must bound teardown through
+/// `StreamSupervisor::finish_with_output` (`join_grace` + `abort()` + `join_abandon`) rather than
+/// awaiting the blocked thread indefinitely and stalling the worker.
+#[test]
+fn supervised_h3_cpu_preparation_bounds_teardown_when_producer_stays_blocked_after_cancel() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("test runtime builds");
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let cancel = gen_core::CancelFlag::new();
+    let observed_cancel = cancel.clone();
+    let started = std::time::Instant::now();
+    let result = runtime.block_on(async {
+        let task = tokio::task::spawn_blocking(move || -> WorkerResult<()> {
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        });
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::video_jobs::minimax_h3::supervise_h3_preparation_with_deadlines(
+                cancel,
+                task,
+                Duration::from_millis(10),
+                Duration::from_millis(25),
+                Duration::from_millis(25),
+                || async { Ok(true) },
+            ),
+        )
+        .await
+        .expect("supervise_h3_preparation must return promptly when producer stays blocked")
+    });
+    let elapsed = started.elapsed();
+    let _ = release_tx.send(());
+
+    assert!(
+        observed_cancel.is_cancelled(),
+        "supervision must trip the cancel flag before bounding teardown"
+    );
+    assert!(
+        matches!(result, Err(WorkerError::Canceled(ref msg)) if msg.contains("h3-preparation-canceled")),
+        "blocked canceled preparation must return WorkerError::Canceled, got {result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "teardown must stay bounded by join_grace + join_abandon, elapsed={elapsed:?}"
+    );
+}
+
 /// Finding 4's generation-time guarantee on the REAL preparation path: component bytes that
 /// drifted from the import's FROZEN closure are refused by component and repair action, never
 /// silently bound for the render. The mutation targets the bound source-library snapshot, not an

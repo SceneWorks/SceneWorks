@@ -241,6 +241,16 @@ fn record_to_json(group: &[[f32; 3]]) -> Value {
 
 static DETECTOR: OnceLock<Mutex<Option<(PathBuf, PathBuf, Detector)>>> = OnceLock::new();
 
+/// Evict the resident DWPose ONNX detector session (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_detector() -> bool {
+    let Some(cell) = DETECTOR.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
+
 /// One source image's raw detection (post-inference, pre-SceneWorks-conversion).
 struct RawSource {
     width: u32,

@@ -536,7 +536,7 @@ fn sdxl_control_flash_attn(request: &ImageRequest) -> bool {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn apply_sdxl_control_flash_attn(enabled: bool) {
-    runtime_cuda::memory_helpers::sdxl::set_flash_attn(enabled);
+    crate::inference_runtime::cuda::memory_helpers::sdxl::set_flash_attn(enabled);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1104,9 +1104,9 @@ mod sdxl_control_tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         apply_sdxl_control_flash_attn(true);
-        assert!(runtime_cuda::memory_helpers::sdxl::flash_attn_enabled());
+        assert!(crate::inference_runtime::cuda::memory_helpers::sdxl::flash_attn_enabled());
         apply_sdxl_control_flash_attn(false);
-        assert!(!runtime_cuda::memory_helpers::sdxl::flash_attn_enabled());
+        assert!(!crate::inference_runtime::cuda::memory_helpers::sdxl::flash_attn_enabled());
         // Restore the process default for any later SDXL test.
         apply_sdxl_control_flash_attn(true);
     }

@@ -1983,7 +1983,7 @@ impl PreparedKreaHires {
         &self,
         pag_capability: Option<&gen_core::PagCapability>,
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        config: &runtime_cuda::converters::krea::Krea2Config,
+        config: &crate::inference_runtime::cuda::converters::krea::Krea2Config,
     ) -> WorkerResult<KreaHiresMemory> {
         let (first, refine) = self.passes();
         let base = first.output_size();
@@ -2018,7 +2018,7 @@ impl PreparedKreaHires {
                     config.hidden_size as u64,
                     config.intermediate_size as u64,
                     config.num_attention_heads as u64,
-                    runtime_cuda::converters::krea::KREA_HIRES_ATTENTION_SCORE_BUDGET,
+                    crate::inference_runtime::cuda::converters::krea::KREA_HIRES_ATTENTION_SCORE_BUDGET,
                 )
             };
             let base = workspace(base, first);
@@ -2188,7 +2188,9 @@ impl PreparedKreaHires {
 fn candle_hires_adapter_device_bytes(spec: &LoadSpec) -> gen_core::Result<u64> {
     // Empty phases price the provider's default ordered stack, including one independently
     // installed copy of each projection per slot and its BF16 compute cache.
-    let installed = runtime_cuda::converters::krea::phase_adapter_memory(spec, &[])?.device_bytes;
+    let installed =
+        crate::inference_runtime::cuda::converters::krea::phase_adapter_memory(spec, &[])?
+            .device_bytes;
     Ok(installed.max(candle_hires_fold_upload_bytes(spec)?))
 }
 
@@ -2805,7 +2807,7 @@ pub(super) async fn generate_krea_imported_stream(
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let adapter_phase_bound = match phases.as_deref() {
         Some(phases) => candle_phase_adapter_memory(&spec, phases).await?,
-        None => runtime_cuda::converters::krea::PhaseAdapterMemory::default(),
+        None => crate::inference_runtime::cuda::converters::krea::PhaseAdapterMemory::default(),
     };
     #[cfg(target_os = "macos")]
     let phase_adapter_workspace = phase_request
@@ -2872,7 +2874,10 @@ pub(super) async fn generate_krea_imported_stream(
     let hires_memory = first_hires
         .map(|render| {
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-            let config = runtime_cuda::converters::krea::Krea2Config::from_snapshot(&base_dir)
+            let config =
+                crate::inference_runtime::cuda::converters::krea::Krea2Config::from_snapshot(
+                    &base_dir,
+                )
                 .map_err(|error| {
                     crate::generation_error("read Krea Hires.fix architecture", error)
                 })?;
@@ -2911,10 +2916,12 @@ pub(super) async fn generate_krea_imported_stream(
             .ok_or_else(|| {
                 WorkerError::Engine("Candle Krea Hires.fix has no pre-load memory contract".into())
             })?;
-        let encoder = runtime_cuda::converters::krea::hires_encoder_weights(&spec)
-            .map_err(|error| super::render::preload_plan_error(engine_id, error))?;
-        let quant = runtime_cuda::converters::krea::actual_quant_tier(&spec, engine_id)
-            .map_err(|error| super::render::preload_plan_error(engine_id, error))?;
+        let encoder =
+            crate::inference_runtime::cuda::converters::krea::hires_encoder_weights(&spec)
+                .map_err(|error| super::render::preload_plan_error(engine_id, error))?;
+        let quant =
+            crate::inference_runtime::cuda::converters::krea::actual_quant_tier(&spec, engine_id)
+                .map_err(|error| super::render::preload_plan_error(engine_id, error))?;
         let adapter_bytes = candle_hires_adapter_device_bytes(&spec)
             .map_err(|error| super::render::preload_plan_error(engine_id, error))?;
         let cold_bytes = candle_hires_missing_weight_bytes(

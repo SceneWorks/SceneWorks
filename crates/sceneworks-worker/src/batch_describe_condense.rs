@@ -758,21 +758,11 @@ pub(crate) fn tokenizer_roots(settings: &Settings, entry: &Value) -> Vec<PathBuf
 }
 
 /// Krea 2's condition tokenizer (tokenizer file and encoder config only, no weights, no GPU).
-struct KreaCounter(KreaTokenizer);
-
-#[cfg(not(target_os = "macos"))]
-use runtime_cuda::utilities::krea::KreaTokenizer;
-#[cfg(target_os = "macos")]
-use runtime_macos::converters::krea::KreaTokenizer;
+struct KreaCounter(crate::inference_runtime::KreaTokenizer);
 
 impl KreaCounter {
     fn load(root: &Path) -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
-        let tokenizer = KreaTokenizer::from_snapshot(root);
-        #[cfg(not(target_os = "macos"))]
-        let tokenizer =
-            KreaTokenizer::from_snapshot(root, &runtime_cuda::media::candle_core::Device::Cpu);
-        tokenizer.map(Self).map_err(|error| error.to_string())
+        crate::inference_runtime::load_krea_tokenizer(root).map(Self)
     }
 }
 

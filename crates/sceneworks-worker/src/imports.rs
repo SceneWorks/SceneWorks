@@ -139,7 +139,7 @@ pub(crate) fn model_import_commitment(payload: &JsonObject) -> String {
 
 /// Hosted CPU fixtures emulate the interruption boundary using the SAME managed compiler,
 /// physical transaction binding, and production marker writer. No alternative recovery route.
-#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub async fn seal_import_recovery_fixture(
     data_dir: &Path,
     target: &Path,

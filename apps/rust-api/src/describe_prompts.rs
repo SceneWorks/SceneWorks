@@ -13,11 +13,8 @@
 
 use super::*;
 use sceneworks_core::dataset_batch_describe::{
-    max_describe_prompt_chars, MAX_DESCRIBE_PROMPT_CHARS,
+    max_describe_prompt_chars, IMAGE_BATCH_DESCRIBE_ASSET, MAX_DESCRIBE_PROMPT_CHARS,
 };
-
-const IMAGE_BATCH_DESCRIBE_ASSET: &str =
-    include_str!("../../../crates/sceneworks-worker/src/image_batch_describe_v1.txt");
 
 /// `model`'s default editable describing instruction (`model` is a resolved describer repo).
 pub(crate) fn default_describe_instruction(model: &str) -> String {

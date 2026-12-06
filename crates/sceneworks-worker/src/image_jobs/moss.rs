@@ -48,10 +48,8 @@ use crate::{fresh_asset_id, now_rfc3339};
 use serde_json::json;
 // MOSS uses the generic image stream/cache transaction, with its own exact author admission.
 // The same function is reached from the MLX and Candle `_using` loader-injection seams.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::memory_helpers::moss_image::memory_strategy as moss_memory;
-#[cfg(target_os = "macos")]
-use runtime_macos::memory_helpers::moss_image::memory_strategy as moss_memory;
+#[cfg(native_lane)]
+use crate::inference_runtime::memory_helpers::moss_image::memory_strategy as moss_memory;
 
 fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget> {
     crate::admission::budget::probe_moss_live_budget(&settings.gpu_id)

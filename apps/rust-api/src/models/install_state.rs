@@ -537,7 +537,9 @@ pub(super) fn flux3_selected_snapshot(
     model_id: &str,
 ) -> Option<PathBuf> {
     let revision = flux3_selected_revision(download, repo)?;
-    sceneworks_worker::flux3_receipted_snapshot(data_dir, repo, revision, model_id)
+    sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
+        data_dir, repo, revision, model_id,
+    )
 }
 
 fn loop_selected_snapshot(data_dir: &FsPath, repo: &str, row: &Value) -> Option<PathBuf> {
@@ -614,7 +616,7 @@ pub(super) fn model_cache_health_for_download(
         }
     }
     Some(
-        match sceneworks_worker::flux3_runtime_tier_bundle_check(
+        match sceneworks_core::produced_artifacts::flux3_runtime_tier_bundle_check(
             &snapshot,
             download
                 .and_then(|d| d.get("variant"))

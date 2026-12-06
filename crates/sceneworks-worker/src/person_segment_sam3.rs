@@ -26,13 +26,13 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use gen_core::CancelFlag;
-use mlx_rs::Array;
-use runtime_macos::media::weights::Weights;
-use runtime_macos::utilities::sam3::{
+use crate::inference_runtime::mlx::media::weights::Weights;
+use crate::inference_runtime::mlx::utilities::sam3::{
     Sam3ImageSegmenter, Sam3TextConfig, Sam3Tokenizer, Sam3Tracker, Sam3VideoModel,
     VideoFrameOutput,
 };
+use crate::inference_runtime::mlx::{Array, Dtype};
+use gen_core::CancelFlag;
 
 use crate::person_segment_sam3_common::{
     check_segment_canceled, frame_mask_for_object, mask_to_frame, normalize_chw, paint_order,
@@ -91,6 +91,16 @@ fn validate_square_mask_len(grid: usize, len: usize) -> WorkerResult<()> {
 /// `propagate` (F-040), which is what lets [`segment_persons_per_image`] reuse ONE built model across
 /// a whole dataset of stills. Mirrors the SAM2 predictor cache + poison-recovery idiom.
 static WEIGHTS: OnceLock<Mutex<Option<Weights>>> = OnceLock::new();
+
+/// Evict the resident parsed SAM3 checkpoint cache (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_weights() -> bool {
+    let Some(cell) = WEIGHTS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
 
 /// Run `f` with the process-wide cached SAM3 checkpoint (parsed on first use), holding its lock for
 /// the duration — the one place both the per-clip and the per-image-batch paths acquire it.
@@ -163,7 +173,7 @@ impl PersonConceptSession {
                     .map(|cb| cb as &mut dyn FnMut(usize, usize)),
             )
             .map_err(|e| match e {
-                runtime_macos::media::Error::Canceled => {
+                crate::inference_runtime::mlx::media::Error::Canceled => {
                     WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
                 }
                 e => crate::generation_error("sam3 propagate", e),
@@ -678,7 +688,7 @@ fn segment_box_on_thread(
         let grid = inst.mask.shape()[0] as usize;
         let m: Vec<f32> = inst
             .mask
-            .as_dtype(mlx_rs::Dtype::Float32)
+            .as_dtype(Dtype::Float32)
             .map_err(|e| WorkerError::Engine(format!("sam3 mask read: {e}")))?
             .as_slice::<f32>()
             .to_vec();
@@ -784,7 +794,7 @@ fn segment_points_on_thread(
     let grid = mask.low_res.shape()[0] as usize;
     let logits = mask
         .low_res
-        .as_dtype(mlx_rs::Dtype::Float32)
+        .as_dtype(Dtype::Float32)
         .map_err(|e| WorkerError::Engine(format!("sam3 mask read: {e}")))?
         .as_slice::<f32>()
         .to_vec();

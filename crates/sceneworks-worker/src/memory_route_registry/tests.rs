@@ -6265,10 +6265,7 @@ fn shipped_qwen_image_2_1_candle_reference_requests_are_declared() {
 #[cfg(native_lane)]
 #[test]
 fn qwen_image_2_1_reference_bound_matches_the_linked_provider() {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::memory_helpers::qwen_image_2_1 as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::memory_helpers::qwen_image_2_1 as provider;
+    use crate::inference_runtime::memory_helpers::qwen_image_2_1 as provider;
     assert_eq!(
         QWEN_IMAGE_2_1_MAX_REFERENCES,
         provider::memory_strategy::admission_geometry().max_reference_images

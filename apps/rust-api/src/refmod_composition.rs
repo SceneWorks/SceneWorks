@@ -137,7 +137,7 @@ async fn asset_sizes(
                         return None;
                     }
                     let path = store.resolve_asset_media_path(&project_id, &id).ok()?;
-                    sceneworks_worker::iris_restore::oriented_image_dimensions(&path)
+                    sceneworks_core::iris_restore::oriented_image_dimensions(&path)
                 }))
             })
             .collect()

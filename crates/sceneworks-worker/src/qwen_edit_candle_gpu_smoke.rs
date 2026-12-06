@@ -30,8 +30,10 @@
 //!   qwen_edit_worker_lane_gpu_smoke -- --ignored --nocapture
 //! ```
 
+use crate::inference_runtime::cuda::calibration::qwen_image::{
+    QwenEdit, QwenEditPaths, QwenEditRequest,
+};
 use gen_core::{CancelFlag, Image, OffloadPolicy, PreviewFrame, PreviewSink, Progress};
-use runtime_cuda::calibration::qwen_image::{QwenEdit, QwenEditPaths, QwenEditRequest};
 
 use super::smoke_support::{
     env_or, image_std, mean_abs_frame_delta, save_png, DEGENERATE_STD_FLOOR_DEFAULT,
@@ -382,10 +384,13 @@ fn assert_preview_strip(
 #[ignore = "sc-13960 real-weight warm-reclaim GPU smoke; needs the SceneWorks/qwen-image-edit-2511-mlx \
             turnkey in the HF cache + a CUDA device (cap=120)"]
 fn qwen_edit_warm_reclaim_gpu_smoke() {
+    use crate::admission::budget::{
+        cached_residency_test_lock, gib_to_bytes_rounded, record_cached_generator_residency_bytes,
+    };
     use crate::image_jobs::resolve_qwen_edit_candle_base;
     use crate::settings::Settings;
     use crate::vram_gate::{
-        load_plan, note_loaded_peak, reclaimable_pool_gb, with_reclaimable, LoadPlan, VramBudget,
+        load_plan, reclaimable_pool_gb, with_reclaimable, LoadPlan, VramBudget,
     };
     use sceneworks_core::image_request::ImageRequest;
     use serde_json::json;
@@ -510,13 +515,15 @@ fn qwen_edit_warm_reclaim_gpu_smoke() {
 
     // ---- (3) the gate's reclaim credit PREDICTS that freed budget from the RESIDENT (reduced) reading.
     // While the generator is resident the bespoke gate sees `loaded` (free = total − occupied). Crediting
-    // the resident's peak (recorded via note_loaded_peak — what the imminent evict frees) must land near
-    // the ACTUAL post-evict free, so the gate can admit resident before the evict has run.
-    note_loaded_peak(&gpu_id, occupied);
+    // the cache-owned resident footprint (recorded via `record_cached_generator_residency_bytes` — what
+    // the imminent evict frees) must land near the ACTUAL post-evict free, so the gate can admit
+    // resident before the evict has run.
+    let _residency_guard = cached_residency_test_lock();
+    record_cached_generator_residency_bytes(gib_to_bytes_rounded(occupied));
     let pool = reclaimable_pool_gb(&gpu_id);
     assert!(
         pool >= occupied - 1e-6,
-        "note_loaded_peak/reclaimable_pool must record the occupied peak"
+        "cache-owned residency / reclaimable_pool must record the occupied footprint"
     );
     let predicted = with_reclaimable(loaded, pool); // the gate's view: reduced reading + reclaim credit
     println!(

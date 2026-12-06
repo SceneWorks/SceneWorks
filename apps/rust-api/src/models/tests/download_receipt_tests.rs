@@ -2262,7 +2262,7 @@ fn assert_flux3_runtime_authority(id: &str, expected_repo: &str, expected_revisi
     seed_flux3_runtime_bundle(&snapshot);
     let ready = || install_state_for(Some(context.clone()), &model, temp.path());
     let worker = || {
-        sceneworks_worker::flux3_receipted_snapshot(
+        sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
             temp.path(),
             expected_repo,
             expected_revision,

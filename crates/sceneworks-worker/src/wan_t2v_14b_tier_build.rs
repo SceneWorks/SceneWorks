@@ -95,7 +95,7 @@ fn wan_t2v_14b_build_tiers() {
     // residue (~114 GB) plus the T5 f32 load OOM-SIGKILLs the process on a 128 GB box (sc-5567 batch
     // pattern). Cap the buffer cache to 0 so freed buffers return to the OS immediately between
     // stages — a build-time realloc-cost trade the generation hot path deliberately avoids.
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     for (tier, quant) in TIERS {
         let out_dir = out_root.join(tier);
@@ -104,10 +104,14 @@ fn wan_t2v_14b_build_tiers() {
             out_dir.display(),
             quant
         );
-        runtime_macos::converters::wan::convert::convert_t2v_14b(&native_dir, &out_dir, *quant)
-            .unwrap_or_else(|e| panic!("convert_t2v_14b {tier} failed: {e:?}"));
+        crate::inference_runtime::mlx::converters::wan::convert::convert_t2v_14b(
+            &native_dir,
+            &out_dir,
+            *quant,
+        )
+        .unwrap_or_else(|e| panic!("convert_t2v_14b {tier} failed: {e:?}"));
         // Release any retained buffers before the next (heavier) tier so residue never accumulates.
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         // The converter does not emit tokenizer.json; copy it so the tier is complete for the load
         // path (video_jobs::wan_tier_is_complete).
         std::fs::copy(&tokenizer, out_dir.join("tokenizer.json"))

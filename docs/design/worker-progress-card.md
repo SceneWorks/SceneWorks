@@ -172,7 +172,7 @@ Server-side enrichment writes `job.title` onto the job record. The component rea
 
 | Type pattern | Title format | Subject source |
 |---|---|---|
-| `lora_train` | `Training Run — <lora name>` | `payload.loraName` or LoRA lookup by `payload.loraId` |
+| `lora_train` | `Training Run - <lora name> - <model name>` | LoRA name from payload; model catalog name for `payload.plan.target.baseModel`, `payload.baseModel`, or legacy `payload.model` (falls back to the saved model ID). Derived in the UI even when a server title is present. |
 | `training_caption` | `Dataset Captioning — <dataset name>` | `payload.datasetName` or dataset lookup by `payload.datasetId` |
 | `image_generate`, `image_edit`, `image_vqa`, `image_interleave` | `Generate Image — <prompt>` | `payload.prompt`, truncated to 80 chars + ellipsis |
 | `video_generate`, `video_extend`, `video_bridge` | `Generate Video — <prompt>` | `payload.prompt`, truncated to 80 chars |
@@ -185,7 +185,7 @@ Server-side enrichment writes `job.title` onto the job record. The component rea
 
 **Fallbacks** (when the referenced entity is missing/orphaned):
 
-- LoRA name missing → `Training Run — (deleted LoRA)` + tooltip with `loraId`
+- Training LoRA name missing → `Training Run - (unnamed LoRA) - <model name>`; missing model identity → `(unknown model)`
 - Dataset name missing → `Dataset Captioning — (deleted dataset)`
 - Prompt missing → fall back to `<JobType> — <job.id short>` (e.g. `Generate Image — a3f8e2…`)
 

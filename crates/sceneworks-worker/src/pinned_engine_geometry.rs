@@ -32,12 +32,8 @@
 //! extending the pinned tie to them is tracked in **sc-12587**. Until then those strides stay
 //! guarded only by `ENGINE_GEOMETRY`'s literals in `sceneworks-core`.
 
-// The pinned inference bundle for this platform — the same cfg-selected alias
-// `inference_runtime.rs` uses as its composition root.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda as platform_runtime;
-#[cfg(target_os = "macos")]
-use runtime_macos as platform_runtime;
+// The pinned inference bundle for this platform, routed through `inference_runtime`.
+use crate::inference_runtime as platform_runtime;
 
 // `wan::config` re-exported off the platform bundle's `providers` (present under the default
 // `media` feature). candle-gen-bernini / mlx-gen-bernini and the scail2 engines import this same

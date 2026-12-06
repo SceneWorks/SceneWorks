@@ -35,7 +35,8 @@ const METRICS_READ_CAP: u64 = 8 * 1024 * 1024;
 
 /// `GET /api/v1/training/iris/stage-presets`.
 pub(crate) async fn iris_stage_presets() -> Result<Json<Value>, ApiError> {
-    let presets = sceneworks_worker::iris_stage_presets().map_err(ApiError::internal)?;
+    let presets =
+        sceneworks_core::iris_curricula::iris_stage_presets().map_err(ApiError::internal)?;
     Ok(Json(json!({ "presets": presets })))
 }
 
@@ -60,9 +61,9 @@ fn install_refusal(
     state: &AppState,
     target: &TrainingTarget,
     config: &TrainingConfig,
-) -> Option<sceneworks_worker::IrisInstallRefusal> {
+) -> Option<sceneworks_core::iris_task_training::IrisInstallRefusal> {
     target_objective(target).and_then(|objective| {
-        sceneworks_worker::iris_training_install_refusal(
+        sceneworks_core::iris_task_training::iris_training_install_refusal(
             &state.settings.data_dir,
             objective,
             config,
@@ -71,7 +72,9 @@ fn install_refusal(
 }
 
 /// An Iris install refusal as the typed `iris_training_refused` API error.
-pub(crate) fn iris_install_refused(refusal: sceneworks_worker::IrisInstallRefusal) -> ApiError {
+pub(crate) fn iris_install_refused(
+    refusal: sceneworks_core::iris_task_training::IrisInstallRefusal,
+) -> ApiError {
     refused(refusal.kind, refusal.message)
 }
 
@@ -79,7 +82,11 @@ pub(crate) fn iris_install_refused(refusal: sceneworks_worker::IrisInstallRefusa
 /// their own option parsers; passing their `config.yaml` to the generation parser is invalid.
 fn installed_backbone(state: &AppState, target: &TrainingTarget) -> Option<PathBuf> {
     (target_objective(target) == Some(IrisObjective::Generation))
-        .then(|| sceneworks_worker::iris_generation_backbone_dir(&state.settings.data_dir))
+        .then(|| {
+            sceneworks_core::iris_task_training::iris_generation_backbone_dir(
+                &state.settings.data_dir,
+            )
+        })
         .flatten()
 }
 
@@ -89,7 +96,7 @@ fn teacher_status(state: &AppState) -> Value {
         "repo": IRIS_REPA_TEACHER_REPO,
         "revision": IRIS_REPA_TEACHER_REVISION,
         "license": "Apache-2.0",
-        "installed": sceneworks_worker::installed_repa_teacher(&state.settings.data_dir).is_some(),
+        "installed": sceneworks_core::iris_curricula::installed_repa_teacher(&state.settings.data_dir).is_some(),
     })
 }
 
@@ -136,7 +143,7 @@ fn engine_check(backbone: &FsPath, config: &TrainingConfig) -> Option<Result<Val
     ))]
     {
         Some(
-            sceneworks_worker::resolve_iris_config(backbone, config)
+            sceneworks_core::iris_curricula::resolve_iris_config(backbone, config)
                 .map(|resolved| resolved.to_json())
                 .map_err(|refused| refused.to_json()),
         )
@@ -209,11 +216,8 @@ pub(crate) async fn iris_plan_check(
     {
         if first_refusal.is_none() {
             if let Some(memory_refusal) =
-                sceneworks_worker::admission::training::admit_iris_training_api(
-                    &target.base_model,
-                    &config,
-                )
-                .refusal()
+                sceneworks_core::iris_training::admit_iris_training_api(&target.base_model, &config)
+                    .refusal()
             {
                 first_refusal = Some(refusal("memory", memory_refusal.message.clone()));
             }
@@ -404,7 +408,8 @@ pub(crate) async fn check_iris_submit(
     // ---- the REPA teacher ----------------------------------------------------------------------
     if controls.repa_enabled()
         && !dry_run
-        && sceneworks_worker::installed_repa_teacher(&state.settings.data_dir).is_none()
+        && sceneworks_core::iris_curricula::installed_repa_teacher(&state.settings.data_dir)
+            .is_none()
     {
         return Err(refused(
             "missing_teacher",
@@ -438,7 +443,11 @@ pub(crate) async fn check_iris_submit(
                 target_os = "macos",
                 all(not(target_os = "macos"), feature = "backend-candle")
             ))]
-            match sceneworks_worker::resolve_iris_plan(&backbone, plan) {
+            match sceneworks_core::iris_curricula::resolve_iris_plan(
+                &backbone,
+                plan,
+                cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
+            ) {
                 Ok(plan) => resolved = plan.to_json(),
                 Err(error) => {
                     let message = error.message();
@@ -527,8 +536,9 @@ pub(crate) async fn iris_training_metrics(
     let output_dir = crate::iris_training::trusted_previous_output_dir(&state, &job).await?;
     crate::iris_training::file_stem(&plan.output.file_name)
         .ok_or_else(|| ApiError::bad_request(format!("{job_id} has no valid output name.")))?;
-    let path = sceneworks_worker::iris_checkpoint_root(&output_dir, &plan.output.file_name)
-        .join("metrics.jsonl");
+    let path =
+        sceneworks_core::iris_training::iris_checkpoint_root(&output_dir, &plan.output.file_name)
+            .join("metrics.jsonl");
     let text = match tokio::fs::File::open(&path).await {
         Ok(mut file) => {
             use tokio::io::{AsyncReadExt, AsyncSeekExt};

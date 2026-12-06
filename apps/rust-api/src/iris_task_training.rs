@@ -140,10 +140,12 @@ pub(crate) async fn upload_iris_item_sidecar(
             let _staged_owner = check_owner;
             match kind {
             IrisSidecarKind::Depth | IrisSidecarKind::DepthMask => {
-                sceneworks_worker::check_depth_sidecar(&check_source, &image).map(drop)
+                sceneworks_core::iris_task_training::check_depth_sidecar(&check_source, &image)
+                    .map(drop)
             }
             IrisSidecarKind::Degraded => {
-                sceneworks_worker::check_degraded_sidecar(&check_source, &image).map(drop)
+                sceneworks_core::iris_task_training::check_degraded_sidecar(&check_source, &image)
+                    .map(drop)
             }
             }
         })
@@ -217,9 +219,10 @@ pub(crate) async fn check_iris_task_dataset(
             ApiError::bad_request(format!("Unknown training target: {}", body.target_id))
         })?;
     let objective: IrisObjective =
-        sceneworks_worker::iris_task_objective(&target.kernel, &target.base_model).ok_or_else(
-            || ApiError::bad_request("The dataset check applies to Iris depth and restoration."),
-        )?;
+        sceneworks_core::iris_task_training::task_objective(&target.kernel, &target.base_model)
+            .ok_or_else(|| {
+                ApiError::bad_request("The dataset check applies to Iris depth and restoration.")
+            })?;
     sceneworks_core::training::validate_training_config_for_target(target, &body.config)
         .map_err(|error| ApiError::bad_request(error.to_string()))?;
     let (dataset, root, _) = project_call(state.clone(), {
@@ -231,7 +234,9 @@ pub(crate) async fn check_iris_task_dataset(
     let data_dir = state.settings.data_dir.clone();
     let config = body.config;
     let report = tokio::task::spawn_blocking(move || {
-        sceneworks_worker::iris_task_dataset_report(&data_dir, objective, &config, &dataset, &root)
+        sceneworks_core::iris_task_training::iris_task_dataset_report(
+            &data_dir, objective, &config, &dataset, &root,
+        )
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))?;
