@@ -3263,10 +3263,9 @@ async fn describe_then_prompt_from_image_on_one_tier_loads_it_once() {
                     .await
                     .unwrap_or_else(|error| panic!("{case}: {error}"));
                 let refine = refine_load(
-                    &request.model,
                     &request.weights_dir,
                     request.describer_block_draft.as_ref(),
-                    request.tiered_describer_load,
+                    request.describer_load,
                     request.task.emits_json(),
                     &settings.data_dir,
                     &job.payload,
@@ -3285,6 +3284,132 @@ async fn describe_then_prompt_from_image_on_one_tier_loads_it_once() {
                 }
             }
         }
+    }
+}
+
+/// SW-F394: the Vision Captioner and Loop load once across batch describe and the other features
+/// that load them: "Prompt from image", Ideogram's caption, and (for Loop) training caption. Stub
+/// models, no weights.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn the_vision_captioner_and_loop_load_once_across_features() {
+    use crate::batch_describe_jobs::{DescribeModel, VisionCaptionerDescriber};
+    use crate::refine_model_cache::tests::models_loaded_for;
+    use sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO;
+    use sceneworks_core::loop_utility;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    image::RgbImage::new(8, 8)
+        .save(data.join("image.png"))
+        .unwrap();
+
+    // The Vision Captioner's cached snapshot, resolved as batch describe resolves it.
+    let snapshot = crate::huggingface_hub_cache_dir(&data)
+        .join(format!(
+            "models--{}",
+            VISION_CAPTIONER_REPO.replace('/', "--")
+        ))
+        .join("snapshots")
+        .join("b47a0690b22eaf1d9a63874d967a03781c90f9cf");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::write(snapshot.join("config.json"), "{}").unwrap();
+    let batch = VisionCaptionerDescriber::new(
+        DescribeModel::VisionCaptioner,
+        resolve_app_managed_model_dir(
+            &settings,
+            VISION_CAPTIONER_REPO,
+            "Vision Captioner model path",
+        )
+        .unwrap(),
+        "job_batch_describe".into(),
+    )
+    .load_key();
+    for task in ["image_describe", "image_caption"] {
+        let job: JobSnapshot = serde_json::from_value(serde_json::json!({
+            "id": "job_image_prompt", "type": "prompt_refine", "status": "running",
+            "payload": {
+                "task": task, "model": VISION_CAPTIONER_REPO, "prompt": "a lighthouse",
+                "imagePath": data.join("image.png"),
+            },
+            "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+            "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+            "createdAt": "2026-12-06T00:00:00Z", "updatedAt": "2026-12-06T00:00:00Z"
+        }))
+        .unwrap();
+        let request = parse::parse_refine_request(&settings, &job)
+            .await
+            .unwrap_or_else(|error| panic!("Vision Captioner {task}: {error}"));
+        assert_eq!(
+            request.describer_load,
+            Some(DescribeModel::VisionCaptioner),
+            "{task}"
+        );
+        let refine = refine_load(
+            &request.weights_dir,
+            request.describer_block_draft.as_ref(),
+            request.describer_load,
+            request.task.emits_json(),
+            &settings.data_dir,
+            &job.payload,
+        );
+        assert_eq!(
+            models_loaded_for(vec![batch.clone(), refine]).await,
+            1,
+            "Vision Captioner {task}"
+        );
+    }
+
+    // Loop, with its companion MTP head installed so the load names it.
+    let entry = crate::test_env::shipped_catalog_entry(loop_utility::MODEL_ID);
+    let head = entry["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["componentId"] == "mtp_head")
+        .expect("Loop's catalog entry declares its MTP head");
+    let head_snapshot = pinned_row_snapshot(&data, head);
+    for file in head["files"].as_array().unwrap() {
+        let path = head_snapshot.join(file.as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"head").unwrap();
+    }
+    let weights_dir = data.join("loop-tier");
+    std::fs::create_dir_all(&weights_dir).unwrap();
+    for tier in loop_utility::TIERS {
+        let payload = serde_json::json!({
+            "model": loop_utility::MODEL_REPO, "variant": tier,
+            "modelManifestEntries": [entry.clone()],
+        });
+        let payload = payload.as_object().unwrap();
+        let batch = VisionCaptionerDescriber::new(
+            DescribeModel::Loop,
+            weights_dir.clone(),
+            "job_batch_describe".into(),
+        )
+        .with_mtp_head_source(
+            crate::loop_utility::installed_mtp_head(&settings.data_dir, payload)
+                .map(|dir| dir.to_string_lossy().into_owned()),
+        )
+        .load_key();
+        assert!(batch.0.mtp_head_source.is_some(), "Loop {tier}");
+        let refines = [true, false].map(|emits_json| {
+            refine_load(
+                &weights_dir,
+                None,
+                Some(DescribeModel::Loop),
+                emits_json,
+                &settings.data_dir,
+                payload,
+            )
+        });
+        let caption = crate::loop_utility::load(&weights_dir, &settings.data_dir, payload);
+        let mut loads = vec![batch];
+        loads.extend(refines);
+        loads.push(caption);
+        assert_eq!(models_loaded_for(loads).await, 1, "Loop {tier}");
     }
 }
 

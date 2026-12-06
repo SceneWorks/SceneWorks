@@ -348,18 +348,13 @@ async fn run_training_caption_job_using(
         json!({ "jobId": job.id, "engine": engine }),
     );
     let blocking = if loop_model {
-        let spec = crate::loop_utility::with_mtp_head(
-            gen_core::core_llm::LoadSpec {
-                source: weights_dir.to_string_lossy().into_owned(),
-                cancel: Some(load_cancel),
-                ..Default::default()
-            },
-            &settings.data_dir,
-            &job.payload,
-        );
+        // Loop loads as batch describe loads it, so a switch between the two reuses it (SW-F394).
+        let (mut spec, requirements) =
+            crate::loop_utility::load(&weights_dir, &settings.data_dir, &job.payload);
+        spec.cancel = Some(load_cancel);
         crate::load_progress::spawn(crate::refine_model_cache::with_cached_refiner(
             spec,
-            crate::loop_utility::requirements(),
+            requirements,
             "SenseNova-Loop-9B caption model load failed",
             move |refiner| run_captions(CaptionInvocation::Loop(refiner)),
         ))

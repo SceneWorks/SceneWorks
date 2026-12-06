@@ -22,14 +22,23 @@ pub(crate) fn installed_mtp_head(data_dir: &Path, payload: &JsonObject) -> Optio
         .then_some(snapshot)
 }
 
-pub(crate) fn with_mtp_head(
-    mut spec: gen_core::core_llm::LoadSpec,
+/// Loop's refine-cache load from `weights_dir`: batch describe's load
+/// ([`describer_load`](crate::batch_describe_jobs::describer_load)) naming the job's installed MTP
+/// head, so every Loop feature shares one resident model (SW-F394).
+pub(crate) fn load(
+    weights_dir: &Path,
     data_dir: &Path,
     payload: &JsonObject,
-) -> gen_core::core_llm::LoadSpec {
-    spec.mtp_head_source =
-        installed_mtp_head(data_dir, payload).map(|dir| dir.to_string_lossy().into_owned());
-    spec
+) -> (
+    gen_core::core_llm::LoadSpec,
+    gen_core::core_llm::ModelRequirements,
+) {
+    crate::batch_describe_jobs::describer_load(
+        crate::batch_describe_jobs::DescribeModel::Loop,
+        weights_dir,
+        None,
+        installed_mtp_head(data_dir, payload).map(|dir| dir.to_string_lossy().into_owned()),
+    )
 }
 
 /// All Loop utility paths use the same vision-capable provider and resident snapshot. Only JSON
@@ -123,17 +132,10 @@ pub(crate) async fn weights_dir(
     let available = crate::fit_gate::unified_total_gb();
     #[cfg(not(target_os = "macos"))]
     let available = {
-        let spec = with_mtp_head(
-            gen_core::core_llm::LoadSpec {
-                source: weights.to_string_lossy().into_owned(),
-                ..Default::default()
-            },
-            &settings.data_dir,
-            payload,
-        );
+        let (spec, requirements) = load(&weights, &settings.data_dir, payload);
         let (access, free) = crate::refine_model_cache::candle_refiner_budget(
             &spec,
-            &requirements(),
+            &requirements,
             &settings.gpu_id,
             None,
         )
@@ -183,11 +185,7 @@ mod tests {
     fn legacy_job_without_a_declared_head_stays_target_only() {
         let temp = tempfile::tempdir().unwrap();
         let payload = serde_json::json!({"modelManifestEntries":[{"id":loop_utility::MODEL_ID,"downloads":[]}]}).as_object().unwrap().clone();
-        let spec = with_mtp_head(
-            gen_core::core_llm::LoadSpec::dense("fixture"),
-            temp.path(),
-            &payload,
-        );
+        let (spec, _) = load(Path::new("fixture"), temp.path(), &payload);
         assert!(spec.mtp_head_source.is_none());
     }
 

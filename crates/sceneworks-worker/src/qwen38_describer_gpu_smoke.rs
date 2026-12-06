@@ -517,11 +517,7 @@ async fn qwen38_decode_paths_on_cuda() {
         let weights_dir = crate::loop_utility::weights_dir(&settings, payload)
             .await
             .unwrap_or_else(|error| panic!("the {tier} tier resolves: {error}"));
-        let (spec, _) = crate::batch_describe_jobs::vision_describer_load(&weights_dir, None);
-        (
-            crate::loop_utility::with_mtp_head(spec, &settings.data_dir, payload),
-            crate::loop_utility::requirements(),
-        )
+        crate::loop_utility::load(&weights_dir, &settings.data_dir, payload)
     } else {
         let weights_dir = tiered_describer_weights_dir(&settings, &QWEN38_27B_DESCRIBER, &tier)
             .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
