@@ -377,7 +377,7 @@ fn check_binding(route: &PortableRouteBinding, backend: &str) -> Result<()> {
 
 async fn execute(
     api: &Api,
-    worker: &sceneworks_worker::Settings,
+    worker: &TestWorkerSettings,
     root: &Path,
     job_id: &str,
     status: &str,
@@ -510,7 +510,7 @@ fn adapter_proof(path: &Path) -> Result<Value> {
 pub(super) async fn exercise(
     api: &Api,
     state: &crate::AppState,
-    worker: &sceneworks_worker::Settings,
+    worker: &TestWorkerSettings,
     ledger: &HttpLedger,
     root: &Path,
     project: &str,
