@@ -5371,6 +5371,52 @@ mod submit_minimum_warning_tests {
     }
 
     #[test]
+    fn llm_vlm_submit_capacity_warns_below_minimum_and_never_refuses() {
+        use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO;
+
+        let rewrite_payload = json!({
+            "task": "rewrite",
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+            "prompt": "dramatic alpine storm",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        // Qwen3.8-27B q4 on MLX has a 27 GiB catalog floor (reserve folded into floor).
+        let warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::PromptRefine,
+            &rewrite_payload,
+            "mlx",
+            Some(HostCapacity::new(
+                BudgetDomain::UnifiedMemory,
+                27 * GIB - 1,
+                2 * GIB,
+            )),
+        )
+        .expect("Rewrite below minimum capacity must emit submit warning");
+        assert_eq!(warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warn.minimum_bytes, 27 * GIB);
+        assert_eq!(warn.basis, EvidenceBasis::Floor);
+
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::PromptRefine,
+                &rewrite_payload,
+                "mlx",
+                Some(HostCapacity::new(
+                    BudgetDomain::UnifiedMemory,
+                    27 * GIB,
+                    2 * GIB,
+                )),
+            )
+            .is_none(),
+            "Rewrite at capacity == minimum must not warn"
+        );
+    }
+
+    #[test]
     fn atomic_insert_visible_on_immediate_claim_and_idempotent_retry_preserves_worker_warning() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = JobsStore::new(dir.path().join("jobs.db"));

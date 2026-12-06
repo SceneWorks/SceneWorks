@@ -182,14 +182,19 @@ fn sensenova_mlx_tier_key(request: &ImageRequest, weights_dir: &Path) -> &'stati
 /// code change.
 #[cfg(target_os = "macos")]
 async fn sensenova_direct_admission(
+    job_type: &JobType,
+    payload: &JsonObject,
     request: &ImageRequest,
     _settings: &Settings,
     weights_dir: &Path,
-) -> WorkerResult<Option<SenseNovaDirectAdmission>> {
+) -> WorkerResult<(
+    Option<SenseNovaDirectAdmission>,
+    Option<crate::admission::AdmittedPlan>,
+)> {
     let tier = sensenova_mlx_tier_key(request, weights_dir);
     let predicted_peak_gb = sensenova_manifest_peak_gb(&request.model_manifest_entry, "mlx", tier);
     let total_gb = crate::admission::budget::probe_mlx_total_unified_gib().ok();
-    let decision = crate::admission::with_refusal_message(
+    let legacy_refusal = match crate::admission::with_refusal_message(
         crate::admission::utility::admit_sensenova_direct("mlx", tier, predicted_peak_gb, total_gb),
         |_| {
             format!(
@@ -198,17 +203,51 @@ async fn sensenova_direct_admission(
                 total_gb.unwrap_or(0.0)
             )
         },
-    );
-    if let crate::admission::AdmissionDecision::Refuse(refusal) = decision {
-        return Err(crate::admission::refusal_to_worker_error(refusal));
-    }
-    Ok(Some(SenseNovaDirectAdmission {
-        model_id: sensenova_model_id(request),
-        tier,
-        total_gb,
-        free_gb: total_gb,
-        predicted_peak_gb,
-    }))
+    ) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, "mlx", store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let live_budget_bytes = match (minimum.as_ref(), total_gb) {
+        (Some(min), Some(total)) => {
+            let total_bytes = crate::admission::budget::gib_to_bytes_rounded(total);
+            let default_reserve = crate::admission::budget::mlx_unified_reserve_bytes(total);
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            Some(total_bytes.saturating_sub(reserve))
+        }
+        (None, Some(total)) => Some(crate::admission::budget::gib_to_bytes_rounded(total)),
+        _ => None,
+    };
+    let admitted = crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id: "sensenova_u1",
+            stage_id: "sensenova_direct",
+            backend: "mlx",
+            tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes: None,
+            live_budget_bytes,
+            implements_optimization: true,
+            default_kv_compression: gen_core::core_llm::KvCompressionPolicy::Off,
+            explicit_kv_off: true,
+            legacy_refusal,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .map_err(crate::admission::refusal_to_worker_error)?;
+    Ok((
+        Some(SenseNovaDirectAdmission {
+            model_id: sensenova_model_id(request),
+            tier,
+            total_gb,
+            free_gb: total_gb,
+            predicted_peak_gb,
+        }),
+        Some(admitted.plan),
+    ))
 }
 
 /// The manifest's declared resident peak (GB) for one backend block + tier, mirroring
@@ -240,21 +279,30 @@ fn sensenova_model_id(request: &ImageRequest) -> String {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 async fn sensenova_direct_admission(
+    job_type: &JobType,
+    payload: &JsonObject,
     request: &ImageRequest,
     settings: &Settings,
     weights_dir: &Path,
-) -> WorkerResult<Option<SenseNovaDirectAdmission>> {
+) -> WorkerResult<(
+    Option<SenseNovaDirectAdmission>,
+    Option<crate::admission::AdmittedPlan>,
+)> {
     let tier = candle_resolved_tier_key(request, weights_dir, false);
     let predicted_peak_gb =
         crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier);
-    let budget = if predicted_peak_gb.is_some() {
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, "candle", store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let budget = if predicted_peak_gb.is_some() || minimum.is_some() {
         crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
             .await
             .ok()
     } else {
         None
     };
-    let decision = crate::admission::with_refusal_message(
+    let legacy_refusal = match crate::admission::with_refusal_message(
         crate::admission::utility::admit_sensenova_direct(
             "candle",
             tier,
@@ -272,21 +320,59 @@ async fn sensenova_direct_admission(
             ),
         }
         },
-    );
-    if let crate::admission::AdmissionDecision::Refuse(refusal) = decision {
-        return Err(crate::admission::refusal_to_worker_error(refusal));
-    }
-    let predicted_peak_gb = predicted_peak_gb.expect("Candle SenseNova refuses unpriced above");
-    let (total_gb, free_gb) = budget
-        .map(|budget| (budget.total_gb, budget.free_gb))
-        .unwrap_or((predicted_peak_gb, predicted_peak_gb));
-    Ok(Some(SenseNovaDirectAdmission {
-        model_id: sensenova_model_id(request),
-        tier,
-        total_gb: Some(total_gb),
-        free_gb: Some(free_gb),
-        predicted_peak_gb: Some(predicted_peak_gb),
-    }))
+    ) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    let live_budget_bytes = match (minimum.as_ref(), budget) {
+        (Some(min), Some(b)) => {
+            let free_bytes = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+            let reserve = min
+                .reserve_rule
+                .resolve_reserve_bytes(crate::admission::budget::candle_vram_reserve_bytes());
+            Some(free_bytes.saturating_sub(reserve))
+        }
+        (None, Some(b)) => Some(crate::admission::budget::gib_to_bytes_rounded(b.free_gb)),
+        _ => None,
+    };
+    let admitted = crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id: "sensenova_u1",
+            stage_id: "sensenova_direct",
+            backend: "candle",
+            tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes: None,
+            live_budget_bytes,
+            implements_optimization: true,
+            default_kv_compression: gen_core::core_llm::KvCompressionPolicy::Off,
+            explicit_kv_off: true,
+            legacy_refusal,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .map_err(crate::admission::refusal_to_worker_error)?;
+    let effective_peak_gb = predicted_peak_gb.or_else(|| {
+        admitted
+            .plan
+            .minimum_bytes
+            .map(crate::admission::budget::bytes_to_gib)
+    });
+    let (total_gb, free_gb) = match (budget, effective_peak_gb) {
+        (Some(b), _) => (Some(b.total_gb), Some(b.free_gb)),
+        (None, Some(peak)) => (Some(peak), Some(peak)),
+        (None, None) => (None, None),
+    };
+    Ok((
+        Some(SenseNovaDirectAdmission {
+            model_id: sensenova_model_id(request),
+            tier,
+            total_gb,
+            free_gb,
+            predicted_peak_gb: effective_peak_gb,
+        }),
+        Some(admitted.plan),
+    ))
 }
 
 /// The `LoadSpec` both lanes hand their provider.
@@ -650,7 +736,14 @@ pub(crate) async fn run_vqa_job(
 
     let weights_dir = resolve_weights_dir(&request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
-    let direct_admission = sensenova_direct_admission(&request, settings, &weights_dir).await?;
+    let (direct_admission, admitted_plan) = sensenova_direct_admission(
+        &job.job_type,
+        &job.payload,
+        &request,
+        settings,
+        &weights_dir,
+    )
+    .await?;
 
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
@@ -758,6 +851,9 @@ pub(crate) async fn run_vqa_job(
         "workerExecutionReport".into(),
         serde_json::to_value(execution).map_err(WorkerError::Json)?,
     );
+    if let Some(plan) = admitted_plan.as_ref() {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
+    }
 
     update_job(
         api,
@@ -1072,7 +1168,14 @@ pub(crate) async fn run_interleave_job(
 
     let weights_dir = resolve_weights_dir(&request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
-    let direct_admission = sensenova_direct_admission(&request, settings, &weights_dir).await?;
+    let (direct_admission, admitted_plan) = sensenova_direct_admission(
+        &job.job_type,
+        &job.payload,
+        &request,
+        settings,
+        &weights_dir,
+    )
+    .await?;
 
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
@@ -1279,6 +1382,10 @@ pub(crate) async fn run_interleave_job(
         })
         .await
         .map_err(|error| crate::task_join_error("verify staged interleave manifest", error))??;
+    }
+
+    if let Some(plan) = admitted_plan.as_ref() {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
     }
 
     match crate::progress::update_job_terminal_with_redelivery(

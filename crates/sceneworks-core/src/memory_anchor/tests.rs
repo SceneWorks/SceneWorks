@@ -2761,6 +2761,7 @@ fn bound_store(bounds: Vec<ExceededBound>) -> MemoryAnchorStore {
         exceeded_bounds: bounds,
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
     }
 }
 
@@ -4263,6 +4264,7 @@ fn the_store_resolves_an_axis_free_video_anchor_only_for_an_axis_free_request() 
         exceeded_bounds: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
     };
     assert_eq!(
         store

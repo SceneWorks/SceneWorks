@@ -15,17 +15,28 @@
 
 use gen_core::{MemoryCacheState, MemoryStrategy};
 use sceneworks_core::admission::{
-    AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRouteFamily, BudgetDomain,
-    BudgetUnavailable, DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+    find_llm_vlm_manifest_entry, llm_vlm_catalog_floor_gb, llm_vlm_catalog_floor_gb_from_entry,
+    resolve_llm_vlm_target, route_admission_profile, strategy_rung_key, AdmissionDecision,
+    AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest, AdmissionRouteFamily,
+    AdmittedPlan, BudgetDomain, BudgetUnavailable, CandidateFeature, ComputedMinimum, DomainBudget,
+    EvidenceBasis, EvidenceCoverage, LegacyRefusalVerdict, MarginPolicy, MemoryBudgetSnapshot,
+    MemoryWarning, MemoryWarningPhase, PreGuardRefusalEligibility, PricingPlan, RefusalRuleContext,
+    RefusalRuleProvider,
 };
-
+use sceneworks_core::contracts::{JobType, JsonObject};
 use sceneworks_core::dataset_batch_describe::{
-    TieredDescriber, QWEN38_27B_DESCRIBER_MODEL_ID, QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
+    tiered_describer, TieredDescriber, QWEN38_27B_DESCRIBER_MODEL_ID,
+    QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
 };
+use sceneworks_core::loop_utility;
+use serde_json::Value;
 
-use super::budget::gib_to_bytes_rounded;
+use super::budget::{bytes_to_gib, gib_to_bytes_rounded};
 use super::image::SnapshotBackendBudget;
-use super::{admit_dual_domain_bytes, admit_single_stage_bytes, gib_pair_to_exact_bytes};
+use super::{
+    admit_dual_domain_bytes, admit_single_stage_bytes, gib_pair_to_exact_bytes,
+    record_admitted_memory_context, with_refusal_message,
+};
 
 /// Admit SenseNova-U1 direct (Edit / VQA / Interleave) through [`AdmissionPipeline`]
 /// (`AdmissionRouteFamily::SenseNovaDirect`).
@@ -420,6 +431,660 @@ pub fn admit_tiered_describer(
         MemoryStrategy::Resident,
         &budget,
     )
+}
+
+/// Admit SenseNova-Loop-9B through [`AdmissionPipeline`] (`SW-7421` / `MMA-5`).
+///
+/// Moves Loop's memory admission inside `AdmissionPipeline` under the same `legacy_ordinary()`
+/// posture (`AdmitUnpriced`, `AdmitOnProbeUnavailable`) while preserving the exact
+/// `fit_gate::exceeds_budget` boundary (`ADM-7`, `E10`).
+pub fn admit_loop_utility(
+    backend: &'static str,
+    tier: &str,
+    needed_gb: Option<f64>,
+    available_gb: Option<f64>,
+) -> AdmissionDecision {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let (needed_bytes, evidence_basis, probe) = match (needed_gb, available_gb) {
+        (Some(needed), Some(avail)) => {
+            let (need_b, avail_b) = gib_pair_to_exact_bytes(needed, avail);
+            (
+                Some(need_b),
+                EvidenceBasis::Floor,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, avail_b, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+            )
+        }
+        (Some(needed), None) => (
+            Some(gib_to_bytes_rounded(needed)),
+            EvidenceBasis::Floor,
+            Err(BudgetUnavailable::new(
+                domain,
+                "sensenova_loop_budget_unavailable",
+                "SenseNova-Loop-9B memory budget is unavailable",
+            )),
+        ),
+        (None, Some(avail)) => (
+            None,
+            EvidenceBasis::Unpriced,
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(domain, gib_to_bytes_rounded(avail), 0, 0, 0),
+                MemoryCacheState::Cold,
+            )),
+        ),
+        (None, None) => (
+            None,
+            EvidenceBasis::Unpriced,
+            Err(BudgetUnavailable::new(
+                domain,
+                "sensenova_loop_budget_unavailable",
+                "SenseNova-Loop-9B memory budget is unavailable",
+            )),
+        ),
+    };
+    let budget = SnapshotBackendBudget::single(backend, probe, 0, MarginPolicy::ZERO);
+    admit_single_stage_bytes(
+        AdmissionRouteFamily::DatasetBatchDescribeQwen38,
+        AdmissionPhase::Plan,
+        "sensenova_loop_9b",
+        backend,
+        tier,
+        "sensenova_loop_load",
+        domain,
+        needed_bytes,
+        evidence_basis,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}
+
+/// Extra headroom reserved above the optimized minimum before enabling an optional resident
+/// speculative block draft or MTP head (`E11`: speed optimizations that raise peak memory are
+/// engaged in the resident composition and left out of the optimized composition).
+pub const LLM_RESIDENT_SPECULATIVE_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Canonical feature id stamped in `memoryStrategy.selectedFeatureId` for the LLM/VLM resident
+/// composition (with optional speculative block draft / dense KV).
+pub const LLM_RESIDENT_COMPOSITION_FEATURE_ID: &str = "llm_resident_composition";
+
+/// Canonical feature id stamped in `memoryStrategy.selectedFeatureId` for the LLM/VLM optimized
+/// composition (draft-free, compressed KV when qualified, bounded attention where supported).
+pub const LLM_OPTIMIZED_COMPOSITION_FEATURE_ID: &str = "llm_optimized_composition";
+
+/// Equivalent memory optimizations selected for an LLM / VLM run (`SW-7421` / `MMA-5`, `E5`, `E6`,
+/// `E11`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LlmVlmComposition {
+    /// True when admission selected the cell's optimized composition (budget at minimum or below
+    /// minimum with warning).
+    pub optimized: bool,
+    /// Whether an optional speculative block draft may ride the load (`false` in optimized
+    /// composition — `E11`).
+    pub allow_block_draft: bool,
+    /// Whether an optional companion MTP head (e.g. Loop's `mtp.safetensors`) may ride the load.
+    pub allow_mtp_head: bool,
+    /// KV cache compression policy requested of `core_llm`: `Qualified` in the optimized
+    /// composition unless the request explicitly set `kvCompression: "off"`.
+    pub kv_compression: gen_core::core_llm::KvCompressionPolicy,
+}
+
+impl LlmVlmComposition {
+    pub const fn resident(default_kv: gen_core::core_llm::KvCompressionPolicy) -> Self {
+        Self {
+            optimized: false,
+            allow_block_draft: true,
+            allow_mtp_head: true,
+            kv_compression: default_kv,
+        }
+    }
+
+    pub const fn optimized(explicit_kv_off: bool) -> Self {
+        Self {
+            optimized: true,
+            allow_block_draft: false,
+            allow_mtp_head: false,
+            kv_compression: if explicit_kv_off {
+                gen_core::core_llm::KvCompressionPolicy::Off
+            } else {
+                gen_core::core_llm::KvCompressionPolicy::Qualified
+            },
+        }
+    }
+}
+
+/// Outcome of minimum-aware LLM / VLM admission through [`AdmissionPipeline`] (`SW-7421` / `MMA-5`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LlmVlmAdmitted {
+    /// Admitted plan stamped via [`sceneworks_core::admission::stamp_memory_decision`] (`ADM-5`).
+    pub plan: AdmittedPlan,
+    /// Concrete composition knobs applied by the lane's engine loader/request builder (`E6`).
+    pub composition: LlmVlmComposition,
+    /// Out-of-memory warning when live budget is below minimum on a non-refusing lane (`D8`, `E5`).
+    pub warning: Option<MemoryWarning>,
+}
+
+/// Inputs to [`select_llm_vlm_admission`], keeping the minimum-aware LLM / VLM ladder pure,
+/// cfg-free, and weights-free (`D4`, `D8`, `E5`, `E6`, `AC2`).
+pub struct LlmVlmAdmissionInputs<'a> {
+    pub route_id: &'a str,
+    pub stage_id: &'a str,
+    pub backend: &'static str,
+    pub tier: &'a str,
+    pub minimum: Option<&'a ComputedMinimum>,
+    /// Optional measured resident peak bytes (strictly above `minimum.minimum_bytes`). When `None`
+    /// and `implements_optimization` is true, defaults to
+    /// `minimum_bytes + LLM_RESIDENT_SPECULATIVE_HEADROOM_BYTES`.
+    pub resident_peak_bytes: Option<u64>,
+    /// Effective live budget bytes (already adjusted for `minimum.reserve_rule`).
+    pub live_budget_bytes: Option<u64>,
+    /// Whether the engine implements equivalent memory optimizations (true for `core_llm` models
+    /// and SenseNova-U1; false for JoyCaption whose single composition is already optimized).
+    pub implements_optimization: bool,
+    pub default_kv_compression: gen_core::core_llm::KvCompressionPolicy,
+    pub explicit_kv_off: bool,
+    /// Exact legacy refusal when today's refusal rule refuses this request; `None` for lanes with
+    /// no memory refusal today or when today's rule admits.
+    pub legacy_refusal: Option<AdmissionRefusal>,
+    pub warning_phase: MemoryWarningPhase,
+}
+
+/// Evaluate minimum-aware LLM / VLM admission through [`AdmissionPipeline`] (`SW-7421` / `MMA-5`).
+///
+/// Enforces:
+/// - **D4 / E5:** At or above `minimum`, NEVER refuses for memory. Selects the resident composition
+///   when live budget covers `resident_peak_bytes`, and falls through to the optimized composition
+///   (`BoundedAttention` / `llm_optimized_composition`) when live budget covers only `minimum`.
+/// - **D8 / E5:** Below `minimum`, refuses ONLY when `legacy_refusal` is `Some`; otherwise admits
+///   in the optimized composition with a [`MemoryWarning`].
+/// - **D3:** When no minimum exists, abstains on minimum and honors `legacy_refusal` if any.
+#[allow(clippy::result_large_err)]
+pub fn select_llm_vlm_admission(
+    inputs: LlmVlmAdmissionInputs<'_>,
+) -> Result<LlmVlmAdmitted, AdmissionRefusal> {
+    let domain = if inputs.backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let profile = route_admission_profile(AdmissionRouteFamily::DatasetBatchDescribeQwen38);
+    let optimized_strategy = if inputs.implements_optimization {
+        MemoryStrategy::BoundedAttention
+    } else {
+        MemoryStrategy::Resident
+    };
+
+    let build_candidate = |feature_id: &'static str,
+                           strategy: MemoryStrategy,
+                           bytes: Option<u64>,
+                           basis: EvidenceBasis| {
+        let pricing = match bytes {
+            Some(b) => PricingPlan::single_stage(
+                inputs.stage_id,
+                gen_core::MemoryPhase::Denoise,
+                domain,
+                b,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                basis,
+            ),
+            None => PricingPlan::unpriced(
+                inputs.stage_id,
+                gen_core::MemoryPhase::Denoise,
+                domain,
+                basis,
+            ),
+        };
+        CandidateFeature::equivalent(
+            Some(feature_id.to_owned()),
+            strategy,
+            gen_core::MemoryStrategyParameters::default(),
+            pricing,
+            strategy_rung_key(strategy),
+        )
+    };
+
+    if let (Some(min), Some(budget_bytes)) = (inputs.minimum, inputs.live_budget_bytes) {
+        if budget_bytes >= min.minimum_bytes {
+            // D4 / E5: live budget covers the minimum -> NEVER refuse for memory.
+            let mut candidates = Vec::with_capacity(2);
+            if inputs.implements_optimization {
+                let resident_bytes = inputs
+                    .resident_peak_bytes
+                    .filter(|&r| r > min.minimum_bytes)
+                    .unwrap_or_else(|| {
+                        min.minimum_bytes
+                            .saturating_add(LLM_RESIDENT_SPECULATIVE_HEADROOM_BYTES)
+                    });
+                candidates.push(build_candidate(
+                    LLM_RESIDENT_COMPOSITION_FEATURE_ID,
+                    MemoryStrategy::Resident,
+                    Some(resident_bytes),
+                    min.basis,
+                ));
+            }
+            candidates.push(build_candidate(
+                LLM_OPTIMIZED_COMPOSITION_FEATURE_ID,
+                optimized_strategy,
+                Some(min.minimum_bytes),
+                min.basis,
+            ));
+            let snapshot = MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(domain, budget_bytes, 0, 0, 0),
+                MemoryCacheState::Cold,
+            );
+            let budget =
+                SnapshotBackendBudget::single(inputs.backend, Ok(snapshot), 0, MarginPolicy::ZERO);
+            let request = AdmissionRequest::new(
+                inputs.route_id,
+                inputs.backend,
+                inputs.tier,
+                domain,
+                candidates,
+            )
+            .with_profile(&profile);
+            let decision = AdmissionPipeline::admit_plan(&request, &budget);
+            let AdmissionDecision::Admit(mut plan) = decision else {
+                unreachable!(
+                    "budget_bytes ({budget_bytes}) >= minimum_bytes ({}) must always admit",
+                    min.minimum_bytes
+                );
+            };
+            plan.minimum_bytes = Some(min.minimum_bytes);
+            plan.minimum_basis = Some(min.basis);
+            let selected_optimized = plan.selected_feature_id.as_deref()
+                == Some(LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+                || !inputs.implements_optimization;
+            let composition = if selected_optimized {
+                LlmVlmComposition::optimized(inputs.explicit_kv_off)
+            } else {
+                LlmVlmComposition::resident(inputs.default_kv_compression)
+            };
+            record_admitted_memory_context(&plan);
+            return Ok(LlmVlmAdmitted {
+                plan,
+                composition,
+                warning: None,
+            });
+        }
+
+        // Below minimum (D8 + E5): refuse ONLY where today's refusal rule refuses.
+        if let Some(refusal) = inputs.legacy_refusal {
+            return Err(refusal.with_minimum_context(
+                min.model_id.clone(),
+                min.tier.clone(),
+                min.backend.clone(),
+                min.minimum_bytes,
+                budget_bytes,
+                min.basis,
+            ));
+        }
+
+        // Otherwise run in the optimized composition with the out-of-memory warning.
+        let opt_candidate = build_candidate(
+            LLM_OPTIMIZED_COMPOSITION_FEATURE_ID,
+            optimized_strategy,
+            Some(min.minimum_bytes),
+            min.basis,
+        );
+        // Evaluate through AdmissionPipeline at the minimum envelope, then stamp the true live
+        // budget snapshot and minimum provenance.
+        let admit_snapshot = MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(domain, min.minimum_bytes, 0, 0, 0),
+            MemoryCacheState::Cold,
+        );
+        let budget = SnapshotBackendBudget::single(
+            inputs.backend,
+            Ok(admit_snapshot),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let request = AdmissionRequest::new(
+            inputs.route_id,
+            inputs.backend,
+            inputs.tier,
+            domain,
+            vec![opt_candidate],
+        )
+        .with_profile(&profile);
+        let AdmissionDecision::Admit(mut plan) = AdmissionPipeline::admit_plan(&request, &budget)
+        else {
+            unreachable!("D8 optimized-with-warning admission must always admit");
+        };
+        plan.minimum_bytes = Some(min.minimum_bytes);
+        plan.minimum_basis = Some(min.basis);
+        plan.budget_snapshot = Some(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(domain, budget_bytes, 0, 0, 0),
+            MemoryCacheState::Cold,
+        ));
+        let warning = MemoryWarning::below_minimum(
+            Some(min.model_id.clone()),
+            Some(min.tier.clone()),
+            Some(min.backend.clone()),
+            domain,
+            min.minimum_bytes,
+            min.basis,
+            budget_bytes,
+            inputs.warning_phase,
+        );
+        record_admitted_memory_context(&plan);
+        return Ok(LlmVlmAdmitted {
+            plan,
+            composition: LlmVlmComposition::optimized(inputs.explicit_kv_off),
+            warning: Some(warning),
+        });
+    }
+
+    // D3: no minimum or unavailable live budget -> honor legacy refusal if any, else admit default.
+    if let Some(refusal) = inputs.legacy_refusal {
+        return Err(refusal);
+    }
+    let default_candidate = build_candidate(
+        if inputs.implements_optimization {
+            LLM_RESIDENT_COMPOSITION_FEATURE_ID
+        } else {
+            LLM_OPTIMIZED_COMPOSITION_FEATURE_ID
+        },
+        MemoryStrategy::Resident,
+        None,
+        inputs.minimum.map_or(EvidenceBasis::Unpriced, |m| m.basis),
+    );
+    let probe = match inputs.live_budget_bytes {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(domain, avail, 0, 0, 0),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            domain,
+            "llm_vlm_budget_unavailable",
+            "LLM/VLM memory budget is unavailable",
+        )),
+    };
+    let budget = SnapshotBackendBudget::single(inputs.backend, probe, 0, MarginPolicy::ZERO);
+    let request = AdmissionRequest::new(
+        inputs.route_id,
+        inputs.backend,
+        inputs.tier,
+        domain,
+        vec![default_candidate],
+    )
+    .with_profile(&profile);
+    let AdmissionDecision::Admit(mut plan) = AdmissionPipeline::admit_plan(&request, &budget)
+    else {
+        unreachable!("legacy_ordinary posture admits unpriced/probe-unavailable LLM/VLM jobs");
+    };
+    plan.minimum_bytes = inputs.minimum.map(|m| m.minimum_bytes);
+    plan.minimum_basis = inputs.minimum.map(|m| m.basis);
+    record_admitted_memory_context(&plan);
+    Ok(LlmVlmAdmitted {
+        plan,
+        composition: LlmVlmComposition::resident(inputs.default_kv_compression),
+        warning: None,
+    })
+}
+
+/// Pure, cfg-free classification of an LLM / VLM job's catalog-only pre-guard refusal rule
+/// (`SW-7421` / `MMA-5`, `E3`, `D8`, `E10`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LlmVlmCatalogRefusalKind {
+    TieredDescriber(&'static TieredDescriber, &'static str),
+    Loop(&'static str),
+    SenseNova,
+}
+
+fn classify_llm_vlm_catalog_refusal(
+    job_type: &JobType,
+    payload: &JsonObject,
+) -> Option<LlmVlmCatalogRefusalKind> {
+    fn trimmed(value: Option<&Value>) -> Option<&str> {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+    fn variant_opt(payload: &JsonObject) -> Option<Option<&str>> {
+        match payload.get("variant") {
+            None | Some(Value::Null) => Some(None),
+            Some(Value::String(s)) => Some(Some(s.as_str())),
+            Some(_) => None,
+        }
+    }
+
+    match job_type {
+        JobType::DatasetBatchDescribe => {
+            if payload.get("measureOnly").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            let model = trimmed(payload.get("model"))
+                .unwrap_or(sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO);
+            if let Some(describer) = tiered_describer(Some(model)) {
+                let tier = describer.resolve_tier(variant_opt(payload)?).ok()?;
+                return Some(LlmVlmCatalogRefusalKind::TieredDescriber(describer, tier));
+            }
+            if model == loop_utility::MODEL_REPO {
+                let tier = loop_utility::tier(trimmed(payload.get("variant"))).ok()?;
+                return Some(LlmVlmCatalogRefusalKind::Loop(tier));
+            }
+            None
+        }
+        JobType::PromptRefine => {
+            let task = trimmed(payload.get("task")).unwrap_or("rewrite");
+            if task == "minimax_h3_image_expand" {
+                return None;
+            }
+            let model = trimmed(payload.get("model"))?;
+            if matches!(task, "image_describe" | "image_caption") {
+                if let Some(describer) =
+                    tiered_describer(Some(model)).filter(|d| d.floor_checked_from_image)
+                {
+                    let tier = describer.resolve_tier(variant_opt(payload)?).ok()?;
+                    return Some(LlmVlmCatalogRefusalKind::TieredDescriber(describer, tier));
+                }
+            }
+            if model == loop_utility::MODEL_REPO {
+                let tier = loop_utility::tier(trimmed(payload.get("variant"))).ok()?;
+                return Some(LlmVlmCatalogRefusalKind::Loop(tier));
+            }
+            None
+        }
+        JobType::TrainingCaption => {
+            if payload.get("mode").and_then(Value::as_str) == Some("triggerOnly") {
+                return None;
+            }
+            let captioner = payload.get("captioner").and_then(Value::as_str);
+            let model = trimmed(payload.get("modelNameOrPath"));
+            if captioner == Some(loop_utility::CAPTIONER) && model == Some(loop_utility::MODEL_REPO)
+            {
+                let tier = loop_utility::tier(trimmed(payload.get("variant"))).ok()?;
+                return Some(LlmVlmCatalogRefusalKind::Loop(tier));
+            }
+            None
+        }
+        JobType::ImageVqa | JobType::ImageInterleave => Some(LlmVlmCatalogRefusalKind::SenseNova),
+        _ => None,
+    }
+}
+
+/// Format the established user-facing refusal message for a tiered describer (`ADM-4`, `SW-F394`).
+pub(crate) fn format_tiered_describer_refusal(
+    describer: &TieredDescriber,
+    tier: &str,
+    needed_gb: f64,
+    available_gb: f64,
+) -> String {
+    let advice = if describer.tiers.first() == Some(&tier) {
+        "It is the smallest tier, so choose another describer."
+    } else {
+        "Choose a smaller tier."
+    };
+    format!(
+        "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB for it. {advice}",
+        describer.display_name()
+    )
+}
+
+/// Format the established user-facing refusal message for SenseNova-Loop-9B (`ADM-4`).
+pub(crate) fn format_loop_refusal(tier: &str, needed_gb: f64, available_gb: f64) -> String {
+    format!(
+        "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
+        loop_utility::MODEL_NAME
+    )
+}
+
+/// Today's-refusal-rule provider for all LLM and vision-language lanes (`SW-7421` / `MMA-5`,
+/// `E3`, `D8`, `E10`).
+///
+/// - **CatalogOnly** (refuses before the source guard ONLY when today's catalog rule refuses):
+///   - Tiered describers (`Qwen3.8-27B` and `Qwen4-35B-A3B` batch describe; `Qwen4-35B-A3B`
+///     "Prompt from image").
+///   - SenseNova-Loop-9B (`DatasetBatchDescribe`, `PromptRefine`, `TrainingCaption`).
+///   - SenseNova-U1 (`ImageVqa`, `ImageInterleave`).
+/// - **DeferredToLane** (no memory refusal today -> NEVER refuses, runs with `MemoryWarning`):
+///   - `Rewrite`, `FilmPlan`, `Qwen3.8` "Prompt from image", MiniMax-H3 prompt expander,
+///     `VisionCaptioner`, `JoyCaption`, `Anubis` prompt refine, `MagicPrompt`, `QwenImageRewrite`.
+pub struct LlmVlmRefusalRuleProvider;
+
+impl RefusalRuleProvider for LlmVlmRefusalRuleProvider {
+    fn lane_id(&self) -> &'static str {
+        "llm_vlm"
+    }
+
+    fn eligibility(
+        &self,
+        job_type: &JobType,
+        payload: &JsonObject,
+    ) -> Option<PreGuardRefusalEligibility> {
+        if !matches!(
+            job_type,
+            JobType::DatasetBatchDescribe
+                | JobType::PromptRefine
+                | JobType::TrainingCaption
+                | JobType::ImageVqa
+                | JobType::ImageInterleave
+        ) {
+            return None;
+        }
+        if classify_llm_vlm_catalog_refusal(job_type, payload).is_some() {
+            Some(PreGuardRefusalEligibility::CatalogOnly)
+        } else {
+            Some(PreGuardRefusalEligibility::DeferredToLane)
+        }
+    }
+
+    fn evaluate_refusal(&self, ctx: &RefusalRuleContext<'_>) -> LegacyRefusalVerdict {
+        let Some(kind) = classify_llm_vlm_catalog_refusal(ctx.job_type, ctx.payload) else {
+            return LegacyRefusalVerdict::Allow;
+        };
+        let backend: &'static str = if ctx.minimum.backend == "mlx" {
+            "mlx"
+        } else {
+            "candle"
+        };
+        match kind {
+            LlmVlmCatalogRefusalKind::TieredDescriber(describer, tier) => {
+                let needed_gb =
+                    llm_vlm_catalog_floor_gb(ctx.payload, describer.model_id, backend, tier);
+                let available_gb = ctx.total_capacity_bytes.map(bytes_to_gib);
+                let decision = with_refusal_message(
+                    admit_tiered_describer(backend, describer, tier, needed_gb, available_gb),
+                    |_| {
+                        format_tiered_describer_refusal(
+                            describer,
+                            tier,
+                            needed_gb.unwrap_or(0.0),
+                            available_gb.unwrap_or(0.0),
+                        )
+                    },
+                );
+                match decision {
+                    AdmissionDecision::Refuse(refusal) => LegacyRefusalVerdict::Refuse(refusal),
+                    _ => LegacyRefusalVerdict::Allow,
+                }
+            }
+            LlmVlmCatalogRefusalKind::Loop(tier) => {
+                let needed_gb = find_llm_vlm_manifest_entry(ctx.payload, loop_utility::MODEL_ID)
+                    .and_then(|entry| entry.get(backend))
+                    .and_then(|block| block.get("minMemoryGbByTier"))
+                    .and_then(|tiers| tiers.get(tier))
+                    .and_then(Value::as_f64);
+                let available_gb = ctx.total_capacity_bytes.map(bytes_to_gib);
+                let decision = with_refusal_message(
+                    admit_loop_utility(backend, tier, needed_gb, available_gb),
+                    |_| {
+                        format_loop_refusal(
+                            tier,
+                            needed_gb.unwrap_or(0.0),
+                            available_gb.unwrap_or(0.0),
+                        )
+                    },
+                );
+                match decision {
+                    AdmissionDecision::Refuse(refusal) => LegacyRefusalVerdict::Refuse(refusal),
+                    _ => LegacyRefusalVerdict::Allow,
+                }
+            }
+            LlmVlmCatalogRefusalKind::SenseNova => {
+                let target = resolve_llm_vlm_target(ctx.job_type, ctx.payload, backend);
+                let model_id = target
+                    .as_ref()
+                    .map_or(ctx.minimum.model_id.as_str(), |t| t.model_id.as_str());
+                let tier = target
+                    .as_ref()
+                    .map_or(ctx.minimum.tier.as_str(), |t| t.tier.as_str());
+                let entry = find_llm_vlm_manifest_entry(ctx.payload, model_id);
+                let (predicted_peak_gb, available_gb) = if backend == "mlx" {
+                    let peak = entry.and_then(|e| e.get("mlx")).and_then(|block| {
+                        block
+                            .get("vramGbByTier")
+                            .and_then(|tiers| tiers.get(tier))
+                            .and_then(Value::as_f64)
+                            .or_else(|| block.get("minMemoryGb").and_then(Value::as_f64))
+                    });
+                    (peak, ctx.total_capacity_bytes.map(bytes_to_gib))
+                } else {
+                    let peak =
+                        entry.and_then(|e| llm_vlm_catalog_floor_gb_from_entry(e, "candle", tier));
+                    // Candle SenseNova's legacy rule compares `vramGbByTier + HEADROOM_GB` against
+                    // raw free VRAM (without double-subtracting `reserve_bytes`).
+                    let raw_free_bytes = ctx.live_budget_bytes.map(|live| {
+                        live.saturating_add(ctx.reserve_bytes)
+                            .min(ctx.total_capacity_bytes.unwrap_or(u64::MAX))
+                    });
+                    (peak, raw_free_bytes.map(bytes_to_gib))
+                };
+                let decision = with_refusal_message(
+                    admit_sensenova_direct(backend, tier, predicted_peak_gb, available_gb),
+                    |_| {
+                        if backend == "mlx" {
+                            format!(
+                                "SenseNova-U1 {tier} needs {:.1} GB of unified memory including headroom, but this Mac has {:.1} GB",
+                                predicted_peak_gb.unwrap_or(0.0),
+                                available_gb.unwrap_or(0.0)
+                            )
+                        } else {
+                            match predicted_peak_gb {
+                                None => format!(
+                                    "SenseNova-U1 has no Candle memory declaration for its resolved {tier} tier"
+                                ),
+                                Some(peak) => format!(
+                                    "SenseNova-U1 {tier} needs {peak:.1} GB of free VRAM including headroom, but only {:.1} GB is available",
+                                    available_gb.unwrap_or(peak)
+                                ),
+                            }
+                        }
+                    },
+                );
+                match decision {
+                    AdmissionDecision::Refuse(refusal) => LegacyRefusalVerdict::Refuse(refusal),
+                    _ => LegacyRefusalVerdict::Allow,
+                }
+            }
+        }
+    }
 }
 
 /// Admit RefMod device-pool demand through [`AdmissionPipeline`]

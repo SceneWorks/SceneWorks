@@ -17,6 +17,7 @@ pub(super) struct RefineCompletion {
     pub(super) emits_json: bool,
     pub(super) output: gen_core::core_llm::TextLlmOutput,
     pub(super) kv_cache: Value,
+    pub(super) admitted_plan: Option<crate::admission::AdmittedPlan>,
 }
 
 pub(super) async fn finalize_refine_job(
@@ -39,6 +40,7 @@ pub(super) async fn finalize_refine_job(
         emits_json,
         output,
         kv_cache,
+        admitted_plan,
     } = completion;
     let backend = REFINE_BACKEND;
     // SW-7102: an expansion that ran out of budget keeps what it wrote rather than failing, before
@@ -215,6 +217,9 @@ pub(super) async fn finalize_refine_job(
     );
     record_loop_tier(job, &model, &mut result);
     record_describer_weights_dir(describer_weights_dir.as_deref(), &mut result);
+    if let Some(plan) = admitted_plan.as_ref() {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
+    }
     if let Some(block) = rewrite_suggestion {
         result.insert("rewriteSuggestion".to_owned(), Value::Object(block));
     }
@@ -356,6 +361,7 @@ mod tests {
                     emits_json: true,
                     output,
                     kv_cache: Value::Null,
+                    admitted_plan: None,
                 },
             )
             .await
@@ -431,6 +437,7 @@ mod tests {
                     ..Default::default()
                 },
                 kv_cache: Value::Null,
+                admitted_plan: None,
             },
         )
         .await
@@ -498,6 +505,7 @@ mod tests {
                 emits_json: true,
                 output,
                 kv_cache: Value::Null,
+                admitted_plan: None,
             },
         )
         .await?;

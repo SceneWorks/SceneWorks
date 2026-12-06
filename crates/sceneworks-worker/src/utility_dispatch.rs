@@ -356,22 +356,11 @@ async fn run_utility_job_inner(
                     ));
                 }
             }
-            // SW-F394 (E7, E11): a describer tier this worker cannot hold is refused before the guard
-            // below hash-verifies its files (up to the whole tier), under the handler's own label.
-            crate::batch_describe_jobs::refuse_unfit_describer_before_verification(settings, &job)
-                .await
-                .map_err(|error| {
-                    let label = match job.job_type {
-                        JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
-                        JobType::TrainingCaption => "Training captioning failed.",
-                        _ => "Prompt refinement failed.",
-                    };
-                    (label, error)
-                })?;
-            // SW-7417 (MMA-1 / E3): check the catalog-only minimum against the live budget BEFORE the
-            // source guard, downloader, or evictor touches any model file. Refuses only where today's
-            // catalog-only refusal rule refuses (e.g. Iris training); emits a job memory warning
-            // otherwise and continues to today's decision point unchanged.
+            // SW-7417 / SW-7421 (MMA-1 / MMA-5 / E3): check the catalog-only minimum against the
+            // live budget BEFORE the source guard, downloader, or evictor touches any model file.
+            // Refuses only where today's catalog-only refusal rule refuses (Iris training, tiered
+            // describers, Loop, SenseNova); emits a job memory warning otherwise and continues to
+            // today's decision point unchanged.
             if let Some(warning) = evaluate_worker_pre_guard_minimum(settings, &job).await? {
                 job.memory_warning = Some(warning.clone());
                 progress::report_memory_warning(api, settings, &job.id, &warning).await;
@@ -565,7 +554,22 @@ async fn evaluate_worker_pre_guard_minimum(
     settings: &Settings,
     job: &JobSnapshot,
 ) -> Result<Option<crate::admission::MemoryWarning>, (&'static str, WorkerError)> {
-    let backend = crate::portable_runtime_backend(settings);
+    let runtime_backend = crate::portable_runtime_backend(settings);
+    let backend = if runtime_backend == "cpu"
+        && matches!(
+            crate::admission::MinimumJobKind::for_job_type(&job.job_type),
+            Some(crate::admission::MinimumJobKind::LlmVlm)
+        ) {
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else if cfg!(feature = "backend-candle") {
+            "candle"
+        } else {
+            runtime_backend
+        }
+    } else {
+        runtime_backend
+    };
     let visible_devices = crate::iris_dist::visible_training_devices(settings);
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
     let gpu_id = settings.gpu_id.as_str();
@@ -683,6 +687,9 @@ fn pre_guard_failure_label(job_type: &JobType) -> &'static str {
         }
         JobType::DatasetBatchDescribe => "Dataset batch describe failed.",
         JobType::TrainingCaption => "Training captioning failed.",
+        JobType::PromptRefine => "Prompt refinement failed.",
+        JobType::ImageVqa => "Visual question answering failed.",
+        JobType::ImageInterleave => "Interleaved generation failed.",
         _ => "Job admission refused.",
     }
 }
@@ -2731,5 +2738,555 @@ mod minimum_admission_pre_guard_tests {
             matches!(decision, PreGuardDecision::Fits { live_budget_bytes, .. } if live_budget_bytes == 9 * GIB),
             "reclaimable cached generator residency must credit live headroom without eviction, got {decision:?}"
         );
+    }
+
+    #[test]
+    fn ac1_qwen38_describe_refused_by_legacy_rule_refuses_before_source_guard_and_fits_above() {
+        use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO;
+
+        for (backend, domain, min_gib) in [
+            ("mlx", BudgetDomain::UnifiedMemory, 27u64),
+            ("candle", BudgetDomain::DeviceVram, 21u64),
+        ] {
+            let min_bytes = min_gib * GIB;
+            let mut job = stub_job(
+                JobType::DatasetBatchDescribe,
+                json!({
+                    "model": QWEN38_27B_DESCRIBER_REPO,
+                    "variant": "q4",
+                }),
+            );
+            // minimum - 1: below Qwen3.8's floor -> today's rule refuses BEFORE source guard,
+            // downloader, evictor, or handler ever runs!
+            let below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let refusal = execute_pre_guard_sequence_with_stubs(
+                &mut job,
+                backend,
+                1,
+                &below,
+                |_job| panic!("source guard must NEVER run for unfit Qwen3.8-27B ({backend})"),
+                |_job| panic!("downloader must NEVER run for unfit Qwen3.8-27B ({backend})"),
+                |_job| panic!("evictor must NEVER run for unfit Qwen3.8-27B ({backend})"),
+                |_job| panic!("handler must NEVER run for unfit Qwen3.8-27B ({backend})"),
+            )
+            .expect_err("Qwen3.8-27B describe below minimum must refuse before source guard");
+
+            assert_eq!(
+                refusal.model.as_deref(),
+                Some("vision_describe_qwen3_8_27b")
+            );
+            assert_eq!(refusal.tier.as_deref(), Some("q4"));
+            assert_eq!(refusal.backend.as_deref(), Some(backend));
+            assert_eq!(refusal.minimum_bytes, Some(min_bytes));
+            assert_eq!(refusal.budget_bytes, Some(min_bytes - 1));
+            assert_eq!(refusal.basis, Some(EvidenceBasis::Floor));
+            assert!(
+                refusal.message.contains("Qwen3.8 27B describer")
+                    && refusal.message.contains("basis=floor"),
+                "{}",
+                refusal.message
+            );
+
+            // minimum + 1: Fits with no warning.
+            let above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let decision = evaluate_worker_pre_guard_minimum_with_budget(
+                &job.job_type,
+                &job.payload,
+                backend,
+                1,
+                sceneworks_core::memory_anchor::packaged_memory_anchors(),
+                &above,
+            );
+            assert!(
+                matches!(decision, PreGuardDecision::Fits { .. }),
+                "Qwen3.8-27B at minimum + 1 ({backend}) must Fit, got {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ac1_rewrite_and_joycaption_below_minimum_run_with_warning_never_refuse() {
+        use sceneworks_core::dataset_batch_describe::{JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO};
+        use sceneworks_core::memory_anchor::{
+            AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+        };
+
+        // 1. Qwen3.8-27B Rewrite job (minimum 27 GiB on MLX, 21 GiB on Candle; no memory refusal today).
+        for (backend, domain, min_gib) in [
+            ("mlx", BudgetDomain::UnifiedMemory, 27u64),
+            ("candle", BudgetDomain::DeviceVram, 21u64),
+        ] {
+            let min_bytes = min_gib * GIB;
+            let mut rewrite_job = stub_job(
+                JobType::PromptRefine,
+                json!({
+                    "task": "rewrite",
+                    "model": QWEN38_27B_DESCRIBER_REPO,
+                    "variant": "q4",
+                    "prompt": "misty pine forest at dawn",
+                }),
+            );
+            let below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let mut ran_handler = false;
+            let mut observed_warning: Option<MemoryWarning> = None;
+            execute_pre_guard_sequence_with_stubs(
+                &mut rewrite_job,
+                backend,
+                1,
+                &below,
+                |_job| false,
+                |_job| {},
+                |_job| {},
+                |job| {
+                    ran_handler = true;
+                    observed_warning = job.memory_warning.clone();
+                },
+            )
+            .expect("Rewrite below minimum must NEVER refuse (D8 / AC1)");
+            assert!(ran_handler, "Rewrite job must continue to handler");
+            let warning = observed_warning.expect("Rewrite below minimum must carry Claim warning");
+            assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+            assert_eq!(warning.minimum_bytes, min_bytes);
+            assert_eq!(warning.budget_bytes, min_bytes - 1);
+
+            let above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            let decision = evaluate_worker_pre_guard_minimum_with_budget(
+                &rewrite_job.job_type,
+                &rewrite_job.payload,
+                backend,
+                1,
+                sceneworks_core::memory_anchor::packaged_memory_anchors(),
+                &above,
+            );
+            assert!(
+                matches!(decision, PreGuardDecision::Fits { .. }),
+                "Rewrite at minimum + 1 ({backend}) must Fit, got {decision:?}"
+            );
+        }
+
+        // 2. JoyCaption job with fixture optimized anchor: below minimum -> Warn (never refuses!),
+        //    at minimum + 1 -> Fits with no warning.
+        let mut store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+            .expect("packaged store")
+            .clone();
+        let joy_peak = 18 * GIB;
+        store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: "joycaption_beta_one:mlx:default:optimized".to_owned(),
+            model_quant_id: Some("joycaption_beta_one:mlx:default".to_owned()),
+            model_id: "joycaption_beta_one".to_owned(),
+            backend: AnchorBackend::Mlx,
+            tier: "default".to_owned(),
+            anchor_role: AnchorRole::ResidentAndOptimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: LlmVlmArchitectureFacts {
+                num_layers: 32,
+                num_kv_heads: 8,
+                head_dim: 128,
+                kv_dtype_bytes: 2,
+                hidden_size: Some(4096),
+                vision_activation_bytes_per_token: None,
+            },
+            peak_bytes: joy_peak,
+            weights_bytes: Some(16 * GIB),
+            kv_compression_engaged: false,
+            speculative_draft_engaged: false,
+            source_capture: None,
+        });
+        let joy_payload = json!({
+            "captioner": "joy_caption",
+            "modelNameOrPath": JOYCAPTION_REPO,
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let joy_below = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::UnifiedMemory, joy_peak - 1, 0, 0, 0),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        match evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::TrainingCaption,
+            &joy_payload,
+            "mlx",
+            1,
+            Some(&store),
+            &joy_below,
+        ) {
+            PreGuardDecision::Warn { warning, .. } => {
+                assert_eq!(warning.model.as_deref(), Some("joycaption_beta_one"));
+                assert_eq!(warning.minimum_bytes, joy_peak);
+                assert_eq!(warning.budget_bytes, joy_peak - 1);
+                assert_eq!(warning.basis, EvidenceBasis::Measured);
+                assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+            }
+            other => panic!("JoyCaption below minimum must Warn (never refuse), got {other:?}"),
+        }
+
+        let joy_above = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(BudgetDomain::UnifiedMemory, joy_peak + 1, 0, 0, 0),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        assert!(matches!(
+            evaluate_worker_pre_guard_minimum_with_budget(
+                &JobType::TrainingCaption,
+                &joy_payload,
+                "mlx",
+                1,
+                Some(&store),
+                &joy_above,
+            ),
+            PreGuardDecision::Fits { .. }
+        ));
+    }
+
+    #[test]
+    fn llm_vlm_lanes_pre_guard_matrix_minimum_plus_one_and_minus_one() {
+        use sceneworks_core::dataset_batch_describe::{
+            QWEN38_27B_DESCRIBER_REPO, QWEN4_35B_A3B_DESCRIBER_REPO, VISION_CAPTIONER_REPO,
+        };
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        // Catalog-only refusing lanes: Qwen4 describe, Qwen4 Prompt-from-image, Loop (all 3 jobs),
+        // and Candle SenseNova VQA/Interleave.
+        let refusing_cases: Vec<(&str, JobType, Value, &str, BudgetDomain, u64)> = vec![
+            (
+                "qwen4_describe_mlx",
+                JobType::DatasetBatchDescribe,
+                json!({ "model": QWEN4_35B_A3B_DESCRIBER_REPO, "variant": "q4" }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                32 * GIB,
+            ),
+            (
+                "qwen4_prompt_from_image_candle",
+                JobType::PromptRefine,
+                json!({
+                    "task": "image_describe",
+                    "model": QWEN4_35B_A3B_DESCRIBER_REPO,
+                    "variant": "q4",
+                    "imagePath": "a.png",
+                }),
+                "candle",
+                BudgetDomain::DeviceVram,
+                22 * GIB,
+            ),
+            (
+                "loop_describe_candle",
+                JobType::DatasetBatchDescribe,
+                json!({ "model": sceneworks_core::loop_utility::MODEL_REPO, "variant": "q4" }),
+                "candle",
+                BudgetDomain::DeviceVram,
+                10 * GIB,
+            ),
+            (
+                "loop_prompt_refine_mlx",
+                JobType::PromptRefine,
+                json!({
+                    "task": "image_describe",
+                    "model": sceneworks_core::loop_utility::MODEL_REPO,
+                    "variant": "q4",
+                    "imagePath": "a.png",
+                }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+                20 * GIB,
+            ),
+            (
+                "loop_training_caption_candle",
+                JobType::TrainingCaption,
+                json!({
+                    "captioner": sceneworks_core::loop_utility::CAPTIONER,
+                    "modelNameOrPath": sceneworks_core::loop_utility::MODEL_REPO,
+                    "variant": "q4",
+                }),
+                "candle",
+                BudgetDomain::DeviceVram,
+                10 * GIB,
+            ),
+        ];
+
+        for (label, job_type, payload_val, backend, domain, expected_min) in refusing_cases {
+            let payload = payload_val.as_object().cloned().unwrap();
+            let below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, expected_min - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type, &payload, backend, 1, store, &below,
+                    ),
+                    PreGuardDecision::Refuse { .. }
+                ),
+                "{label}: expected Refuse at minimum - 1"
+            );
+            let above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, expected_min + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type, &payload, backend, 1, store, &above,
+                    ),
+                    PreGuardDecision::Fits { .. }
+                ),
+                "{label}: expected Fits at minimum + 1"
+            );
+        }
+
+        // SenseNova-U1 VQA & Interleave: Candle refuses below minimum (legacy rule refuses), MLX
+        // warns below minimum (legacy MLX SenseNova admits unpriced -> zero new refusals!).
+        for job_type in [JobType::ImageVqa, JobType::ImageInterleave] {
+            let sn_payload = json!({ "model": "sensenova_u1_8b", "variant": "q4" })
+                .as_object()
+                .cloned()
+                .unwrap();
+            let sn_candle_min = crate::admission::MinimumRegistry::default_providers()
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &job_type,
+                    &sn_payload,
+                    "candle",
+                    store,
+                ))
+                .resolved()
+                .expect("SenseNova Candle q4 min")
+                .minimum_bytes;
+            let reserve = crate::admission::budget::candle_vram_reserve_bytes();
+            let sn_candle_below = crate::admission::image::SnapshotBackendBudget::single(
+                "candle",
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(
+                        BudgetDomain::DeviceVram,
+                        sn_candle_min + reserve - 1,
+                        0,
+                        0,
+                        reserve,
+                    ),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type,
+                        &sn_payload,
+                        "candle",
+                        1,
+                        store,
+                        &sn_candle_below,
+                    ),
+                    PreGuardDecision::Refuse { .. }
+                ),
+                "Candle SenseNova {:?} below minimum must Refuse before source guard",
+                job_type
+            );
+            let sn_candle_above = crate::admission::image::SnapshotBackendBudget::single(
+                "candle",
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(
+                        BudgetDomain::DeviceVram,
+                        sn_candle_min + reserve + 1,
+                        0,
+                        0,
+                        reserve,
+                    ),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(matches!(
+                evaluate_worker_pre_guard_minimum_with_budget(
+                    &job_type,
+                    &sn_payload,
+                    "candle",
+                    1,
+                    store,
+                    &sn_candle_above,
+                ),
+                PreGuardDecision::Fits { .. }
+            ));
+
+            let sn_mlx_min = crate::admission::MinimumRegistry::default_providers()
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &job_type,
+                    &sn_payload,
+                    "mlx",
+                    store,
+                ))
+                .resolved()
+                .expect("SenseNova MLX q4 min")
+                .minimum_bytes;
+            let sn_mlx_below = crate::admission::image::SnapshotBackendBudget::single(
+                "mlx",
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::UnifiedMemory, sn_mlx_min - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type,
+                        &sn_payload,
+                        "mlx",
+                        1,
+                        store,
+                        &sn_mlx_below,
+                    ),
+                    PreGuardDecision::Warn { .. }
+                ),
+                "MLX SenseNova {:?} below minimum must Warn (legacy admits unpriced — D8)",
+                job_type
+            );
+        }
+
+        // Non-refusing LLM/VLM lanes: FilmPlan, H3 prompt expander, VisionCaptioner, Anubis,
+        // QwenImageRewrite — ALL warn at minimum - 1 and Fit at minimum + 1 (NEVER refuse!).
+        let warning_only_cases: Vec<(&str, JobType, Value, &str, BudgetDomain)> = vec![
+            (
+                "film_plan_qwen38",
+                JobType::PromptRefine,
+                json!({
+                    "task": "film_plan",
+                    "model": QWEN38_27B_DESCRIBER_REPO,
+                    "variant": "q4",
+                    "prompt": "short sci-fi film plan",
+                }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                "h3_prompt_expander",
+                JobType::PromptRefine,
+                json!({ "task": "minimax_h3_image_expand", "prompt": "neon alleyway" }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                "vision_captioner_describe",
+                JobType::DatasetBatchDescribe,
+                json!({ "model": VISION_CAPTIONER_REPO }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                "anubis_prompt_refine",
+                JobType::PromptRefine,
+                json!({ "task": "rewrite", "prompt": "a quiet cafe" }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                "qwen_image_rewrite",
+                JobType::PromptRefine,
+                json!({ "task": "qwen_image_rewrite", "prompt": "sunset harbor" }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+        ];
+        for (label, job_type, payload_val, backend, domain) in warning_only_cases {
+            let payload = payload_val.as_object().cloned().unwrap();
+            let min_bytes = crate::admission::MinimumRegistry::default_providers()
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &job_type, &payload, backend, store,
+                ))
+                .resolved()
+                .unwrap_or_else(|| panic!("{label}: expected resolved minimum"))
+                .minimum_bytes;
+            let below = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min_bytes - 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type, &payload, backend, 1, store, &below,
+                    ),
+                    PreGuardDecision::Warn { .. }
+                ),
+                "{label}: expected Warn (never Refuse) at minimum - 1"
+            );
+            let above = crate::admission::image::SnapshotBackendBudget::single(
+                backend,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(domain, min_bytes + 1, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            );
+            assert!(
+                matches!(
+                    evaluate_worker_pre_guard_minimum_with_budget(
+                        &job_type, &payload, backend, 1, store, &above,
+                    ),
+                    PreGuardDecision::Fits { .. }
+                ),
+                "{label}: expected Fits at minimum + 1"
+            );
+        }
     }
 }

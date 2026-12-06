@@ -1218,13 +1218,15 @@ fn the_acceptance_harness_downloads_with_no_total_timeout() {
     }
 }
 
-/// SW-F394 (E7, E11): a describer tier the worker cannot hold is refused before the source guard,
-/// whose first pass may hash-verify the whole tier or download it. Behaviour is pinned by
-/// `an_unfit_describer_tier_is_refused_before_the_source_guard_runs`; this pins the order, and
-/// that the refusal ends the job (its result is propagated with `?`, never discarded).
+/// SW-F394 (E7, E11) / SW-7421 (MMA-5 / E3): a describer tier (and every other catalog-only
+/// refusing lane) the worker cannot hold is refused through the shared pre-guard minimum check
+/// before the source guard, whose first pass may hash-verify the whole tier or download it.
+/// Behaviour is pinned by `an_unfit_describer_tier_is_refused_before_the_source_guard_runs`; this
+/// pins the order, and that any refusal ends the job (its result is propagated with `?`, never
+/// discarded).
 #[test]
 fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
-    const CALL: &str = "refuse_unfit_describer_before_verification(";
+    const CALL: &str = "evaluate_worker_pre_guard_minimum(";
     let code = code_without_comments_or_literals(UTILITY_DISPATCH);
     let function = code
         .split_once("async fn run_utility_job_inner(")
@@ -1235,32 +1237,34 @@ fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
         .expect("run_utility_job must admit every job through the source guard");
     let (lead, call) = before_guard
         .split_once(CALL)
-        .expect("the describer fit refusal must run before the source guard");
-    // The statement opens with the call itself: no `let _ =` or other binding discards it.
+        .expect("the pre-guard minimum admission check must run before the source guard");
+    // The pre-guard check is never discarded via `let _ =`.
     let opening = lead.rsplit([';', '{', '}']).next().unwrap_or_default();
     assert!(
-        !opening.contains('=') && !opening.contains("let"),
-        "the describer fit refusal must not be bound or discarded: `{}`",
+        !opening.contains("let _"),
+        "the pre-guard admission check must not be discarded: `{}`",
         opening.trim()
     );
-    // The statement (to its `;` outside any bracket; `call` starts inside the call's `(`) ends
-    // in `?`.
+    // The call expression ends in `?` so any Refusal stops before the source guard.
     let mut depth = 1i32;
     let end = call
         .char_indices()
         .find(|&(_, c)| {
+            if depth == 0 && (c == ';' || c == '{') {
+                return true;
+            }
             match c {
                 '(' | '[' | '{' => depth += 1,
                 ')' | ']' | '}' => depth -= 1,
                 _ => {}
             }
-            c == ';' && depth == 0
+            false
         })
         .map(|(index, _)| index)
-        .expect("the describer fit refusal statement must end");
+        .expect("the pre-guard admission check expression must end");
     assert!(
         call[..end].trim_end().ends_with('?'),
-        "the describer fit refusal's result must be propagated with `?`: `{CALL}{}`",
+        "the pre-guard admission check's result must be propagated with `?`: `{CALL}{}`",
         &call[..end]
     );
 }

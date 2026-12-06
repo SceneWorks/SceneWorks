@@ -37,10 +37,13 @@ pub use features::{
 };
 pub use minimum::{
     evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
-    evaluate_submit_capacity_with_minimum, ComputedMinimum, HostCapacity, ImageMinimumProvider,
-    IrisTrainingMinimumProvider, LegacyRefusalVerdict, MinimumJobKind, MinimumLookupContext,
-    MinimumProvider, MinimumRegistry, MinimumReserveRule, MinimumResolution, PreGuardDecision,
-    PreGuardRefusalEligibility, RefusalRuleContext, RefusalRuleProvider, SubmitCapacityDecision,
+    evaluate_submit_capacity_with_minimum, extract_llm_vlm_scale_request,
+    find_llm_vlm_manifest_entry, llm_vlm_catalog_floor_gb, llm_vlm_catalog_floor_gb_from_entry,
+    resolve_llm_vlm_target, ComputedMinimum, HostCapacity, ImageMinimumProvider,
+    IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider, LlmVlmTarget,
+    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
+    MinimumResolution, PreGuardDecision, PreGuardRefusalEligibility, RefusalRuleContext,
+    RefusalRuleProvider, SubmitCapacityDecision,
 };
 pub use pipeline::AdmissionPipeline;
 pub use posture::{
