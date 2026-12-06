@@ -492,6 +492,60 @@ fn cargo_dependency_direction_is_an_executable_graph_rule() {
     .collect();
     let mut manifests = workspace_manifests();
     assert_eq!(internal_edges(&manifests), expected, "internal crate edges changed: reconsider layering explicitly (including dev/build/target dependencies)");
+
+    // SW-7065 / LANE-6: `sceneworks-rust-api -> sceneworks-worker` is strictly an optional
+    // desktop-composition edge gated behind the `worker` feature (default on for desktop sidecars),
+    // with ZERO `[dev-dependencies]` or `[build-dependencies]` edge so `--no-default-features`
+    // resolves cleanly without `sceneworks-worker` or any inference/engine crate.
+    let api_manifest = &manifests
+        .iter()
+        .find(|(name, _)| name == "sceneworks-rust-api")
+        .expect("sceneworks-rust-api manifest")
+        .1;
+    assert_eq!(
+        api_manifest["dependencies"]["sceneworks-worker"]["optional"].as_bool(),
+        Some(true),
+        "SW-7065 / LANE-6: sceneworks-worker must be an optional dependency of sceneworks-rust-api"
+    );
+    assert!(
+        api_manifest
+            .get("dev-dependencies")
+            .and_then(|table| table.get("sceneworks-worker"))
+            .is_none(),
+        "SW-7065 / LANE-6: sceneworks-rust-api dev-dependencies must not depend on sceneworks-worker"
+    );
+    assert!(
+        api_manifest
+            .get("build-dependencies")
+            .and_then(|table| table.get("sceneworks-worker"))
+            .is_none(),
+        "SW-7065 / LANE-6: sceneworks-rust-api build-dependencies must not depend on sceneworks-worker"
+    );
+    let api_features = api_manifest["features"].as_table().expect("api features");
+    assert_eq!(
+        api_features["default"].as_array().unwrap(),
+        &[toml::Value::String("worker".into())],
+        "SW-7065 / M7: default desktop composition enables `worker`"
+    );
+    assert_eq!(
+        api_features["worker"].as_array().unwrap(),
+        &[toml::Value::String("dep:sceneworks-worker".into())],
+        "SW-7065 / LANE-6: `worker` feature activates optional `dep:sceneworks-worker`"
+    );
+    let backend_candle = api_features["backend-candle"].as_array().unwrap();
+    assert!(
+        backend_candle.contains(&toml::Value::String("worker".into()))
+            && backend_candle.contains(&toml::Value::String("sceneworks-worker/backend-candle".into())),
+        "SW-7065 / M7: `backend-candle` must compose `worker` and `sceneworks-worker/backend-candle`"
+    );
+    let worker_test_support = api_features["worker-test-support"].as_array().unwrap();
+    assert!(
+        worker_test_support.contains(&toml::Value::String("worker".into()))
+            && worker_test_support
+                .contains(&toml::Value::String("sceneworks-worker/test-support".into())),
+        "SW-7065 / LANE-6: `worker-test-support` must compose `worker` and `sceneworks-worker/test-support`"
+    );
+
     // Core consumes portable options and backend-neutral gen-core. A renamed, target-specific
     // dependency back to the worker is not: inspect Cargo's package field, not its alias.
     let core = manifests
@@ -1143,10 +1197,13 @@ fn native_stream_helper_and_training_hash_import_follow_their_callers() {
                     !mac && candle,
                     "Candle eligibility unchanged: {context}"
                 );
+                // SW-7065 moved the Flux3 witness (which hashed config bytes) to
+                // `sceneworks_core::training_engine`, so `training_jobs.rs` now uses `Sha256`
+                // strictly in `#[cfg(test)]`.
                 assert_eq!(
                     enabled(&hash_import.attrs, mac, candle, test),
-                    native || test,
-                    "SHA-256 needed by native witness or ordinary tests only: {context}"
+                    test,
+                    "SHA-256 in training_jobs.rs is needed by tests only: {context}"
                 );
                 assert!(
                     enabled(&portable_test.attrs, mac, candle, test),
@@ -4495,4 +4552,265 @@ fn sw7064_lane5_only_inference_runtime_references_platform_backend_crates() {
             .any(|hit| hit == "runtime_macos" || hit == "mlx_rs"),
         "SW-7064 / LANE-5 violation: inference_runtime/cuda.rs must not reference runtime_macos or mlx_rs: {cuda_hits:?}"
     );
+}
+
+fn cargo_metadata_transitive_closure(
+    manifest_path: &Path,
+    extra_args: &[&str],
+    root_package_name: &str,
+) -> BTreeSet<String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = std::process::Command::new(cargo);
+    command
+        .arg("metadata")
+        .arg("--manifest-path")
+        .arg(manifest_path)
+        .arg("--format-version")
+        .arg("1")
+        .arg("--locked");
+    command.args(extra_args);
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("failed to run cargo metadata: {error}"));
+    assert!(
+        output.status.success(),
+        "cargo metadata {extra_args:?} failed ({:?}):\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid cargo metadata JSON");
+
+    let mut id_to_name: BTreeMap<String, String> = BTreeMap::new();
+    let mut root_id = None;
+    for package in metadata["packages"]
+        .as_array()
+        .expect("metadata.packages array")
+    {
+        let id = package["id"].as_str().expect("package.id").to_owned();
+        let name = package["name"].as_str().expect("package.name").to_owned();
+        if name == root_package_name {
+            root_id = Some(id.clone());
+        }
+        id_to_name.insert(id, name);
+    }
+    let root_id = root_id.unwrap_or_else(|| {
+        panic!("package `{root_package_name}` missing from cargo metadata {extra_args:?}")
+    });
+
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for node in metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("metadata.resolve.nodes array")
+    {
+        let id = node["id"].as_str().expect("node.id").to_owned();
+        let mut deps = Vec::new();
+        if let Some(node_deps) = node["deps"].as_array() {
+            for dep in node_deps {
+                if let Some(pkg) = dep["pkg"].as_str() {
+                    deps.push(pkg.to_owned());
+                }
+            }
+        }
+        if let Some(legacy_deps) = node["dependencies"].as_array() {
+            for pkg in legacy_deps {
+                if let Some(pkg) = pkg.as_str() {
+                    deps.push(pkg.to_owned());
+                }
+            }
+        }
+        adj.insert(id, deps);
+    }
+
+    let mut visited_ids = BTreeSet::new();
+    let mut stack = vec![root_id];
+    while let Some(id) = stack.pop() {
+        if !visited_ids.insert(id.clone()) {
+            continue;
+        }
+        if let Some(neighbors) = adj.get(&id) {
+            for next in neighbors {
+                if !visited_ids.contains(next) {
+                    stack.push(next.clone());
+                }
+            }
+        }
+    }
+
+    visited_ids
+        .into_iter()
+        .filter_map(|id| id_to_name.get(&id).cloned())
+        .collect()
+}
+
+#[test]
+fn sw7065_lane6_api_only_dependency_graph_excludes_worker_and_inference_crates() {
+    let api_manifest = root().join("apps/rust-api/Cargo.toml");
+    let forbidden: BTreeSet<&str> = [
+        "sceneworks-worker",
+        "runtime-macos",
+        "runtime-cuda",
+        "runtime-cpu",
+        "runtime-ios",
+        "mlx-rs",
+        "pmetal-mlx-rs",
+        "pmetal-mlx-sys",
+        "ort",
+        "ort-sys",
+        "candle-core",
+        "mlx-gen-catalog",
+        "candle-gen-catalog",
+    ]
+    .into_iter()
+    .collect();
+
+    for (label, extra_args) in [
+        (
+            "API-only (--no-default-features)",
+            &["--no-default-features"][..],
+        ),
+        (
+            "API-only + embed-web (--no-default-features --features embed-web)",
+            &["--no-default-features", "--features", "embed-web"][..],
+        ),
+    ] {
+        let api_closure =
+            cargo_metadata_transitive_closure(&api_manifest, extra_args, "sceneworks-rust-api");
+        assert!(
+            api_closure.contains("sceneworks-core"),
+            "{label}: sceneworks-rust-api must depend on sceneworks-core"
+        );
+        let leaked: Vec<_> = api_closure
+            .iter()
+            .filter(|name| forbidden.contains(name.as_str()))
+            .cloned()
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "SW-7065 / LANE-6 violation in {label}: API-only transitive graph leaked worker/inference crates: {leaked:?}"
+        );
+
+        let core_closure =
+            cargo_metadata_transitive_closure(&api_manifest, extra_args, "sceneworks-core");
+        let core_leaked: Vec<_> = core_closure
+            .iter()
+            .filter(|name| forbidden.contains(name.as_str()))
+            .cloned()
+            .collect();
+        assert!(
+            core_leaked.is_empty(),
+            "SW-7065 / LANE-6 violation in {label}: sceneworks-core leaked worker/inference crates: {core_leaked:?}"
+        );
+    }
+
+    // Conversely, the default desktop sidecar composition MUST explicitly include `sceneworks-worker`.
+    let desktop_closure =
+        cargo_metadata_transitive_closure(&api_manifest, &[], "sceneworks-rust-api");
+    assert!(
+        desktop_closure.contains("sceneworks-worker"),
+        "SW-7065 / M7 violation: default sceneworks-rust-api desktop profile must compose sceneworks-worker"
+    );
+}
+
+#[test]
+fn sw7065_lane6_desktop_sidecar_composition_preserves_m7_modes() {
+    let repo_root = root();
+
+    // 1. Only the explicit Group (b) desktop composition root production files in `apps/rust-api/src/`
+    //    may reference `sceneworks_worker`. All Group (a) validation/admission/metadata/pure helpers
+    //    live in `sceneworks-core`.
+    let allowed_prod_composition_files: BTreeSet<&str> = [
+        "apps/rust-api/src/lib.rs",
+        "apps/rust-api/src/main.rs",
+        "apps/rust-api/src/models/catalog.rs",
+        "apps/rust-api/src/saved_voices.rs",
+        "apps/rust-api/src/server.rs",
+    ]
+    .into_iter()
+    .collect();
+    let mut non_composition_prod_refs = Vec::new();
+    for path in rust_sources(&repo_root.join("apps/rust-api/src")) {
+        let rel = path
+            .strip_prefix(&repo_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.starts_with("apps/rust-api/src/tests/")
+            || rel.contains("/tests/")
+            || allowed_prod_composition_files.contains(rel.as_str())
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let refs = worker_paths(&source);
+        if !refs.is_empty() {
+            non_composition_prod_refs.push(format!("{rel}: {refs:?}"));
+        }
+    }
+    assert!(
+        non_composition_prod_refs.is_empty(),
+        "SW-7065 / LANE-6 violation: production API files outside the desktop composition root \
+         must not reference `sceneworks_worker`:\n{non_composition_prod_refs:#?}"
+    );
+
+    // 2. Verify all 5 M7 modes remain explicitly composed in the desktop entrypoints while
+    //    carrying explicit `not(feature = "worker")` API-only refusal boundaries.
+    let main_src = std::fs::read_to_string(repo_root.join("apps/rust-api/src/main.rs")).unwrap();
+    for required in [
+        "--flux3-training-config-witness",
+        "sceneworks_core::training_engine::flux3_training_config_witness",
+        "sceneworks_worker::iris_rank_entry()",
+        "SCENEWORKS_GPU_CHECK",
+        "SCENEWORKS_WORKER_ONLY",
+        "sceneworks_worker::run_on_worker_entry_thread",
+        "#[cfg(feature = \"worker\")]",
+        "#[cfg(not(feature = \"worker\"))]",
+    ] {
+        assert!(
+            main_src.contains(required),
+            "SW-7065 / M7: apps/rust-api/src/main.rs missing `{required}`"
+        );
+    }
+
+    let lib_src = std::fs::read_to_string(repo_root.join("apps/rust-api/src/lib.rs")).unwrap();
+    for required in [
+        "pub fn gpu_check()",
+        "sceneworks_worker::metal_preflight()",
+        "sceneworks_worker::cuda_preflight()",
+        "async fn spawn_inprocess_utility_worker",
+        "#[cfg(feature = \"worker\")]",
+        "#[cfg(not(feature = \"worker\"))]",
+    ] {
+        assert!(
+            lib_src.contains(required),
+            "SW-7065 / M7: apps/rust-api/src/lib.rs missing `{required}`"
+        );
+    }
+
+    let server_src =
+        std::fs::read_to_string(repo_root.join("apps/rust-api/src/server.rs")).unwrap();
+    for required in [
+        "pub async fn run_worker()",
+        "sceneworks_worker::run()",
+        "SCENEWORKS_RUN_UTILITY_INPROCESS=true requires an embedded worker build",
+        "SCENEWORKS_WORKER_ONLY=1 requires an embedded worker build",
+    ] {
+        assert!(
+            server_src.contains(required),
+            "SW-7065 / M7: apps/rust-api/src/server.rs missing `{required}`"
+        );
+    }
+
+    let voices_src =
+        std::fs::read_to_string(repo_root.join("apps/rust-api/src/saved_voices.rs")).unwrap();
+    for required in [
+        "#[cfg(feature = \"worker\")]",
+        "#[cfg(not(feature = \"worker\"))]",
+        "worker_not_embedded",
+    ] {
+        assert!(
+            voices_src.contains(required),
+            "SW-7065 / LANE-6: apps/rust-api/src/saved_voices.rs missing `{required}`"
+        );
+    }
 }

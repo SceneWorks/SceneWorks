@@ -211,7 +211,7 @@ impl Settings {
     /// environment or any OS directory. The caller passes the directories of the API under test,
     /// so the worker and the API resolve the same config root and the same credential store (the
     /// worker-proof master included). Every network field is unroutable until the caller pins it.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn hermetic_for_test(
         api_url: String,
         data_dir: PathBuf,

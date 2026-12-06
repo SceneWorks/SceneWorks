@@ -548,64 +548,16 @@ pub fn resolve_training_output_dir_under(
     output_dir: &str,
     label: &str,
 ) -> WorkerResult<PathBuf> {
-    let output_dir = output_dir.trim();
-    if output_dir.is_empty() {
-        return Err(WorkerError::InvalidPayload(format!("{label} is required.")));
-    }
-    // Canonicalize before the confinement check so a symlink (or `..`) under the data dir can't
-    // satisfy a purely-lexical `starts_with`. Each sub-root is built in both its lexical and
-    // canonical form (a canonical path never starts_with a lexical root when the two differ,
-    // e.g. macOS `/var` -> `/private/var`).
-    let data_dir = normalize_absolute_path(data_dir_root)?;
-    let canonical_data_dir = normalize_existing_or_absolute(data_dir_root)?;
-    let path = normalize_existing_or_absolute(Path::new(output_dir))?;
-    let path = ensure_path_under(path, &[data_dir.clone(), canonical_data_dir], label)?;
-    // Global-scope outputs land in `<data>/loras` (or `<data>/models` for full
-    // fine-tunes); project-scope outputs — the default — land in the owning
-    // project's tree, `<data>/projects/<slug>.sceneworks/loras/<lora_id>`, which
-    // `resolve_training_output_location` computes API-side from trusted inputs.
-    // All three stay inside the app data dir, so allow the projects tree too
-    // rather than rejecting every project-scoped run.
-    let mut allowed_roots = Vec::with_capacity(6);
-    for sub in ["loras", "models", "projects"] {
-        allowed_roots.push(data_dir.join(sub));
-        allowed_roots.push(normalize_existing_or_absolute(&data_dir_root.join(sub))?);
-    }
-    ensure_path_under(path, &allowed_roots, label)
+    sceneworks_core::training_paths::resolve_training_output_dir_under(
+        data_dir_root,
+        output_dir,
+        label,
+    )
+    .map_err(WorkerError::InvalidPayload)
 }
 
-/// The engine's checkpoint stem for an adapter `file_name` (`Path::file_stem`, e.g. `style` for
-/// `style.safetensors`) — the prefix every resume bundle of that run carries.
-pub fn training_resume_stem(file_name: &str) -> &str {
-    Path::new(file_name)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("lora")
-}
-
-/// The step of a resume bundle of `stem`'s run — `{stem}-step{NNNNNN}.resume.safetensors`, or a Wan
-/// MoE expert's `{stem}-{high,low}_noise-step{NNNNNN}.resume.safetensors` (the engine's
-/// `checkpoint::resume_snapshot_filename` / `resume_stem`) — or `None` for any other file.
-fn training_resume_bundle_step(name: &str, stem: &str) -> Option<u32> {
-    let rest = name.strip_prefix(stem)?;
-    let rest = ["-step", "-high_noise-step", "-low_noise-step"]
-        .iter()
-        .find_map(|marker| rest.strip_prefix(marker))?;
-    let digits = rest.strip_suffix(".resume.safetensors")?;
-    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
-}
-
-/// The highest step of any resume bundle of `stem`'s run in `output_dir`, i.e. the checkpoint a
-/// `resume: true` run continues from. `None` when the directory is absent or holds none (sc-25785).
-pub fn latest_training_resume_step(output_dir: &Path, stem: &str) -> Option<u32> {
-    std::fs::read_dir(output_dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| training_resume_bundle_step(entry.file_name().to_str()?, stem))
-        .max()
-}
+use sceneworks_core::training_paths::training_resume_bundle_step;
+pub use sceneworks_core::training_paths::{latest_training_resume_step, training_resume_stem};
 
 /// Discover a verified native MOSS state, distinguishing an absent checkpoint from
 /// a corrupt latest bundle. The caller must first confine the job output directory.
@@ -614,17 +566,8 @@ pub fn latest_moss_training_resume_step(
     output_dir: &Path,
     file_name: &str,
 ) -> WorkerResult<Option<u32>> {
-    gen_core_moss_image::moss_image_training::recovery::resume_state_if_present(
-        output_dir, file_name,
-    )
-    .map(|state| state.map(|state| state.step))
-    .map_err(|error| {
-        crate::provider_error(error, |error| {
-            WorkerError::InvalidPayload(format!(
-                "MOSS resume checkpoint verification failed: {error}"
-            ))
-        })
-    })
+    sceneworks_core::training_paths::latest_moss_training_resume_step(output_dir, file_name)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Prepare only the job-owned MOSS recovery bundles. Native verification and bounded
@@ -843,33 +786,11 @@ pub(crate) fn resolve_model_import_target(
     ))
 }
 
-pub const MODEL_CONVERSION_BACKUPS_DIR_NAME: &str = ".sceneworks-finalize-backups";
+pub use sceneworks_core::training_paths::MODEL_CONVERSION_BACKUPS_DIR_NAME;
 
 pub fn resolve_model_convert_output(data_dir: &Path, output_dir: &str) -> WorkerResult<PathBuf> {
-    // Canonicalize before the confinement check so a symlink/`..` can't escape the
-    // lexical comparison. Model conversion finalization and crash recovery both
-    // operate on direct children of the one MLX conversion root, so enforce that
-    // contract before expensive conversion work begins.
-    let target = normalize_existing_or_absolute(Path::new(output_dir))?;
-    let conversion_root = normalize_existing_or_absolute(&data_dir.join("models/mlx"))?;
-    if target.parent() != Some(conversion_root.as_path()) {
-        return Err(WorkerError::InvalidPayload(format!(
-            "Model convert outputDir must be a direct child of {}",
-            data_dir.join("models/mlx").display()
-        )));
-    }
-    let target_name = target.file_name().ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "Model convert outputDir must name a model directory".to_owned(),
-        )
-    })?;
-    if target_name == std::ffi::OsStr::new(MODEL_CONVERSION_BACKUPS_DIR_NAME) {
-        return Err(WorkerError::InvalidPayload(format!(
-            "Model convert outputDir name {} is reserved for conversion recovery",
-            MODEL_CONVERSION_BACKUPS_DIR_NAME
-        )));
-    }
-    Ok(target)
+    sceneworks_core::training_paths::resolve_model_convert_output(data_dir, output_dir)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 pub(crate) fn model_manifest_target(

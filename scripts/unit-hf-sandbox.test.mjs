@@ -65,7 +65,7 @@ const selected = {
   ".github/workflows/macos-mlx.yml": [
     "cargo test -p sceneworks-memory-adapter --features mlx",
     "cargo test -p sceneworks-worker -p sceneworks-rust-worker --features sceneworks-worker/test-support -- --skip nax_16bit_sdpa_is_correct",
-    "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options",
+    "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support",
   ],
   ".github/workflows/windows-candle.yml": ["cargo test -p sceneworks-worker --features backend-candle", "cargo test -p sceneworks-memory-adapter --features candle %capability_facts_test_args%"],
 };

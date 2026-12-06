@@ -1946,7 +1946,7 @@ async fn vector_worker_fact_publishes_through_the_api_sidecar_contract() {
         }
     };
     let fact = |asset_id: &str, generation_set_id: &str| {
-        sceneworks_worker::build_vector_asset_fact(
+        sceneworks_core::vector_asset::build_vector_asset_fact(
             asset_id,
             generation_set_id,
             512,
@@ -4481,11 +4481,16 @@ async fn historical_upgrade_re_resolves_the_authored_text_encoder() {
     assert_ne!(claim["job"]["id"], json!(historical.id), "{claim}");
     let failed = jobs_store.get_job(&historical.id).unwrap();
     assert_eq!(failed.status, crate::JobStatus::Failed, "{failed:?}");
+    let expected_refusal = if cfg!(feature = "worker") {
+        "is unavailable"
+    } else {
+        "the active runtime has no descriptor for this model"
+    };
     assert!(
         failed
             .error
             .as_deref()
-            .is_some_and(|error| error.contains("is unavailable")),
+            .is_some_and(|error| error.contains(expected_refusal)),
         "{failed:?}"
     );
 }
@@ -4525,11 +4530,16 @@ async fn image_create_retry_and_duplicate_resolve_text_encoder_fresh_and_fail_cl
             "path": temp_dir.path().join("attacker-selected")
         }
     });
+    let expected_refusal = if cfg!(feature = "worker") {
+        "is unavailable"
+    } else {
+        "the active runtime has no descriptor for this model"
+    };
     let (status, body) = request(app.clone(), "POST", "/api/v1/image/jobs", stale_create).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["detail"]
         .as_str()
-        .is_some_and(|detail| detail.contains("is unavailable")));
+        .is_some_and(|detail| detail.contains(expected_refusal)));
 
     let (status, original) = request(app.clone(), "POST", "/api/v1/image/jobs", base_payload).await;
     assert_eq!(status, StatusCode::CREATED, "{original}");
@@ -4560,7 +4570,7 @@ async fn image_create_retry_and_duplicate_resolve_text_encoder_fresh_and_fail_cl
         assert_eq!(status, StatusCode::BAD_REQUEST, "{operation}: {body}");
         assert!(body["detail"]
             .as_str()
-            .is_some_and(|detail| detail.contains("is unavailable")));
+            .is_some_and(|detail| detail.contains(expected_refusal)));
 
         let (status, body) = request(
             app.clone(),
@@ -5476,7 +5486,7 @@ fn flux3_prompt_enhancement_token_bounds_share_worker_sdk_policy() {
         ("flux3_klein_base", 3_584),
     ] {
         assert_eq!(
-            sceneworks_worker::prompt_enhancement_max_tokens(model),
+            sceneworks_core::request_validation::prompt_enhancement::max_tokens(model),
             limit
         );
         for tokens in [0, 2_048, 2_049, 3_584, 3_585] {
@@ -8738,7 +8748,7 @@ async fn historical_convrot_retry_and_duplicate_refresh_only_verified_plan_preci
 
 #[tokio::test]
 async fn imported_video_replay_refuses_same_catalog_id_rebound_before_enqueue() {
-    use sceneworks_worker::minimax_h3_import_fixture as fixture;
+    use sceneworks_core::minimax_h3_import_fixture as fixture;
     let _env = isolate_hf_cache();
     let temp = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp);

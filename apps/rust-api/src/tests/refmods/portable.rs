@@ -1295,9 +1295,12 @@ async fn a_project_ref_mod_with_a_composition_is_priced_pinned_and_loaded_from_i
     assert_eq!(job["payload"]["refModComposition"], composition);
 
     // Worker: the queued payload's RefMod read from the project library by its pin.
-    #[cfg(any(
-        target_os = "macos",
-        all(not(target_os = "macos"), feature = "backend-candle")
+    #[cfg(all(
+        feature = "worker-test-support",
+        any(
+            target_os = "macos",
+            all(not(target_os = "macos"), feature = "backend-candle")
+        )
     ))]
     {
         let stored = fixture

@@ -4,16 +4,16 @@
 //! This scanner deliberately stores only metadata and source identities. It
 //! does not download images or create a SceneWorks training dataset.
 
+use crate::catalog_store::{
+    catalog_timestamp_now, Catalog, CatalogError, CatalogProcessingDesiredState,
+    CatalogProcessingLease, CatalogProcessingProgress, CatalogProcessingState, CatalogRegistry,
+    CatalogScannerBatchCommit, NewCatalogRecord,
+};
 use crate::parquet_row::{
     row_f64_alias, row_probability_alias, row_string_alias, row_u32_alias, MetadataField,
 };
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::record::Row;
-use sceneworks_core::catalog_store::{
-    catalog_timestamp_now, Catalog, CatalogError, CatalogProcessingDesiredState,
-    CatalogProcessingLease, CatalogProcessingProgress, CatalogProcessingState, CatalogRegistry,
-    CatalogScannerBatchCommit, NewCatalogRecord,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -1051,7 +1051,7 @@ fn scan_prepared_parquet_catalog_under_lease(
 
 /// Whole-word/phrase matcher shared with the existing materializing importer.
 /// Punctuation and case are ignored, but substrings inside larger words are not.
-pub(crate) fn caption_matches_term(caption: &str, term: &str) -> bool {
+pub fn caption_matches_term(caption: &str, term: &str) -> bool {
     let caption_tokens = word_tokens(caption);
     let term_tokens = word_tokens(term);
     !term_tokens.is_empty()
@@ -1060,7 +1060,7 @@ pub(crate) fn caption_matches_term(caption: &str, term: &str) -> bool {
             .any(|window| window == term_tokens)
 }
 
-pub(crate) fn parquet_shards(source: &Path) -> CatalogParquetScanResult<Vec<PathBuf>> {
+pub fn parquet_shards(source: &Path) -> CatalogParquetScanResult<Vec<PathBuf>> {
     parquet_shards_with_cancel(source, &|| false)
 }
 
@@ -1708,7 +1708,7 @@ fn normalized_terms(terms: &[String]) -> Vec<String> {
 }
 
 fn hex_prefix(bytes: &[u8], chars: usize) -> String {
-    sceneworks_core::hashing::hex_prefix(bytes, chars)
+    crate::hashing::hex_prefix(bytes, chars)
 }
 
 #[cfg(test)]
@@ -2692,7 +2692,7 @@ mod tests {
         assert_eq!(progress.accepted_count, 0);
         assert_eq!(progress.rejected_count, 1);
         let winner_search = catalog
-            .search_records(&sceneworks_core::catalog_store::CatalogSearchRequest {
+            .search_records(&crate::catalog_store::CatalogSearchRequest {
                 limit: 10,
                 text: "winner".to_owned(),
                 min_width: Some(1_024),
@@ -2701,7 +2701,7 @@ mod tests {
             .unwrap();
         assert_eq!(winner_search.records.len(), 1);
         let loser_search = catalog
-            .search_records(&sceneworks_core::catalog_store::CatalogSearchRequest {
+            .search_records(&crate::catalog_store::CatalogSearchRequest {
                 limit: 10,
                 text: "loser".to_owned(),
                 ..Default::default()

@@ -20,459 +20,76 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use gen_core::{TrainingConfig, TrainingItem, TrainingRequest, WeightsSource};
-use gen_core_iris::downstream::{TaskExport, EMPTY_PROMPT_FILE};
-use gen_core_iris::restoration::RestorationResources;
-use gen_core_iris::restoration_train::{
-    self as restore_train, TrainingResource, TRAINING_RESOURCES,
-};
+#[cfg(test)]
+use gen_core::TrainingConfig;
+use gen_core::WeightsSource;
+use gen_core_iris::downstream::EMPTY_PROMPT_FILE;
+#[cfg(test)]
+use gen_core_iris::restoration_train::TRAINING_RESOURCES;
+use gen_core_iris::restoration_train::{self as restore_train, TrainingResource};
 use gen_core_iris::train::depth as depth_train;
-use gen_core_iris::{
-    IrisConfig, IrisTask, BACKBONE_CONFIG_FILE, BACKBONE_WEIGHTS_FILE, UPSTREAM_WEIGHTS_REPO,
-    UPSTREAM_WEIGHTS_REVISION,
-};
-use sceneworks_core::training::iris::depth::{
-    depth_init, DEPTH_INIT_PARENT, ITEM_DEPTH_KEY as SW_ITEM_DEPTH_KEY,
-};
-use sceneworks_core::training::iris::restore::{
-    ITEM_DEGRADED_KEY as SW_ITEM_DEGRADED_KEY, RESTORE_TRAINING_RESOURCE_MODELS,
-};
+#[cfg(test)]
+use gen_core_iris::{IrisTask, UPSTREAM_WEIGHTS_REPO, UPSTREAM_WEIGHTS_REVISION};
+use sceneworks_core::training::iris::depth::{depth_init, DEPTH_INIT_PARENT};
+#[cfg(test)]
+use sceneworks_core::training::iris::restore::RESTORE_TRAINING_RESOURCE_MODELS;
 use sceneworks_core::training::iris::IrisObjective;
-use serde_json::{json, Map, Value};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::{json, Map};
 
-/// The task export folders inside the pinned `speridlabs/iris-3b` snapshot.
+pub(crate) use sceneworks_core::iris_task_training::{
+    catalog_id_for, installed_generation_text_encoder, restore_init_is_parent,
+    restore_training_resources,
+};
+pub use sceneworks_core::iris_task_training::{
+    check_degraded_sidecar, check_depth_sidecar, check_restore_degradation,
+    iris_generation_backbone_dir, iris_task_dataset_report, iris_task_training_unavailable,
+    iris_training_install_refusal, task_objective, IrisInstallRefusal, TaskLoadInputs,
+};
+#[cfg(native_lane)]
+pub(crate) use sceneworks_core::iris_task_training::{
+    iris_depth_parent_export_dir, shape_task_config_resolved,
+};
+#[cfg(test)]
+pub(crate) use sceneworks_core::iris_task_training::{
+    shape_task_config, sw_config_to_engine, TEST_TRAINING_RESOURCES,
+};
+#[cfg(any(native_lane, test))]
+pub(crate) use sceneworks_core::iris_task_training::{task_item, trained_task_export_dir};
+
 const DEPTH_SUBDIR: &str = "depth";
 const RESTORE_SUBDIR: &str = "upscaler";
 const EXPORT_FILES: [&str; 3] = [
-    BACKBONE_CONFIG_FILE,
-    BACKBONE_WEIGHTS_FILE,
+    gen_core_iris::BACKBONE_CONFIG_FILE,
+    gen_core_iris::BACKBONE_WEIGHTS_FILE,
     EMPTY_PROMPT_FILE,
 ];
-
-/// The objective of a DOWNSTREAM-task Iris plan (depth / restoration), `None` for generation and
-/// every other kernel.
-pub fn task_objective(kernel: &str, base_model: &str) -> Option<IrisObjective> {
-    if !sceneworks_core::training::iris::is_iris_training_kernel(kernel) {
-        return None;
-    }
-    match IrisObjective::from_base_model(base_model)? {
-        IrisObjective::Generation => None,
-        objective => Some(objective),
-    }
-}
 
 fn pinned_snapshot(data_dir: &Path, repo: &str, revision: &str) -> Option<PathBuf> {
     crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, repo, revision)
 }
 
-/// A complete task export folder (`depth/` or `upscaler/`) at the pinned revision, or `None`.
 fn installed_export(data_dir: &Path, subdir: &str) -> Option<PathBuf> {
-    let dir =
-        pinned_snapshot(data_dir, UPSTREAM_WEIGHTS_REPO, UPSTREAM_WEIGHTS_REVISION)?.join(subdir);
+    let dir = pinned_snapshot(
+        data_dir,
+        gen_core_iris::UPSTREAM_WEIGHTS_REPO,
+        gen_core_iris::UPSTREAM_WEIGHTS_REVISION,
+    )?
+    .join(subdir);
     EXPORT_FILES
         .iter()
         .all(|file| dir.join(file).is_file())
         .then_some(dir)
 }
 
-pub(crate) fn iris_depth_parent_export_dir(data_dir: &Path) -> Option<PathBuf> {
-    installed_export(data_dir, DEPTH_SUBDIR)
-}
-
-/// The generation backbone directory (`config.yaml` + `model.safetensors` at the snapshot root).
 fn installed_backbone(data_dir: &Path) -> Option<PathBuf> {
-    let dir = pinned_snapshot(data_dir, UPSTREAM_WEIGHTS_REPO, UPSTREAM_WEIGHTS_REVISION)?;
-    [BACKBONE_CONFIG_FILE, BACKBONE_WEIGHTS_FILE]
-        .iter()
-        .all(|file| dir.join(file).is_file())
-        .then_some(dir)
+    iris_generation_backbone_dir(data_dir)
 }
 
-/// The generation install's Qwen3-VL text encoder snapshot (its pinned `text_encoder`
-/// co-requisite), when installed.
-pub(crate) fn installed_generation_text_encoder(data_dir: &Path) -> Option<PathBuf> {
-    let entry = crate::training_jobs::builtin_model_manifest_entry("iris_3b")?;
-    let download = entry
-        .get("downloads")?
-        .as_array()?
-        .iter()
-        .find(|download| {
-            download.get("componentId").and_then(Value::as_str)
-                == Some(gen_core_iris::TEXT_ENCODER_COMPONENT)
-        })?;
-    let snapshot = pinned_snapshot(
-        data_dir,
-        download.get("repo")?.as_str()?,
-        download.get("revision")?.as_str()?,
-    )?;
-    let files = download.get("files")?.as_array()?;
-    files
-        .iter()
-        .filter_map(Value::as_str)
-        .all(|pattern| snapshot_has(&snapshot, pattern))
-        .then_some(snapshot)
-}
-
-/// Whether a snapshot holds a declared download entry: a literal file, or — for a `prefix*suffix`
-/// glob (the encoder's `model-*.safetensors` shards) — at least one matching file in that directory.
-fn snapshot_has(snapshot: &Path, pattern: &str) -> bool {
-    let Some((prefix, suffix)) = pattern.split_once('*') else {
-        return snapshot.join(pattern).is_file();
-    };
-    let (dir, prefix) = match prefix.rsplit_once('/') {
-        Some((dir, prefix)) => (snapshot.join(dir), prefix),
-        None => (snapshot.to_path_buf(), prefix),
-    };
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.filter_map(Result::ok).any(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.len() >= prefix.len() + suffix.len()
-                && name.starts_with(prefix)
-                && name.ends_with(suffix)
-                && entry.path().is_file()
-        })
-    })
-}
-
-/// The pinned training resources a restoration run stages. Tests substitute fixtures with their own
-/// pins (a real 4.8 GB trunk cannot be staged in a unit test); production is the engine's table.
-fn restore_training_resources() -> Vec<TrainingResource> {
-    #[cfg(test)]
-    if let Some(resources) = TEST_TRAINING_RESOURCES.lock().unwrap().clone() {
-        return resources;
-    }
-    TRAINING_RESOURCES.to_vec()
-}
-
-#[cfg(test)]
-pub(crate) static TEST_TRAINING_RESOURCES: std::sync::Mutex<Option<Vec<TrainingResource>>> =
-    std::sync::Mutex::new(None);
-
-/// A pinned training resource's file in the HF cache.
 fn installed_resource(data_dir: &Path, resource: &TrainingResource) -> Option<PathBuf> {
     let path = pinned_snapshot(data_dir, resource.repo, resource.revision)?.join(resource.file);
     path.is_file().then_some(path)
-}
-
-fn catalog_id_for(component: &str) -> &'static str {
-    RESTORE_TRAINING_RESOURCE_MODELS
-        .iter()
-        .find(|(_, candidate)| *candidate == component)
-        .map(|(model, _)| *model)
-        .unwrap_or("iris_restore_train_resources")
-}
-
-fn sw_config_to_engine(
-    config: &sceneworks_core::training::TrainingConfig,
-    objective: IrisObjective,
-) -> TrainingConfig {
-    let options = sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
-        config,
-        sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
-        objective.base_model(),
-    )
-    .expect("Iris task config is validated before native mapping");
-    let common = &options.common;
-    TrainingConfig {
-        rank: config.rank,
-        alpha: sceneworks_core::training::training_alpha_f32(&config.alpha)
-            .expect("training target preflight validates alpha before native mapping"),
-        learning_rate: config.learning_rate.as_f64().unwrap_or(1e-5) as f32,
-        steps: config.steps,
-        batch_size: config.batch_size,
-        gradient_accumulation: config.gradient_accumulation,
-        resolution: config.resolution,
-        save_every: config.save_every,
-        seed: config.seed.max(0) as u64,
-        optimizer: config.optimizer.clone(),
-        weight_decay: common.weight_decay,
-        lr_scheduler: gen_core::LrSchedule::parse(&common.lr_scheduler),
-        lr_warmup_steps: common.lr_warmup_steps,
-        network_type: gen_core::NetworkType::parse(&common.network_type),
-        full_finetune: common.full_finetune,
-        loss_type: common.loss_type.clone(),
-        sample_every: common.sample_every,
-        ..TrainingConfig::default()
-    }
-}
-
-fn restore_init_is_parent(config: &sceneworks_core::training::TrainingConfig) -> bool {
-    sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
-        config,
-        sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
-        IrisObjective::Restoration.base_model(),
-    )
-    .ok()
-    .and_then(|options| options.iris.restore_init.map(|value| value.value))
-    .as_deref()
-        == Some("parent")
-}
-
-/// Shape the engine config of a task run: its options bag is the ONLY `model_options` key (both
-/// task trainers refuse any other), and nothing prompt-shaped travels (no prompt, no previews
-/// prompts, no adapter targets for a full depth run).
-pub(crate) fn shape_task_config_resolved(
-    config: TrainingConfig,
-    objective: IrisObjective,
-    wire: &sceneworks_core::resolved_options::ValidatedModelOptionsWire,
-) -> TrainingConfig {
-    shape_task_config_with_bag(config, objective, wire.for_iris_task(objective))
-}
-
-#[cfg(test)]
-pub(crate) fn shape_task_config(
-    config: TrainingConfig,
-    objective: IrisObjective,
-) -> TrainingConfig {
-    let key = objective.options_key();
-    let bag = config
-        .model_options
-        .get(key)
-        .cloned()
-        .filter(Value::is_object)
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    shape_task_config_with_bag(config, objective, Map::from_iter([(key.to_owned(), bag)]))
-}
-
-fn shape_task_config_with_bag(
-    mut config: TrainingConfig,
-    objective: IrisObjective,
-    model_options: Map<String, Value>,
-) -> TrainingConfig {
-    config.model_options = model_options;
-    config.sample_prompts.clear();
-    config.trigger_word = None;
-    config.control_type = None;
-    if objective == IrisObjective::Depth {
-        config.lora_target_modules.clear();
-        config.loss_type = "l1".to_owned();
-    }
-    config
-}
-
-fn resolve_under(root: &Path, relative: &str, label: &str) -> Result<PathBuf, String> {
-    // Dataset sidecars store portable '/' paths, even when the trainer runs on Windows.
-    if sceneworks_core::safe_path::relative_normal_components(relative).is_err() {
-        return Err(format!(
-            "{label} {relative:?} is not a dataset-relative path."
-        ));
-    }
-    sceneworks_core::safe_path::resolve_local_file(root, relative)
-        .map_err(|error| format!("{label} {relative:?} is not a confined dataset file: {error}"))
-}
-
-/// One task item → the engine `TrainingItem`: the RGB image, an empty caption (not read), and its
-/// sidecar(s) resolved under the dataset root into the engine's per-item option.
-pub fn task_item(
-    objective: IrisObjective,
-    dataset_root: &Path,
-    image_path: PathBuf,
-    extra: &sceneworks_core::contracts::ExtraFields,
-) -> Result<TrainingItem, String> {
-    let mut item = TrainingItem::captioned(image_path, String::new());
-    match objective {
-        IrisObjective::Depth => {
-            let depth = extra
-                .get(SW_ITEM_DEPTH_KEY)
-                .and_then(Value::as_object)
-                .ok_or_else(|| {
-                    format!(
-                        "dataset item {} has no depth target",
-                        item.image_path.display()
-                    )
-                })?;
-            let mut engine = Map::new();
-            let path = depth
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            engine.insert(
-                "path".to_owned(),
-                json!(resolve_under(dataset_root, path, "Depth map")?),
-            );
-            if let Some(mask) = depth.get("maskPath").and_then(Value::as_str) {
-                engine.insert(
-                    "mask_path".to_owned(),
-                    json!(resolve_under(dataset_root, mask, "Depth mask")?),
-                );
-            }
-            for (from, to) in [
-                ("scale", "scale"),
-                ("minDepth", "min_depth"),
-                ("maxDepth", "max_depth"),
-            ] {
-                if let Some(number) = depth.get(from).filter(|value| value.is_number()) {
-                    engine.insert(to.to_owned(), number.clone());
-                }
-            }
-            item.model_options.insert(
-                depth_train::ITEM_DEPTH_KEY.to_owned(),
-                Value::Object(engine),
-            );
-        }
-        IrisObjective::Restoration => {
-            if let Some(degraded) = extra.get(SW_ITEM_DEGRADED_KEY).and_then(Value::as_str) {
-                item.model_options.insert(
-                    restore_train::ITEM_DEGRADED_KEY.to_owned(),
-                    json!(resolve_under(dataset_root, degraded, "Degraded image")?),
-                );
-            }
-        }
-        IrisObjective::Generation => {}
-    }
-    Ok(item)
-}
-
-/// What the task trainer loads: `spec.weights` and the caller-staged components.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TaskLoadInputs {
-    pub weights: PathBuf,
-    pub components: BTreeMap<String, WeightsSource>,
-}
-
-/// A typed install refusal of an Iris training run: `kind` names the missing resource class
-/// (`missing_backbone`, `missing_text_encoder`, `missing_export`, `missing_training_resources`) and
-/// `message` the actionable fix. The API returns it as an `iris_training_refused` error at
-/// plan-check and submit; the worker repeats it before anything loads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IrisInstallRefusal {
-    pub kind: &'static str,
-    pub message: String,
-}
-
-impl IrisInstallRefusal {
-    fn new(kind: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            message: message.into(),
-        }
-    }
-}
-
-/// The generation backbone directory of the pinned `iris_3b` install (`config.yaml` +
-/// `model.safetensors` at the snapshot ROOT — never a task export's files), when installed.
-pub fn iris_generation_backbone_dir(data_dir: &Path) -> Option<PathBuf> {
-    installed_backbone(data_dir)
-}
-
-/// What an Iris training run of `objective` needs that is not installed (`None` = every resource it
-/// needs is installed), judged PER TASK RESOURCE at the pinned revisions — never off the shared
-/// repo's install marker, so a depth/ or upscaler/ export never makes generation look ready.
-///
-/// * generation: the root backbone (`config.yaml` + `model.safetensors`) AND the generation
-///   install's Qwen3-VL text encoder (the trainer encodes captions with it);
-/// * depth: its `depth/` export, or (`depthInit: parent`) the backbone + an empty-prompt source;
-/// * restoration: its `upscaler/` export, the pinned training-only resources, and (`init: parent`)
-///   the backbone.
-pub fn iris_training_install_refusal(
-    data_dir: &Path,
-    objective: IrisObjective,
-    config: &sceneworks_core::training::TrainingConfig,
-) -> Option<IrisInstallRefusal> {
-    match objective {
-        IrisObjective::Generation => {
-            if installed_backbone(data_dir).is_none() {
-                return Some(IrisInstallRefusal::new(
-                    "missing_backbone",
-                    format!(
-                        "Iris 3B is not installed: training needs its generation backbone \
-                         (config.yaml + model.safetensors of {UPSTREAM_WEIGHTS_REPO} at \
-                         {UPSTREAM_WEIGHTS_REVISION}) — install \"Iris 3B\" in Models. A depth or \
-                         restoration install does not provide it."
-                    ),
-                ));
-            }
-            installed_generation_text_encoder(data_dir)
-                .is_none()
-                .then(|| {
-                    IrisInstallRefusal::new(
-                    "missing_text_encoder",
-                    "Iris 3B training encodes its captions with the Qwen3-VL text encoder, which \
-                     is not installed — repair \"Iris 3B\" in Models (its text encoder \
-                     co-requisite). Nothing is downloaded during training.",
-                )
-                })
-        }
-        IrisObjective::Depth => {
-            let parent = depth_init(config).ok() == Some(DEPTH_INIT_PARENT);
-            if parent {
-                if installed_backbone(data_dir).is_none() {
-                    return Some(IrisInstallRefusal::new(
-                        "missing_backbone",
-                        "A depth run from the generation backbone (depthInit: parent) needs \"Iris \
-                         3B\" (the generation install) — install it in Models.",
-                    ));
-                }
-                // Its empty-prompt conditioning: the depth export's shipped file, else the
-                // generation install's text encoder (encoded once).
-                if installed_export(data_dir, DEPTH_SUBDIR).is_none()
-                    && installed_generation_text_encoder(data_dir).is_none()
-                {
-                    return Some(IrisInstallRefusal::new(
-                        "missing_text_encoder",
-                        "A depth run from the generation backbone needs the empty-prompt \
-                         conditioning: install \"Iris 3B Depth\" (its empty_prompt.safetensors) or \
-                         the Iris 3B text encoder.",
-                    ));
-                }
-                None
-            } else {
-                installed_export(data_dir, DEPTH_SUBDIR).is_none().then(|| {
-                    IrisInstallRefusal::new(
-                        "missing_export",
-                        "Iris 3B Depth is not installed. Install \"Iris 3B Depth\" in Models — a \
-                         depth run fine-tunes its depth/ export (or choose depthInit: parent to \
-                         start from the generation backbone).",
-                    )
-                })
-            }
-        }
-        IrisObjective::Restoration => {
-            if installed_export(data_dir, RESTORE_SUBDIR).is_none() {
-                return Some(IrisInstallRefusal::new(
-                    "missing_export",
-                    "Iris 3B Restoration is not installed. Install \"Iris 3B Restoration\" in \
-                     Models — a restoration run fine-tunes its upscaler/ export.",
-                ));
-            }
-            let missing: Vec<String> = restore_training_resources()
-                .iter()
-                .filter(|resource| installed_resource(data_dir, resource).is_none())
-                .map(|resource| {
-                    format!("{} ({})", catalog_id_for(resource.component), resource.name)
-                })
-                .collect();
-            if !missing.is_empty() {
-                return Some(IrisInstallRefusal::new(
-                    "missing_training_resources",
-                    format!(
-                        "Restoration training needs its training-only resources installed in \
-                         Models: {}. They are never used for restoration itself.",
-                        missing.join(", ")
-                    ),
-                ));
-            }
-            let parent = restore_init_is_parent(config);
-            (parent && installed_backbone(data_dir).is_none()).then(|| {
-                IrisInstallRefusal::new(
-                    "missing_backbone",
-                    "init: parent starts the restorer from the generation backbone — install \
-                     \"Iris 3B\" in Models.",
-                )
-            })
-        }
-    }
-}
-
-/// [`iris_training_install_refusal`]'s message (`None` = every resource the run needs is
-/// installed). The worker repeats it before load.
-pub fn iris_task_training_unavailable(
-    data_dir: &Path,
-    objective: IrisObjective,
-    config: &sceneworks_core::training::TrainingConfig,
-) -> Option<String> {
-    iris_training_install_refusal(data_dir, objective, config).map(|refusal| refusal.message)
 }
 
 /// Resolve (and integrity-check) what a task trainer loads. Blocking: a restoration run hashes the
@@ -575,292 +192,6 @@ pub(crate) fn task_load_inputs_bound(
     Ok(TaskLoadInputs {
         weights,
         components,
-    })
-}
-
-/// The export directory of a TRAINED task model (a registered depth / restoration training run) the
-/// depth or restoration job was asked to use. Confined by construction: the id is one plain path
-/// component under `<data>/models/finetunes/`, the export is the run directory's one complete task
-/// export (`config.yaml`, `model.safetensors`, `empty_prompt.safetensors`), its canonical path stays
-/// inside that run directory, and its `config.yaml` must declare `task` — a model of another task is
-/// a typed refusal, never a silent substitute.
-pub fn trained_task_export_dir(
-    data_dir: &Path,
-    model_id: &str,
-    task: IrisTask,
-) -> Result<PathBuf, String> {
-    let label = match task {
-        IrisTask::Depth => "depth",
-        _ => "restoration",
-    };
-    if !sceneworks_core::image_restoration::is_plain_model_id(model_id) {
-        return Err(format!(
-            "{model_id:?} is not a trained Iris {label} model id"
-        ));
-    }
-    let run = data_dir.join("models").join("finetunes").join(model_id);
-    let run = std::fs::canonicalize(&run).map_err(|_| {
-        format!(
-            "the trained {label} model {model_id} is not installed (its training output is \
-             missing) — pick another model or retrain it"
-        )
-    })?;
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(&run)
-        .map_err(|error| format!("read {}: {error}", run.display()))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && EXPORT_FILES.iter().all(|file| path.join(file).is_file()))
-        .collect();
-    candidates.sort();
-    let mut last_error = None;
-    for dir in candidates {
-        let Ok(canonical) = std::fs::canonicalize(&dir) else {
-            continue;
-        };
-        if !canonical.starts_with(&run) {
-            continue;
-        }
-        let checked = match task {
-            IrisTask::Depth => {
-                TaskExport::from_dir(&canonical, IrisTask::Depth, depth_train::DEPTH_TRAINER_ID)
-                    .map(drop)
-            }
-            _ => RestorationResources::from_dir(&canonical, restore_train::TRAINER_ID).map(drop),
-        };
-        match checked {
-            Ok(()) => return Ok(canonical),
-            Err(error) => last_error = Some(error.to_string()),
-        }
-    }
-    Err(match last_error {
-        Some(error) => {
-            format!("the trained model {model_id} is not an Iris {label} export: {error}")
-        }
-        None => format!(
-            "the trained {label} model {model_id} has no complete export (config.yaml, \
-             model.safetensors, empty_prompt.safetensors)"
-        ),
-    })
-}
-
-/// Check one depth/mask sidecar with the engine's own reader (`.npy` or 8/16-bit grayscale `.png`),
-/// and its alignment with the item's image (same `W × H`). Returns the plane's `(width, height)`.
-pub fn check_depth_sidecar(path: &Path, image: &Path) -> Result<(usize, usize), String> {
-    let plane = depth_train::read_plane(path).map_err(|error| error.to_string())?;
-    let (width, height) = image::image_dimensions(image)
-        .map_err(|error| format!("the item's image is not readable: {error}"))?;
-    if (plane.width, plane.height) != (width as usize, height as usize) {
-        return Err(format!(
-            "the plane is {}×{} but the item's image is {width}×{height} — RGB, depth and mask must \
-             be aligned pixel for pixel",
-            plane.width, plane.height
-        ));
-    }
-    Ok((plane.width, plane.height))
-}
-
-/// Check one aligned degraded input: readable, and the clean image an exact integer multiple of it on
-/// both axes (the engine's pair rule).
-pub fn check_degraded_sidecar(path: &Path, image: &Path) -> Result<u32, String> {
-    let (lw, lh) = image::image_dimensions(path)
-        .map_err(|error| format!("the degraded image is not readable: {error}"))?;
-    let (w, h) = image::image_dimensions(image)
-        .map_err(|error| format!("the item's image is not readable: {error}"))?;
-    if lw == 0 || lh == 0 || w % lw != 0 || h % lh != 0 || w / lw != h / lh {
-        return Err(format!(
-            "the clean image ({w}×{h}) and the degraded image ({lw}×{lh}) are not an aligned \
-             integer-scale pair"
-        ));
-    }
-    Ok(w / lw)
-}
-
-/// The engine's degradation parser over a request's `degradation` overrides (HYPIR key names) and the
-/// crop it must hold — the submit-time twin of the trainer's refusal.
-pub fn check_restore_degradation(degradation: &Value, crop: u32) -> Result<(), String> {
-    let config = restore_train::parse_degradation(Some(degradation)).map_err(|e| e.to_string())?;
-    config.check_crop(crop as usize).map_err(|e| e.to_string())
-}
-
-/// One item of a pre-launch dataset report.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DatasetCheckItem {
-    pub item_id: String,
-    pub display_name: String,
-    /// `ok` | `invalid` (the policy decides: reject refuses the run, skip drops the item) | `error`
-    /// (unreadable / misaligned — always refused).
-    pub status: &'static str,
-    pub reason: Option<String>,
-}
-
-/// The pre-launch dataset report of a task run: every item checked by the engine's own readers under
-/// the config the run would use (the trainer repeats exactly this pass before training).
-pub fn iris_task_dataset_report(
-    data_dir: &Path,
-    objective: IrisObjective,
-    config: &sceneworks_core::training::TrainingConfig,
-    dataset: &sceneworks_core::training::TrainingDataset,
-    dataset_root: &Path,
-) -> Value {
-    let engine_config = sw_config_to_engine(config, objective);
-    let model_options = sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
-        config,
-        sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
-        objective.base_model(),
-    )
-    .map(|options| options.model_options_wire.for_iris_task(objective))
-    .unwrap_or_else(|_| Map::from_iter([(objective.options_key().to_owned(), json!({}))]));
-    let engine_config = shape_task_config_with_bag(engine_config, objective, model_options);
-    let mut items = Vec::with_capacity(dataset.items.len());
-    let mut engine_items = Vec::with_capacity(dataset.items.len());
-    for item in &dataset.items {
-        match resolve_under(dataset_root, &item.path, "image")
-            .and_then(|image| task_item(objective, dataset_root, image, &item.extra))
-        {
-            Ok(engine_item) => engine_items.push(Some(engine_item)),
-            Err(reason) => {
-                items.push(DatasetCheckItem {
-                    item_id: item.id.clone(),
-                    display_name: item.display_name.clone(),
-                    status: "error",
-                    reason: Some(reason),
-                });
-                engine_items.push(None);
-            }
-        }
-    }
-    let request = TrainingRequest {
-        items: engine_items.iter().flatten().cloned().collect(),
-        config: engine_config,
-        output_dir: PathBuf::new(),
-        file_name: "check.safetensors".to_owned(),
-        trigger_words: Vec::new(),
-        cancel: gen_core::CancelFlag::new(),
-    };
-    let mut policy = Value::Null;
-    let mut config_error: Option<String> = None;
-    match objective {
-        IrisObjective::Depth => {
-            let model_config = installed_export(data_dir, DEPTH_SUBDIR)
-                .and_then(|dir| {
-                    TaskExport::from_dir(&dir, IrisTask::Depth, depth_train::DEPTH_TRAINER_ID).ok()
-                })
-                .map(|export| export.config)
-                .or_else(|| {
-                    installed_backbone(data_dir)
-                        .and_then(|dir| {
-                            std::fs::read_to_string(dir.join(BACKBONE_CONFIG_FILE)).ok()
-                        })
-                        .and_then(|text| IrisConfig::parse(&text).ok())
-                });
-            match model_config
-                .ok_or_else(|| {
-                    "Install Iris 3B Depth (or Iris 3B) to check a depth dataset.".to_owned()
-                })
-                .and_then(|model| {
-                    depth_train::DepthTrainPlan::resolve(&request, &model)
-                        .map_err(|error| error.to_string())
-                }) {
-                Ok(plan) => {
-                    policy = json!(match plan.invalid {
-                        depth_train::InvalidPolicy::Reject => "reject",
-                        depth_train::InvalidPolicy::Skip => "skip",
-                    });
-                    let mut engine = request.items.iter();
-                    for (index, slot) in engine_items.iter().enumerate() {
-                        let Some(_) = slot else { continue };
-                        let engine_item = engine.next().expect("one engine item per slot");
-                        let source = &dataset.items[index];
-                        let (status, reason) = match depth_train::load_depth_sample(engine_item)
-                            .map_err(|error| error.to_string())
-                            .and_then(|sample| {
-                                depth_train::covered_size(
-                                    sample.height,
-                                    sample.width,
-                                    &plan.augment,
-                                )
-                                .map_err(|error| error.to_string())?;
-                                Ok(sample)
-                            }) {
-                            Err(reason) => ("error", Some(reason)),
-                            Ok(sample) => match depth_train::invalid_reason(
-                                &sample,
-                                &plan.loss,
-                                plan.min_valid_pixels,
-                            ) {
-                                None => ("ok", None),
-                                Some(reason) => ("invalid", Some(reason)),
-                            },
-                        };
-                        items.push(DatasetCheckItem {
-                            item_id: source.id.clone(),
-                            display_name: source.display_name.clone(),
-                            status,
-                            reason,
-                        });
-                    }
-                }
-                Err(error) => config_error = Some(error),
-            }
-        }
-        IrisObjective::Restoration => {
-            match installed_export(data_dir, RESTORE_SUBDIR)
-                .ok_or_else(|| {
-                    "Install Iris 3B Restoration to check a restoration dataset.".to_owned()
-                })
-                .and_then(|dir| {
-                    RestorationResources::from_dir(&dir, restore_train::TRAINER_ID)
-                        .map_err(|error| error.to_string())
-                })
-                .and_then(|export| {
-                    let has_parent = restore_init_is_parent(config);
-                    restore_train::RestoreTrainPlan::resolve(&request, &export, &[], has_parent)
-                        .map_err(|error| error.to_string())
-                }) {
-                Ok(plan) => {
-                    policy = json!(match plan.source {
-                        restore_train::PairSource::Paired { .. } => "pairs",
-                        restore_train::PairSource::Synthetic(_) => "synthetic",
-                    });
-                    let mut engine = request.items.iter();
-                    for (index, slot) in engine_items.iter().enumerate() {
-                        let Some(_) = slot else { continue };
-                        let engine_item = engine.next().expect("one engine item per slot");
-                        let source = &dataset.items[index];
-                        let (status, reason) =
-                            match restore_train::validate_item(engine_item, &plan) {
-                                Ok(()) => ("ok", None),
-                                Err(error) => ("error", Some(error.to_string())),
-                            };
-                        items.push(DatasetCheckItem {
-                            item_id: source.id.clone(),
-                            display_name: source.display_name.clone(),
-                            status,
-                            reason,
-                        });
-                    }
-                }
-                Err(error) => config_error = Some(error),
-            }
-        }
-        IrisObjective::Generation => {}
-    }
-    let count = |status: &str| items.iter().filter(|item| item.status == status).count();
-    let (ok, invalid, errors) = (count("ok"), count("invalid"), count("error"));
-    let trainable = match policy.as_str() {
-        Some("skip") => errors == 0 && ok > 0,
-        _ => config_error.is_none() && errors == 0 && invalid == 0 && ok > 0,
-    };
-    json!({
-        "objective": objective.task(),
-        "policy": policy,
-        "configError": config_error,
-        "ok": ok,
-        "invalid": invalid,
-        "errors": errors,
-        "trainable": trainable && config_error.is_none(),
-        "items": items,
     })
 }
 

@@ -438,6 +438,7 @@ fn inprocess_worker_defaults_to_cpu_utility() {
 /// sc-26691: the in-process utility pool's shutdown is bounded by ONE deadline across every
 /// handle. With a per-handle timeout, three loops that never stop held the API for 3 × grace —
 /// the campaign harness's teardown bound was exactly one grace, so it timed out.
+#[cfg(feature = "worker")]
 #[tokio::test(start_paused = true)]
 async fn inprocess_utility_pool_shutdown_shares_one_deadline() {
     let grace = std::time::Duration::from_secs(120);
@@ -466,6 +467,7 @@ async fn inprocess_utility_pool_shutdown_shares_one_deadline() {
 
 /// sc-26691: a pool whose loops all stop promptly releases shutdown at once rather than waiting
 /// out the grace.
+#[cfg(feature = "worker")]
 #[tokio::test(start_paused = true)]
 async fn inprocess_utility_pool_shutdown_returns_when_loops_stop() {
     let grace = std::time::Duration::from_secs(120);
@@ -546,7 +548,7 @@ fn inprocess_utility_worker_ids_are_distinct_and_stable() {
 /// `run_worker_loop` tasks directly. Exercise that exact production spawn boundary and prove
 /// recovery runs before any loop is created by giving it an unsafe conversion root. If recovery
 /// were removed from the topology, this would return a live pool instead of the confinement error.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "worker"))]
 #[tokio::test]
 async fn inprocess_utility_worker_startup_runs_conversion_recovery_before_spawning_loops() {
     let temp = tempfile::tempdir().expect("tempdir");
