@@ -4210,6 +4210,43 @@ async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{unconfirmed}");
 
     body["acknowledgeOmissions"] = json!(true);
+    #[cfg(unix)]
+    {
+        let (_, alternate) =
+            create_project_with_request(app.clone(), &"Overlapping destination", request).await;
+        let alternate_id = alternate["id"].as_str().unwrap();
+        let workspace = state.project_store.get_project(alternate_id).unwrap();
+        let training = std::path::Path::new(&workspace.path).join("training");
+        std::fs::create_dir_all(&training).unwrap();
+        std::os::unix::fs::symlink(&source, training.join("datasets")).unwrap();
+        let before = std::fs::read_dir(&source)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>();
+        let original = std::fs::read(source.join("a/same.png")).unwrap();
+        let mut overlap_body = body.clone();
+        overlap_body["projectId"] = json!(alternate_id);
+        let (status, refused) = request(app.clone(), "POST", &materialize_path, overlap_body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(std::fs::read(source.join("a/same.png")).unwrap(), original);
+        let after = std::fs::read_dir(&source)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            after, before,
+            "the source must not receive a new dataset directory"
+        );
+        let (status, alternate_datasets) = request(
+            app.clone(),
+            "GET",
+            &format!("/api/v1/projects/{alternate_id}/training/datasets"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{alternate_datasets}");
+        assert!(alternate_datasets.as_array().unwrap().is_empty());
+    }
     let (status, created) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["requestedCount"], 6);

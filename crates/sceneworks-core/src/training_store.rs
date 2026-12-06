@@ -7,11 +7,15 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::catalog_local_sources::{
+    require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind,
+};
 use crate::contracts::ExtraFields;
 use crate::dataset_quality::{
     caption_hash, CachedTier0Scalars, DatasetEmbeddings, DatasetFaceRecords, QualityAck,
     QualityCheck,
 };
+use crate::hashing::sha256_bytes;
 use crate::project_store::{connect_project_db_migrated, ProjectStoreError, ProjectStoreResult};
 use crate::store_util::{
     atomic_write, ensure_column, is_safe_id, is_safe_relative_path, parse_string_enum, random_hex,
@@ -415,6 +419,7 @@ impl TrainingDatasetStore {
         external_items: Vec<ExternalTrainingDatasetItemInput>,
         extra: ExtraFields,
         idempotency_key: &str,
+        protected_source: Option<&Path>,
     ) -> ProjectStoreResult<(TrainingDataset, bool)> {
         if let Some(existing) = self.get_catalog_materialization(project_id, idempotency_key)? {
             return Ok((existing, true));
@@ -434,36 +439,36 @@ impl TrainingDatasetStore {
         let modality = input.modality.unwrap_or(TrainingModality::Image);
         validate_supported_modality(&modality)?;
         let dataset_id = format!("ds_{}", random_hex(16)?);
-        let dataset_root = dataset_root(&self.project_path, &dataset_id);
-        let media_dir = dataset_root.join("images");
-        fs::create_dir_all(&media_dir)?;
+        let output = ExternalDatasetOutput::create(
+            &self.project_path,
+            &dataset_id,
+            "images",
+            protected_source,
+        )?;
         let now = utc_now();
-        let items = match materialize_external_items(&media_dir, &modality, external_items, &now) {
-            Ok(items) => items,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&dataset_root);
-                return Err(error);
-            }
-        };
-        let dataset = TrainingDataset {
-            schema_version: TRAINING_CONTRACT_SCHEMA_VERSION,
-            id: dataset_id,
-            version: 1,
-            project_id: Some(project_id.to_owned()),
-            character_id: input.character_id,
-            name,
-            modality,
-            status: input.status.unwrap_or(TrainingDatasetStatus::Draft),
-            created_at: now.clone(),
-            updated_at: now,
-            items,
-            extra,
-        };
-        if let Err(error) = self.save_dataset(&dataset) {
-            let _ = fs::remove_dir_all(&dataset_root);
-            return Err(error);
+        let result = (|| {
+            let items = materialize_external_items(&output.media, &modality, external_items, &now)?;
+            let dataset = TrainingDataset {
+                schema_version: TRAINING_CONTRACT_SCHEMA_VERSION,
+                id: dataset_id.clone(),
+                version: 1,
+                project_id: Some(project_id.to_owned()),
+                character_id: input.character_id,
+                name,
+                modality,
+                status: input.status.unwrap_or(TrainingDatasetStatus::Draft),
+                created_at: now.clone(),
+                updated_at: now,
+                items,
+                extra,
+            };
+            output.publish(&self.project_path, &dataset)?;
+            Ok((dataset, false))
+        })();
+        if result.is_err() {
+            output.cleanup(&dataset_id);
         }
-        Ok((dataset, false))
+        result
     }
 
     pub fn get_catalog_materialization(
@@ -1909,8 +1914,120 @@ fn materialize_items(
     Ok(items)
 }
 
+/// Holds the workspace-owned output directories open for the entire copy,
+/// manifest publication and failure cleanup. An alias swap cannot redirect
+/// any of those filesystem operations through the dataset path.
+pub(crate) struct ExternalDatasetOutput {
+    datasets: CatalogDirectory,
+    dataset: CatalogDirectory,
+    pub(crate) media: CatalogDirectory,
+    media_subdir: &'static str,
+    datasets_path: PathBuf,
+    strict: bool,
+}
+
+const TRAINING_DATASETS_DIRECTORY: &str = "training/datasets";
+
+impl ExternalDatasetOutput {
+    pub(crate) fn create(
+        workspace: &Path,
+        dataset_id: &str,
+        media_subdir: &'static str,
+        protected_source: Option<&Path>,
+    ) -> ProjectStoreResult<Self> {
+        let datasets_path = workspace.join(TRAINING_DATASETS_DIRECTORY);
+        let datasets = if let Some(source) = protected_source {
+            validate_protected_dataset_destination(workspace, source)?;
+            let work_directory = CatalogDirectory::open(&fs::canonicalize(workspace)?)?;
+            work_directory.directory(Path::new(TRAINING_DATASETS_DIRECTORY), true)?
+        } else {
+            fs::create_dir_all(&datasets_path)?;
+            CatalogDirectory::open(&fs::canonicalize(&datasets_path)?)?
+        };
+        let dataset = datasets.create_new_directory(dataset_id)?;
+        let media = dataset
+            .create_new_directory(media_subdir)
+            .inspect_err(|_| {
+                let _ = datasets.remove_empty_directory(dataset_id, &dataset);
+            })?;
+        Ok(Self {
+            datasets,
+            dataset,
+            media,
+            media_subdir,
+            datasets_path,
+            strict: protected_source.is_some(),
+        })
+    }
+
+    pub(crate) fn publish(
+        &self,
+        workspace: &Path,
+        dataset: &TrainingDataset,
+    ) -> ProjectStoreResult<()> {
+        self.dataset
+            .write_new(DATASET_MANIFEST_NAME, &serde_json::to_vec_pretty(dataset)?)?;
+        let current = if self.strict {
+            let root = CatalogDirectory::open(&fs::canonicalize(workspace)?)?;
+            root.directory(Path::new(TRAINING_DATASETS_DIRECTORY), false)?
+        } else {
+            CatalogDirectory::open(&fs::canonicalize(&self.datasets_path)?)?
+        };
+        let current_dataset = current.directory(Path::new(&dataset.id), false)?;
+        let current_media = current_dataset.directory(Path::new(self.media_subdir), false)?;
+        if !self.datasets.same_directory(&current)?
+            || !self.dataset.same_directory(&current_dataset)?
+            || !self.media.same_directory(&current_media)?
+        {
+            return Err(ProjectStoreError::Conflict(
+                "The workspace dataset directory changed while copying the shortlist.".to_owned(),
+            ));
+        }
+        index_dataset(
+            workspace,
+            dataset,
+            &dataset_manifest_path(workspace, &dataset.id),
+        )
+    }
+
+    pub(crate) fn cleanup(mut self, dataset_id: &str) {
+        if let Ok(entries) = self.media.entries() {
+            for (entry, kind) in entries {
+                if kind == CatalogEntryKind::File {
+                    if let Some(name) = entry.to_str() {
+                        let _ = self.media.remove_file(name);
+                    }
+                }
+            }
+        }
+        let _ = self.dataset.remove_file(DATASET_MANIFEST_NAME);
+        let _ = self
+            .dataset
+            .remove_empty_directory(self.media_subdir, &self.media);
+        drop(self.media);
+        let _ = self
+            .datasets
+            .remove_empty_directory(dataset_id, &self.dataset);
+    }
+}
+
+pub fn validate_protected_dataset_destination(
+    workspace: &Path,
+    source: &Path,
+) -> ProjectStoreResult<()> {
+    for relative in [TRAINING_DATASETS_DIRECTORY, "project.db"] {
+        require_disjoint_catalog_paths(&workspace.join(relative), source).map_err(|_| {
+            ProjectStoreError::BadRequest(
+                "Choose a workspace whose training files and database are outside the read-only catalog source."
+                    .to_owned(),
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn materialize_external_items(
-    media_dir: &Path,
+    media_dir: &CatalogDirectory,
     modality: &TrainingModality,
     inputs: Vec<ExternalTrainingDatasetItemInput>,
     now: &str,
@@ -1926,7 +2043,7 @@ fn materialize_external_items(
 }
 
 fn materialize_external_item(
-    media_dir: &Path,
+    media_dir: &CatalogDirectory,
     modality: &TrainingModality,
     input: ExternalTrainingDatasetItemInput,
     item_id: String,
@@ -1957,7 +2074,8 @@ fn materialize_external_item(
             "Catalog-materialized dataset items cannot carry edit reference images".to_owned(),
         ));
     }
-    let source_kind = crate::media_convert::sniff_image_kind_at(&source_path).ok_or_else(|| {
+    let bytes = fs::read(&source_path)?;
+    let source_kind = crate::media_convert::sniff_image_kind(&bytes).ok_or_else(|| {
         ProjectStoreError::BadRequest("Verified dataset source was not an image".to_owned())
     })?;
     if !source_kind.is_natively_supported() {
@@ -1967,26 +2085,26 @@ fn materialize_external_item(
     }
     let extension = format!(".{}", source_kind.canonical().0);
     let relative_path = format!("images/{item_id}{extension}");
-    let target_path = media_dir.join(format!("{item_id}{extension}"));
-    fs::copy(&source_path, &target_path)?;
     let control_image_path = validated_control_image_path(item.control_image_path)?;
     let caption = item.caption.unwrap_or_default();
-    let dimensions = crate::media_convert::image_dimensions(&target_path).ok_or_else(|| {
+    let size = imagesize::blob_size(&bytes).map_err(|_| {
         ProjectStoreError::BadRequest(
-            "Persisted dataset image dimensions could not be verified".to_owned(),
+            "Verified dataset image dimensions could not be read".to_owned(),
         )
     })?;
-    if dimensions != (input.expected_width, input.expected_height) {
+    if size.width != input.expected_width as usize || size.height != input.expected_height as usize
+    {
         return Err(ProjectStoreError::BadRequest(
             "Persisted dataset image dimensions changed during materialization".to_owned(),
         ));
     }
-    let content_hash = crate::media_convert::file_content_hash(&target_path)?;
+    let content_hash = sha256_bytes(&bytes);
     if content_hash != input.expected_content_hash {
         return Err(ProjectStoreError::BadRequest(
             "Persisted dataset image failed content verification".to_owned(),
         ));
     }
+    media_dir.write_new(&format!("{item_id}{extension}"), &bytes)?;
     Ok(TrainingDatasetItem {
         id: item_id,
         asset_id: None,
@@ -2004,8 +2122,8 @@ fn materialize_external_item(
             updated_at: Some(now.to_owned()),
             extra: Default::default(),
         },
-        width: Some(dimensions.0),
-        height: Some(dimensions.1),
+        width: Some(input.expected_width),
+        height: Some(input.expected_height),
         content_hash: Some(content_hash),
         tier0_scalars: None,
         quality_ack: None,
@@ -3298,8 +3416,9 @@ mod tests {
             expected_height: 1,
             extra: Default::default(),
         };
+        let media = CatalogDirectory::open(&fs::canonicalize(temp.path()).unwrap()).unwrap();
         let error = materialize_external_item(
-            temp.path(),
+            &media,
             &TrainingModality::Image,
             input,
             "item_0001".to_owned(),

@@ -20,14 +20,33 @@ function captionLabel(row) {
   return labels.join(" · ");
 }
 
+function pendingKey(catalogId) {
+  return `sceneworks.catalog-image-shortlist.pending.v1.${catalogId}`;
+}
+
+function readPending(key) {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    if (stored && typeof stored.idempotencyKey === "string" && typeof stored.fingerprint === "string"
+      && typeof stored.projectId === "string" && typeof stored.name === "string"
+      && typeof stored.acknowledgeOmissions === "boolean") {
+      return stored;
+    }
+  } catch {
+    // A malformed or inaccessible recovery record cannot be replayed.
+  }
+  return null;
+}
+
 export function CatalogImageShortlist({ catalogId, token, projects }) {
+  const key = pendingKey(catalogId);
+  const [pending, setPending] = useState(() => readPending(key));
   const [preview, setPreview] = useState(null);
   const [destination, setDestination] = useState({ projectId: "", name: "" });
   const [acknowledgeOmissions, setAcknowledgeOmissions] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [created, setCreated] = useState(null);
-  const attempt = useRef(null);
   const activeRequest = useRef(null);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
@@ -37,7 +56,7 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
   const omissions = rows.length - selected.length;
   const withCaptions = selected.filter((row) => row.hasCaption).length;
 
-  async function run(action, send, onSuccess) {
+  async function run(action, send, onSuccess, onError) {
     if (activeRequest.current) return;
     const controller = new AbortController();
     activeRequest.current = controller;
@@ -48,7 +67,7 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
       if (!controller.signal.aborted) onSuccess(result);
     } catch (err) {
       if (!controller.signal.aborted && !isAbortError(err)) {
-        if (err?.code === "catalog_image_shortlist_changed") setPreview(null);
+        onError?.(err);
         setError(err?.message || "The shortlist request failed. Try again.");
       }
     } finally {
@@ -70,40 +89,80 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
     });
   }
 
-  function createDataset(event) {
-    event.preventDefault();
-    if (!preview || !selected.length || (omissions && !acknowledgeOmissions)
-      || !destination.projectId || !destination.name.trim()) return;
-    const request = { ...destination, name: destination.name.trim(), fingerprint: preview.fingerprint, acknowledgeOmissions };
-    const key = JSON.stringify(request);
-    if (attempt.current?.request !== key) {
-      attempt.current = {
-        request: key,
-        idempotencyKey: globalThis.crypto?.randomUUID?.() ?? `shortlist-${catalogId}-${Date.now()}`,
-      };
+  function finalizePending(body) {
+    try {
+      if (readPending(key)?.idempotencyKey === body.idempotencyKey) {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // If removal fails, replaying the same key still returns the same dataset.
     }
+    setPending(null);
+  }
+
+  function copyDataset(body) {
     run("copy", (signal) => catalogsApi.catalogsItemImageShortlistMaterialize(catalogId, token, {
       method: "POST",
       signal,
-      body: JSON.stringify({ ...request, idempotencyKey: attempt.current.idempotencyKey }),
+      body: JSON.stringify(body),
     }), (result) => {
+      finalizePending(body);
       setCreated(result.dataset);
       setPreview(null);
+    }, (err) => {
+      if (err?.code === "catalog_image_shortlist_changed" || err?.status === 400) {
+        // The server definitively declined the copy before publishing it.
+        finalizePending(body);
+        setPreview(null);
+      }
     });
+  }
+
+  function createDataset(event) {
+    event.preventDefault();
+    if (activeRequest.current || pending || !preview || !selected.length
+      || (omissions && !acknowledgeOmissions) || !destination.projectId || !destination.name.trim()) return;
+    const existing = readPending(key);
+    if (existing) {
+      setPending(existing);
+      return;
+    }
+    const body = {
+      ...destination,
+      name: destination.name.trim(),
+      fingerprint: preview.fingerprint,
+      acknowledgeOmissions,
+      idempotencyKey: globalThis.crypto?.randomUUID?.() ?? `shortlist-${catalogId}-${Date.now()}`,
+    };
+    try {
+      window.localStorage.setItem(key, JSON.stringify(body));
+    } catch {
+      setError("Could not save a retry for this copy. Free up local app storage and try again.");
+      return;
+    }
+    setPending(body);
+    copyDataset(body);
   }
 
   return (
     <section className="catalog-materialize-form" aria-label="Build a dataset from kept images">
       <div className="catalog-section-heading">
         <h4>Build a dataset from kept images</h4>
-        <button className="secondary-action" type="button" onClick={refreshPreview} disabled={Boolean(busy)}>
-          {busy === "preview" ? "Checking kept images…" : preview ? "Refresh preview" : "Preview kept images"}
-        </button>
+        {pending ? (
+          <button className="primary-action" type="button" onClick={() => copyDataset(pending)} disabled={Boolean(busy)}>
+            {busy === "copy" ? "Copying verified images…" : "Retry dataset copy"}
+          </button>
+        ) : (
+          <button className="secondary-action" type="button" onClick={refreshPreview} disabled={Boolean(busy)}>
+            {busy === "preview" ? "Checking kept images…" : preview ? "Refresh preview" : "Preview kept images"}
+          </button>
+        )}
       </div>
       {created ? <p role="status">Created {created.name} in Training Studio.</p> : null}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
-      {preview && !rows.length ? <p role="status">Keep some images to build a dataset.</p> : null}
-      {preview && rows.length ? (
+      {pending && !busy ? <p role="status">SceneWorks has not confirmed the copy for {pending.name}. Retry to recover its result.</p> : null}
+      {!pending && preview && !rows.length ? <p role="status">Keep some images to build a dataset.</p> : null}
+      {!pending && preview && rows.length ? (
         <form noValidate onSubmit={createDataset}>
           <p className="muted">{selected.length} ready to copy · {withCaptions} with captions{omissions ? ` · ${omissions} omitted` : ""}</p>
           <ul className="catalog-shortlist-rows" aria-label="Kept image shortlist">

@@ -61,6 +61,27 @@ impl ProjectStore {
             items,
             extra,
             idempotency_key,
+            None,
+        )
+    }
+
+    pub fn create_training_dataset_from_protected_source(
+        &self,
+        project_id: &str,
+        input: TrainingDatasetCreateInput,
+        items: Vec<ExternalTrainingDatasetItemInput>,
+        extra: ExtraFields,
+        idempotency_key: &str,
+        source: &Path,
+    ) -> ProjectStoreResult<(TrainingDataset, bool)> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path).create_dataset_from_external(
+            project_id,
+            input,
+            items,
+            extra,
+            idempotency_key,
+            Some(source),
         )
     }
 

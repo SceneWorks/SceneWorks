@@ -75,6 +75,27 @@ impl CatalogDirectory {
         Ok(Self(directory))
     }
 
+    pub(crate) fn create_new_directory(&self, name: &str) -> io::Result<Self> {
+        let name = std::ffi::OsStr::new(name);
+        validate_component(name)?;
+        create_child_directory(&self.0, name).map(Self)
+    }
+
+    pub(crate) fn same_directory(&self, other: &Self) -> io::Result<bool> {
+        Ok(directory_identity(&self.0)? == directory_identity(&other.0)?)
+    }
+
+    pub(crate) fn remove_empty_directory(&self, name: &str, expected: &Self) -> io::Result<()> {
+        let name = std::ffi::OsStr::new(name);
+        validate_component(name)?;
+        let current = Self(open_child_directory(&self.0, name, false)?);
+        if !current.same_directory(expected)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        drop(current);
+        unlink_child_directory(&self.0, name)
+    }
+
     pub fn entries(&mut self) -> io::Result<Vec<(std::ffi::OsString, CatalogEntryKind)>> {
         read_entries(&mut self.0)
     }
@@ -192,6 +213,26 @@ fn open_child_directory(parent: &File, name: &std::ffi::OsStr, create: bool) -> 
 }
 
 #[cfg(unix)]
+fn create_child_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use rustix::fs::{mkdirat, Mode};
+    mkdirat(parent, name, Mode::RUSR | Mode::WUSR | Mode::XUSR)?;
+    open_child_directory(parent, name, false)
+}
+
+#[cfg(unix)]
+fn unlink_child_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    use rustix::fs::{unlinkat, AtFlags};
+    Ok(unlinkat(parent, name, AtFlags::REMOVEDIR)?)
+}
+
+#[cfg(unix)]
+fn directory_identity(file: &File) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
 fn open_child_file(parent: &File, name: &std::ffi::OsStr, create: bool) -> io::Result<File> {
     use rustix::fs::{openat, Mode, OFlags};
     let flags = OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
@@ -284,6 +325,40 @@ fn open_child_directory(parent: &File, name: &std::ffi::OsStr, create: bool) -> 
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(child)
+}
+
+#[cfg(windows)]
+fn create_child_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    let mut options = fs_at::OpenOptions::default();
+    options.read(true).follow(false);
+    options.mkdir_at(parent, name)
+}
+
+#[cfg(windows)]
+fn unlink_child_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    let mut options = fs_at::OpenOptions::default();
+    options.follow(false);
+    options.rmdir_at(parent, name)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn directory_identity(file: &File) -> io::Result<(u32, u32, u32)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // A live File owns this handle. On success Win32 initializes the output structure.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let information = unsafe { information.assume_init() };
+    Ok((
+        information.dwVolumeSerialNumber,
+        information.nFileIndexHigh,
+        information.nFileIndexLow,
+    ))
 }
 
 #[cfg(windows)]

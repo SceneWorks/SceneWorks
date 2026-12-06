@@ -15,13 +15,12 @@ use sceneworks_core::catalog_local_sources::{
     require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind, LOCAL_IMAGE_SOURCE_KIND,
 };
 use sceneworks_core::hashing::sha256_bytes;
-use sceneworks_core::project_store::ProjectStoreError;
 use sceneworks_core::training::{
     iris::validate_item_captions, CaptionSource, TrainingDatasetStatus,
 };
 use sceneworks_core::training_store::{
-    CaptionInput, ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput,
-    TrainingDatasetItemInput,
+    validate_protected_dataset_destination, CaptionInput, ExternalTrainingDatasetItemInput,
+    TrainingDatasetCreateInput, TrainingDatasetItemInput,
 };
 use sceneworks_worker::catalog_image_fetch::verify_catalog_image_bytes;
 use serde::{Deserialize, Serialize};
@@ -74,6 +73,7 @@ struct InspectedImageShortlist {
     items: Vec<ExternalTrainingDatasetItemInput>,
     staging: Option<tempfile::TempDir>,
     source_root: PathBuf,
+    lease: CatalogProcessingLease,
 }
 
 pub(crate) async fn preview_image_shortlist(
@@ -116,9 +116,7 @@ pub(crate) async fn materialize_image_shortlist(
         move |store| {
             let workspace = PathBuf::from(store.get_project(&project_id)?.path);
             if let Some(source) = attached_source {
-                validate_destination(&workspace, &source).map_err(|_| {
-                    ProjectStoreError::BadRequest(destination_overlap_message().to_owned())
-                })?;
+                validate_protected_dataset_destination(&workspace, &source)?;
             }
             let existing = store.get_catalog_materialization(&project_id, &key)?;
             Ok((existing, workspace))
@@ -144,6 +142,22 @@ pub(crate) async fn materialize_image_shortlist(
     .map_err(|_| ApiError::internal("Could not prepare the image shortlist"))??;
 
     if shortlist.preview.fingerprint != request.fingerprint {
+        // Another attempt may have committed between our first lookup and
+        // our acquisition of the lease. Reconcile it before declining.
+        if let Some(dataset) = project_call(state, move |store| {
+            store.get_catalog_materialization(&request.project_id, &request.idempotency_key)
+        })
+        .await?
+        {
+            return Ok((
+                StatusCode::OK,
+                Json(materialization_response_from_dataset(
+                    dataset,
+                    true,
+                    &request_fingerprint,
+                )?),
+            ));
+        }
         return Err(shortlist_changed());
     }
     let skipped: Vec<_> = shortlist
@@ -202,15 +216,14 @@ pub(crate) async fn materialize_image_shortlist(
     };
     let (dataset, reused) = project_call(state, move |store| {
         let _staging = shortlist.staging;
-        let workspace = store.get_project(&request.project_id)?;
-        validate_destination(FsPath::new(&workspace.path), &shortlist.source_root)
-            .map_err(|_| ProjectStoreError::BadRequest(destination_overlap_message().to_owned()))?;
-        store.create_training_dataset_from_external(
+        let _lease = shortlist.lease;
+        store.create_training_dataset_from_protected_source(
             &request.project_id,
             create,
             shortlist.items,
             extra,
             &request.idempotency_key,
+            &shortlist.source_root,
         )
     })
     .await?;
@@ -253,7 +266,7 @@ fn inspect(
     destination: Option<&FsPath>,
 ) -> Result<InspectedImageShortlist, ApiError> {
     let catalog = CatalogRegistry::new(&config_dir).open_attached(catalog_id)?;
-    let _lease = CatalogProcessingLease::try_acquire(&catalog)?;
+    let lease = CatalogProcessingLease::try_acquire(&catalog)?;
     let source = catalog
         .contract_state()?
         .source_config
@@ -267,8 +280,7 @@ fn inspect(
     require_disjoint_catalog_paths(catalog.root(), root)?;
     let staging = destination
         .map(|workspace| {
-            validate_destination(workspace, root)
-                .map_err(|_| ApiError::bad_request(destination_overlap_message()))?;
+            validate_protected_dataset_destination(workspace, root)?;
             let temporary = std::env::temp_dir();
             let staging_parent = if require_disjoint_catalog_paths(&temporary, root).is_ok() {
                 &temporary
@@ -376,7 +388,9 @@ fn inspect(
         rows.push(row);
     }
     if records != kept_records(&catalog)? {
-        return Err(shortlist_changed());
+        return Err(ApiError::conflict(
+            "The kept images changed during inspection. Try the request again.",
+        ));
     }
     let fingerprint = json_digest(&json!({
         "catalogId": catalog_id,
@@ -387,6 +401,7 @@ fn inspect(
         items,
         staging,
         source_root,
+        lease,
     })
 }
 
@@ -405,15 +420,6 @@ fn kept_records(catalog: &Catalog) -> Result<Vec<CatalogRecord>, ApiError> {
             .then_with(|| left.id.cmp(&right.id))
     });
     Ok(records)
-}
-
-fn validate_destination(workspace: &FsPath, source: &FsPath) -> Result<(), CatalogError> {
-    require_disjoint_catalog_paths(&workspace.join("training"), source)?;
-    require_disjoint_catalog_paths(&workspace.join("project.db"), source)
-}
-
-fn destination_overlap_message() -> &'static str {
-    "Choose a workspace whose training files and database are outside the read-only catalog source."
 }
 
 fn relative_path(record: &CatalogRecord) -> Option<&str> {

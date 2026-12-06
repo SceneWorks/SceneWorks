@@ -655,11 +655,14 @@ describe("DatasetCatalogsScreen", () => {
       sourceConfig: { kind: "local_images", paths: ["C:\\data\\photos"] },
       processing: { state: "completed" },
     })];
+    window.localStorage.removeItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1");
     const original = fetch.getMockImplementation();
     const copy = vi.fn();
+    let offline = false;
     fetch.mockImplementation((url, options = {}) => {
       const path = new URL(url).pathname;
       if (path.endsWith("/image-shortlist/preview")) {
+        if (offline) return response({ detail: "Source is offline" }, 409);
         return response({
           fingerprint: "confirmed-preview",
           rows: [
@@ -674,6 +677,9 @@ describe("DatasetCatalogsScreen", () => {
       }
       if (path.endsWith("/image-shortlist/materialize")) {
         copy(JSON.parse(options.body));
+        if (copy.mock.calls.length === 1) {
+          return Promise.reject(new TypeError("The connection closed after the server copied the dataset."));
+        }
         return response({ dataset: { id: "dataset-local", name: "Kept images" } }, 201);
       }
       return original(url, options);
@@ -711,6 +717,26 @@ describe("DatasetCatalogsScreen", () => {
       projectId: "project-1", name: "Kept images", fingerprint: "confirmed-preview",
       acknowledgeOmissions: true, idempotencyKey: expect.any(String),
     });
+    offline = true;
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={{ token: "token" }}>
+          <DatasetCatalogsScreen />
+          <ConfirmHost />
+        </AppContext.Provider>,
+      );
+    });
+    await flush();
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    expect(button("Preview kept images")).toBeUndefined();
+    await act(async () => button("Retry dataset copy").click());
+    expect(copy).toHaveBeenCalledTimes(2);
+    expect(copy.mock.calls[1][0]).toEqual(copy.mock.calls[0][0]);
+    expect(window.localStorage.getItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1")).toBeNull();
     expect(container.textContent).toContain("Created Kept images in Training Studio.");
   });
 
