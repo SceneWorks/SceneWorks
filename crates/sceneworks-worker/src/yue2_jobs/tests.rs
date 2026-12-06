@@ -40,6 +40,13 @@ fn builtin_yue2() -> Value {
 // Stub API.
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Clone, Copy)]
+struct CompletedResponseOverride {
+    status: u16,
+    code: &'static str,
+    detail: &'static str,
+}
+
 #[derive(Clone, Default)]
 struct ApiState {
     /// `None` ⇒ eligible; `Some((status, code))` ⇒ refused.
@@ -49,6 +56,8 @@ struct ApiState {
     heartbeats: Arc<AtomicUsize>,
     eligibility_calls: Arc<AtomicUsize>,
     versions: Arc<Mutex<BTreeMap<String, Value>>>,
+    /// Optional HTTP error returned for any `status == "completed"` progress POST.
+    completed_response: Arc<Mutex<Option<CompletedResponseOverride>>>,
 }
 
 fn job_json(id: &str, cancel: bool) -> Value {
@@ -73,7 +82,17 @@ async fn spawn_api(state: ApiState) -> String {
         AxumPath(id): AxumPath<String>,
         Json(body): Json<Value>,
     ) -> Response {
+        let is_completed = body.get("status").and_then(Value::as_str) == Some("completed");
         s.progress.lock().unwrap().push(body);
+        if is_completed {
+            if let Some(override_resp) = *s.completed_response.lock().unwrap() {
+                return (
+                    HttpStatus::from_u16(override_resp.status).unwrap(),
+                    Json(json!({"detail": override_resp.detail, "code": override_resp.code})),
+                )
+                    .into_response();
+            }
+        }
         Json(job_json(&id, s.cancel_requested.load(Ordering::SeqCst))).into_response()
     }
     async fn heartbeat(State(s): State<ApiState>) -> Response {
@@ -2704,4 +2723,169 @@ fn wav_licence_info_follows_the_usage_policy() {
         super::wav_licence_info(&open)[0].1,
         "Generated with YuE2 (weights: Apache-2.0)"
     );
+}
+
+/// SW-7063 regression: `run_yue2_job_using_backends` must NOT catch terminal-commit 409 conflicts
+/// or commit-phase ambiguous 5xx failures and overwrite the job with `JobStatus::Failed`.
+///
+/// (a) A 409 superseded terminal commit propagates the conflict to `utility_dispatch::handle_job_failure`,
+///     emits zero `Failed` POSTs, releases the run claim, and removes the attempt staging directory.
+/// (b) A commit-phase ambiguous 5xx failure after staging propagates the error, emits zero `Failed`
+///     POSTs, releases the run claim, and preserves the attempt staging directory for server recovery.
+#[tokio::test]
+async fn sw7063_yue2_terminal_commit_conflict_and_ambiguous_5xx_do_not_post_failed() {
+    // (a) 409 superseded terminal commit -> 0 Failed POSTs, attempt staging dir removed.
+    {
+        let h = Harness::new().await;
+        *h.state.completed_response.lock().unwrap() = Some(CompletedResponseOverride {
+            status: 409,
+            code: "attempt_superseded",
+            detail: "attempt superseded by newer owner",
+        });
+        let job = h.job(
+            "sw7063-conflict-409",
+            json!({
+                "kind": "create",
+                "style": "ambient",
+                "lyrics": "[verse]\necho",
+                "seed": 11,
+                "tier": "bf16"
+            }),
+        );
+        let err = h
+            .run(
+                &job,
+                loader(complete(vec![]), Default::default(), Default::default()),
+            )
+            .await
+            .expect_err("409 superseded terminal commit must propagate Err");
+        assert!(
+            crate::generation_lane::staging::is_attempt_conflict(&err),
+            "expected 409 attempt conflict, got {err:?}"
+        );
+        let posts = h.progress();
+        let failed_posts: Vec<_> = posts
+            .iter()
+            .filter(|p| p["status"].as_str() == Some("failed"))
+            .collect();
+        assert!(
+            failed_posts.is_empty(),
+            "409 terminal conflict must emit zero Failed POSTs, saw {failed_posts:?}"
+        );
+        let completed_posts: Vec<_> = posts
+            .iter()
+            .filter(|p| p["status"].as_str() == Some("completed"))
+            .collect();
+        assert_eq!(
+            completed_posts.len(),
+            1,
+            "409 conflict must not retry Completed POSTs"
+        );
+        let fact = &completed_posts[0]["result"]["assetWrites"][0];
+        let staged_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+            .as_str()
+            .expect("stagedMediaPath present on Completed payload");
+        let staged_file = h.project_path.join(staged_rel);
+        let job_staging_dir = h
+            .project_path
+            .join(sceneworks_core::attempt_staging::ATTEMPT_STAGING_DIR_REL)
+            .join(&job.id);
+        let public_media = h.project_path.join(fact["mediaPath"].as_str().unwrap());
+        assert!(
+            !staged_file.exists(),
+            "409 superseded commit must remove staged file: {}",
+            staged_file.display()
+        );
+        assert!(
+            !job_staging_dir.exists(),
+            "409 superseded commit must remove attempt staging dir: {}",
+            job_staging_dir.display()
+        );
+        assert!(
+            !public_media.exists(),
+            "public mediaPath must never be written on 409 commit"
+        );
+        RunClaim::acquire(&h.run_dir("yue2run_sw7063-conflict-409"))
+            .expect("run claim must be released after 409 propagation");
+    }
+
+    // (b) Commit-phase ambiguous 5xx failure after staging -> 0 Failed POSTs, staging preserved.
+    {
+        let h = Harness::new().await;
+        *h.state.completed_response.lock().unwrap() = Some(CompletedResponseOverride {
+            status: 503,
+            code: "internal_error",
+            detail: "transient commit acknowledgement timeout",
+        });
+        let job = h.job(
+            "sw7063-ambiguous-503",
+            json!({
+                "kind": "create",
+                "style": "ambient",
+                "lyrics": "[verse]\necho",
+                "seed": 12,
+                "tier": "bf16"
+            }),
+        );
+        let err = h
+            .run(
+                &job,
+                loader(complete(vec![]), Default::default(), Default::default()),
+            )
+            .await
+            .expect_err("503 ambiguous terminal commit must propagate Err");
+        assert!(
+            matches!(
+                err,
+                WorkerError::Api {
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    ..
+                }
+            ),
+            "expected 503 WorkerError::Api, got {err:?}"
+        );
+        let posts = h.progress();
+        let failed_posts: Vec<_> = posts
+            .iter()
+            .filter(|p| p["status"].as_str() == Some("failed"))
+            .collect();
+        assert!(
+            failed_posts.is_empty(),
+            "commit-phase ambiguous 5xx must emit zero Failed POSTs, saw {failed_posts:?}"
+        );
+        let completed_posts: Vec<_> = posts
+            .iter()
+            .filter(|p| p["status"].as_str() == Some("completed"))
+            .collect();
+        assert!(
+            completed_posts.len() >= 2,
+            "ambiguous 503 should exercise terminal redelivery retries, saw {}",
+            completed_posts.len()
+        );
+        let fact = &completed_posts[0]["result"]["assetWrites"][0];
+        let staged_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+            .as_str()
+            .expect("stagedMediaPath present on Completed payload");
+        let staged_file = h.project_path.join(staged_rel);
+        let attempt_staging_dir = staged_file
+            .parent()
+            .expect("staged file lives inside attempt staging dir");
+        let public_media = h.project_path.join(fact["mediaPath"].as_str().unwrap());
+        assert!(
+            staged_file.is_file(),
+            "ambiguous 5xx commit must preserve staged WAV for recovery: {}",
+            staged_file.display()
+        );
+        assert!(
+            attempt_staging_dir.is_dir(),
+            "ambiguous 5xx commit must preserve attempt staging dir for recovery: {}",
+            attempt_staging_dir.display()
+        );
+        assert!(
+            !public_media.exists(),
+            "public mediaPath must remain absent until server recovery promotes staging"
+        );
+        RunClaim::acquire(&h.run_dir("yue2run_sw7063-ambiguous-503"))
+            .expect("run claim must be released after ambiguous 5xx propagation");
+    }
 }

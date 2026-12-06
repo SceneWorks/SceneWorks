@@ -100,6 +100,10 @@ struct JobRecord {
     transcriber_at_load: Arc<AtomicUsize>,
     /// This job's exclusive claim on its run directory, held until the job has cleaned up.
     claim: Option<RunClaim>,
+    /// Set once `execute` enters the terminal `Completed` commit phase so an ambiguous
+    /// 5xx/transport error after `preserve_for_recovery()` propagates instead of posting
+    /// `JobStatus::Failed` over a possibly committed job.
+    terminal_commit_started: bool,
 }
 
 impl JobRecord {
@@ -190,6 +194,17 @@ async fn run_yue2_job_using_backends<B: crate::yue2_transcription::Transcription
             }
             drop(record.claim.take());
             Err(WorkerError::Canceled(message))
+        }
+        Err(error)
+            if crate::generation_lane::staging::is_attempt_conflict(&error)
+                || matches!(error, WorkerError::ProcessPoisoned(_))
+                || (record.terminal_commit_started
+                    && !crate::generation_lane::staging::is_definitely_uncommitted_error(
+                        &error,
+                    )) =>
+        {
+            drop(record.claim.take());
+            Err(error)
         }
         Err(error) => {
             let result = record.failed_result(job, &error);
@@ -489,6 +504,7 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
         Some(result),
         stager,
     );
+    record.terminal_commit_started = true;
     crate::generation_lane::video_adapter::commit_staged_generation_outcome(
         lane_plan,
         message,

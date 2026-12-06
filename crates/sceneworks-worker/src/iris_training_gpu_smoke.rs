@@ -634,8 +634,12 @@ async fn depth_job_on_trained_model(
     let fact = completed_result(posts, depth_job_id)["assetWrites"][0].clone();
     assert_eq!(fact["model"], model_id, "{fact:#}");
     assert_eq!(fact["depth"]["model"]["trainedModelId"], model_id);
-    let npy = std::fs::read(PathBuf::from(project_path).join(fact["mediaPath"].as_str().unwrap()))
-        .unwrap();
+    let media_rel = fact
+        .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+        .or_else(|| fact.get("mediaPath"))
+        .and_then(Value::as_str)
+        .expect("depth asset path");
+    let npy = std::fs::read(PathBuf::from(project_path).join(media_rel)).unwrap();
     let map = sceneworks_core::depth_map::decode_npy_f32(&npy).unwrap();
     assert_eq!((map.width, map.height), (256, 192));
     assert!(map.values.iter().all(|v| v.is_finite()));
