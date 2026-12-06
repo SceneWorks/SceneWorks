@@ -263,7 +263,22 @@ def test_ltx25_builtin_manifest_uses_published_tier_sizes_and_geometry():
     """sc-18781: one selected tier installs both published transformer identities."""
     manifest = _load_builtin_models_manifest()
     model = next(model for model in manifest["models"] if model["id"] == "ltx_2_5")
-    co_requisites = [row for row in model["downloads"] if row.get("coRequisite")]
+    co_requisites = [row for row in model["downloads"] if row.get("coRequisite") is True]
+    audio_encoder = {
+        "provider": "huggingface",
+        "repo": "SceneWorks/ltx-2.5-mlx",
+        "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
+        "componentId": "ltx25_clip_audio_encoder",
+        "variant": "q4",
+        "coRequisite": True,
+        "required": "soft",
+        "files": ["bundles/dev/int8-convrot/vae/ltx-2.5-audio-vae-bf16.safetensors"],
+        "expectedSha256": "c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5",
+        "expectedSizeBytes": 364_866_540,
+        "estimatedSizeBytes": 364_866_540,
+        "platforms": list(_OSES),
+    }
+    assert [row for row in co_requisites if row.get("required") == "soft"] == [audio_encoder]
     # Exact published-directory bytes per (repository, tier). SW-7285: off-Mac the packed q4/q8 come
     # from the Candle-native GGML twin (its own published sizes); bf16 is the MLX re-host everywhere.
     expected_bytes = {
@@ -274,14 +289,25 @@ def test_ltx25_builtin_manifest_uses_published_tier_sizes_and_geometry():
         ("SceneWorks/ltx-2.5-candle", "q8"): 83_671_205_120,
     }
     for os_name in _OSES:
-        tiers = {
-            row["variant"]: row
-            for row in _downloads_for_os(model, os_name)
-            if not row.get("coRequisite")
-        }
+        visible = _downloads_for_os(model, os_name)
+        assert [
+            row for row in visible if row.get("componentId") == audio_encoder["componentId"]
+        ] == [audio_encoder], os_name
+        primary_rows = [row for row in visible if row.get("coRequisite") is not True]
+        tiers = {row["variant"]: row for row in primary_rows}
+        assert len(primary_rows) == len(tiers) == 3, os_name
         assert set(tiers) == {"q4", "q8", "bf16"}, os_name
+        mlx_repo = "SceneWorks/ltx-2.5-mlx"
+        expected_q4 = (
+            (mlx_repo, "081658ce6886cacba20817ce0359bbefef706ff2")
+            if os_name == "macos"
+            else ("SceneWorks/ltx-2.5-candle", "7ff1e7230bb555f37c55cd55a343e51289e3897e")
+        )
+        assert (tiers["q4"]["repo"], tiers["q4"]["revision"]) == expected_q4, os_name
         for tier, row in tiers.items():
-            expected_repo = _packed_tier_repo_for_os(model, "SceneWorks/ltx-2.5-mlx", os_name)                 if tier != "bf16" else "SceneWorks/ltx-2.5-mlx"
+            expected_repo = (
+                _packed_tier_repo_for_os(model, mlx_repo, os_name) if tier != "bf16" else mlx_repo
+            )
             assert row["repo"] == expected_repo, (os_name, tier)
             assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
             measured_bytes = expected_bytes[(row["repo"], tier)]
@@ -295,8 +321,9 @@ def test_ltx25_builtin_manifest_uses_published_tier_sizes_and_geometry():
         ("enhancer/*",): 23_951_748_129,
         ("distilled_lora/ltx-2.5-22b-distilled-lora-450-bf16.safetensors",): 8_899_889_568,
     }
-    assert len(co_requisites) == len(expected_co_requisites)
-    for row in co_requisites:
+    hard_co_requisites = [row for row in co_requisites if row.get("required") != "soft"]
+    assert len(hard_co_requisites) == len(expected_co_requisites)
+    for row in hard_co_requisites:
         expected_platforms = ["macos"] if row["files"] == ["enhancer/*"] else ["macos", "windows", "linux"]
         assert row["platforms"] == expected_platforms
         assert row["estimatedSizeBytes"] == expected_co_requisites[tuple(row["files"])]
@@ -4602,8 +4629,14 @@ def _candle_twin_violations(model: dict) -> list[str]:
     `<stem>-mlx` / `<stem>-candle` packed-tier pair, macOS sees only MLX rows, Windows/Linux only
     Candle rows, one row per tier/component pattern per OS, and every MLX row has a twin sharing
     variant/subdir/componentId/coRequisite/default and its files (exactly, for a mirrored glob
-    tree; by tier directory for a re-sharded LLM file list)."""
-    rows = [row for row in model.get("downloads", []) if row.get("variant") in ("q4", "q8")]
+    tree; by tier directory for a re-sharded LLM file list). Optional co-requisites can use the
+    same pinned file on all platforms and are separate from the packs and their required components.
+    """
+    rows = [
+        row for row in model.get("downloads", [])
+        if row.get("variant") in ("q4", "q8")
+        and not (row.get("coRequisite") is True and row.get("required") == "soft")
+    ]
     repos = {row.get("repo") for row in rows}
     pairs = sorted(
         (_twin_stem(repo) + "-mlx", repo)
