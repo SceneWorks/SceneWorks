@@ -4012,6 +4012,11 @@ async fn sw7066_pat3_new_model_in_existing_class_plans_resolves_and_executes_wit
     .expect("PAT-3 unseen model completes canonical GenerationLane pipeline");
 
     assert!(recorded_compiled_plan.load(Ordering::SeqCst));
+    assert_eq!(sink.stream_completed_steps, Some(Some(4)));
+    assert!(
+        !sink.progress_updates.is_empty(),
+        "expected progress updates from Loading/Step/Preview/Decoding stream events"
+    );
     let GenerationOutcome::Completed(mut receipt) = outcome else {
         panic!("expected Completed outcome for pat3_demo_z_image");
     };
