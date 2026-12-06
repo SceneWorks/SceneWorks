@@ -1057,6 +1057,7 @@ pub(crate) fn refine_load(
 ///
 /// [`floor_checked_from_image`]: sceneworks_core::dataset_batch_describe::TieredDescriber::floor_checked_from_image
 #[cfg(native_lane)]
+#[allow(dead_code)]
 pub(crate) fn vision_describer_floor_check(
     payload: &JsonObject,
 ) -> Option<(
@@ -1090,6 +1091,7 @@ pub(crate) fn vision_describer_floor_check(
 /// (which loads its own expander). `None` for every other job, and for a payload the handler
 /// refuses anyway.
 #[cfg(native_lane)]
+#[allow(dead_code)]
 pub(crate) fn loop_refine_tier(payload: &JsonObject) -> Option<&'static str> {
     let payload =
         sceneworks_core::request_validation::resolve("promptRefine", payload, &JsonObject::new())
@@ -1140,10 +1142,11 @@ pub(crate) async fn run_prompt_refine_job(
         describer_block_draft,
         describer_load,
         floor_check,
+        loop_admitted,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
-    let (prepared_request, h3_expand_reply, block_draft) = match h3_expand {
+    let (prepared_request, h3_expand_reply, mut block_draft) = match h3_expand {
         Some(H3Expand {
             request,
             reply,
@@ -1230,17 +1233,50 @@ pub(crate) async fn run_prompt_refine_job(
     // `is_vision()` is false. Copied out as a bool for the same reason `emits_json` is: so the
     // closure's capture set stays minimal and names no enum.
     let takes_reference_images = task.takes_reference_images();
-    if let Some((describer, tier)) = floor_check {
-        crate::batch_describe_jobs::tiered_describer_memory_admission(
+    let admitted_memory = if let Some((describer, tier)) = floor_check {
+        crate::batch_describe_jobs::tiered_describer_memory_admission_plan(
             settings,
+            &job.job_type,
             &job.payload,
             describer,
             tier,
             &refine_spec,
             &refine_reqs,
         )
-        .await?;
+        .await?
+    } else if let Some(admitted) = loop_admitted {
+        admitted
+    } else {
+        let route_id =
+            crate::admission::resolve_llm_vlm_target(&job.job_type, &job.payload, REFINE_BACKEND)
+                .map_or_else(|| model.clone(), |t| t.model_id);
+        crate::batch_describe_jobs::admit_non_refusing_llm_vlm_job(
+            settings,
+            &job.job_type,
+            &job.payload,
+            &route_id,
+            "prompt_refine_load",
+            true,
+        )
+        .await
+    };
+    if let Some(warning) = admitted_memory.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
     }
+    if !admitted_memory.composition.allow_block_draft {
+        block_draft = None;
+        refine_spec.draft_source = None;
+        refine_spec.draft_quantize = None;
+    }
+    if !admitted_memory.composition.allow_mtp_head {
+        refine_spec.mtp_head_source = None;
+    }
+    let kv_compression = if admitted_memory.composition.optimized {
+        admitted_memory.composition.kv_compression
+    } else {
+        kv_compression
+    };
+    let admitted_plan = Some(admitted_memory.plan);
     // SW-7102: render then expand. The MiniMax-H3-Image generator a render just used stays in the
     // generator cache for its idle window, and the 27B expander does not fit beside it on most
     // hosts; a cold expander load stages it out first (the render stages the expander out the
@@ -1572,6 +1608,7 @@ pub(crate) async fn run_prompt_refine_job(
             emits_json,
             output,
             kv_cache,
+            admitted_plan,
         },
     )
     .await

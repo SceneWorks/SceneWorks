@@ -1114,6 +1114,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
         });
     let endpoint_anchors = endpoint_anchor_store
         .as_ref()

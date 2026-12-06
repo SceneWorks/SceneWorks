@@ -8859,3 +8859,204 @@ async fn minimax_h3_image_edit_dataset_trains_up_to_sixteen_ordered_references()
         );
     }
 }
+
+/// SW-7421 (MMA-5, E4, D8): HTTP submit endpoints for `DatasetBatchDescribe` and `TrainingCaption`
+/// evaluate `evaluate_submit_memory_warning` before binding capture and persist `memoryWarning` on
+/// the created job when host capacity is below the cell's minimum (and omit it when capacity fits).
+#[tokio::test]
+async fn training_dataset_batch_describe_and_caption_submit_persist_memory_warning() {
+    use sceneworks_core::loop_utility::{CAPTIONER, MODEL_ID, MODEL_REPO};
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let hub_root = settings.data_dir.join("hf-cache").join("hub");
+    std::fs::create_dir_all(&hub_root).expect("hub dir creates");
+
+    let entry = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry(MODEL_ID)
+            .expect("loop builtin entry")
+            .clone(),
+    );
+    let downloads = entry["downloads"].as_array().expect("loop downloads array");
+    let expected_loop_min_gib: u64 = if cfg!(target_os = "macos") { 20 } else { 10 };
+
+    // 1. Below-minimum capacity (4 GiB) -> both HTTP submit routes return 201 with submit warning.
+    {
+        let _env = sceneworks_core::test_env::EnvVars::set_os(&[
+            ("HF_HUB_CACHE", Some(hub_root.as_os_str())),
+            ("HUGGINGFACE_HUB_CACHE", None),
+            ("HF_HOME", None),
+            (
+                "SCENEWORKS_MLX_MEMORY_CAP_GB",
+                Some(std::ffi::OsStr::new("4")),
+            ),
+            (
+                "SCENEWORKS_CUDA_VRAM_CAP_GB",
+                Some(std::ffi::OsStr::new("4")),
+            ),
+        ]);
+        for row in downloads {
+            if row.get("variant").and_then(Value::as_str) != Some("q4") {
+                continue;
+            }
+            let repo = row
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or(MODEL_REPO);
+            let Some(revision) = row.get("revision").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(files) = row.get("files").and_then(Value::as_array) else {
+                continue;
+            };
+            let repo_hub = crate::huggingface_repo_cache_path(&settings.data_dir, repo)
+                .expect("loop repo cache path");
+            let snapshot = repo_hub.join("snapshots").join(revision);
+            for file in files {
+                let path = snapshot.join(file.as_str().expect("file string"));
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).expect("parent creates");
+                }
+                std::fs::write(&path, "fixture").expect("fixture writes");
+            }
+        }
+
+        let app = create_app(settings.clone()).expect("app creates");
+        let (_, project) = crate::tests::support::create_project_with_request(
+            app.clone(),
+            &"Submit Warning Project",
+            request,
+        )
+        .await;
+        let project_id = project["id"].as_str().expect("project id").to_owned();
+        let (status, asset) = request_multipart_upload(
+            app.clone(),
+            &format!("/api/v1/projects/{project_id}/assets"),
+            "sample.png",
+            "image/png",
+            b"png-bytes",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{asset}");
+        let asset_id = asset["id"].as_str().expect("asset id").to_owned();
+        let (status, dataset) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{project_id}/training/datasets"),
+            json!({
+                "name": "Warn Set",
+                "items": [{ "assetId": asset_id }]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{dataset}");
+        let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+        let describe_route = format!(
+            "/api/v1/projects/{project_id}/training/datasets/{dataset_id}/batch-describe-jobs"
+        );
+        let caption_route =
+            format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/caption-jobs");
+
+        let (status, describe_job) = request(
+            app.clone(),
+            "POST",
+            &describe_route,
+            json!({
+                "model": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{describe_job}");
+        assert_eq!(
+            describe_job["memoryWarning"]["phase"], "submit",
+            "{describe_job}"
+        );
+        assert_eq!(
+            describe_job["memoryWarning"]["minimumBytes"],
+            json!(expected_loop_min_gib * GIB),
+            "{describe_job}"
+        );
+        assert_eq!(
+            describe_job["memoryWarning"]["basis"], "floor",
+            "{describe_job}"
+        );
+
+        let (status, caption_job) = request(
+            app.clone(),
+            "POST",
+            &caption_route,
+            json!({
+                "captioner": CAPTIONER,
+                "modelNameOrPath": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{caption_job}");
+        assert_eq!(
+            caption_job["memoryWarning"]["phase"], "submit",
+            "{caption_job}"
+        );
+        assert_eq!(
+            caption_job["memoryWarning"]["minimumBytes"],
+            json!(expected_loop_min_gib * GIB),
+            "{caption_job}"
+        );
+        assert_eq!(
+            caption_job["memoryWarning"]["basis"], "floor",
+            "{caption_job}"
+        );
+
+        // 2. Above-minimum capacity (128 GiB) -> neither endpoint emits a warning.
+        drop(_env);
+        let _high_env = sceneworks_core::test_env::EnvVars::set_os(&[
+            ("HF_HUB_CACHE", Some(hub_root.as_os_str())),
+            ("HUGGINGFACE_HUB_CACHE", None),
+            ("HF_HOME", None),
+            (
+                "SCENEWORKS_MLX_MEMORY_CAP_GB",
+                Some(std::ffi::OsStr::new("128")),
+            ),
+            (
+                "SCENEWORKS_CUDA_VRAM_CAP_GB",
+                Some(std::ffi::OsStr::new("128")),
+            ),
+        ]);
+
+        let (status, describe_ok) = request(
+            app.clone(),
+            "POST",
+            &describe_route,
+            json!({
+                "model": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{describe_ok}");
+        assert!(
+            describe_ok.get("memoryWarning").is_none_or(Value::is_null),
+            "expected no memoryWarning at 128 GiB, got {describe_ok}"
+        );
+
+        let (status, caption_ok) = request(
+            app.clone(),
+            "POST",
+            &caption_route,
+            json!({
+                "captioner": CAPTIONER,
+                "modelNameOrPath": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{caption_ok}");
+        assert!(
+            caption_ok.get("memoryWarning").is_none_or(Value::is_null),
+            "expected no memoryWarning at 128 GiB, got {caption_ok}"
+        );
+    }
+}

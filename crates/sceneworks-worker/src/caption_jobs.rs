@@ -87,6 +87,7 @@ fn caption_job_mode(payload: &JsonObject) -> WorkerResult<CaptionMode> {
 /// SenseNova-Loop captioner on its own model, in any mode but `triggerOnly` (which loads nothing).
 /// `None` for every other job, and for a payload the handler refuses anyway.
 #[cfg(native_lane)]
+#[allow(dead_code)]
 pub(crate) fn loop_caption_tier(payload: &JsonObject) -> Option<&'static str> {
     use sceneworks_core::loop_utility;
     let captioner = payload.get("captioner").and_then(Value::as_str);
@@ -205,12 +206,23 @@ async fn run_training_caption_job_using(
         .unwrap_or(JOY_CAPTION_MODEL)
         .to_owned();
     let loop_model = captioner_id == loop_utility::CAPTIONER;
-    let weights_dir = match (loop_model, model_name_or_path.as_str()) {
+    let (weights_dir, admitted_memory) = match (loop_model, model_name_or_path.as_str()) {
         (true, loop_utility::MODEL_REPO) => {
-            crate::loop_utility::weights_dir(settings, &job.payload).await?
+            crate::loop_utility::weights_dir_with_admission(settings, &job.job_type, &job.payload)
+                .await?
         }
         (false, name) if name != loop_utility::MODEL_REPO => {
-            resolve_caption_weights_dir(settings, name)?
+            let weights = resolve_caption_weights_dir(settings, name)?;
+            let admitted = crate::batch_describe_jobs::admit_non_refusing_llm_vlm_job(
+                settings,
+                &job.job_type,
+                &job.payload,
+                "joycaption_beta_one",
+                "joycaption_load",
+                false,
+            )
+            .await;
+            (weights, admitted)
         }
         _ => {
             return Err(WorkerError::InvalidPayload(
@@ -218,6 +230,12 @@ async fn run_training_caption_job_using(
             ))
         }
     };
+    if let Some(warning) = admitted_memory.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
+    let allow_loop_mtp_head = admitted_memory.composition.allow_mtp_head;
+    let loop_kv_compression = admitted_memory.composition.kv_compression;
+    let admitted_plan = Some(admitted_memory.plan);
     let backend = backend_label(&settings.gpu_id);
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
@@ -351,12 +369,15 @@ async fn run_training_caption_job_using(
         // Loop loads as batch describe loads it, so a switch between the two reuses it (SW-F394).
         let (mut spec, requirements) =
             crate::loop_utility::load(&weights_dir, &settings.data_dir, &job.payload);
+        if !allow_loop_mtp_head {
+            spec.mtp_head_source = None;
+        }
         spec.cancel = Some(load_cancel);
         crate::load_progress::spawn(crate::refine_model_cache::with_cached_refiner(
             spec,
             requirements,
             "SenseNova-Loop-9B caption model load failed",
-            move |refiner| run_captions(CaptionInvocation::Loop(refiner)),
+            move |refiner| run_captions(CaptionInvocation::Loop(refiner, loop_kv_compression)),
         ))
     } else {
         crate::load_progress::spawn_blocking(move || {
@@ -462,6 +483,7 @@ async fn run_training_caption_job_using(
             model_name_or_path: &model_name_or_path,
             mode: &mode,
             backend,
+            admitted_plan: admitted_plan.as_ref(),
         },
         captions,
     )
@@ -471,7 +493,10 @@ async fn run_training_caption_job_using(
 #[cfg(native_lane)]
 enum CaptionInvocation<'a> {
     Joy(&'a dyn Captioner),
-    Loop(&'a dyn gen_core::core_llm::TextLlm),
+    Loop(
+        &'a dyn gen_core::core_llm::TextLlm,
+        gen_core::core_llm::KvCompressionPolicy,
+    ),
 }
 
 #[cfg(native_lane)]
@@ -494,7 +519,9 @@ impl CaptionInvocation<'_> {
                         ))
                     })
                 }),
-            Self::Loop(refiner) => loop_caption(*refiner, request, progress),
+            Self::Loop(refiner, kv_compression) => {
+                loop_caption(*refiner, request, *kv_compression, progress)
+            }
         }
     }
 }
@@ -503,6 +530,7 @@ impl CaptionInvocation<'_> {
 fn loop_caption(
     refiner: &dyn gen_core::core_llm::TextLlm,
     caption: &CaptionRequest,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
     progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<String> {
     use gen_core::core_llm::{
@@ -559,6 +587,7 @@ fn loop_caption(
         cancel: caption.cancel.clone(),
         thinking: ThinkingMode::Disabled,
         speculative: Some(gen_core::core_llm::Speculative::Auto),
+        kv_compression,
         ..Default::default()
     };
     let output = crate::load_progress::generate_text(refiner, &request, &mut |event| {
@@ -589,6 +618,7 @@ struct CaptionSave<'a> {
     model_name_or_path: &'a str,
     mode: &'a CaptionMode,
     backend: &'a str,
+    admitted_plan: Option<&'a crate::admission::AdmittedPlan>,
 }
 
 /// POST the captions to the dataset's `/caption-sidecars` route and complete the job: the shared
@@ -606,6 +636,7 @@ async fn save_caption_results(
         model_name_or_path,
         mode,
         backend,
+        admitted_plan,
     } = save;
     let captioned_count = captions.len();
     update_job(
@@ -629,6 +660,17 @@ async fn save_caption_results(
             &json!({ "items": captions }),
         )
         .await?;
+    let mut result = caption_result(
+        model_name_or_path,
+        dataset_id,
+        mode,
+        &job.payload,
+        captioned_count,
+        sidecars,
+    );
+    if let Some(plan) = admitted_plan {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
+    }
     update_job(
         api,
         &job.id,
@@ -637,14 +679,7 @@ async fn save_caption_results(
             ProgressStage::Completed,
             1.0,
             &format!("Created captions for {captioned_count} training item(s)."),
-            Some(caption_result(
-                model_name_or_path,
-                dataset_id,
-                mode,
-                &job.payload,
-                captioned_count,
-                sidecars,
-            )),
+            Some(result),
             backend,
         ),
     )
@@ -693,6 +728,7 @@ async fn run_trigger_only_caption_job(
             model_name_or_path: "",
             mode: &mode,
             backend,
+            admitted_plan: None,
         },
         captions,
     )

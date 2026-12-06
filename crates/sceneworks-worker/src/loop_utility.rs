@@ -100,36 +100,120 @@ pub(crate) fn tier_floor_gb(payload: &JsonObject, tier: &str) -> Option<f64> {
         .as_f64()
 }
 
-/// Refuse a tier whose floor exceeds what this worker has, with the two numbers. A missing floor or
-/// budget refuses nothing.
+/// Refuse a tier whose floor exceeds what this worker has, routed through [`AdmissionPipeline`]
+/// (`SW-7421` / `MMA-5`). A missing floor or budget refuses nothing.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn fit_refusal(
     tier: &str,
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
-    if let crate::fit_gate::FitDecision::TooBig {
-        needed_gb,
-        available_gb,
-    } = crate::fit_gate::fit_decision(needed_gb, available_gb)
-    {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
-            loop_utility::MODEL_NAME
-        )));
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::utility::admit_loop_utility(backend, tier, needed_gb, available_gb),
+        |_| {
+            crate::admission::utility::format_loop_refusal(
+                tier,
+                needed_gb.unwrap_or(0.0),
+                available_gb.unwrap_or(0.0),
+            )
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
-pub(crate) async fn weights_dir(
-    settings: &Settings,
+/// Evaluate Loop admission and composition selection through [`AdmissionPipeline`] (`SW-7421` /
+/// `MMA-5`, `D4`, `D8`, `E5`, `E6`).
+///
+/// Pure and weights-free so tests can verify `minimum + 1`, `minimum`, and `minimum - 1` without
+/// weights or a live GPU.
+pub(crate) fn admit_loop_plan(
+    job_type: &sceneworks_core::contracts::JobType,
     payload: &JsonObject,
-) -> WorkerResult<PathBuf> {
+    backend: &'static str,
+    tier: &str,
+    needed_gb: Option<f64>,
+    available_gb: Option<f64>,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+) -> WorkerResult<crate::admission::utility::LlmVlmAdmitted> {
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let explicit_kv_off = payload
+        .get(crate::llm_kv_cache::KV_COMPRESSION_PAYLOAD_KEY)
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    let default_kv = crate::llm_kv_cache::job_policy(payload)
+        .unwrap_or(gen_core::core_llm::KvCompressionPolicy::Off);
+    let live_budget_bytes = match (minimum.as_ref(), available_gb) {
+        (Some(min), Some(avail)) => {
+            let avail_bytes = crate::admission::budget::gib_to_bytes_rounded(avail);
+            let default_reserve = if backend == "mlx" {
+                crate::admission::budget::mlx_unified_reserve_bytes(avail)
+            } else {
+                crate::admission::budget::candle_vram_reserve_bytes()
+            };
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            Some(avail_bytes.saturating_sub(reserve))
+        }
+        (None, Some(avail)) => Some(crate::admission::budget::gib_to_bytes_rounded(avail)),
+        _ => None,
+    };
+    let legacy_refusal = match crate::admission::with_refusal_message(
+        crate::admission::utility::admit_loop_utility(backend, tier, needed_gb, available_gb),
+        |_| {
+            crate::admission::utility::format_loop_refusal(
+                tier,
+                needed_gb.unwrap_or(0.0),
+                available_gb.unwrap_or(0.0),
+            )
+        },
+    ) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id: "sensenova_loop_9b",
+            stage_id: "sensenova_loop_load",
+            backend,
+            tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes: None,
+            live_budget_bytes,
+            implements_optimization: true,
+            default_kv_compression: default_kv,
+            explicit_kv_off,
+            legacy_refusal,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .map_err(crate::admission::refusal_to_worker_error)
+}
+
+pub(crate) async fn weights_dir_with_admission(
+    settings: &Settings,
+    job_type: &sceneworks_core::contracts::JobType,
+    payload: &JsonObject,
+) -> WorkerResult<(PathBuf, crate::admission::utility::LlmVlmAdmitted)> {
     let (tier, weights) = installed_weights(settings, payload)?;
-    let Some(needed) = tier_floor_gb(payload, tier) else {
-        return Ok(weights);
+    let needed = tier_floor_gb(payload, tier);
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
     };
     #[cfg(target_os = "macos")]
-    let available = crate::fit_gate::unified_total_gb();
+    let available = crate::admission::budget::probe_mlx_total_unified_gib().ok();
     #[cfg(not(target_os = "macos"))]
     let available = {
         let (spec, requirements) = load(&weights, &settings.data_dir, payload);
@@ -141,12 +225,43 @@ pub(crate) async fn weights_dir(
         )
         .await?;
         if access == crate::cache_thread::CacheAccess::Warm {
-            return Ok(weights);
+            let admitted = admit_loop_plan(
+                job_type,
+                payload,
+                backend,
+                tier,
+                None,
+                None,
+                sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            )?;
+            return Ok((weights, admitted));
         }
         free
     };
-    fit_refusal(tier, Some(needed), available)?;
-    Ok(weights)
+    let admitted = admit_loop_plan(
+        job_type,
+        payload,
+        backend,
+        tier,
+        needed,
+        available,
+        sceneworks_core::memory_anchor::packaged_memory_anchors(),
+    )?;
+    Ok((weights, admitted))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) async fn weights_dir(
+    settings: &Settings,
+    payload: &JsonObject,
+) -> WorkerResult<PathBuf> {
+    weights_dir_with_admission(
+        settings,
+        &sceneworks_core::contracts::JobType::DatasetBatchDescribe,
+        payload,
+    )
+    .await
+    .map(|(weights, _)| weights)
 }
 
 fn manifest_entry(payload: &JsonObject) -> Option<&Value> {
@@ -240,5 +355,146 @@ mod tests {
         assert_eq!(weights_directory(&row, temp.path()), None);
         std::fs::write(selected.join("model.safetensors"), b"fixture").unwrap();
         assert_eq!(weights_directory(&row, temp.path()), Some(selected));
+    }
+
+    #[test]
+    fn loop_admission_runs_through_pipeline_and_selects_optimized_at_minimum() {
+        use sceneworks_core::admission::{EvidenceBasis, MEMORY_STRATEGY_KEY};
+        use sceneworks_core::contracts::JobType;
+
+        let entry = crate::test_env::shipped_catalog_entry(loop_utility::MODEL_ID);
+        let payload = json!({
+            "model": loop_utility::MODEL_REPO,
+            "variant": "q4",
+            "modelManifestEntries": [entry],
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        for (backend, floor_gb) in [("mlx", 20.0f64), ("candle", 10.0f64)] {
+            // At exact minimum -> admitted in optimized composition, dropping optional MTP head.
+            let at_min = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(floor_gb),
+                store,
+            )
+            .expect("Loop at exact minimum must be admitted");
+            assert!(at_min.composition.optimized);
+            assert!(!at_min.composition.allow_mtp_head);
+            assert_eq!(at_min.plan.rung_key(), "bounded_attention");
+            assert_eq!(at_min.plan.minimum_basis, Some(EvidenceBasis::Floor));
+
+            let mut stamped = JsonObject::new();
+            sceneworks_core::admission::stamp_memory_decision(&mut stamped, &at_min.plan);
+            assert_eq!(
+                stamped[MEMORY_STRATEGY_KEY]["selectedFeatureId"],
+                json!(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+            );
+
+            // Below minimum -> refused through AdmissionPipeline.
+            let err = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(floor_gb - 1.0),
+                store,
+            )
+            .expect_err("Loop below minimum must refuse");
+            assert!(err.to_string().contains(loop_utility::MODEL_NAME), "{err}");
+
+            // Reserve-rule alignment for measured anchors (`MinimumReserveRule::BackendDefault`):
+            // budget = measured_gib + reserve covers minimum (D4 admits in optimized composition
+            // even below the legacy floor), while budget = measured_gib falls below minimum once
+            // the backend reserve is subtracted and refuses via the legacy rule.
+            use sceneworks_core::memory_anchor::{
+                AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry,
+                LlmVlmArchitectureFacts,
+            };
+            const GIB: u64 = 1024 * 1024 * 1024;
+            let measured_gib = (floor_gb as u64) - 3;
+            let reserve_gb = if backend == "mlx" {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::mlx_unified_reserve_bytes(floor_gb),
+                )
+            } else {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::candle_vram_reserve_bytes(),
+                )
+            };
+            let mut anchored_store = store.expect("packaged store").clone();
+            anchored_store.llm_vlm_anchors.push(LlmVlmAnchor {
+                id: format!("{}:{backend}:q4:optimized", loop_utility::MODEL_ID),
+                model_quant_id: Some(format!("{}:{backend}:q4", loop_utility::MODEL_ID)),
+                model_id: loop_utility::MODEL_ID.to_owned(),
+                backend: if backend == "mlx" {
+                    AnchorBackend::Mlx
+                } else {
+                    AnchorBackend::Candle
+                },
+                tier: "q4".to_owned(),
+                anchor_role: AnchorRole::Optimized,
+                geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+                architecture_facts: LlmVlmArchitectureFacts {
+                    num_layers: 36,
+                    num_kv_layers: None,
+                    num_kv_heads: 4,
+                    head_dim: 128,
+                    kv_dtype_bytes: 2,
+                    hidden_size: Some(4096),
+                    vision_activation_bytes_per_token: None,
+                },
+                peak_bytes: measured_gib * GIB,
+                weights_bytes: Some((measured_gib - 2) * GIB),
+                kv_compression_engaged: true,
+                speculative_draft_engaged: false,
+                source_capture: None,
+            });
+            let d4_at_reserve_boundary = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(measured_gib as f64 + reserve_gb),
+                Some(&anchored_store),
+            )
+            .expect("D4: measured_gib + reserve must admit in optimized composition");
+            assert!(d4_at_reserve_boundary.warning.is_none());
+            assert!(d4_at_reserve_boundary.composition.optimized);
+            assert!(!d4_at_reserve_boundary.composition.allow_mtp_head);
+            assert_eq!(
+                d4_at_reserve_boundary.plan.selected_feature_id.as_deref(),
+                Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+            );
+            assert_eq!(
+                d4_at_reserve_boundary.plan.minimum_basis,
+                Some(EvidenceBasis::Measured)
+            );
+
+            let below_reserve_err = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(measured_gib as f64 + reserve_gb - 0.5),
+                Some(&anchored_store),
+            )
+            .expect_err("below measured_gib + reserve must refuse once BackendDefault reserve is subtracted");
+            assert!(
+                below_reserve_err
+                    .to_string()
+                    .contains(loop_utility::MODEL_NAME),
+                "{below_reserve_err}"
+            );
+        }
     }
 }

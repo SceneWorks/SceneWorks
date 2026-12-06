@@ -11,12 +11,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::contracts::{JobType, JsonObject};
+use crate::contracts::{
+    minimax_h3_image_expander_model, JobType, JsonObject, MINIMAX_H3_IMAGE_EXPANDER_MODEL_KEY,
+    MINIMAX_H3_IMAGE_PE_TIER_KEY,
+};
+use crate::dataset_batch_describe::{tiered_describer, JOYCAPTION_REPO, VISION_CAPTIONER_REPO};
 use crate::image_request::ordered_image_reference_ids_for_model;
+use crate::loop_utility;
 use crate::memory_anchor::{
     gib_to_bytes, inference_canvas, AnchorBackend, MemoryAnchorStore, ModelQuantKey,
-    OptimizedImageScaleRequest, OptimizedTrainingScaleRequest, TrainingAnchorKey,
-    TrainingAnchorMode, MLX_OS_APP_RESERVE_GB,
+    OptimizedImageScaleRequest, OptimizedLlmVlmScaleRequest, OptimizedTrainingScaleRequest,
+    TrainingAnchorKey, TrainingAnchorMode, DEDICATED_VRAM_ALLOCATOR_SLACK_GB,
+    MLX_OS_APP_RESERVE_GB,
 };
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
@@ -215,13 +221,15 @@ impl MinimumRegistry {
 
     /// Default provider set for the workspace.
     ///
-    /// Registers [`ImageMinimumProvider`] and [`TrainingMinimumProvider`] (covering LoRA across
-    /// every trainable family, full fine-tune, Iris-3B, and ControlNet training; `SW-7422`).
-    /// Subsequent lane items (`MMA-4`, `MMA-5`, `MMA-7`) register their providers here.
+    /// Registers [`ImageMinimumProvider`], [`TrainingMinimumProvider`] (covering LoRA across every
+    /// trainable family, full fine-tune, Iris-3B, and ControlNet training; `SW-7422`), and
+    /// [`LlmVlmMinimumProvider`] (`SW-7421`). Subsequent lane items (`MMA-4`, `MMA-7`) register
+    /// their providers here.
     pub fn default_providers() -> Self {
         Self::new(vec![
             Box::new(ImageMinimumProvider),
             Box::new(TrainingMinimumProvider),
+            Box::new(LlmVlmMinimumProvider),
         ])
     }
 
@@ -809,6 +817,618 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
 
     fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
         compute_training_minimum_inner(ctx, true)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// LLM / VLM minimum provider (`SW-7421` / `MMA-5`, `E1`, `E2`, `E3`, `E5`, `E10`).
+// ---------------------------------------------------------------------------------------------
+
+const DEFAULT_ANUBIS_REFINE_REPO: &str = "TheDrummer/Anubis-Mini-8B-v1";
+const ANUBIS_REFINE_MODEL_ID: &str = "prompt_refine_anubis_8b";
+const VISION_CAPTIONER_MODEL_ID: &str = "vision_caption_qwen3vl_8b";
+const JOYCAPTION_MODEL_ID: &str = "joycaption_beta_one";
+const QWEN_PE_T2I_REPO: &str = "Qwen/Qwen-Image-2.1-PE-T2I";
+const QWEN_PE_I2I_REPO: &str = "Qwen/Qwen-Image-2.1-PE-I2I";
+const QWEN_PE_T2I_MODEL_ID: &str = "qwen_image_2_1_pe_t2i";
+const QWEN_PE_I2I_MODEL_ID: &str = "qwen_image_2_1_pe_i2i";
+const DEFAULT_SENSENOVA_MODEL_ID: &str = "sensenova_u1_8b";
+const DEFAULT_VISION_TOKENS_PER_IMAGE: u32 = 576;
+
+/// Catalog-only resolved target identity of an LLM / VLM job (`SW-7421` / `MMA-5`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LlmVlmTarget {
+    pub model_id: String,
+    pub tier: String,
+    pub is_sensenova: bool,
+    pub is_vision_task: bool,
+    pub image_count: u32,
+}
+
+/// Resolve the catalog `(model_id, tier)` and vision/reference shape of an LLM / VLM job from its
+/// payload alone, with zero model-file reads (`E3`, `E4`, `E7`).
+pub fn resolve_llm_vlm_target(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+) -> Option<LlmVlmTarget> {
+    fn trimmed(value: Option<&Value>) -> Option<&str> {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+    fn payload_variant_opt(payload: &JsonObject) -> Option<Option<&str>> {
+        match payload.get("variant") {
+            None | Some(Value::Null) => Some(None),
+            Some(Value::String(s)) => Some(Some(s.as_str())),
+            Some(_) => None,
+        }
+    }
+
+    match job_type {
+        JobType::DatasetBatchDescribe => {
+            if payload.get("measureOnly").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            let model = trimmed(payload.get("model")).unwrap_or(VISION_CAPTIONER_REPO);
+            if let Some(describer) = tiered_describer(Some(model)) {
+                let requested = payload_variant_opt(payload)?;
+                let tier = describer.resolve_tier(requested).ok()?;
+                return Some(LlmVlmTarget {
+                    model_id: describer.model_id.to_owned(),
+                    tier: tier.to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: true,
+                    image_count: 1,
+                });
+            }
+            if model == loop_utility::MODEL_REPO {
+                let tier = loop_utility::tier(trimmed(payload.get("variant"))).ok()?;
+                return Some(LlmVlmTarget {
+                    model_id: loop_utility::MODEL_ID.to_owned(),
+                    tier: tier.to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: true,
+                    image_count: 1,
+                });
+            }
+            if model == JOYCAPTION_REPO {
+                return Some(LlmVlmTarget {
+                    model_id: JOYCAPTION_MODEL_ID.to_owned(),
+                    tier: "default".to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: true,
+                    image_count: 1,
+                });
+            }
+            if model == VISION_CAPTIONER_REPO {
+                return Some(LlmVlmTarget {
+                    model_id: VISION_CAPTIONER_MODEL_ID.to_owned(),
+                    tier: "default".to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: true,
+                    image_count: 1,
+                });
+            }
+            None
+        }
+        JobType::TrainingCaption => {
+            if payload.get("mode").and_then(Value::as_str) == Some("triggerOnly") {
+                return None;
+            }
+            let captioner = payload
+                .get("captioner")
+                .and_then(Value::as_str)
+                .unwrap_or("joy_caption");
+            let model_name = trimmed(payload.get("modelNameOrPath")).unwrap_or(JOYCAPTION_REPO);
+            if captioner == loop_utility::CAPTIONER && model_name == loop_utility::MODEL_REPO {
+                let tier = loop_utility::tier(trimmed(payload.get("variant"))).ok()?;
+                return Some(LlmVlmTarget {
+                    model_id: loop_utility::MODEL_ID.to_owned(),
+                    tier: tier.to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: true,
+                    image_count: 1,
+                });
+            }
+            if captioner == "joy_caption" && model_name != loop_utility::MODEL_REPO {
+                return Some(LlmVlmTarget {
+                    model_id: JOYCAPTION_MODEL_ID.to_owned(),
+                    tier: "default".to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: true,
+                    image_count: 1,
+                });
+            }
+            None
+        }
+        JobType::PromptRefine => {
+            let task = crate::request_validation::utility_validation::prompt_refine_task(
+                payload.get("task").and_then(Value::as_str),
+            );
+            let image_count = count_prompt_refine_images(payload);
+            if task == "minimax_h3_image_expand" {
+                let expander = minimax_h3_image_expander_model(
+                    payload
+                        .get(MINIMAX_H3_IMAGE_EXPANDER_MODEL_KEY)
+                        .and_then(Value::as_str),
+                )
+                .ok()?;
+                let tier = trimmed(payload.get(MINIMAX_H3_IMAGE_PE_TIER_KEY))
+                    .or_else(|| trimmed(payload.get("variant")))
+                    .unwrap_or("q4");
+                return Some(LlmVlmTarget {
+                    model_id: expander.to_owned(),
+                    tier: tier.to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: image_count > 0,
+                    image_count,
+                });
+            }
+            if task == "qwen_image_rewrite" {
+                let model_id = if image_count > 0 {
+                    QWEN_PE_I2I_MODEL_ID
+                } else {
+                    QWEN_PE_T2I_MODEL_ID
+                };
+                return Some(LlmVlmTarget {
+                    model_id: model_id.to_owned(),
+                    tier: "default".to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: image_count > 0,
+                    image_count,
+                });
+            }
+            let model = trimmed(payload.get("model")).unwrap_or(DEFAULT_ANUBIS_REFINE_REPO);
+            let is_vision = matches!(task, "image_describe" | "image_caption") || image_count > 0;
+            if let Some(describer) = tiered_describer(Some(model)) {
+                let requested = payload_variant_opt(payload)?;
+                let tier = describer.resolve_tier(requested).ok()?;
+                return Some(LlmVlmTarget {
+                    model_id: describer.model_id.to_owned(),
+                    tier: tier.to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: is_vision,
+                    image_count: if is_vision { image_count.max(1) } else { 0 },
+                });
+            }
+            if model == loop_utility::MODEL_REPO {
+                let tier = loop_utility::tier(trimmed(payload.get("variant"))).ok()?;
+                return Some(LlmVlmTarget {
+                    model_id: loop_utility::MODEL_ID.to_owned(),
+                    tier: tier.to_owned(),
+                    is_sensenova: false,
+                    is_vision_task: is_vision,
+                    image_count: if is_vision { image_count.max(1) } else { 0 },
+                });
+            }
+            let model_id = match model {
+                VISION_CAPTIONER_REPO | VISION_CAPTIONER_MODEL_ID => VISION_CAPTIONER_MODEL_ID,
+                JOYCAPTION_REPO | JOYCAPTION_MODEL_ID => JOYCAPTION_MODEL_ID,
+                DEFAULT_ANUBIS_REFINE_REPO | ANUBIS_REFINE_MODEL_ID => ANUBIS_REFINE_MODEL_ID,
+                QWEN_PE_T2I_REPO | QWEN_PE_T2I_MODEL_ID => QWEN_PE_T2I_MODEL_ID,
+                QWEN_PE_I2I_REPO | QWEN_PE_I2I_MODEL_ID => QWEN_PE_I2I_MODEL_ID,
+                _ => return None,
+            };
+            Some(LlmVlmTarget {
+                model_id: model_id.to_owned(),
+                tier: "default".to_owned(),
+                is_sensenova: false,
+                is_vision_task: is_vision || model_id == JOYCAPTION_MODEL_ID,
+                image_count: if is_vision || model_id == JOYCAPTION_MODEL_ID {
+                    image_count.max(1)
+                } else {
+                    0
+                },
+            })
+        }
+        JobType::ImageVqa | JobType::ImageInterleave => {
+            let model_id = extract_image_model_id(payload)
+                .unwrap_or_else(|| DEFAULT_SENSENOVA_MODEL_ID.to_owned());
+            let tier = extract_image_tier(payload)
+                .or_else(|| default_catalog_variant(&model_id, backend))
+                .unwrap_or_else(|| "q4".to_owned());
+            let image_count = if matches!(job_type, JobType::ImageVqa) {
+                1
+            } else {
+                payload
+                    .get("sourceAssetIds")
+                    .and_then(Value::as_array)
+                    .map_or(0, |a| u32::try_from(a.len()).unwrap_or(u32::MAX))
+            };
+            Some(LlmVlmTarget {
+                model_id,
+                tier,
+                is_sensenova: true,
+                is_vision_task: true,
+                image_count,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn count_prompt_refine_images(payload: &JsonObject) -> u32 {
+    if let Some(items) = payload.get("imagePaths").and_then(Value::as_array) {
+        let count = items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .count();
+        if count > 0 {
+            return u32::try_from(count).unwrap_or(u32::MAX);
+        }
+    }
+    let single = payload
+        .get("imagePath")
+        .or_else(|| payload.get("referencePath"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    u32::from(single)
+}
+
+fn default_catalog_variant(model_id: &str, backend: &str) -> Option<String> {
+    let entry = crate::builtin_manifests::builtin_model_entry(model_id)?;
+    let downloads = entry.get("downloads").and_then(Value::as_array)?;
+    let platform_matches = |row: &Value| {
+        let Some(platforms) = row.get("platforms").and_then(Value::as_array) else {
+            return true;
+        };
+        platforms.iter().filter_map(Value::as_str).any(|p| {
+            if backend == "mlx" {
+                p == "macos"
+            } else {
+                p == "windows" || p == "linux"
+            }
+        })
+    };
+    downloads
+        .iter()
+        .find(|row| {
+            row.get("default").and_then(Value::as_bool) == Some(true) && platform_matches(row)
+        })
+        .or_else(|| {
+            downloads.iter().find(|row| {
+                row.get("coRequisite").and_then(Value::as_bool) != Some(true)
+                    && platform_matches(row)
+            })
+        })
+        .and_then(|row| row.get("variant"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// Find the catalog entry for `model_id` from the job payload (`modelManifestEntries` or
+/// `modelManifestEntry`), falling back to the embedded shipped catalog (`builtin_model_entry`).
+pub fn find_llm_vlm_manifest_entry<'a>(
+    payload: &'a JsonObject,
+    model_id: &str,
+) -> Option<&'a JsonObject> {
+    if let Some(entry) = payload
+        .get("modelManifestEntry")
+        .and_then(Value::as_object)
+        .filter(|e| e.get("id").and_then(Value::as_str) == Some(model_id))
+    {
+        return Some(entry);
+    }
+    if let Some(entries) = payload
+        .get("modelManifestEntries")
+        .and_then(Value::as_array)
+    {
+        if let Some(entry) = entries
+            .iter()
+            .filter_map(Value::as_object)
+            .find(|e| e.get("id").and_then(Value::as_str) == Some(model_id))
+        {
+            return Some(entry);
+        }
+    }
+    crate::builtin_manifests::builtin_model_entry(model_id)
+}
+
+/// Catalog floor (GiB) for an LLM / VLM `(model_id, backend, tier)` from catalog data alone
+/// (`E10`: retains Qwen3.8's `floor` basis and other catalog floors until measured in MMA-9).
+///
+/// Mirrors the exact backend catalog lookup:
+/// - Candle: `candle.vramGbByTier[tier] + DEDICATED_VRAM_ALLOCATOR_SLACK_GB`, else
+///   `candle.minMemoryGbByTier[tier]`, else `candle.minMemoryGb`, else top-level `minMemoryGb`.
+/// - MLX: `mlx.vramGbByTier[tier]`, else `mlx.minMemoryGbByTier[tier]`, else `mlx.minMemoryGb`,
+///   else top-level `minMemoryGb`.
+pub fn llm_vlm_catalog_floor_gb(
+    payload: &JsonObject,
+    model_id: &str,
+    backend: &str,
+    tier: &str,
+) -> Option<f64> {
+    let entry = find_llm_vlm_manifest_entry(payload, model_id)?;
+    llm_vlm_catalog_floor_gb_from_entry(entry, backend, tier)
+}
+
+/// Pure manifest-entry reader for [`llm_vlm_catalog_floor_gb`].
+pub fn llm_vlm_catalog_floor_gb_from_entry(
+    entry: &JsonObject,
+    backend: &str,
+    tier: &str,
+) -> Option<f64> {
+    let json_pos_f64 = |val: &Value| val.as_f64().filter(|v| v.is_finite() && *v > 0.0);
+    if let Some(block) = entry.get(backend) {
+        if let Some(peak) = block
+            .get("vramGbByTier")
+            .and_then(|tiers| tiers.get(tier))
+            .and_then(json_pos_f64)
+        {
+            return Some(if backend == "candle" {
+                peak + DEDICATED_VRAM_ALLOCATOR_SLACK_GB
+            } else {
+                peak
+            });
+        }
+        if let Some(floor) = block
+            .get("minMemoryGbByTier")
+            .and_then(|tiers| tiers.get(tier))
+            .and_then(json_pos_f64)
+        {
+            return Some(floor);
+        }
+        if let Some(floor) = block.get("minMemoryGb").and_then(json_pos_f64) {
+            return Some(floor);
+        }
+    }
+    entry.get("minMemoryGb").and_then(json_pos_f64)
+}
+
+/// Extract request-geometry axes (`prompt_tokens`, `output_tokens`, `image_tokens`, `batch`) for
+/// scaling a measured LLM / VLM optimized anchor (`E2`).
+pub fn extract_llm_vlm_scale_request(
+    job_type: &JobType,
+    payload: &JsonObject,
+    target: &LlmVlmTarget,
+) -> OptimizedLlmVlmScaleRequest {
+    let explicit_prompt = payload
+        .get("promptTokens")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0);
+    let prompt_tokens = explicit_prompt.unwrap_or_else(|| {
+        let text_chars = payload
+            .get("prompt")
+            .or_else(|| payload.get("instruction"))
+            .or_else(|| payload.get("question"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().len())
+            .unwrap_or(0);
+        if text_chars > 0 {
+            u32::try_from((text_chars / 4).max(1)).unwrap_or(u32::MAX)
+        } else {
+            512
+        }
+    });
+
+    let explicit_output = payload
+        .get("maxNewTokens")
+        .or_else(|| payload.get("maxTokens"))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0);
+    let output_tokens = explicit_output.unwrap_or_else(|| match job_type {
+        JobType::ImageVqa => 256,
+        JobType::DatasetBatchDescribe | JobType::TrainingCaption | JobType::ImageInterleave => 1024,
+        JobType::PromptRefine => {
+            match crate::request_validation::utility_validation::prompt_refine_task(
+                payload.get("task").and_then(Value::as_str),
+            ) {
+                "film_plan" | "minimax_h3_image_expand" => 2048,
+                _ => 512,
+            }
+        }
+        _ => 512,
+    });
+
+    let explicit_image_tokens = payload
+        .get("imageTokens")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    let image_tokens = explicit_image_tokens.unwrap_or_else(|| {
+        if target.is_vision_task {
+            target
+                .image_count
+                .max(1)
+                .saturating_mul(DEFAULT_VISION_TOKENS_PER_IMAGE)
+        } else {
+            0
+        }
+    });
+
+    let batch = payload
+        .get("batchSize")
+        .or_else(|| payload.get("count"))
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(1)
+        .max(1);
+
+    OptimizedLlmVlmScaleRequest::new(prompt_tokens, output_tokens, image_tokens, batch)
+}
+
+/// LLM and vision-language [`MinimumProvider`] (`SW-7421` / `MMA-5`, `E1`, `E2`, `E3`, `E5`,
+/// `E10`).
+///
+/// Resolution order (zero model-file reads, zero currency checks — `E7`):
+/// 1. Measured LLM/VLM anchor in `store.llm_vlm_anchors` (scaled to prompt+output tokens, image
+///    tokens, and batch via [`LlmVlmAnchor::scale_optimized_peak`]).
+/// 2. Measured SenseNova-U1 unified anchor in `store.anchors` / `store.regime_anchors` (for
+///    `ImageVqa` and `ImageInterleave`, scaled cross-mode via `E2`).
+/// 3. Catalog floor (`minMemoryGbByTier` / `vramGbByTier` / `minMemoryGb`, basis `Floor`,
+///    `MinimumReserveRule::IncludedInMinimum`), retaining Qwen3.8's `floor` basis until measured
+///    (`E10`).
+/// 4. Abstains (`MinimumResolution::None`) when neither an anchor nor a catalog floor exists (`D3`).
+pub struct LlmVlmMinimumProvider;
+
+impl MinimumProvider for LlmVlmMinimumProvider {
+    fn job_kind(&self) -> MinimumJobKind {
+        MinimumJobKind::LlmVlm
+    }
+
+    fn compute_minimum(&self, ctx: &MinimumLookupContext<'_>) -> Option<MinimumResolution> {
+        if !matches!(
+            ctx.job_type,
+            JobType::DatasetBatchDescribe
+                | JobType::PromptRefine
+                | JobType::TrainingCaption
+                | JobType::ImageVqa
+                | JobType::ImageInterleave
+        ) {
+            return None;
+        }
+        let backend_key = normalize_backend(ctx.backend)?;
+        let anchor_backend = match backend_key {
+            "mlx" => AnchorBackend::Mlx,
+            "candle" => AnchorBackend::Candle,
+            _ => {
+                return Some(MinimumResolution::None {
+                    job_kind: Some(MinimumJobKind::LlmVlm),
+                    reason: format!("unsupported backend {}", ctx.backend),
+                });
+            }
+        };
+        let domain = match anchor_backend {
+            AnchorBackend::Mlx => BudgetDomain::UnifiedMemory,
+            AnchorBackend::Candle => BudgetDomain::DeviceVram,
+        };
+        let Some(target) = resolve_llm_vlm_target(ctx.job_type, ctx.payload, backend_key) else {
+            return Some(MinimumResolution::None {
+                job_kind: Some(MinimumJobKind::LlmVlm),
+                reason: format!(
+                    "no LLM/VLM target model resolved for {}",
+                    ctx.job_type.as_str()
+                ),
+            });
+        };
+        let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
+        let key = ModelQuantKey::llm_vlm(&target.model_id, anchor_backend, &target.tier);
+
+        // 1. Measured LLM/VLM anchor (preferred; E1 + E2).
+        if let Some(store) = ctx.store {
+            let anchors = store.llm_vlm_anchors_for_model_quant(&key);
+            let scale_req = extract_llm_vlm_scale_request(ctx.job_type, ctx.payload, &target);
+            if let Some(opt) = anchors.optimized {
+                if let Some(peak_bytes) = opt.scale_optimized_peak(&scale_req) {
+                    let basis = if opt.matches_anchor_geometry(&scale_req) {
+                        EvidenceBasis::Measured
+                    } else {
+                        EvidenceBasis::AnchorDerived
+                    };
+                    return Some(MinimumResolution::Resolved(ComputedMinimum {
+                        job_kind: MinimumJobKind::LlmVlm,
+                        model_id: target.model_id,
+                        tier: target.tier,
+                        backend: backend_key.to_owned(),
+                        domain,
+                        minimum_bytes: peak_bytes,
+                        basis,
+                        source_anchor_id: Some(opt.id.clone()),
+                        reserve_rule: MinimumReserveRule::BackendDefault,
+                        exact_replay_pinned,
+                        unpriced_overlay: false,
+                    }));
+                }
+            }
+            if let Some(base) = anchors.resident.or(anchors.interim_source) {
+                if let Some(peak_bytes) = base.scale_optimized_peak(&scale_req) {
+                    return Some(MinimumResolution::Resolved(ComputedMinimum {
+                        job_kind: MinimumJobKind::LlmVlm,
+                        model_id: target.model_id,
+                        tier: target.tier,
+                        backend: backend_key.to_owned(),
+                        domain,
+                        minimum_bytes: peak_bytes,
+                        basis: EvidenceBasis::AnchorDerived,
+                        source_anchor_id: Some(base.id.clone()),
+                        reserve_rule: MinimumReserveRule::BackendDefault,
+                        exact_replay_pinned,
+                        unpriced_overlay: false,
+                    }));
+                }
+            }
+
+            // 2. Measured SenseNova-U1 unified anchor from the image anchor store (E2 cross-mode).
+            if target.is_sensenova {
+                let sn_key = ModelQuantKey::image(&target.model_id, anchor_backend, &target.tier);
+                let sn_anchors = store.anchors_for_model_quant(&sn_key);
+                if let Some(opt) = sn_anchors.optimized {
+                    let facts = opt.resolved_architecture_facts().unwrap_or_default();
+                    let (width, height) = (
+                        ctx.payload
+                            .get("width")
+                            .and_then(Value::as_u64)
+                            .and_then(|v| u32::try_from(v).ok())
+                            .filter(|&v| v > 0)
+                            .unwrap_or(opt.geometry.width),
+                        ctx.payload
+                            .get("height")
+                            .and_then(Value::as_u64)
+                            .and_then(|v| u32::try_from(v).ok())
+                            .filter(|&v| v > 0)
+                            .unwrap_or(opt.geometry.height),
+                    );
+                    let mut scale_req = OptimizedImageScaleRequest::new(width, height);
+                    scale_req.reference_count = target.image_count;
+                    scale_req.mode = Some(if matches!(ctx.job_type, JobType::ImageVqa) {
+                        "vqa".to_owned()
+                    } else {
+                        "interleave".to_owned()
+                    });
+                    if let Some(derived) = opt.scale_optimized_image_peak(&scale_req, facts) {
+                        return Some(MinimumResolution::Resolved(ComputedMinimum {
+                            job_kind: MinimumJobKind::LlmVlm,
+                            model_id: target.model_id,
+                            tier: target.tier,
+                            backend: backend_key.to_owned(),
+                            domain,
+                            minimum_bytes: derived.peak_bytes(),
+                            basis: EvidenceBasis::AnchorDerived,
+                            source_anchor_id: Some(opt.id.clone()),
+                            reserve_rule: MinimumReserveRule::BackendDefault,
+                            exact_replay_pinned,
+                            unpriced_overlay: false,
+                        }));
+                    }
+                }
+            }
+        }
+
+        // 3. Catalog floor (keeps Qwen3.8's `floor` basis and other catalog floors until measured
+        //    in MMA-9 — E10). Floors already include headroom/reserve.
+        if let Some(floor_gb) =
+            llm_vlm_catalog_floor_gb(ctx.payload, &target.model_id, backend_key, &target.tier)
+        {
+            return Some(MinimumResolution::Resolved(ComputedMinimum {
+                job_kind: MinimumJobKind::LlmVlm,
+                model_id: target.model_id,
+                tier: target.tier,
+                backend: backend_key.to_owned(),
+                domain,
+                minimum_bytes: gib_to_bytes(floor_gb),
+                basis: EvidenceBasis::Floor,
+                source_anchor_id: None,
+                reserve_rule: MinimumReserveRule::IncludedInMinimum,
+                exact_replay_pinned,
+                unpriced_overlay: false,
+            }));
+        }
+
+        // 4. D3: no anchor and no catalog floor -> abstain cleanly.
+        Some(MinimumResolution::None {
+            job_kind: Some(MinimumJobKind::LlmVlm),
+            reason: format!(
+                "no LLM/VLM anchor or catalog floor for {} ({backend_key}/{})",
+                target.model_id, target.tier
+            ),
+        })
     }
 }
 
@@ -2660,5 +3280,379 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn e2_llm_vlm_anchor_scales_tokens_image_tokens_and_batch_and_returns_exact_peak_at_anchor() {
+        use crate::memory_anchor::{
+            AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+            OptimizedLlmVlmScaleRequest,
+        };
+
+        let anchor = LlmVlmAnchor {
+            id: "vision_describe_qwen3_8_27b:mlx:q4:optimized".to_owned(),
+            model_quant_id: Some("vision_describe_qwen3_8_27b:mlx:q4".to_owned()),
+            model_id: "vision_describe_qwen3_8_27b".to_owned(),
+            backend: AnchorBackend::Mlx,
+            tier: "q4".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: LlmVlmArchitectureFacts {
+                num_layers: 64,
+                num_kv_layers: Some(16),
+                num_kv_heads: 4,
+                head_dim: 128,
+                kv_dtype_bytes: 2,
+                hidden_size: Some(5120),
+                vision_activation_bytes_per_token: None,
+            },
+            peak_bytes: 20 * BYTES_PER_GIB,
+            weights_bytes: Some(16 * BYTES_PER_GIB),
+            kv_compression_engaged: false,
+            speculative_draft_engaged: false,
+            source_capture: Some("fixture-capture-v1".to_owned()),
+        };
+
+        // Scaling back to exact anchor geometry returns exact anchor peak.
+        let exact_req = OptimizedLlmVlmScaleRequest::new(512, 1024, 576, 1);
+        assert_eq!(
+            anchor.scale_optimized_peak(&exact_req),
+            Some(anchor.peak_bytes)
+        );
+        assert!(anchor.matches_anchor_geometry(&exact_req));
+
+        // Larger prompt+output tokens -> strictly larger minimum.
+        let longer_tokens = OptimizedLlmVlmScaleRequest::new(4096, 2048, 576, 1);
+        let longer_peak = anchor
+            .scale_optimized_peak(&longer_tokens)
+            .expect("longer tokens scale");
+        assert!(longer_peak > anchor.peak_bytes);
+
+        // Larger image tokens -> strictly larger minimum.
+        let more_images = OptimizedLlmVlmScaleRequest::new(512, 1024, 576 * 4, 1);
+        let more_images_peak = anchor
+            .scale_optimized_peak(&more_images)
+            .expect("more image tokens scale");
+        assert!(more_images_peak > anchor.peak_bytes);
+
+        // Larger batch -> strictly larger minimum than single batch.
+        let larger_batch = OptimizedLlmVlmScaleRequest::new(4096, 2048, 576, 2);
+        let larger_batch_peak = anchor
+            .scale_optimized_peak(&larger_batch)
+            .expect("larger batch scale");
+        assert!(larger_batch_peak > longer_peak);
+
+        // Verify store lookup + provider basis transitions (Measured vs AnchorDerived) and E7
+        // staleness invariance.
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        store.llm_vlm_anchors.push(anchor.clone());
+        let registry = MinimumRegistry::default_providers();
+
+        let exact_payload = json_obj(json!({
+            "model": crate::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+            "promptTokens": 512,
+            "maxNewTokens": 1024,
+            "imageTokens": 576,
+            "batchSize": 1,
+        }));
+        let exact_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetBatchDescribe,
+                &exact_payload,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("anchored Qwen3.8 exact min")
+            .clone();
+        assert_eq!(exact_min.basis, EvidenceBasis::Measured);
+        assert_eq!(exact_min.minimum_bytes, anchor.peak_bytes);
+        assert_eq!(exact_min.reserve_rule, MinimumReserveRule::BackendDefault);
+
+        let scaled_payload = json_obj(json!({
+            "model": crate::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+            "promptTokens": 4096,
+            "maxNewTokens": 2048,
+            "imageTokens": 576,
+            "batchSize": 1,
+        }));
+        let scaled_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetBatchDescribe,
+                &scaled_payload,
+                "mlx",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("anchored Qwen3.8 scaled min")
+            .clone();
+        assert_eq!(scaled_min.basis, EvidenceBasis::AnchorDerived);
+        assert_eq!(scaled_min.minimum_bytes, longer_peak);
+    }
+
+    #[test]
+    fn llm_vlm_minimum_provider_resolves_shipped_lanes_without_files() {
+        use crate::dataset_batch_describe::{
+            JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO, QWEN4_35B_A3B_DESCRIBER_REPO,
+            VISION_CAPTIONER_REPO,
+        };
+        use crate::memory_anchor::{
+            AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+        };
+
+        let store = packaged_memory_anchors().expect("packaged store");
+        let registry = MinimumRegistry::default_providers();
+
+        // 1. Qwen3.8-27B describe keeps its catalog `floor` basis until measured (E10).
+        let qwen38 = json_obj(json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+        }));
+        let q38_mlx = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetBatchDescribe,
+                &qwen38,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("Qwen3.8 MLX q4 floor")
+            .clone();
+        assert_eq!(q38_mlx.model_id, "vision_describe_qwen3_8_27b");
+        assert_eq!(q38_mlx.tier, "q4");
+        assert_eq!(q38_mlx.basis, EvidenceBasis::Floor);
+        assert_eq!(q38_mlx.minimum_bytes, 27 * BYTES_PER_GIB);
+        assert_eq!(q38_mlx.reserve_rule, MinimumReserveRule::IncludedInMinimum);
+
+        let q38_candle = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetBatchDescribe,
+                &qwen38,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("Qwen3.8 Candle q4 floor")
+            .clone();
+        assert_eq!(q38_candle.basis, EvidenceBasis::Floor);
+        assert_eq!(q38_candle.minimum_bytes, 21 * BYTES_PER_GIB);
+
+        // 2. Qwen4-35B-A3B describe, Loop, Rewrite, FilmPlan, H3 expander, VisionCaptioner, Anubis.
+        let qwen4 = json_obj(json!({ "model": QWEN4_35B_A3B_DESCRIBER_REPO, "variant": "q4" }));
+        assert_eq!(
+            registry
+                .compute(&MinimumLookupContext::new(
+                    &JobType::DatasetBatchDescribe,
+                    &qwen4,
+                    "mlx",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("Qwen4 MLX q4")
+                .minimum_bytes,
+            32 * BYTES_PER_GIB
+        );
+
+        let loop_payload = json_obj(json!({
+            "model": crate::loop_utility::MODEL_REPO,
+            "variant": "q4",
+        }));
+        assert_eq!(
+            registry
+                .compute(&MinimumLookupContext::new(
+                    &JobType::DatasetBatchDescribe,
+                    &loop_payload,
+                    "candle",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("Loop Candle q4")
+                .minimum_bytes,
+            10 * BYTES_PER_GIB
+        );
+
+        let rewrite_qwen38 = json_obj(json!({
+            "task": "rewrite",
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+            "prompt": "a sunlit mountain cabin",
+        }));
+        assert_eq!(
+            registry
+                .compute(&MinimumLookupContext::new(
+                    &JobType::PromptRefine,
+                    &rewrite_qwen38,
+                    "mlx",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("Qwen3.8 Rewrite")
+                .minimum_bytes,
+            27 * BYTES_PER_GIB
+        );
+
+        let h3_expand = json_obj(json!({
+            "task": "minimax_h3_image_expand",
+            "prompt": "cinematic portrait",
+        }));
+        assert_eq!(
+            registry
+                .compute(&MinimumLookupContext::new(
+                    &JobType::PromptRefine,
+                    &h3_expand,
+                    "candle",
+                    Some(store),
+                ))
+                .resolved()
+                .expect("H3 prompt expander q4")
+                .minimum_bytes,
+            24 * BYTES_PER_GIB
+        );
+
+        let vision_cap = json_obj(json!({ "model": VISION_CAPTIONER_REPO }));
+        assert!(registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetBatchDescribe,
+                &vision_cap,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .is_some());
+
+        // 3. SenseNova-U1 VQA & Interleave resolve from packaged anchors (cross-mode E2).
+        let vqa_payload = json_obj(json!({
+            "model": "sensenova_u1_8b",
+            "variant": "q4",
+            "question": "What is in the image?",
+        }));
+        let vqa_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageVqa,
+                &vqa_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("SenseNova VQA Candle q4")
+            .clone();
+        assert_eq!(vqa_min.model_id, "sensenova_u1_8b");
+        assert_eq!(vqa_min.tier, "q4");
+        assert_eq!(vqa_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(vqa_min.minimum_bytes > 10 * BYTES_PER_GIB);
+
+        // 4. JoyCaption abstains cleanly when unanchored (D3), and resolves when anchored.
+        let joy_payload = json_obj(json!({
+            "captioner": "joy_caption",
+            "modelNameOrPath": JOYCAPTION_REPO,
+        }));
+        assert!(registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::TrainingCaption,
+                &joy_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .is_none());
+
+        let mut anchored_store = store.clone();
+        anchored_store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: "joycaption_beta_one:mlx:default:optimized".to_owned(),
+            model_quant_id: Some("joycaption_beta_one:mlx:default".to_owned()),
+            model_id: "joycaption_beta_one".to_owned(),
+            backend: AnchorBackend::Mlx,
+            tier: "default".to_owned(),
+            anchor_role: AnchorRole::ResidentAndOptimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: LlmVlmArchitectureFacts {
+                num_layers: 32,
+                num_kv_layers: None,
+                num_kv_heads: 8,
+                head_dim: 128,
+                kv_dtype_bytes: 2,
+                hidden_size: Some(4096),
+                vision_activation_bytes_per_token: None,
+            },
+            peak_bytes: 18 * BYTES_PER_GIB,
+            weights_bytes: Some(16 * BYTES_PER_GIB),
+            kv_compression_engaged: false,
+            speculative_draft_engaged: false,
+            source_capture: None,
+        });
+        let joy_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::TrainingCaption,
+                &joy_payload,
+                "mlx",
+                Some(&anchored_store),
+            ))
+            .resolved()
+            .expect("anchored JoyCaption minimum")
+            .clone();
+        assert_eq!(joy_min.model_id, "joycaption_beta_one");
+        assert_eq!(joy_min.minimum_bytes, 18 * BYTES_PER_GIB);
+        assert_eq!(joy_min.basis, EvidenceBasis::Measured);
+
+        // 5. No-model modes (`measureOnly` / `triggerOnly`) abstain cleanly.
+        let measure_only = json_obj(json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "measureOnly": true,
+        }));
+        assert!(registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::DatasetBatchDescribe,
+                &measure_only,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .is_none());
+        let trigger_only = json_obj(json!({
+            "captioner": "joy_caption",
+            "mode": "triggerOnly",
+        }));
+        assert!(registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::TrainingCaption,
+                &trigger_only,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .is_none());
+
+        // 6. PromptRefine task normalization is case-insensitive, matching `RefineTask::from_payload`.
+        let mixed_h3 = json_obj(json!({
+            "task": "  MiniMax_H3_Image_Expand ",
+            "variant": "q4",
+            "prompt": "cinematic neon rain",
+        }));
+        let h3_target = resolve_llm_vlm_target(&JobType::PromptRefine, &mixed_h3, "mlx")
+            .expect("mixed-case minimax_h3_image_expand resolves");
+        assert_eq!(h3_target.model_id, "minimax_h3_image_pe");
+        assert_eq!(h3_target.tier, "q4");
+
+        let mixed_qwen_rewrite = json_obj(json!({
+            "task": "QWEN_IMAGE_REWRITE",
+            "prompt": "editorial portrait",
+        }));
+        let qwen_target =
+            resolve_llm_vlm_target(&JobType::PromptRefine, &mixed_qwen_rewrite, "mlx")
+                .expect("mixed-case qwen_image_rewrite resolves");
+        assert_eq!(qwen_target.model_id, QWEN_PE_T2I_MODEL_ID);
+
+        let mixed_describe = json_obj(json!({
+            "task": "Image_Describe",
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+        }));
+        let describe_target =
+            resolve_llm_vlm_target(&JobType::PromptRefine, &mixed_describe, "mlx")
+                .expect("mixed-case image_describe resolves");
+        assert!(describe_target.is_vision_task);
+        assert_eq!(describe_target.image_count, 1);
     }
 }

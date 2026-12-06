@@ -3694,6 +3694,7 @@ fn z_image_q4_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     }
 }
@@ -4798,6 +4799,7 @@ fn without_an_anchor_the_deeper_rungs_take_the_laws_ratios_over_the_manifest_row
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     };
     let absent_cell = z_image_fixture_floors(
@@ -5279,6 +5281,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     };
     // Every guard of `candle_image_anchor` -- identity only, since sc-22738 retired the
@@ -5343,6 +5346,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![mutated],
         };
@@ -5376,6 +5380,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![cross_mode],
         };
@@ -5411,6 +5416,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![t2i_with_edit_extra],
         };
@@ -5473,6 +5479,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![moved_closure],
         };
@@ -5498,6 +5505,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![rotated],
         };
@@ -5562,6 +5570,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![relabelled],
         };
@@ -5597,6 +5606,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
             training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![foreign],
         };

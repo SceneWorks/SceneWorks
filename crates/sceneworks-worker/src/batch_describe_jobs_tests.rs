@@ -5754,3 +5754,191 @@ fn an_unfit_describer_tier_is_refused_before_the_source_guard_runs() {
         }
     }
 }
+
+/// SW-7421 (MMA-5 / AC2, D4, E5, E6): a Qwen3.8-27B describe job with the live budget at its
+/// minimum is admitted with the optimized composition stamped (`memoryStrategy.rung ==
+/// "bounded_attention"`, `selectedFeatureId == "llm_optimized_composition"`, `allow_block_draft ==
+/// false`, `kv_compression == Qualified`), with zero model weights required.
+#[test]
+fn ac2_qwen38_describe_at_minimum_is_admitted_with_optimized_composition_stamped() {
+    use sceneworks_core::admission::{EvidenceBasis, MEMORY_STRATEGY_KEY};
+    use sceneworks_core::memory_anchor::{
+        AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+    for (backend, floor_gb) in [("mlx", 27.0f64), ("candle", 21.0f64)] {
+        let payload = json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        // 1. Budget EXACTLY at minimum -> admitted with optimized composition stamped (AC2).
+        let admitted = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(floor_gb),
+            store,
+        )
+        .expect("Qwen3.8-27B at its exact minimum must be admitted");
+        assert!(admitted.warning.is_none());
+        assert!(admitted.composition.optimized);
+        assert!(
+            !admitted.composition.allow_block_draft,
+            "optimized composition must drop optional speculative block draft at minimum (E11)"
+        );
+        assert_eq!(
+            admitted.composition.kv_compression,
+            gen_core::core_llm::KvCompressionPolicy::Qualified
+        );
+        assert_eq!(admitted.plan.rung_key(), "bounded_attention");
+        assert_eq!(
+            admitted.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
+        assert_eq!(admitted.plan.minimum_bytes, Some((floor_gb as u64) * GIB));
+        assert_eq!(admitted.plan.minimum_basis, Some(EvidenceBasis::Floor));
+
+        // Stamp via the single canonical writer (`with_decode_record` -> `stamp_memory_decision`).
+        let describer = VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            PathBuf::from("q4-full"),
+            "job-ac2".to_owned(),
+        )
+        .with_kv_compression(admitted.composition.kv_compression)
+        .with_admitted_plan(Some(admitted.plan.clone()));
+        let mut stamped = JsonObject::new();
+        stamped = with_decode_record(stamped, &describer);
+        let strategy = stamped
+            .get(MEMORY_STRATEGY_KEY)
+            .and_then(Value::as_object)
+            .expect("memoryStrategy must be stamped on describe result");
+        assert_eq!(strategy["rung"], json!("bounded_attention"));
+        assert_eq!(
+            strategy["selectedFeatureId"],
+            json!(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
+        assert_eq!(strategy["minimumBytes"], json!((floor_gb as u64) * GIB));
+        assert_eq!(strategy["minimumBasis"], json!("floor"));
+
+        // 2. Ample headroom above minimum -> resident composition keeps speculative block draft.
+        let ample = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(floor_gb + 4.0),
+            store,
+        )
+        .expect("Qwen3.8-27B with ample headroom must be admitted");
+        assert!(!ample.composition.optimized);
+        assert!(ample.composition.allow_block_draft);
+        assert_eq!(ample.plan.rung_key(), "resident");
+        assert_eq!(
+            ample.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_RESIDENT_COMPOSITION_FEATURE_ID)
+        );
+
+        // 3. D4 + reserve-rule alignment: when a measured optimized anchor (`BackendDefault`
+        //    reserve) has a lower minimum than the legacy floor:
+        //    - `measured_gib + reserve_gb` yields `live_budget_bytes == measured_gib * GIB` and is
+        //      NEVER refused by the higher legacy floor, selecting `llm_optimized_composition`.
+        //    - below `measured_gib + reserve_gb` (e.g. raw `measured_gib` without reserve),
+        //      subtracting the backend reserve puts `live_budget_bytes < measured_gib * GIB`,
+        //      aligning with API submit & worker pre-guard and refusing via the legacy floor rule.
+        let mut anchored_store = store.expect("packaged store").clone();
+        let measured_gib = (floor_gb as u64) - 3;
+        let reserve_gb = if backend == "mlx" {
+            crate::admission::budget::bytes_to_gib(
+                crate::admission::budget::mlx_unified_reserve_bytes(floor_gb),
+            )
+        } else {
+            crate::admission::budget::bytes_to_gib(
+                crate::admission::budget::candle_vram_reserve_bytes(),
+            )
+        };
+        anchored_store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: format!("vision_describe_qwen3_8_27b:{backend}:q4:optimized"),
+            model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:q4")),
+            model_id: QWEN38_27B_DESCRIBER.model_id.to_owned(),
+            backend: if backend == "mlx" {
+                AnchorBackend::Mlx
+            } else {
+                AnchorBackend::Candle
+            },
+            tier: "q4".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: LlmVlmArchitectureFacts {
+                num_layers: 64,
+                num_kv_layers: Some(16),
+                num_kv_heads: 4,
+                head_dim: 128,
+                kv_dtype_bytes: 2,
+                hidden_size: Some(5120),
+                vision_activation_bytes_per_token: None,
+            },
+            peak_bytes: measured_gib * GIB,
+            weights_bytes: Some((measured_gib - 2) * GIB),
+            kv_compression_engaged: true,
+            speculative_draft_engaged: false,
+            source_capture: None,
+        });
+        let d4_admitted = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(measured_gib as f64 + reserve_gb),
+            Some(&anchored_store),
+        )
+        .expect(
+            "D4: measured_gib + reserve covers measured minimum and must admit even below legacy floor",
+        );
+        assert!(d4_admitted.warning.is_none());
+        assert!(d4_admitted.composition.optimized);
+        assert!(!d4_admitted.composition.allow_block_draft);
+        assert_eq!(
+            d4_admitted.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
+        assert_eq!(d4_admitted.plan.minimum_bytes, Some(measured_gib * GIB));
+        assert_eq!(
+            d4_admitted.plan.minimum_basis,
+            Some(EvidenceBasis::Measured)
+        );
+
+        let below_reserve = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(measured_gib as f64 + reserve_gb - 0.5),
+            Some(&anchored_store),
+        )
+        .expect_err(
+            "below measured_gib + reserve must fail reserve-adjusted minimum and refuse via legacy rule",
+        );
+        assert!(
+            below_reserve
+                .to_string()
+                .contains(&QWEN38_27B_DESCRIBER.display_name()),
+            "{below_reserve}"
+        );
+    }
+}

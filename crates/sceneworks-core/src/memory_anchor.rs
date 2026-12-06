@@ -1986,6 +1986,11 @@ pub struct MemoryAnchorStore {
     /// busiest device, and REPA teacher with zero model-file reads at runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub training_anchors: Vec<TrainingMemoryAnchor>,
+    /// Measured resident and optimized anchors for LLM and vision-language model quants
+    /// (`SW-7421` / `MMA-5`, `E1`, `E2`). Absent when empty so stores written before it existed
+    /// parse and round-trip byte-identically.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub llm_vlm_anchors: Vec<LlmVlmAnchor>,
 }
 
 /// Exact executed recipe identity. Hashes bind actual native structs, not requested profiles.
@@ -4264,6 +4269,16 @@ impl<'a> ModelQuantKey<'a> {
         }
     }
 
+    pub const fn llm_vlm(model_id: &'a str, backend: AnchorBackend, tier: &'a str) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            transformer_variant: None,
+            decoder: None,
+        }
+    }
+
     pub fn canonical_id(&self) -> String {
         canonical_model_quant_id(
             self.model_id,
@@ -6509,6 +6524,286 @@ impl MemoryAnchorStore {
             resident: best_matching(AnchorRole::is_resident),
             optimized: best_matching(AnchorRole::is_optimized),
             interim_source: best_matching(|role| role == AnchorRole::Interim),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// LLM / VLM anchor kind and optimized-anchor scaling rule (`SW-7421` / `MMA-5`, `E1`, `E2`).
+// ---------------------------------------------------------------------------------------------
+
+const fn default_llm_anchor_batch() -> u32 {
+    1
+}
+
+/// Measured request geometry of one LLM / VLM anchor capture (`SW-7421` / `MMA-5`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LlmVlmAnchorGeometry {
+    /// Prompt tokens measured in the anchor capture.
+    pub prompt_tokens: u32,
+    /// Generated output tokens measured in the anchor capture.
+    pub output_tokens: u32,
+    /// Vision encoder image tokens measured in the anchor capture (`0` for text-only LLMs).
+    #[serde(default)]
+    pub image_tokens: u32,
+    /// Concurrent sequence batch size measured in the anchor capture (`>= 1`).
+    #[serde(default = "default_llm_anchor_batch")]
+    pub batch: u32,
+}
+
+impl LlmVlmAnchorGeometry {
+    pub const fn new(
+        prompt_tokens: u32,
+        output_tokens: u32,
+        image_tokens: u32,
+        batch: u32,
+    ) -> Self {
+        Self {
+            prompt_tokens,
+            output_tokens,
+            image_tokens,
+            batch,
+        }
+    }
+
+    pub const fn total_tokens(self) -> u32 {
+        self.prompt_tokens.saturating_add(self.output_tokens)
+    }
+}
+
+/// Architecture facts carried by an [`LlmVlmAnchor`] so admission scales KV cache and vision
+/// encoder activations to request geometry without reading model files on disk (`E1`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LlmVlmArchitectureFacts {
+    /// Total decoder layer count.
+    pub num_layers: u32,
+    /// Optional count of full-attention layers carrying a growing KV cache for hybrid
+    /// linear/recurrent-attention architectures (e.g. Qwen3.8-27B Gated DeltaNet has 64 total
+    /// layers, of which 16 carry a token-growing KV cache while the remaining 48 hold fixed-size
+    /// recurrent state). Defaults to [`Self::num_layers`] when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub num_kv_layers: Option<u32>,
+    /// Key/value heads per layer (GQA / MQA / MHA).
+    pub num_kv_heads: u32,
+    /// Per-head width.
+    pub head_dim: u32,
+    /// Bytes per KV cache element (e.g. `2` for bf16/fp16, `1` for fp8/q8).
+    pub kv_dtype_bytes: u32,
+    /// Optional hidden size for vision-projector activation scaling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_size: Option<u32>,
+    /// Optional explicit vision encoder activation bytes per image token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_activation_bytes_per_token: Option<u64>,
+}
+
+impl LlmVlmArchitectureFacts {
+    /// Exact KV-cache bytes per token (`2 * kv_layers * num_kv_heads * head_dim * kv_dtype_bytes`),
+    /// counting both K and V tensors across the full-attention KV layers (`num_kv_layers`,
+    /// defaulting to `num_layers` for pure-attention transformers) (`E2`).
+    pub const fn kv_bytes_per_token(self) -> u64 {
+        let kv_layers = match self.num_kv_layers {
+            Some(layers) => layers,
+            None => self.num_layers,
+        };
+        let bytes = 2u128
+            * (kv_layers as u128)
+            * (self.num_kv_heads as u128)
+            * (self.head_dim as u128)
+            * (self.kv_dtype_bytes as u128);
+        if bytes > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            bytes as u64
+        }
+    }
+
+    /// Vision encoder activation bytes per image token (`E2`).
+    pub const fn vision_bytes_per_image_token(self) -> u64 {
+        if let Some(explicit) = self.vision_activation_bytes_per_token {
+            return explicit;
+        }
+        let hidden = match self.hidden_size {
+            Some(h) if h > 0 => h as u128,
+            _ => (self.num_kv_heads as u128) * (self.head_dim as u128),
+        };
+        let dtype = if self.kv_dtype_bytes > 2 {
+            self.kv_dtype_bytes as u128
+        } else {
+            2u128
+        };
+        let bytes = 4u128 * hidden * dtype;
+        if bytes > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            bytes as u64
+        }
+    }
+}
+
+/// Request geometry for scaling a measured optimized LLM / VLM anchor (`SW-7421` / `MMA-5`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizedLlmVlmScaleRequest {
+    pub prompt_tokens: u32,
+    pub output_tokens: u32,
+    pub image_tokens: u32,
+    pub batch: u32,
+}
+
+impl OptimizedLlmVlmScaleRequest {
+    pub const fn new(
+        prompt_tokens: u32,
+        output_tokens: u32,
+        image_tokens: u32,
+        batch: u32,
+    ) -> Self {
+        Self {
+            prompt_tokens,
+            output_tokens,
+            image_tokens,
+            batch,
+        }
+    }
+
+    pub const fn total_tokens(self) -> u32 {
+        self.prompt_tokens.saturating_add(self.output_tokens)
+    }
+}
+
+/// One measured resident or optimized anchor for an LLM / VLM model quant (`SW-7421` / `MMA-5`,
+/// `E1`, `E2`, `E7`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LlmVlmAnchor {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_quant_id: Option<String>,
+    pub model_id: String,
+    pub backend: AnchorBackend,
+    pub tier: String,
+    pub anchor_role: AnchorRole,
+    pub geometry: LlmVlmAnchorGeometry,
+    pub architecture_facts: LlmVlmArchitectureFacts,
+    /// Measured active peak memory bytes at [`Self::geometry`].
+    pub peak_bytes: u64,
+    /// Optional recorded resident weight bytes (fixed floor beneath KV and vision activation deltas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights_bytes: Option<u64>,
+    /// Whether compressed KV cache (`KvCompressionPolicy::Qualified`) was engaged for this capture.
+    #[serde(default)]
+    pub kv_compression_engaged: bool,
+    /// Whether an optional speculative block draft (or MTP head) was co-resident for this capture
+    /// (`E11`: engaged in the resident anchor, left out of the optimized anchor).
+    #[serde(default)]
+    pub speculative_draft_engaged: bool,
+    /// Optional capture/source metadata (never consulted for staleness/currency at runtime — `E7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_capture: Option<String>,
+}
+
+impl LlmVlmAnchor {
+    /// Scale a measured LLM / VLM anchor to the request geometry (`SW-7421` / `MMA-5`, `E2`).
+    ///
+    /// Bounded runtime terms (resident weights and fixed scratch) stay constant at the anchor's
+    /// measured level. Geometry-dependent terms scale linearly:
+    /// - KV cache: `batch * (prompt_tokens + output_tokens) * kv_bytes_per_token`
+    /// - Vision encoder activation: `batch * image_tokens * vision_bytes_per_image_token`
+    ///
+    /// Exact anchor geometry `(prompt_tokens, output_tokens, image_tokens, batch)` yields zero
+    /// delta and returns the anchor's exact measured [`Self::peak_bytes`].
+    pub fn scale_optimized_peak(&self, request: &OptimizedLlmVlmScaleRequest) -> Option<u64> {
+        if self.peak_bytes == 0 || self.geometry.batch == 0 || request.batch == 0 {
+            return None;
+        }
+        let kv_per_tok = u128::from(self.architecture_facts.kv_bytes_per_token());
+        let vis_per_tok = u128::from(self.architecture_facts.vision_bytes_per_image_token());
+
+        let req_batch = u128::from(request.batch);
+        let anc_batch = u128::from(self.geometry.batch);
+        let req_tokens = u128::from(request.total_tokens());
+        let anc_tokens = u128::from(self.geometry.total_tokens());
+
+        let req_geo = req_batch
+            .saturating_mul(req_tokens)
+            .saturating_mul(kv_per_tok)
+            .saturating_add(
+                req_batch
+                    .saturating_mul(u128::from(request.image_tokens))
+                    .saturating_mul(vis_per_tok),
+            );
+        let anc_geo = anc_batch
+            .saturating_mul(anc_tokens)
+            .saturating_mul(kv_per_tok)
+            .saturating_add(
+                anc_batch
+                    .saturating_mul(u128::from(self.geometry.image_tokens))
+                    .saturating_mul(vis_per_tok),
+            );
+
+        let anchor_peak = u128::from(self.peak_bytes);
+        let fixed_floor = self
+            .weights_bytes
+            .map(u128::from)
+            .unwrap_or(0)
+            .max(anchor_peak.saturating_sub(anc_geo));
+
+        let scaled = if req_geo >= anc_geo {
+            anchor_peak.saturating_add(req_geo - anc_geo)
+        } else {
+            anchor_peak
+                .saturating_sub(anc_geo - req_geo)
+                .max(fixed_floor)
+        };
+        Some(u64::try_from(scaled).unwrap_or(u64::MAX))
+    }
+
+    pub fn matches_anchor_geometry(&self, request: &OptimizedLlmVlmScaleRequest) -> bool {
+        self.geometry.prompt_tokens == request.prompt_tokens
+            && self.geometry.output_tokens == request.output_tokens
+            && self.geometry.image_tokens == request.image_tokens
+            && self.geometry.batch == request.batch
+    }
+}
+
+/// Resident, optimized, and optional interim anchors for one LLM / VLM model quant (`E1`, `D5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LlmVlmModelQuantAnchors<'a> {
+    pub resident: Option<&'a LlmVlmAnchor>,
+    pub optimized: Option<&'a LlmVlmAnchor>,
+    pub interim_source: Option<&'a LlmVlmAnchor>,
+}
+
+impl MemoryAnchorStore {
+    /// Two-anchor lookup for one LLM / VLM model quant (`SW-7421` / `MMA-5`, `E1`, `E7`).
+    ///
+    /// Never consults loader-closure digests or staleness (`E7`).
+    pub fn llm_vlm_anchors_for_model_quant(
+        &self,
+        key: &ModelQuantKey<'_>,
+    ) -> LlmVlmModelQuantAnchors<'_> {
+        let matches = |anchor: &LlmVlmAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+        };
+        let optimized = self
+            .llm_vlm_anchors
+            .iter()
+            .find(|anchor| matches(anchor) && anchor.anchor_role.is_optimized());
+        let resident = self
+            .llm_vlm_anchors
+            .iter()
+            .find(|anchor| matches(anchor) && anchor.anchor_role.is_resident());
+        let interim_source = self
+            .llm_vlm_anchors
+            .iter()
+            .find(|anchor| matches(anchor) && anchor.anchor_role == AnchorRole::Interim);
+        LlmVlmModelQuantAnchors {
+            resident,
+            optimized,
+            interim_source,
         }
     }
 }

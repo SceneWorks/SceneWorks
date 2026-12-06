@@ -100,6 +100,7 @@ fn store_of(
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
         exceeded_bounds: bounds,
     }
 }
@@ -116,6 +117,7 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
         training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
             id: "exceeded:bernini:mlx:bf16:base:base:fp:exc-0".to_owned(),
             model_id: "bernini".to_owned(),

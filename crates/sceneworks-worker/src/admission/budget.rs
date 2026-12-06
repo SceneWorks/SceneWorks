@@ -1446,6 +1446,11 @@ where
 pub(crate) async fn probe_candle_pre_guard_snapshot(
     gpu_id: &str,
 ) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    if crate::iris_training::worker_gpu_ids(gpu_id).is_empty() && cuda_vram_cap_gb().is_some() {
+        return CandleBackendBudget::cached_preflight(gpu_id.to_owned())
+            .probe_async(AdmissionPhase::Plan, "")
+            .await;
+    }
     probe_candle_multi_gpu_preflight_snapshot_with(gpu_id, |id| async move {
         CandleBackendBudget::cached_preflight(id)
             .probe_async(AdmissionPhase::Plan, "")
