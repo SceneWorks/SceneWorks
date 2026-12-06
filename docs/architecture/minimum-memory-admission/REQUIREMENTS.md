@@ -1,6 +1,6 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.5, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
+**Status:** draft 0.6, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
 CodeGraph yet; items are created only after Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -33,8 +33,9 @@ Standing rules this design keeps:
   runtime store and derivation code still follow the one-anchor design (§3.3). `AGENTS.md` states it only for a new model's
   fit matrix; PR #3618 rewrites that bullet as the general rule.
 - **No new refusals** (D8). The minimum never refuses a job that today's admission runs; such a job runs
-  and the user is warned it may run out of memory. The minimum only moves today's refusals earlier, before
-  any model file is touched.
+  and the user is warned it may run out of memory. Where today's refusal rule reads only catalog data, the
+  refusal moves in front of any model file; where it reads model files, the user is warned at submit and the
+  refusal stays where it is today (D12).
 - **No new memory gates** beyond this admission rule: no CI check, lint, coverage assertion or invariant
   that requires an anchor to exist.
 - **The runtime never demotes a stale measurement.** A pin bump or a changed loader closure changes nothing
@@ -56,7 +57,8 @@ Standing rules this design keeps:
 | **Equivalent measure** | A memory optimization that SW-F352 lets admission choose on its own because it keeps the requested output within a recorded quality bound (`FeatureClass::Equivalent`; `crates/sceneworks-core/src/admission/features.rs:155-173`). Tiled decode, chunked attention, staged residency and windowed transformer residency are examples. Recipe and diagnostic features are not. |
 | **Optimized composition** | Every equivalent measure the engine implements for the cell **today**, engaged at once. |
 | **Resident anchor** | A measured peak of the model quant with no memory optimization engaged (the `:resident` regime row). For an engine that stages every request (`enginesThatAlwaysStage` in `config/anchor-lane-default-strategy.json`; today MLX `minimax_h3_image`), its staged composition is the resident anchor. The Candle lane-default base row, which engages staged residency, is not the resident anchor. |
-| **Optimized anchor** | A measured peak of the model quant in its optimized composition. The store's `optimized` regime (`memory_calibration.rs:574-581`) is the slot for it. Where the engine implements no equivalent measure, one capture is both anchors. |
+| **Optimized anchor** | A measured peak of the model quant in its optimized composition. The store's `optimized` regime (`memory_calibration.rs:574-581`) is the slot for it. Where the engine implements no equivalent measure, one capture is both anchors. A speed feature that raises peak memory (E11) is left out of the optimized composition and engaged in the resident anchor. |
+| **Today's refusal rule** | Each lane's memory refusal decision as it is at `f9dd64cb4f`, with its own inputs (its constants, tables and estimates). It is kept unchanged as the only condition under which a memory refusal can happen (D8); the minimum never feeds it. |
 | **Minimum** | The memory the request needs in the cell's optimized composition at the request geometry. It is the least memory the job can run in. |
 | **Basis** | Where a minimum came from: `measured` (the optimized anchor at its own geometry), `anchor_derived` (scaled from an anchor), `floor` (a declared value kept from today's tables) or `none` (no minimum). These are `EvidenceBasis` values from SW-F352 (`admission/posture.rs:29-43`). |
 | **Capacity** | The most memory the machine could ever give a job: device VRAM total (Candle) or unified memory total (MLX), less the reserve SW-F352 already applies. |
@@ -223,7 +225,8 @@ LTX weights).
 
 Each decision lists the options and the recommendation the drafts carried. **Michael decided all eleven on
 2026-12-06:** the recommendation for D1–D6, D9 and D10; option (b) for D7; for D8 and D11 an answer outside
-the listed options, recorded under each. The requirements in §6 follow these decisions.
+the listed options, recorded under each. The requirements in §6 follow these decisions. **D12 is new in
+draft 0.6 and open**; §6 follows its recommendation until Michael decides.
 
 **D1 — Where the minimum lives.**
 - (a) *Recommended.* The checked-in anchor store `config/memory-anchors.json`. The store is packaged into the
@@ -320,6 +323,12 @@ today moves such a request to a lighter tier when the requested tier's estimate 
   down-tier only when the requested tier's minimum does not fit, as far as the request's quality floor.
   Tier stays the creative choice; memory is solved by compositions first.
 - (b) Keep today's down-tier order: lighter tier first, then compositions.
+- **Decided: (a)**, made precise in review round 3: down-tier only to an installed tier between the
+  request's quality floor and the requested tier whose minimum fits, and never below the tier today's
+  chooser would pick. Which tiers are installed is known only after resolution
+  (`image_jobs/memory.rs:257-275`), so the down-tier choice is made there, never before the source guard, and
+  never triggers a download of another tier. When no tier's minimum fits, D8 applies to the requested
+  tier.
 
 **D11 — Optimizations the engine does not implement yet.** For some lanes (for example LLM layer streaming,
 trainer block swap) the engine may lack an equivalent measure that would lower the minimum.
@@ -331,6 +340,19 @@ trainer block swap) the engine may lack an equivalent measure that would lower t
   of remeasuring a whole bunch of models, I want these running as fast and efficient as possible." E11 adds
   a survey of memory and speed optimizations; each one found becomes its own task in this feature, and the
   campaign measures after they land.
+
+**D12 — Lanes whose refusal rule reads model files.** (Raised by review round 3.) Today's refusal rule
+reads only catalog data for Iris training, the Qwen3.8 describer, Loop, SenseNova and SVD. For Candle and
+MLX image, and every video lane except SVD, it reads model files or the loaded model (E3 table). Under D8
+those lanes cannot refuse before the files are checked, so a machine that can never run a model still
+downloads it before today's refusal.
+- (a) *Recommended.* Warn, then keep today's refusal where it is. The API's submit warning (E4) reaches the
+  user before the job runs, so the user can cancel before any download. This is D8 as stated.
+- (b) Refuse before any file when the machine's **capacity** (not its live budget) is below a **measured**
+  minimum. It stops the download on a machine that measurement says can never run the request. It is a
+  new refusal wherever today's rule would have admitted, so it needs an exception to D8.
+- (c) Hold the job before its download and ask the user to confirm, showing the minimum and the download
+  size. No refusal, but a new step in the queue that waits on the user.
 
 ## 6. Requirements
 
@@ -410,39 +432,48 @@ catalog and the anchor store, and probes the live budget. Nothing is resolved, v
 evicted or loaded first. Reading a user's input image size for the request geometry is allowed; reading a
 model file is not.
 
-When the live budget is below the minimum, the worker also evaluates the lane's current memory decision for
-the request from the same data (anchor rows carry component bytes, so a lane whose estimate reads file sizes
-today can read them from the row):
+When the live budget is below the minimum, the worker refuses there only if today's refusal rule can be
+evaluated exactly, on the same inputs, before the source guard, and refuses. An approximation of that rule
+is not enough, because it could refuse a job today's rule admits. Otherwise the job continues with the
+out-of-memory warning (E5), and today's refusal rule runs where it runs today.
 
-- If the current decision refuses, the worker refuses there. This is today's refusal moved in front of the
-  source guard, not a new one. The check is an `AdmissionPhase::Plan` evaluation through
-  `AdmissionPipeline`, so the refusal is SW-F352's typed `AdmissionRefusal`.
-- If the current decision admits, the job continues and carries the out-of-memory warning (E5).
-- If the current decision cannot be evaluated without a model file, the job continues with the warning and
-  the lane's existing admission refuses later where it refuses today. Each lane item states which of its
-  requests take this path.
+| Lane | What today's refusal rule reads | Below the minimum, before the source guard |
+|---|---|---|
+| Iris training (worker and API) | Catalog and `IRIS_MEMORY_FLOORS_GIB` (`admission/training.rs:153`) | Refuse where the rule refuses |
+| Qwen3.8 describer, Loop, SenseNova | Catalog numbers | Refuse where the rule refuses |
+| SVD | The 18 GB constant (`fit_gate.rs:258`) | Refuse where the rule refuses |
+| Candle image | Catalog `predicted_peak_gb` (`vram_gate/budget.rs:142-161`), but installed tiers (`image_jobs/memory.rs:257-275`) and the shared selector's `LoadSpec` over the weights folder (`:433-442`, `:816-825`, `:887`) can turn a refusal into an admission | Warn; today's rule refuses after resolution |
+| MLX image | Safetensors sums, a text-encoder hash and the loaded contract (`image_jobs/memory.rs:186-195`; `mlx_fit_gate/residency.rs:288`, `:402-414`; `mlx_fit_gate/evidence.rs:617-636`) | Warn; today's rule refuses after the files |
+| Video other than SVD | The loaded generator and a post-load snapshot (`video_admission.rs:2370-2420`) | Warn; today's rule refuses after load |
+| Other describers and captioners, non-Iris training, audio, RefMod, utilities | Classified by each lane's item; a lane with no memory refusal today never refuses | As classified |
 
-For a request that did not pick an exact tier, the check uses the smallest minimum among the tiers D10
-allows.
+A refusal moved in front of the source guard compares with the budget at claim; today it compares with the
+budget after the download. Memory that other processes free during a long download is therefore not
+counted. This edge is accepted.
+
+The check is an `AdmissionPhase::Plan` evaluation through `AdmissionPipeline`, so a refusal is SW-F352's
+typed `AdmissionRefusal`.
 
 **Accept:**
-- A job below its minimum that today's admission refuses is refused with no source guard, download or
-  eviction call (stubs fail the test if called); the refusal names model, tier, backend, minimum, budget and
-  basis.
-- A job below its minimum that today's admission runs (for example on a fail-open video lane) runs and
-  carries the warning.
+- A job in a "refuse" row of the table, below its minimum and refused by today's rule, is refused with no
+  source guard, download or eviction call (stubs fail the test if called); the refusal names model, tier,
+  backend, minimum, budget and basis.
+- A job in a "warn" row below its minimum continues, carries the warning, and is refused or admitted later
+  exactly as today.
 
 ### E4 — The API warns at submit, before binding capture
 
 At submit, before binding capture, the API computes the same minimum and compares it with the **capacity**
 of the machine that will run the job, not with its live budget: a job queued behind another must not be
 flagged because another job is running now. On a co-located host the API reads capacity itself. For a
-remote worker it uses the capacity the worker last reported, and skips the comparison when none is known.
+remote worker it uses the largest memory total among the compatible workers' reports
+(`utilization.memory_total_mb`, `apps/rust-api/src/workers.rs:152-188`), as `host_capabilities` picks a
+worker, and skips the comparison when none is known.
 
 The API adds no memory refusal (D8). Today's submit-time refusals stay as they are: the geometry envelope
 (`apps/rust-api/src/generation.rs:617-632`) and Iris training admission (`admit_iris_training_api`). When the
-minimum exceeds capacity, the job is created and the submit response and the job record carry the warning
-(E5), so the app can show it before the job runs.
+minimum exceeds capacity, the job is created and the submit response and the job's warning field carry the
+warning (E5), so the app can show it before the job runs and the user can cancel it before any download.
 
 **Accept:** on a co-located host, a submit whose minimum exceeds capacity creates the job and returns the
 warning, and the minimum is computed before binding capture with no model file read; a submit whose minimum
@@ -454,21 +485,27 @@ fits capacity carries no warning.
 chooses the cheapest-cost composition that fits; if none of the lane's own candidates fits, admission
 selects the optimized composition.
 
-**Below the minimum**, admission refuses only where today's admission refuses the same request at the same
-budget (D8); otherwise the job runs in the optimized composition with an out-of-memory warning. The
+**Below the minimum**, a refusal happens only where today's refusal rule refuses the same request (D8), at
+the point E3's table names; otherwise the job runs in the optimized composition with the warning. The
 Run-phase recheck after loading follows the same rule.
 
-**The warning.** The job's memory stamp (`advanced.memoryStrategy`, one writer per SW-F352 ADM-5) records
-the minimum, its basis, the selected composition and, when it applies, the warning: the minimum, the
-capacity or live budget it was compared with, and the phase (submit, claim or Run). The app shows the
-warning on the submit response and on the job in the queue and in the job detail. It says the job may run
-out of memory and, on a Mac, may slow or freeze the machine. A request with no minimum (D3) carries no
-warning.
+**Replay pins.** A request with an exact-replay rung pin (`advanced.memoryStrategy` bound as
+`exact_replay_memory_pin`, `image_request.rs:650-656`) keeps today's behaviour: the pinned rung runs or is
+refused with `replay_unavailable`. Admission never switches its composition.
+
+**The warning.** It is a field of the job record, outside the payload, so it is neither a request input
+nor stripped with the payload (`apps/web/src/pageJobState.js:8-15`). It holds the minimum, its basis, the
+capacity or live budget it was compared with, and the phase (submit, claim or Run). The API writes it at
+submit (E4); the worker updates it at claim and Run. The worker's memory stamp (`advanced.memoryStrategy`,
+one writer per SW-F352 ADM-5) still records the minimum, its basis and the selected composition, and only
+the worker writes it. The app shows the warning in the submit result and on the job card, in the full and
+simple interfaces. It says the job may run out of memory and, on a Mac, may slow or freeze the machine. A
+request with no minimum (D3) carries no warning.
 
 **Accept:** for one cell per job kind:
 - a live budget one byte above the minimum is admitted with the optimized composition and no warning;
-- one byte below, on a request today's admission runs, the job runs and the app shows the warning;
-- one byte below, on a request today's admission refuses, the job is refused.
+- one byte below, on a request today's rule admits, the job runs and its job card shows the warning;
+- one byte below, on a request today's rule refuses, the job is refused at the point E3 names.
 
 ### E6 — Every lane can run the optimized composition
 
@@ -499,8 +536,11 @@ revision changes, its file set changes, or a file's content changes as detected 
 - Download completion writes the record for the files it verified, after the rename into place.
 - Model import writes the record for the hashes it computed.
 - Windows volumes with no change time are recorded under D6.
-- The `VerifiedSourceCache` match drops ctime (D7): a chmod or a new hard link no longer forces a re-hash.
-  The stamp still records ctime, so the other users below are unaffected.
+- `VerifiedSourceCache` drops ctime (D7) from every stamp comparison it makes: the record lookup
+  (`verified_source_cache.rs:188-193`) and the before- and after-read checks in `record_hashed`,
+  `attest_recorded` and `record_verified_stamp` (`:302-345`). A chmod or a new hard link no longer forces a
+  re-hash. `attest_recorded` passes the recorded digest to the loader seal, so the risk D7 accepts reaches
+  loader seals too. The stamp still records ctime, so the other users below are unaffected.
 - A file with a future modification time is recorded. A later write sets the modification time to the
   current time, which differs from the recorded future time, so an ordinary change is still detected. A
   rewrite that restores the same future time is not detected, the risk D7 accepts.
@@ -539,8 +579,12 @@ captured.
 - No request admitted today is refused (D8): ADM-7 holds with no exception class.
 - A cell with basis `floor` (the Iris declared adapter rows, the Qwen3.8 batch describe floor) keeps that
   value as its minimum until the campaign measures it.
+- The constants and tables today's refusal rule reads (the SVD 18 GB constant, `IRIS_MEMORY_FLOORS_GIB`,
+  the Qwen3.8 floor, the Mochi on-disk read, the lane estimates) stay, as inputs of that rule only. The
+  minimum replaces them everywhere else. Measuring a model never changes what today's rule refuses.
 
-**Accept:** the decision-diff shows no new refusal.
+**Accept:** the decision-diff shows no new refusal, both on the starting store and after the store is
+regenerated from the campaign's captures.
 
 ### E11 — Missing memory and speed optimizations are found and implemented before the campaign
 
@@ -548,24 +592,29 @@ Before the campaign, every engine lane in §4 is surveyed for memory and speed o
 lacks (D11). The survey compares each lane with what other lanes and backends in SceneWorks and inference
 already implement, and with established techniques for its job kind (for example layer streaming and
 speculative decoding for LLMs, block swap and activation checkpointing for trainers, fused or chunked
-attention kernels, tiled decode). Each optimization found becomes its own task in this feature, in the
-repository it changes (inference work on a mirrored feature branch, with the pin bump in the terminal item),
-and is implemented in this feature.
+attention kernels, tiled decode). A **finding** is a missing optimization with its expected memory or speed
+effect and the source of that expectation (an implementation elsewhere, a paper, or a timing probe). Each
+finding becomes its own task in this feature, in the repository it changes, and is implemented in this
+feature. Timing probes run on the CI runners through an explicit workflow, never on Michael's dev Mac
+without a loan.
 
 - A memory optimization that keeps the output within SW-F352's recorded quality bound is an equivalent
   measure: it joins the optimized composition, so the campaign measures it.
-- An optimization that changes the output beyond that bound is not chosen by admission. Its task lists the
-  effect, and Michael decides whether it ships as a user option, because tier and quality are creative
-  choices.
-- A speed optimization that keeps output equivalent is on by default.
+- A speed optimization that keeps output equivalent is on by default. If it raises peak memory (for example
+  a speculative-decoding draft model), it is a rung admission can drop: it is engaged in the resident
+  anchor, left out of the optimized composition, and turned on only when the budget covers it, so it never
+  causes an out-of-memory run that would not happen today.
+- An optimization that changes the output beyond the recorded quality bound is not chosen by admission.
+  Its task asks Michael whether it ships as a user option, because tier and quality are creative choices; a
+  declined one is closed with his decision.
 
-**Accept:** the survey's findings table lists, per lane, what was checked and what was found, and links each
-finding to its task; every such task is complete before the campaign starts.
+**Accept:** the survey's findings table lists, per lane, what was checked and what was found, with each
+finding's effect, source and task.
 
-## 7. Feature acceptance tests
+## 7. Feature acceptance tests## 7. Feature acceptance tests
 
-1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, a job below its minimum that today's
-   admission refuses is refused within one second of claim, with no download, no file verification and no
+1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, an Iris training job below its
+   minimum that today's rule refuses is refused within one second of claim, with no download, no file verification and no
    eviction in the job log; the same submit on the co-located desktop API is accepted with the warning,
    computed before binding capture. The
    small-machine emulation caps (`SCENEWORKS_CUDA_VRAM_CAP_GB`, `SCENEWORKS_MLX_MEMORY_CAP_GB`,
@@ -576,8 +625,8 @@ finding to its task; every such task is complete before the campaign starts.
    no hashing. Repeated after moving the model folder.
 4. **AT4, coverage.** The final matrix shows both measured anchors for every shipped model quant in §4 (E9).
 5. **AT5, no new refusals.** The decision-diff over the public cells shows no request newly refused.
-6. **AT6, warn below the minimum.** A job below its minimum on a lane that admits it today runs, and the app
-   shows the out-of-memory warning on submit, in the queue and in the job detail.
+6. **AT6, warn below the minimum.** A video job below its minimum on a lane that admits it today runs, and
+   the app shows the out-of-memory warning in the submit result and on the job card.
 7. **AT7, optimizations landed.** Every task the E11 survey created is complete, and the campaign's captures
    were taken at the pin that contains them.
 
