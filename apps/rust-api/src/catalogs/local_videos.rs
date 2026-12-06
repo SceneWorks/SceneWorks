@@ -405,6 +405,7 @@ fn scan(
     cancellation: &CancellationToken,
 ) -> Result<(), CatalogError> {
     require_disjoint_catalog_paths(catalog.root(), source)?;
+    require_disjoint_catalog_paths(config_root, source)?;
     let prior = previous_shots(catalog)?;
     let mut by_source: HashMap<&str, Vec<&CatalogRecord>> = HashMap::new();
     for record in &prior {
@@ -681,8 +682,9 @@ mod tests {
     async fn scanning_rejects_scratch_inside_the_read_only_source() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("source");
+        std::fs::create_dir_all(root.join("in-source")).unwrap();
+        let root = root.canonicalize().unwrap();
         let forbidden = root.join("in-source");
-        std::fs::create_dir_all(&forbidden).unwrap();
         std::fs::write(root.join("source.mp4"), b"does not need to be decoded").unwrap();
         let catalog_root = temp.path().join("catalog");
         let mut catalog = Catalog::create(catalog_root, "Local shots".to_owned()).unwrap();
@@ -694,7 +696,10 @@ mod tests {
             &mut CatalogProcessingProgress::default(),
             &CancellationToken::new(),
         );
-        assert!(matches!(result, Err(CatalogError::SourceOverlap)));
+        assert!(
+            matches!(result, Err(CatalogError::SourceOverlap)),
+            "{result:?}"
+        );
         assert_eq!(std::fs::read_dir(&forbidden).unwrap().count(), 0);
         assert_eq!(
             std::fs::read(root.join("source.mp4")).unwrap(),
