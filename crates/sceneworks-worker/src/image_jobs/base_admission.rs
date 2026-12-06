@@ -691,6 +691,7 @@ mod tests {
 
     #[test]
     fn cached_admission_hands_reclaimable_weights_to_cache_residency_owner() {
+        let _residency_guard = crate::admission::budget::cached_residency_test_lock();
         // SW-7060 / LANE-3: cold floor admission no longer mutates the process-global reclaimable
         // pool directly before the generator load succeeds. Instead, it exposes exact weight bytes
         // (`reclaimable_weight_bytes`, headroom excluded) to `generator_cache`, which records

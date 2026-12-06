@@ -393,7 +393,9 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         attach_manifest_text_encoder(unattached_strategy_spec, memory_provider, request, settings)?;
     let strategy_spec = attached_strategy_spec.into_load_spec();
     let mut generation_memory = gen_core::GenerationMemory::default();
-    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+    // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+    // resident generator, so bypass the 1s `nvidia-smi` heartbeat cache.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
         .await
         .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(

@@ -448,7 +448,10 @@ pub(super) async fn generate_candle_krea_edit_stream(
         Some(references.len()),
     );
 
-    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+    // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+    // resident generator and cleared `reclaimable_pool_gb` to `0`, so bypass the 1s `nvidia-smi`
+    // heartbeat cache to observe the actual reclaimed free VRAM.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
         .await
         .ok();
     let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);

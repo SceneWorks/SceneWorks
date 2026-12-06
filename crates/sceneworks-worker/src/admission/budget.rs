@@ -355,24 +355,49 @@ pub(crate) fn reclaimable_pool_store() -> &'static Mutex<std::collections::HashM
     STORE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-static CACHED_GENERATOR_RESIDENCY_HIGH_WATER_BYTES: AtomicU64 = AtomicU64::new(0);
+static CACHED_GENERATOR_RESIDENCY_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// Record observed resident bytes for a generator owned by `generator_cache` as a monotonic
-/// process-wide high-water mark (`SW-7060` / `LANE-3`).
+/// Record exact current resident bytes for the single generator owned by `generator_cache`
+/// (`SW-7060` / `LANE-3`).
 ///
 /// Replaces manual per-lane `note_loaded_peak` bookkeeping in `image_jobs/*`: every cached
-/// generator load or in-place reconfiguration updates this residency owner automatically.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+/// generator load or in-place reconfiguration stores the exact current resident footprint (never a
+/// monotonic high-water), and every cache eviction/discard resets this value to `0` so admission
+/// never credits phantom VRAM from an already-evicted model.
 pub(crate) fn record_cached_generator_residency_bytes(bytes: u64) {
-    if bytes > 0 {
-        CACHED_GENERATOR_RESIDENCY_HIGH_WATER_BYTES.fetch_max(bytes, Ordering::Relaxed);
+    CACHED_GENERATOR_RESIDENCY_BYTES.store(bytes, Ordering::Relaxed);
+}
+
+/// Process-wide current resident bytes observed by `generator_cache` (`0` when no cached
+/// generator is resident).
+pub(crate) fn cached_generator_residency_bytes() -> u64 {
+    CACHED_GENERATOR_RESIDENCY_BYTES.load(Ordering::Relaxed)
+}
+
+/// Test synchronization guard for tests that inspect or mutate the process-wide cached generator
+/// residency / reclaimable pool (`SW-7060`). Resets `CACHED_GENERATOR_RESIDENCY_BYTES` to `0` on
+/// drop so parallel tests never observe stale cached residency.
+#[cfg(test)]
+pub(crate) struct CachedResidencyTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for CachedResidencyTestGuard {
+    fn drop(&mut self) {
+        record_cached_generator_residency_bytes(0);
     }
 }
 
-/// Process-wide high-water resident bytes observed by `generator_cache` (`0` before any cached
-/// generator has loaded).
-pub(crate) fn cached_generator_residency_high_water_bytes() -> u64 {
-    CACHED_GENERATOR_RESIDENCY_HIGH_WATER_BYTES.load(Ordering::Relaxed)
+#[cfg(test)]
+pub(crate) fn cached_residency_test_lock() -> CachedResidencyTestGuard {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let guard = LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    record_cached_generator_residency_bytes(0);
+    CachedResidencyTestGuard { _lock: guard }
 }
 
 /// Record the peak VRAM (GiB) an admitted load will occupy on `gpu_id`, as a monotonic high-water.
@@ -393,7 +418,7 @@ pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
     }
 }
 
-/// Pure helper combining any per-GPU recorded pool (GiB) with the cache-owned resident high-water.
+/// Pure helper combining any per-GPU recorded pool (GiB) with the cache-owned current residency.
 pub(crate) fn reclaimable_pool_gb_with_cached_bytes(gpu_id: &str, cached_bytes: u64) -> f64 {
     let per_gpu = reclaimable_pool_store()
         .lock()
@@ -405,9 +430,9 @@ pub(crate) fn reclaimable_pool_gb_with_cached_bytes(gpu_id: &str, cached_bytes: 
     per_gpu.max(cached_gb)
 }
 
-/// Reclaimable in-process VRAM pool (GiB) recorded for `gpu_id` (`0.0` on cold start).
+/// Reclaimable in-process VRAM pool (GiB) recorded for `gpu_id` (`0.0` on cold start or empty cache).
 pub(crate) fn reclaimable_pool_gb(gpu_id: &str) -> f64 {
-    reclaimable_pool_gb_with_cached_bytes(gpu_id, cached_generator_residency_high_water_bytes())
+    reclaimable_pool_gb_with_cached_bytes(gpu_id, cached_generator_residency_bytes())
 }
 
 /// Reclaimable in-process VRAM pool in exact bytes for `gpu_id`.
@@ -539,6 +564,10 @@ where
         evict,
     )
     .await?;
+    if outcome.evicted {
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        crate::gpu::invalidate_gpu_utilization_cache(gpu_id).await;
+    }
     if outcome.reclaimed_bytes > 0 {
         tracing::info!(
             gpu_id,
@@ -1381,6 +1410,33 @@ pub(crate) async fn probe_candle_vram_budget(
         None,
         cuda_vram_cap_gb(),
         CandleProbeMode::CachedNvidiaSmiPreflight,
+        gpu_id,
+    )
+}
+
+/// Async fresh post-eviction Candle/CUDA VRAM budget bypassing the 1-second `nvidia-smi`
+/// heartbeat cache, with `SCENEWORKS_CUDA_VRAM_CAP_GB` applied once (`SW-7060`).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn probe_candle_vram_budget_fresh(
+    gpu_id: &str,
+) -> Result<VramBudget, BudgetUnavailable> {
+    let raw = crate::gpu::nvidia_vram_budget_gb_fresh(gpu_id).await;
+    resolve_emulated_vram_budget(
+        raw,
+        cuda_vram_cap_gb(),
+        CandleProbeMode::FreshBlockingNvidiaSmi,
+        gpu_id,
+    )
+}
+
+#[cfg(all(not(all(not(target_os = "macos"), feature = "backend-candle")), test))]
+pub(crate) async fn probe_candle_vram_budget_fresh(
+    gpu_id: &str,
+) -> Result<VramBudget, BudgetUnavailable> {
+    resolve_emulated_vram_budget(
+        None,
+        cuda_vram_cap_gb(),
+        CandleProbeMode::FreshBlockingNvidiaSmi,
         gpu_id,
     )
 }

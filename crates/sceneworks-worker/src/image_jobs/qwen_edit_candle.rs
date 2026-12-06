@@ -824,6 +824,33 @@ async fn ensure_qwen_lightning_lora_cached(
     Ok(path)
 }
 
+/// Flat telemetry recorded on candle Qwen-Image-Edit assets (`SW-7060`, sc-13534): wraps the
+/// shared [`super::sampling::edit_raw_settings`] builder and stamps `quantTier` from the resolved
+/// tier directory so production and tests share one definition.
+fn qwen_edit_candle_raw_settings(
+    request: &ImageRequest,
+    repo: &str,
+    resolved_dir: &Path,
+    steps: u32,
+    guidance: f32,
+    reference_count: usize,
+) -> JsonObject {
+    let mut raw_settings = super::sampling::edit_raw_settings(
+        request,
+        repo,
+        steps,
+        Some(guidance),
+        None,
+        QWEN_EDIT_CANDLE_ENGINE,
+        Some(reference_count),
+    );
+    // sc-13534: record the resolved tier that actually loaded.
+    if let Some(tier) = tier_key_from_resolved_dir(resolved_dir) {
+        raw_settings.insert("quantTier".to_owned(), Value::String(tier.to_owned()));
+    }
+    raw_settings
+}
+
 /// Real candle Qwen-Image-Edit generation: resolve the source + base on the async side, then load
 /// `QwenEdit` once + generate each image on the blocking thread. The provider condition-resizes the
 /// reference internally, so the source is passed as-is (no render-size pre-fit). `request.count` edits
@@ -893,19 +920,8 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     } else {
         references.len()
     };
-    let mut raw_settings = super::sampling::edit_raw_settings(
-        request,
-        &repo,
-        steps,
-        Some(guidance),
-        None,
-        QWEN_EDIT_CANDLE_ENGINE,
-        Some(reference_count),
-    );
-    // sc-13534: record the resolved tier that actually loaded.
-    if let Some(tier) = tier_key_from_resolved_dir(&qwen_base) {
-        raw_settings.insert("quantTier".to_owned(), Value::String(tier.to_owned()));
-    }
+    let mut raw_settings =
+        qwen_edit_candle_raw_settings(request, &repo, &qwen_base, steps, guidance, reference_count);
     // Record the Lightning recipe for telemetry / A-B parity (matches the MLX `distillLora` key format).
     if lightning {
         raw_settings.insert("sampler".to_owned(), Value::String("lightning".to_owned()));

@@ -412,21 +412,11 @@ fn image_operation_conditioning(operation: &str) -> &'static [&'static str] {
     }
 }
 
-/// A Candle request that lands on a bespoke production lane is served by that lane only when its
-/// promoted backing route (where applicable) is still present in the candidate `sga.capabilities/2`
-/// export (`PIPE-18` / `SW-7060`).
-fn candle_bespoke_lane(engine: &Engine, job: &JobSnapshot) -> Option<String> {
-    use super::candle::{image_job_candle_lane, CandleImageLane};
-    let lane = image_job_candle_lane(job)?;
-    if matches!(lane, CandleImageLane::TextToImage) {
-        return None;
-    }
-    let model = job
-        .payload
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let backing_route = match lane {
+/// The promoted `sga.capabilities/2` route backing a Candle bespoke image lane, when one exists
+/// (`PIPE-18` / `SW-7060`).
+fn candle_bespoke_backing_route(lane: super::candle::CandleImageLane, model: &str) -> Option<&str> {
+    use super::candle::CandleImageLane;
+    match lane {
         CandleImageLane::Pulid => Some("pulid_flux"),
         CandleImageLane::InstantId => Some("instantid"),
         CandleImageLane::Flux1Control => Some("flux1_dev_control"),
@@ -440,6 +430,11 @@ fn candle_bespoke_lane(engine: &Engine, job: &JobSnapshot) -> Option<String> {
             "flux2_dev_edit"
         } else {
             "flux2_klein_9b_edit"
+        }),
+        CandleImageLane::KreaEdit => Some(if model == "krea_2_turbo" {
+            "krea_2_turbo_edit"
+        } else {
+            "krea_2_edit"
         }),
         CandleImageLane::SdxlControl => Some("sdxl_control"),
         CandleImageLane::SdxlEdit => Some("sdxl_edit"),
@@ -458,12 +453,89 @@ fn candle_bespoke_lane(engine: &Engine, job: &JobSnapshot) -> Option<String> {
         {
             Some(model)
         }
+        CandleImageLane::QwenEdit => Some("qwen_image_edit"),
         _ => None,
-    };
-    if let Some(route_id) = backing_route {
+    }
+}
+
+/// A Candle request that lands on a bespoke production lane is served by that lane only when its
+/// promoted backing route (where applicable) is still present in the candidate `sga.capabilities/2`
+/// export (`PIPE-18` / `SW-7060`).
+fn candle_bespoke_lane(engine: &Engine, job: &JobSnapshot) -> Option<String> {
+    use super::candle::{image_job_candle_lane, CandleImageLane};
+    let lane = image_job_candle_lane(job)?;
+    if matches!(lane, CandleImageLane::TextToImage) {
+        return None;
+    }
+    let model = job
+        .payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let Some(route_id) = candle_bespoke_backing_route(lane, model) {
         engine.route(route_id)?;
     }
     Some(format!("{lane:?}"))
+}
+
+/// The promoted `sga.capabilities/2` route backing an MLX bespoke control/edit lane, when one
+/// exists (`PIPE-18` / `SW-7060`).
+fn mlx_bespoke_backing_route(id: &str, mode: &str) -> Option<&'static str> {
+    match (id, mode) {
+        ("flux_dev", "control") => Some("flux1_dev_control"),
+        ("flux2_dev", "control") => Some("flux2_dev_control"),
+        ("flux2_dev", "edit_image" | "multiReference" | "character_image") => {
+            Some("flux2_dev_edit")
+        }
+        (
+            "flux2_klein_9b" | "flux2_klein_9b_true_v2",
+            "edit_image" | "multiReference" | "character_image",
+        ) => Some("flux2_klein_9b_edit"),
+        ("flux2_klein_9b_kv", "edit_image" | "multiReference" | "character_image") => {
+            Some("flux2_klein_9b_kv_edit")
+        }
+        ("krea_2_raw", "edit_image" | "multiReference") => Some("krea_2_edit"),
+        ("krea_2_turbo", "control") => Some("krea_2_turbo_control"),
+        ("krea_2_turbo", "edit_image" | "multiReference") => Some("krea_2_turbo_edit"),
+        ("qwen_image", "control") => Some("qwen_image_control"),
+        (
+            "qwen_image_edit"
+            | "qwen_image_edit_2509"
+            | "qwen_image_edit_2511"
+            | "qwen_image_edit_2511_lightning",
+            _,
+        ) => Some("qwen_image_edit"),
+        ("z_image", "control") => Some("z_image_control"),
+        ("z_image_turbo", "control") => Some("z_image_turbo_control"),
+        _ => None,
+    }
+}
+
+/// An MLX request that lands on a bespoke control/edit lane is served by that lane only when its
+/// promoted backing route (where applicable) is still present in the candidate `sga.capabilities/2`
+/// export (`PIPE-18` / `SW-7060`).
+fn mlx_bespoke_lane(
+    spec: &ModelSpec,
+    engine: &Engine,
+    mode: &str,
+    job: &JobSnapshot,
+) -> Option<String> {
+    let id = spec.product.id.as_str();
+    let carrier = job.payload.contains_key("referenceAssetId")
+        || job.payload.contains_key("referenceAssetIds")
+        || job.payload.contains_key("sourceAssetId")
+        || job.payload.contains_key("advanced");
+    let strict_control = mode != "control"
+        || ui(spec, "controlModes")
+            .and_then(Value::as_array)
+            .is_some_and(|modes| modes.iter().any(|m| m == "pose"));
+    if !(carrier && strict_control) {
+        return None;
+    }
+    if let Some(route_id) = mlx_bespoke_backing_route(id, mode) {
+        engine.route(route_id)?;
+    }
+    Some("MlxBespoke".to_owned())
 }
 
 fn conditioning_meaning(spec: &ModelSpec, mode: &str) -> &'static str {
@@ -836,16 +908,30 @@ fn bind_image(
     if !engine.claims(job) {
         return Binding::none(expected, Some(request_json(job)));
     }
-    let registered = mapped.is_some_and(|route| {
-        let kinds = Engine::conditioning(route);
-        let required: &[&str] = if axis == "conditioning" {
-            &[]
-        } else {
-            image_operation_conditioning(mode)
-        };
-        let shape_ok = axis != "conditioning" || kinds.contains(mode);
-        shape_ok && (required.is_empty() || required.iter().any(|kind| kinds.contains(kind)))
-    });
+    // When production dispatches this cell to a distinct promoted bespoke route (e.g.
+    // `krea_2_raw` `edit_image` -> `krea_2_edit`, `flux2_dev` `edit_image` -> `flux2_dev_edit`,
+    // `sdxl` `edit_image` -> `sdxl_edit`), never let the base txt2img `mapped` route mask a
+    // removed bespoke route (`PIPE-18` / `SW-7060`).
+    let dedicated_bespoke_route = if engine.backend == "candle" {
+        super::candle::image_job_candle_lane(job)
+            .filter(|lane| !matches!(lane, super::candle::CandleImageLane::TextToImage))
+            .and_then(|lane| candle_bespoke_backing_route(lane, id))
+    } else {
+        mlx_bespoke_backing_route(id, mode)
+    };
+    let routed_to_different_bespoke = dedicated_bespoke_route
+        .is_some_and(|route_id| mapped.is_none_or(|route| route.route_id != route_id));
+    let registered = !routed_to_different_bespoke
+        && mapped.is_some_and(|route| {
+            let kinds = Engine::conditioning(route);
+            let required: &[&str] = if axis == "conditioning" {
+                &[]
+            } else {
+                image_operation_conditioning(mode)
+            };
+            let shape_ok = axis != "conditioning" || kinds.contains(mode);
+            shape_ok && (required.is_empty() || required.iter().any(|kind| kinds.contains(kind)))
+        });
     if registered {
         return Binding {
             providers: expected.clone(),
@@ -870,15 +956,7 @@ fn bind_image(
     let bespoke = if engine.backend == "candle" {
         candle_bespoke_lane(engine, job)
     } else {
-        let carrier = job.payload.contains_key("referenceAssetId")
-            || job.payload.contains_key("referenceAssetIds")
-            || job.payload.contains_key("sourceAssetId")
-            || job.payload.contains_key("advanced");
-        let strict_control = mode != "control"
-            || ui(spec, "controlModes")
-                .and_then(Value::as_array)
-                .is_some_and(|modes| modes.iter().any(|m| m == "pose"));
-        (carrier && strict_control).then(|| "MlxBespoke".to_owned())
+        mlx_bespoke_lane(spec, engine, mode, job)
     };
     match bespoke {
         Some(lane) => Binding {
@@ -1605,9 +1683,10 @@ mod tests {
 
     #[test]
     fn removing_shipping_bespoke_image_route_from_export_fails_reconciliation() {
-        // PIPE-18 / B1 discriminating negative test (SW-7060): removing a shipping bespoke image
-        // route (`pulid_flux` on MLX, `qwen_image_edit_2511` on Candle) from the candidate export
-        // must fail reconciliation by surfacing those cells in `report.missing`.
+        // PIPE-18 / B1 discriminating negative test (SW-7060): removing any shipping bespoke image
+        // route (direct-dispatch identity routes, MLX bespoke control/edit routes, or Candle
+        // bespoke IP-Adapter / KreaEdit routes) from the candidate export must fail reconciliation
+        // closed by surfacing the affected cells in `report.missing`.
         let strip_route = |src: &str, route_id: &str| {
             let mut value: Value = serde_json::from_str(src).unwrap();
             assert!(
@@ -1656,6 +1735,77 @@ mod tests {
             "removing flux1_dev_ip_adapter from candle-cuda export must fail reconciliation: {:?}",
             without_candle_flux_ip.missing
         );
+
+        // Candle KreaEdit routes must fail closed when stripped from candle-cuda export.
+        for (route_id, expected_cell) in [
+            ("krea_2_edit", "cuda/candle/krea_2_raw/operation/edit_image"),
+            (
+                "krea_2_turbo_edit",
+                "cuda/candle/krea_2_turbo/operation/edit_image",
+            ),
+        ] {
+            let report =
+                reconcile(MACOS_MLX_JSON, &strip_route(CANDLE_CUDA_JSON, route_id)).unwrap();
+            assert!(
+                report.missing.iter().any(|cell| cell == expected_cell),
+                "removing {route_id} from candle-cuda export must fail reconciliation for \
+                 {expected_cell}: {:?}",
+                report.missing
+            );
+        }
+
+        // Every shipping MLX bespoke control/edit route must fail closed when stripped from
+        // macos-mlx export (never masked behind an unconditional `MlxBespoke` fallback).
+        for (route_id, expected_prefix) in [
+            (
+                "flux1_dev_control",
+                "macos/mlx/flux_dev/conditioning/control",
+            ),
+            (
+                "flux2_dev_control",
+                "macos/mlx/flux2_dev/conditioning/control",
+            ),
+            ("flux2_dev_edit", "macos/mlx/flux2_dev/operation/edit_image"),
+            (
+                "flux2_klein_9b_edit",
+                "macos/mlx/flux2_klein_9b/operation/edit_image",
+            ),
+            (
+                "flux2_klein_9b_kv_edit",
+                "macos/mlx/flux2_klein_9b_kv/operation/edit_image",
+            ),
+            ("krea_2_edit", "macos/mlx/krea_2_raw/operation/edit_image"),
+            (
+                "krea_2_turbo_edit",
+                "macos/mlx/krea_2_turbo/operation/edit_image",
+            ),
+            (
+                "krea_2_turbo_control",
+                "macos/mlx/krea_2_turbo/conditioning/control",
+            ),
+            (
+                "qwen_image_control",
+                "macos/mlx/qwen_image/conditioning/control",
+            ),
+            ("qwen_image_edit", "macos/mlx/qwen_image_edit_2511/"),
+            ("z_image_control", "macos/mlx/z_image/conditioning/control"),
+            (
+                "z_image_turbo_control",
+                "macos/mlx/z_image_turbo/conditioning/control",
+            ),
+        ] {
+            let report =
+                reconcile(&strip_route(MACOS_MLX_JSON, route_id), CANDLE_CUDA_JSON).unwrap();
+            assert!(
+                report
+                    .missing
+                    .iter()
+                    .any(|cell| cell.starts_with(expected_prefix)),
+                "removing {route_id} from macos-mlx export must fail reconciliation for \
+                 {expected_prefix}: {:?}",
+                report.missing
+            );
+        }
     }
 
     #[test]

@@ -2155,6 +2155,7 @@ fn sw7053_candle_budget_helpers_preserve_cap_clipping_host_separation_and_typed_
     assert!((back.free_gb - 14.0).abs() < 1e-6);
     assert!((retained_credit_gb(Some(raw_vram), 20.0) - 16.0).abs() < 1e-6);
 
+    let _residency_guard = super::budget::cached_residency_test_lock();
     let unique_gpu = "sw7053-test-gpu-unique";
     note_loaded_peak(unique_gpu, 11.5);
     note_loaded_peak(unique_gpu, 9.0);
@@ -2343,24 +2344,40 @@ fn sw7053_probe_with_evict_reclaim_runs_evict_once_only_when_reclaim_improves_de
 #[test]
 fn sw7060_candle_vram_evict_reclaim_and_cache_owned_residency_pool() {
     use super::budget::{
-        probe_candle_vram_with_evict_reclaim, reclaimable_pool_gb_with_cached_bytes,
-        BYTES_PER_GIB_U64,
+        cached_generator_residency_bytes, cached_residency_test_lock,
+        probe_candle_vram_budget_fresh, probe_candle_vram_with_evict_reclaim, reclaimable_pool_gb,
+        record_cached_generator_residency_bytes, BYTES_PER_GIB_U64,
     };
     use crate::fit_gate::VramBudget;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    // Cache-owned residency bytes fold into the reclaimable pool without manual note_loaded_peak.
-    let fresh_gpu = "sw7060-fresh-cache-owned-gpu";
-    assert_eq!(reclaimable_pool_gb_with_cached_bytes(fresh_gpu, 0), 0.0);
-    assert!(
-        (reclaimable_pool_gb_with_cached_bytes(fresh_gpu, 12 * BYTES_PER_GIB_U64) - 12.0).abs()
-            < 1e-6
-    );
+    let _residency_guard = cached_residency_test_lock();
 
-    // probe_candle_vram_with_evict_reclaim evicts once only when reclaiming improves the decision.
+    // Exact current-resident tracking (never monotonic high-water):
+    // Cold (0) -> load Large (24 GiB) -> replace with Small (6 GiB) -> evict (0).
+    let fresh_gpu = "sw7060-fresh-cache-owned-gpu";
+    assert_eq!(cached_generator_residency_bytes(), 0);
+    assert_eq!(reclaimable_pool_gb(fresh_gpu), 0.0);
+
+    record_cached_generator_residency_bytes(24 * BYTES_PER_GIB_U64);
+    assert_eq!(cached_generator_residency_bytes(), 24 * BYTES_PER_GIB_U64);
+    assert!((reclaimable_pool_gb(fresh_gpu) - 24.0).abs() < 1e-6);
+
+    // Replacing a Large resident with a Small resident lowers reclaimable VRAM immediately.
+    record_cached_generator_residency_bytes(6 * BYTES_PER_GIB_U64);
+    assert_eq!(cached_generator_residency_bytes(), 6 * BYTES_PER_GIB_U64);
+    assert!((reclaimable_pool_gb(fresh_gpu) - 6.0).abs() < 1e-6);
+
+    // Eviction resets to 0 so admission never credits phantom VRAM from an evicted model.
+    record_cached_generator_residency_bytes(0);
+    assert_eq!(cached_generator_residency_bytes(), 0);
+    assert_eq!(reclaimable_pool_gb(fresh_gpu), 0.0);
+
+    // probe_candle_vram_with_evict_reclaim evicts once only when reclaiming improves the decision,
+    // and once eviction clears the residency pool, a follow-up check sees zero phantom credit.
     let gpu_with_pool = "sw7060-evict-reclaim-gpu";
-    super::budget::note_loaded_peak(gpu_with_pool, 10.0);
+    record_cached_generator_residency_bytes(10 * BYTES_PER_GIB_U64);
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let evictions = Arc::new(AtomicUsize::new(0));
     let evictions_c = evictions.clone();
@@ -2376,6 +2393,7 @@ fn sw7060_candle_vram_evict_reclaim_and_cache_owned_residency_pool() {
             |before, after| !*before && *after,
             move || {
                 evictions_c.fetch_add(1, Ordering::SeqCst);
+                record_cached_generator_residency_bytes(0);
                 async { Ok(true) }
             },
         ))
@@ -2383,6 +2401,14 @@ fn sw7060_candle_vram_evict_reclaim_and_cache_owned_residency_pool() {
     assert!(admitted);
     assert_eq!(evictions.load(Ordering::SeqCst), 1);
     assert!(resolved.expect("resolved budget").free_gb >= 14.0);
+    assert_eq!(
+        reclaimable_pool_gb(gpu_with_pool),
+        0.0,
+        "after eviction clears residency, no phantom reclaimable pool remains"
+    );
+
+    // Exercise the fresh post-evict probe helper under test compilation as well.
+    let _ = rt.block_on(probe_candle_vram_budget_fresh(gpu_with_pool));
 }
 
 #[cfg(target_os = "macos")]

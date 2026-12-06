@@ -709,14 +709,25 @@ const GPU_UTILIZATION_CACHE_AGE: Duration = Duration::from_secs(1);
 type GpuUtilizationCache =
     tokio::sync::Mutex<HashMap<String, (Instant, Option<WorkerUtilizationSnapshot>)>>;
 
+fn gpu_utilization_cache() -> &'static GpuUtilizationCache {
+    static CACHE: std::sync::OnceLock<GpuUtilizationCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+/// Drop the cached 1-second `nvidia-smi` heartbeat reading for `gpu_id` so the next admission
+/// probe after a cache eviction queries fresh driver free memory (`SW-7060`).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn invalidate_gpu_utilization_cache(gpu_id: &str) {
+    gpu_utilization_cache().lock().await.remove(gpu_id);
+}
+
 pub(crate) async fn gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSnapshot> {
     if is_cpu_worker(gpu_id) {
         return None;
     }
-    static CACHE: std::sync::OnceLock<GpuUtilizationCache> = std::sync::OnceLock::new();
     cached_gpu_utilization_with(
         gpu_id,
-        CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new())),
+        gpu_utilization_cache(),
         GPU_UTILIZATION_CACHE_AGE,
         |gpu_id| async move { query_gpu_utilization(&gpu_id).await },
     )
@@ -782,6 +793,31 @@ pub(crate) async fn nvidia_vram_budget_gb(gpu_id: &str) -> Option<crate::vram_ga
         return None;
     }
     let snapshot = gpu_utilization(gpu_id).await?;
+    let total_mb = snapshot.memory_total_mb?;
+    let free_mb = snapshot.memory_free_mb?;
+    Some(crate::vram_gate::VramBudget {
+        free_gb: free_mb as f64 / 1024.0,
+        total_gb: total_mb as f64 / 1024.0,
+    })
+}
+
+/// Async fresh NVIDIA VRAM budget probe bypassing [`gpu_utilization`]'s 1-second heartbeat cache
+/// (`SW-7060`). Callers that run immediately after a preflight cache eviction use this so
+/// follow-up strategy selection observes actual post-evict free VRAM rather than a stale
+/// pre-eviction reading.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn nvidia_vram_budget_gb_fresh(
+    gpu_id: &str,
+) -> Option<crate::vram_gate::VramBudget> {
+    if gpu_id == "cpu" {
+        return None;
+    }
+    let snapshot = query_gpu_utilization(gpu_id).await;
+    gpu_utilization_cache()
+        .lock()
+        .await
+        .insert(gpu_id.to_owned(), (Instant::now(), snapshot.clone()));
+    let snapshot = snapshot?;
     let total_mb = snapshot.memory_total_mb?;
     let free_mb = snapshot.memory_free_mb?;
     Some(crate::vram_gate::VramBudget {

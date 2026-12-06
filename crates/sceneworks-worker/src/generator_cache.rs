@@ -40,6 +40,16 @@ struct CachedGenerator {
     provider_resident_bytes: u64,
 }
 
+impl CachedGenerator {
+    fn observed_residency_bytes(&self) -> u64 {
+        observed_cached_residency_bytes(
+            self.provider_resident_bytes,
+            self.reclaimable_weight_bytes,
+            self.generator.retained_weight_bytes(),
+        )
+    }
+}
+
 #[cfg(any(native_lane, test))]
 type GeneratorCache = CacheThread<LoadIdentity, CachedGenerator>;
 type GeneratorJob = CacheJob<LoadIdentity, CachedGenerator>;
@@ -161,14 +171,6 @@ fn observed_cached_residency_bytes(
         .max(reclaimable_weight_bytes)
         .max(retained_weight_bytes.unwrap_or(0))
 }
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
-fn record_observed_residency_bytes(bytes: u64) {
-    crate::admission::budget::record_cached_generator_residency_bytes(bytes);
-}
-
-#[cfg(any(target_os = "macos", not(feature = "backend-candle"), test))]
-fn record_observed_residency_bytes(_bytes: u64) {}
 
 /// Constructed only after imported plan authority and the actual prepared source seals agree.
 #[derive(Clone, Debug)]
@@ -654,7 +656,7 @@ impl GeneratorCacheHandle {
     #[cfg(test)]
     pub(crate) fn isolated() -> (Self, thread::JoinHandle<()>) {
         let (worker, rx) = mpsc::channel();
-        let join = thread::spawn(move || run_generator_cache_worker(rx, None));
+        let join = thread::spawn(move || run_generator_cache_worker_with_residency(rx, None, None));
         (
             Self {
                 worker,
@@ -665,8 +667,8 @@ impl GeneratorCacheHandle {
     }
 
     #[cfg(test)]
-    pub(crate) async fn evict(&self) -> WorkerResult<bool> {
-        evict_cached_generator_on(&self.worker).await
+    pub(crate) fn evict(&self) -> impl std::future::Future<Output = WorkerResult<bool>> + '_ {
+        evict_cached_generator_on(&self.worker)
     }
 }
 
@@ -677,7 +679,14 @@ fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
         thread::Builder::new()
             .name("sceneworks-mlx-generator-cache".to_owned())
             .spawn(move || {
-                run_generator_cache_worker(rx, idle_timeout);
+                run_generator_cache_worker_with_residency(
+                    rx,
+                    idle_timeout,
+                    Some(cache_thread::ResidencyObserver::new(
+                        CachedGenerator::observed_residency_bytes,
+                        crate::admission::budget::record_cached_generator_residency_bytes,
+                    )),
+                );
             })
             .expect("start MLX generator cache worker");
         tx
@@ -686,13 +695,24 @@ fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
 
 /// Thin wrapper over the generic [`cache_thread::run_cache_worker`]: no evict-before-load
 /// ([`GENERATOR_EVICT_BEFORE_LOAD`]) and the generator-specific idle-eviction log.
+/// Used by isolated tests that should not mutate the process-wide cached-residency global.
+#[cfg(test)]
 fn run_generator_cache_worker(rx: mpsc::Receiver<GeneratorJob>, idle_timeout: Option<Duration>) {
+    run_generator_cache_worker_with_residency(rx, idle_timeout, None);
+}
+
+fn run_generator_cache_worker_with_residency(
+    rx: mpsc::Receiver<GeneratorJob>,
+    idle_timeout: Option<Duration>,
+    residency_observer: Option<cache_thread::ResidencyObserver<CachedGenerator>>,
+) {
     crate::generator_panic::on_generator_owner(|| {
-        cache_thread::run_cache_worker_with_panic_policy(
+        cache_thread::run_cache_worker_with_panic_policy_and_residency(
             rx,
             idle_timeout,
             GENERATOR_EVICT_BEFORE_LOAD,
             cfg!(target_os = "macos"),
+            residency_observer,
             |key: &LoadIdentity, idle_seconds| {
                 // Documented event (docs/observability.md): expected idle-timeout eviction, so info
                 // level with the engine + idle window.
@@ -1805,12 +1825,6 @@ where
         };
         let provider_resident_bytes =
             provider_resident_delta(external_committed_bytes, post_load_committed_bytes);
-        let observed_residency = observed_cached_residency_bytes(
-            provider_resident_bytes,
-            reclaimable_weight_bytes,
-            generator.retained_weight_bytes(),
-        );
-        record_observed_residency_bytes(observed_residency);
         Ok(CachedGenerator {
             generator,
             loaded_policy,
@@ -1896,12 +1910,6 @@ where
                 OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
                 OffloadPolicy::Sequential => 0,
             };
-            let observed_residency = observed_cached_residency_bytes(
-                cached.provider_resident_bytes,
-                cached.reclaimable_weight_bytes,
-                cached.generator.retained_weight_bytes(),
-            );
-            record_observed_residency_bytes(observed_residency);
             if adapters {
                 tracing::info!(
                     event = "generator_cache_adapters_reconfigured",
@@ -5966,5 +5974,280 @@ mod tests {
             observed_cached_residency_bytes(1_000, 2_000, Some(8_000)),
             8_000
         );
+    }
+
+    #[tokio::test]
+    async fn sw7060_cache_residency_tracks_exact_resident_lowers_on_replace_and_clears_on_evict_idle_and_panic(
+    ) {
+        use crate::admission::budget::{
+            cached_generator_residency_bytes, cached_residency_test_lock, reclaimable_pool_gb,
+            record_cached_generator_residency_bytes, BYTES_PER_GIB_U64,
+        };
+
+        struct SizedGenerator {
+            inner: StubGenerator,
+            retained_bytes: u64,
+        }
+        impl Generator for SizedGenerator {
+            fn descriptor(&self) -> &gen_core::ModelDescriptor {
+                self.inner.descriptor()
+            }
+            fn validate(&self, req: &gen_core::GenerationRequest) -> gen_core::Result<()> {
+                self.inner.validate(req)
+            }
+            fn generate(
+                &self,
+                req: &gen_core::GenerationRequest,
+                on_progress: &mut dyn FnMut(gen_core::Progress),
+            ) -> gen_core::Result<gen_core::GenerationOutput> {
+                self.inner.generate(req, on_progress)
+            }
+            fn retained_weight_bytes(&self) -> Option<u64> {
+                Some(self.retained_bytes)
+            }
+        }
+
+        let _residency_guard = cached_residency_test_lock();
+        let gpu = "sw7060-cache-residency-lifecycle-gpu";
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+
+        let dir_large = tempfile::tempdir().expect("large dir");
+        let dir_small = tempfile::tempdir().expect("small dir");
+        let dir_fail = tempfile::tempdir().expect("fail dir");
+        let spec_large = LoadSpec::new(WeightsSource::Dir(dir_large.path().to_path_buf()))
+            .with_offload_policy(OffloadPolicy::Resident);
+        let spec_small = LoadSpec::new(WeightsSource::Dir(dir_small.path().to_path_buf()))
+            .with_offload_policy(OffloadPolicy::Resident);
+        let spec_fail = LoadSpec::new(WeightsSource::Dir(dir_fail.path().to_path_buf()))
+            .with_offload_policy(OffloadPolicy::Resident);
+
+        let (tx, rx) = mpsc::channel::<GeneratorJob>();
+        let worker = thread::spawn(move || {
+            run_generator_cache_worker_with_residency(
+                rx,
+                None,
+                Some(cache_thread::ResidencyObserver::new(
+                    CachedGenerator::observed_residency_bytes,
+                    record_cached_generator_residency_bytes,
+                )),
+            );
+        });
+
+        // 1. Load Large (24 GiB) -> reclaimable_pool_gb reflects 24 GiB.
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_large",
+            spec_large.clone(),
+            "large load",
+            24 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 24 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("large load succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 24 * BYTES_PER_GIB_U64);
+        assert!((reclaimable_pool_gb(gpu) - 24.0).abs() < 1e-6);
+
+        // 2. Replace Large (24 GiB) with Small (6 GiB) -> drops down to 6 GiB (no monotonic phantom VRAM).
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_small",
+            spec_small.clone(),
+            "small load",
+            6 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 6 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("small load succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 6 * BYTES_PER_GIB_U64);
+        assert!(
+            (reclaimable_pool_gb(gpu) - 6.0).abs() < 1e-6,
+            "replacing Large with Small must lower reclaimable_pool_gb, not keep 24 GiB high-water"
+        );
+
+        // 3. Explicit eviction resets residency to 0 immediately.
+        assert!(evict_cached_generator_on(&tx).await.expect("evict"));
+        assert_eq!(cached_generator_residency_bytes(), 0);
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+
+        // 4. Cold-miss `discard_entry()` before a failing replacement load leaves residency at 0.
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_large",
+            spec_large.clone(),
+            "reload large",
+            12 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 12 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("reload succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 12 * BYTES_PER_GIB_U64);
+
+        let failed = with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_fail",
+            spec_fail,
+            "failing load",
+            8 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| Err(gen_core::Error::backend(std::io::Error::other("boom"))),
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            cached_generator_residency_bytes(),
+            0,
+            "cold-miss discard_entry() must clear residency to 0 even when the replacement load fails"
+        );
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+
+        drop(tx);
+        worker.join().expect("cache worker exits");
+
+        // 5. Idle timeout eviction resets residency to 0.
+        let (idle_tx, idle_rx) = mpsc::channel::<GeneratorJob>();
+        let idle_worker = thread::spawn(move || {
+            run_generator_cache_worker_with_residency(
+                idle_rx,
+                Some(Duration::from_millis(25)),
+                Some(cache_thread::ResidencyObserver::new(
+                    CachedGenerator::observed_residency_bytes,
+                    record_cached_generator_residency_bytes,
+                )),
+            );
+        });
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &idle_tx,
+            no_transform_eviction(),
+            "sw7060_idle",
+            spec_small.clone(),
+            "idle load",
+            10 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 10 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("idle load succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 10 * BYTES_PER_GIB_U64);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Synchronize with worker thread so idle eviction has definitely completed.
+        let (ack_tx, ack_rx) = mpsc::channel();
+        idle_tx
+            .send(Box::new(move |cache: &mut GeneratorCache| {
+                let _ = ack_tx.send(cache.is_empty());
+            }))
+            .expect("probe idle cache");
+        assert!(ack_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("idle ack"));
+        assert_eq!(cached_generator_residency_bytes(), 0);
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        drop(idle_tx);
+        idle_worker.join().expect("idle worker exits");
+
+        // 6. Panic containment (non-fatal CUDA worker policy) evicts and resets residency to 0.
+        let (panic_tx, panic_rx) = mpsc::channel::<GeneratorJob>();
+        let panic_worker = thread::spawn(move || {
+            cache_thread::run_cache_worker_with_panic_policy_and_residency(
+                panic_rx,
+                None,
+                GENERATOR_EVICT_BEFORE_LOAD,
+                false,
+                Some(cache_thread::ResidencyObserver::new(
+                    CachedGenerator::observed_residency_bytes,
+                    record_cached_generator_residency_bytes,
+                )),
+                |_key: &LoadIdentity, _secs| {},
+            );
+        });
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &panic_tx,
+            no_transform_eviction(),
+            "sw7060_panic",
+            spec_small.clone(),
+            "panic seed load",
+            16 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 16 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("panic seed succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 16 * BYTES_PER_GIB_U64);
+
+        let panicked = with_cached_generator_for_request_after_cold_admission_using_on(
+            &panic_tx,
+            no_transform_eviction(),
+            "sw7060_panic",
+            spec_small,
+            "panic run",
+            16 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| unreachable!("warm hit"),
+            |_gen, _cache, _loaded, _warm, _ext, _prov| -> WorkerResult<()> {
+                panic!("simulated CUDA OOM panic");
+            },
+        )
+        .await;
+        assert!(panicked.is_err());
+        assert_eq!(
+            cached_generator_residency_bytes(),
+            0,
+            "panic containment must clear cached residency to 0"
+        );
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        drop(panic_tx);
+        panic_worker.join().expect("panic worker exits");
     }
 }
