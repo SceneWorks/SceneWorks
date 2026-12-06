@@ -4307,8 +4307,11 @@ mod ffmpeg_cleanup_error_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn local_cancel_reaps_the_child_while_the_worker_api_is_unresponsive() {
+        let _env = crate::test_env::isolate_hf_cache();
+        let scratch = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = scratch.path().join("data");
         settings.api_url = format!("http://{}", listener.local_addr().unwrap());
         // Holding an unanswered connection allows the API heartbeat to remain pending.
         let server = tokio::spawn(async move {
@@ -4317,7 +4320,6 @@ mod ffmpeg_cleanup_error_tests {
         });
         let api = ApiClient::new(&settings);
         let stopped = gen_core::CancelFlag::new();
-        let scratch = tempfile::tempdir().unwrap();
         let pid_file = scratch.path().join("child.pid");
         let context = FfmpegContext::new(&api, &settings, "test-clip", "Clip stopped.")
             .leaving_cancel_to_caller()
