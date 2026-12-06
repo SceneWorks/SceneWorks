@@ -8073,6 +8073,77 @@ fn project_file_paths_reject_traversal_and_backslashes() {
 }
 
 #[test]
+fn discarded_image_stays_readable_until_purged() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let store = ProjectStore::new(&data, "test");
+    let project = store.create_project("Discarded image").unwrap();
+    let relative = "assets/images/set/picture.png";
+    let media = Path::new(&project.path).join(relative);
+    fs::create_dir_all(media.parent().unwrap()).unwrap();
+    fs::write(&media, b"image bytes").unwrap();
+    store
+        .persist_generated_asset(
+            &project.id,
+            "job",
+            "set",
+            &json!({
+                "assetId": "picture", "mediaPath": relative, "mimeType": "image/png",
+                "displayName": "Picture", "model": "test", "prompt": "test",
+                "createdAt": "2026-11-30T00:00:00Z"
+            }),
+        )
+        .unwrap();
+    store.delete_asset(&project.id, "picture").unwrap();
+
+    // Reopening the store must preserve both Trashcan membership and file access.
+    let store = ProjectStore::new(&data, "test");
+    assert!(store
+        .list_assets(&project.id, true, false, AssetScope::All)
+        .unwrap()
+        .is_empty());
+    let trash = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0]["status"]["trashed"], true);
+    let path = trash[0]["file"]["path"].as_str().unwrap();
+    assert_eq!(path, "trash/picture/picture.png");
+    assert!(trash[0]["url"].as_str().unwrap().ends_with(path));
+    let file = store.project_file(&project.id, path).unwrap();
+    assert_eq!(file.content_type, "image/png");
+    assert_eq!(fs::read(file.path).unwrap(), b"image bytes");
+    assert!(!media.exists());
+
+    store
+        .update_asset_status(
+            &project.id,
+            "picture",
+            AssetStatusPatch {
+                trashed: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .list_assets(&project.id, true, false, AssetScope::All)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(store.project_file(&project.id, path).is_ok());
+    store.delete_asset(&project.id, "picture").unwrap();
+    assert!(store.project_file(&project.id, path).is_ok());
+    store.purge_asset(&project.id, "picture", true).unwrap();
+    assert!(store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap()
+        .is_empty());
+    assert!(store.project_file(&project.id, path).is_err());
+}
+
+#[test]
 fn public_project_files_allow_product_media_and_refuse_internal_state() {
     let temp = tempfile::tempdir().unwrap();
     let store = ProjectStore::new(temp.path().join("data"), "test");
@@ -8080,6 +8151,10 @@ fn public_project_files_allow_product_media_and_refuse_internal_state() {
     let root = store.find_project_path(&project.id).unwrap();
     for path in [
         "assets/images/picture.png",
+        "trash/discarded/picture.png",
+        "trash/discarded/movie.mp4",
+        "trash/discarded/script.json",
+        "trash/discarded/latents.safetensors",
         "assets/videos/movie.mp4",
         "assets/tensors/latents.safetensors",
         "assets/tensors/genset/0000.sceneworks-workflow.json",
@@ -8120,6 +8195,10 @@ fn public_project_files_allow_product_media_and_refuse_internal_state() {
         "assets/images/project.db",
         "assets/images/state.sqlite3",
         "assets/images/image.sceneworks.json",
+        "trash/discarded/image.sceneworks.json",
+        "trash/discarded/project.db",
+        "trash/discarded/.hidden.png",
+        "trash/discarded/nested/image.png",
         "assets/images/partial.png.tmp",
         "cache/preview.png",
         "recipes/recipe.json",

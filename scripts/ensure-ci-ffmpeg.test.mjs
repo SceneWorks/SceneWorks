@@ -34,6 +34,9 @@ if(name === 'dpkg') { console.log(process.env.ARCH); process.exit(0); }
 if(name === 'timeout') {
   if(args.includes('update') && process.env.FAIL_PHASE === 'update-timeout') process.exit(124);
   if(args.includes('--download-only') && process.env.FAIL_PHASE === 'download-timeout') process.exit(124);
+  const phase = args.includes('update') ? 'update' : 'download';
+  const config = args.find(arg=>arg.startsWith('Dir::Etc::sourcelist='));
+  if(process.env.FAIL_PHASE === 'primary-'+phase+'-timeout' && fs.readFileSync(config.split('=')[1], 'utf8').includes('URIs: https://archive.ubuntu.com/ubuntu')) process.exit(124);
   const index = args.indexOf('apt-get');
   if(index < 0) process.exit(99);
   const result = spawnSync('apt-get',args.slice(index+1),{env:process.env,stdio:'inherit'});
@@ -42,9 +45,12 @@ if(name === 'timeout') {
 if(name === 'apt-get') {
   const config = args.find(arg=>arg.startsWith('Dir::Etc::sourcelist='));
   if(!config) process.exit(98);
-  fs.writeFileSync(path.join(dir,'sources'),fs.readFileSync(config.split('=')[1]));
+  const sources = fs.readFileSync(config.split('=')[1], 'utf8');
+  fs.writeFileSync(path.join(dir,'sources'), sources);
   const phase = args.includes('update') ? 'update' : args.includes('--download-only') ? 'download' : 'install';
-  if(process.env.FAIL_PHASE === phase) { console.error('APT fixture refuses '+phase); process.exit(100); }
+  if(process.env.FAIL_PHASE === phase || (process.env.FAIL_PHASE === 'primary-'+phase && sources.includes('URIs: https://archive.ubuntu.com/ubuntu'))) {
+    console.error('APT fixture refuses '+phase); process.exit(100);
+  }
   if(phase === 'install') fs.writeFileSync(path.join(dir,'installed'),'yes');
   process.exit(0);
 }
@@ -129,8 +135,35 @@ test("a binary that reports a version but cannot encode is replaced and re-probe
 test("an APT metadata/signature failure stops before package download or installation", { skip: skipWithoutShebang }, () => {
   const result = runFixture({ fail: "update" });
   assert.equal(result.status, 100);
-  assert.equal(result.calls.filter(call => call.name === "apt-get").length, 1);
+  const apt = result.calls.filter(call => call.name === "apt-get");
+  assert.equal(apt.length, 2);
+  assert.ok(apt.every(call => call.args.includes("update")));
 });
+
+for (const phase of ["update", "download", "update-timeout", "download-timeout"]) {
+  test(`a primary archive ${phase} failure retries through the signed official Azure mirror before installing`, { skip: skipWithoutShebang }, () => {
+    const result = runFixture({ fail: `primary-${phase}` });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.sources, /URIs: https:\/\/azure\.archive\.ubuntu\.com\/ubuntu/);
+    assert.match(result.sources, /URIs: https:\/\/security\.ubuntu\.com\/ubuntu/);
+    assert.equal((result.sources.match(/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/g) ?? []).length, 2);
+    const apt = result.calls.filter(call => call.name === "apt-get");
+    const phases = apt.map(call => call.args.includes("update") ? "update" : call.args.includes("--download-only") ? "download" : "install");
+    const expected = {
+      update: ["update", "update", "download", "install"],
+      download: ["update", "download", "update", "download", "install"],
+      "update-timeout": ["update", "download", "install"],
+      "download-timeout": ["update", "update", "download", "install"],
+    };
+    assert.deepEqual(phases, expected[phase]);
+    for (const call of apt) {
+      assert.ok(call.args.includes("Acquire::AllowInsecureRepositories=false"));
+      assert.ok(call.args.includes("APT::Get::AllowUnauthenticated=false"));
+      assert.ok(call.args.includes("APT::Update::Error-Mode=any"));
+    }
+    assert.ok(result.calls.filter(call => call.name === "timeout").every(call => call.args[2] === "180s"));
+  });
+}
 
 test("a continuously slow download is bounded and never reaches dpkg installation", { skip: skipWithoutShebang }, () => {
   const result = runFixture({ fail: "download-timeout" });
@@ -142,7 +175,7 @@ test("a continuously slow metadata update is bounded and never downloads or inst
   const result = runFixture({ fail: "update-timeout" });
   assert.equal(result.status, 124);
   assert.ok(!result.calls.some(call => call.name === "apt-get"));
-  assert.equal(result.calls.filter(call => call.name === "timeout").length, 1);
+  assert.equal(result.calls.filter(call => call.name === "timeout").length, 2);
 });
 
 test("install failure and an unsuitable installed binary both fail closed", { skip: skipWithoutShebang }, () => {
