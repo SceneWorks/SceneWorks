@@ -855,6 +855,8 @@ pub(crate) async fn create_ref_mod_job(
         .map_err(refmod_error)?;
     ensure_refmod_engine_available(&state)?;
     // SW-6062: the library is checked before any source is resolved or probed.
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let library =
         RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let spec = request.spec();

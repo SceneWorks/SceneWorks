@@ -97,6 +97,7 @@ export function DatasetEditorPanel({
     applyOrderedNames, setCaptionDialog, health, canSave, saveValidity, saveDataset,
     savingDataset, unavailableAssetIds, removeUnavailableAsset,
     onImportParquet, onDeleteDataset, deletingDataset,
+    onMoveDataset, movingDataset = false, destinationWorkspaces = [],
   } = datasetSession;
   const {
     captionDraftById, namedCaptionsById = {}, holdoutById = {}, onToggleHoldout, onPreview, updateCaption, captioning, addDialogOpen,
@@ -120,6 +121,7 @@ export function DatasetEditorPanel({
   // The rails show once the user turns edit pairs on, or whenever the dataset already has some.
   const showEditPairs = referenceCap > 0 && (editPairsMode || hasEditPairs);
   const [referencePickerFor, setReferencePickerFor] = React.useState(null);
+  const [moveDestination, setMoveDestination] = React.useState("");
   const assetsById = React.useMemo(
     () => new Map((imageAssets ?? []).map((asset) => [asset.id, asset])),
     [imageAssets],
@@ -282,7 +284,7 @@ export function DatasetEditorPanel({
   );
 
   return (
-    <>
+    <fieldset disabled={movingDataset} style={{ display: "contents" }}>
       {datasetsError ? <p className="inline-warning">{datasetsError}</p> : null}
       {datasetError ? <p className="inline-warning">{datasetError}</p> : null}
       {datasetMessage ? <p className="inline-success">{datasetMessage}</p> : null}
@@ -356,11 +358,27 @@ export function DatasetEditorPanel({
                 <Icon.Refresh size={14} />
                 {loadingDatasets ? "Refreshing" : "Refresh"}
               </button>
+              {activeDataset && onMoveDataset ? (
+                <>
+                  <select aria-label="Destination workspace" value={moveDestination}
+                    disabled={movingDataset || savingDataset || deletingDataset || dirty}
+                    onChange={(event) => setMoveDestination(event.target.value)}>
+                    <option value="">Move to workspace…</option>
+                    {destinationWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+                  </select>
+                  <button type="button" className="secondary-action"
+                    title={dirty ? "Save or discard changes before moving" : "Move this dataset to another workspace"}
+                    disabled={!destinationWorkspaces.some((workspace) => workspace.id === moveDestination) || dirty || movingDataset || savingDataset || deletingDataset}
+                    onClick={() => onMoveDataset(moveDestination)}>
+                    {movingDataset ? "Moving…" : "Move dataset"}
+                  </button>
+                </>
+              ) : null}
               {activeDataset ? (
                 <button
                   aria-label={`Delete dataset ${activeDataset.name}`}
                   className="secondary-action danger"
-                  disabled={deletingDataset}
+                  disabled={deletingDataset || movingDataset}
                   onClick={onDeleteDataset}
                   title="Permanently delete this dataset and all its images and captions"
                   type="button"
@@ -747,6 +765,6 @@ export function DatasetEditorPanel({
           />
         </>
       ) : null}
-    </>
+    </fieldset>
   );
 }

@@ -741,6 +741,14 @@ fn source_mutation_before_or_during_normalization_cannot_publish() {
     assert!(with_imported_h3_source_seals(std::slice::from_ref(&pin), || Ok(())).is_ok());
     let error = with_imported_h3_source_seals(std::slice::from_ref(&pin), || {
         std::fs::write(&source, b"mutated!").unwrap();
+        // Make this mutation observable even when both writes land in one
+        // Windows clock tick; the seal is expected to reject changed metadata.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_234_567_890))
+            .unwrap();
         Ok(())
     })
     .unwrap_err();

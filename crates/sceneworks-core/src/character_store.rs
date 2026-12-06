@@ -16,6 +16,7 @@ use crate::project_store::{
     connect_project_db_migrated, record_asset_list_filesystem_operation, AssetIndexMutation,
     AssetListFilesystemOperation, ProjectStoreError, ProjectStoreResult,
 };
+use crate::store_util::copy_dir_recursive;
 use crate::store_util::{
     atomic_write, is_safe_id, optional_bool, optional_f64, optional_str, random_hex, read_json,
     relative_string, unsigned_int, write_json,
@@ -1429,45 +1430,6 @@ fn assert_allowed_lora_source(
         "LoRA source path must be inside the app-managed data/loras or project/loras folders"
             .to_owned(),
     ))
-}
-
-fn copy_dir_recursive(source: &Path, destination: &Path) -> ProjectStoreResult<()> {
-    if fs::symlink_metadata(destination)
-        .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
-    {
-        return Err(ProjectStoreError::BadRequest(
-            "LoRA destination must not be a symlink".to_owned(),
-        ));
-    }
-    fs::create_dir_all(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let source_path = entry.path();
-        let destination_path = destination.join(entry.file_name());
-        if fs::symlink_metadata(&destination_path)
-            .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
-        {
-            return Err(ProjectStoreError::BadRequest(
-                "LoRA destination contains a symlink".to_owned(),
-            ));
-        }
-        let metadata = fs::symlink_metadata(&source_path)?;
-        if crate::safe_path::is_link_or_reparse_point(&metadata) {
-            return Err(ProjectStoreError::BadRequest(
-                "LoRA source contains a symlink".to_owned(),
-            ));
-        }
-        if metadata.is_dir() {
-            copy_dir_recursive(&source_path, &destination_path)?;
-        } else if metadata.is_file() {
-            fs::copy(&source_path, &destination_path)?;
-        } else {
-            return Err(ProjectStoreError::BadRequest(
-                "LoRA source must contain regular files".to_owned(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn prepend_array_field(payload: &mut Value, field: &str, item: Value) -> ProjectStoreResult<()> {

@@ -725,6 +725,8 @@ pub(crate) async fn create_training_dataset_caption_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<TrainingCaptionJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     validate_training_caption_job_request(&payload)?;
     let (dataset, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
@@ -984,6 +986,8 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
     ApiJson(payload): ApiJson<DatasetParquetImportJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     auth::local_only(connect_info.map(|axum::extract::ConnectInfo(addr)| addr))?;
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let (payload, source_path) = tokio::task::spawn_blocking(move || {
         let source_path = validate_parquet_import_request(&payload)?;
         Ok::<_, ApiError>((payload, source_path))
@@ -1174,6 +1178,8 @@ pub(crate) async fn create_training_dataset_analysis_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetAnalysisJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     validate_dataset_analysis_job_request(&payload)?;
     let (dataset, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
@@ -1295,6 +1301,8 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetFaceAnalysisJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let (dataset, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
         let dataset_id = dataset_id.clone();
@@ -1498,6 +1506,8 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetSubjectMaskJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let item_ids = payload.item_ids.clone();
     let (dataset, targets, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
@@ -1595,6 +1605,8 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetBatchDescribeJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let (model, tier, prompt) = validate_batch_describe_request(&payload)?;
     let fit_to = match payload
         .fit_to
@@ -2187,6 +2199,8 @@ pub(crate) async fn create_training_dataset_upscale_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetUpscaleJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     sceneworks_core::contracts::image_upscale_factor(u64::from(payload.factor))
         .map_err(|_| ApiError::bad_request("Upscale factor must be 2 or 4."))?;
     if payload.item_ids.is_empty() {
@@ -2590,6 +2604,8 @@ pub(crate) async fn create_training_job(
     Path(project_id): Path<String>,
     ApiJson(payload): ApiJson<LoraTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let validated = validate_training_submission(&payload)?;
     let prepared =
         prepare_training_submission(state.clone(), project_id, payload, validated).await?;
