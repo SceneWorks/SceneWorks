@@ -637,23 +637,26 @@ pub(crate) fn extraction_demand(peak: u64, host: u64, unified_memory: bool) -> (
 /// unified memory prices them in the one pool instead).
 pub(crate) fn host_admission_decision(needed: u64, available: Option<u64>) -> Result<(), String> {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    if needed == 0 {
-        return Ok(());
+    let decision = crate::admission::utility::admit_refmod_host(needed, available);
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                Err(
+                    "available host RAM could not be read; refusing to decode the RefMod sources unbounded"
+                        .to_owned(),
+                )
+            } else {
+                Err(format!(
+                    "decoding the RefMod sources needs about {:.1} GB of host RAM, but {:.1} GB is \
+                     available. Use fewer or smaller sources, lower maxFrames or maxEdge, or free host \
+                     memory and retry.",
+                    needed as f64 / GIB,
+                    available.unwrap_or(0) as f64 / GIB
+                ))
+            }
+        }
+        _ => Ok(()),
     }
-    let available = available.ok_or_else(|| {
-        "available host RAM could not be read; refusing to decode the RefMod sources unbounded"
-            .to_owned()
-    })?;
-    if needed > available {
-        return Err(format!(
-            "decoding the RefMod sources needs about {:.1} GB of host RAM, but {:.1} GB is \
-             available. Use fewer or smaller sources, lower maxFrames or maxEdge, or free host \
-             memory and retry.",
-            needed as f64 / GIB,
-            available as f64 / GIB
-        ));
-    }
-    Ok(())
 }
 
 /// The encode working set of the planned sources: the stills together as image references at
@@ -772,18 +775,32 @@ pub(crate) fn admission_decision(
     available_gb: Option<f64>,
 ) -> Result<(), String> {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    let available_gb = available_gb.ok_or_else(|| {
-        "the GPU memory budget is unavailable; refusing an unbounded RefMod extraction".to_owned()
-    })?;
-    let needed_gb = needed_bytes as f64 / GIB;
-    if needed_gb > available_gb {
-        return Err(format!(
-            "RefMod extraction needs about {needed_gb:.1} GB (MiniMax-H3 video VAE encoder plus \
-             the encode working set), but {available_gb:.1} GB is available. Lower shortEdge, use \
-             fewer or shorter sources, or free GPU memory and retry."
-        ));
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let decision =
+        crate::admission::utility::admit_refmod_device(backend, needed_bytes, available_gb);
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                Err(
+                    "the GPU memory budget is unavailable; refusing an unbounded RefMod extraction"
+                        .to_owned(),
+                )
+            } else {
+                let needed_gb = needed_bytes as f64 / GIB;
+                let available_gb = available_gb.unwrap_or(0.0);
+                Err(format!(
+                    "RefMod extraction needs about {needed_gb:.1} GB (MiniMax-H3 video VAE encoder plus \
+                     the encode working set), but {available_gb:.1} GB is available. Lower shortEdge, use \
+                     fewer or shorter sources, or free GPU memory and retry."
+                ))
+            }
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Every planned source's VAE input, read from the job's plan over the probed geometry — no decode.
@@ -876,11 +893,13 @@ pub(crate) async fn read_extraction_budget(
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let host_available = crate::yue2_admission::host_available_bytes().await;
+    let host_available = crate::admission::budget::probe_host_available_bytes().await;
     #[cfg(target_os = "macos")]
     let host_available = None;
     Ok(ExtractionBudget {
-        available_gb: crate::fit_gate::lane_available_gb(&settings.gpu_id).await,
+        available_gb: crate::admission::budget::probe_lane_available_gb(&settings.gpu_id)
+            .await
+            .ok(),
         host_available,
         unified_memory: cfg!(target_os = "macos"),
     })

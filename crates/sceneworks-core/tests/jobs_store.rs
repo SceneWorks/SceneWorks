@@ -3253,6 +3253,114 @@ fn prompt_refinement_automatically_jumps_a_compatible_worker_queue() {
 }
 
 #[test]
+fn automatic_queue_priority_puts_image_editor_and_language_model_jobs_first() {
+    let store = store("automatic-queue-priority");
+    store
+        .register_portable_worker(RegisterWorker {
+            worker_id: "worker-1".to_owned(),
+            gpu_id: "gpu-0".to_owned(),
+            gpu_name: None,
+            capabilities: vec![
+                WorkerCapability::Gpu,
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
+            loaded_models: vec!["z_image_turbo".to_owned()],
+            utilization: None,
+        })
+        .unwrap();
+    let active = store.create_job(image_job(Map::new())).unwrap();
+    assert_eq!(
+        store.claim_portable("worker-1").unwrap().unwrap().id,
+        active.id
+    );
+    let ordinary = store
+        .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
+        .unwrap();
+    let promoted = store
+        .prioritize_jobs(std::slice::from_ref(&ordinary.id))
+        .unwrap();
+    let mut last_rank = promoted[0].extra["queueRank"].as_i64().unwrap();
+
+    for (job_type, payload) in [
+        (JobType::PromptRefine, json!({})),
+        (JobType::ImageVqa, json!({})),
+        (JobType::ImageInterleave, json!({})),
+        (JobType::VectorGenerate, json!({})),
+        (
+            JobType::TrainingCaption,
+            json!({"captioner": "joy_caption"}),
+        ),
+        (JobType::DatasetBatchDescribe, json!({"condenseOnly": true})),
+        (
+            JobType::CatalogAnalysis,
+            json!({"structuredAnalysisEnabled": true, "visionAnalysisEnabled": true}),
+        ),
+    ] {
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                ..image_job(object(payload))
+            })
+            .unwrap();
+        let rank = job.extra["queueRank"].as_i64().unwrap();
+        assert!(
+            rank > last_rank,
+            "{} should go to the front",
+            job.job_type.as_str()
+        );
+        last_rank = rank;
+    }
+
+    for (job_type, payload) in [
+        (JobType::TrainingCaption, json!({"mode": "triggerOnly"})),
+        (JobType::DatasetBatchDescribe, json!({"measureOnly": true})),
+        (
+            JobType::CatalogAnalysis,
+            json!({"structuredAnalysisEnabled": true, "visionAnalysisEnabled": false, "semanticEmbeddingsEnabled": true}),
+        ),
+    ] {
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                ..image_job(object(payload))
+            })
+            .unwrap();
+        assert_eq!(
+            job.extra["queueRank"],
+            json!(0),
+            "{}",
+            job.job_type.as_str()
+        );
+    }
+    let editor = store
+        .create_job_with_portable_binding_once(
+            image_job(object(json!({ "model": "sdxl" }))),
+            None,
+            None,
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+    assert!(editor.extra["queueRank"].as_i64().unwrap() > last_rank);
+    assert_eq!(
+        store.get_job(&active.id).unwrap().status,
+        JobStatus::Preparing
+    );
+
+    complete_job(&store, &active.id);
+    assert_eq!(
+        store.claim_portable("worker-1").unwrap().unwrap().id,
+        editor.id
+    );
+    assert_eq!(
+        store.get_job(&ordinary.id).unwrap().status,
+        JobStatus::Queued
+    );
+}
+
+#[test]
 fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
     let store = store("manual-queue-priority");
     store

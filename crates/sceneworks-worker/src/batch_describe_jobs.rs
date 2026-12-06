@@ -93,13 +93,6 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
-/// Maximum images/rows submitted together to `TextLlm::generate_batch` for batch-capable
-/// describers (`SW-7359`: Qwen3.8-27B hybrid continuous batching). The engine's own per-slot
-/// memory admission (`select_qwen35_batch_concurrency`) admits up to `B <= 8` concurrent slots
-/// when memory allows and clamps cleanly down to `B = 1` on tight cards without refusal.
-#[cfg(native_lane)]
-pub(crate) const BATCH_DESCRIBE_CHUNK_SIZE: usize = 8;
-
 /// Longest error kept on a failed item (an engine error can embed a long backtrace).
 #[cfg(native_lane)]
 const MAX_ITEM_ERROR_CHARS: usize = 1_000;
@@ -332,21 +325,36 @@ pub(crate) fn describer_fit_refusal(
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
-    match crate::fit_gate::fit_decision(needed_gb, available_gb) {
-        crate::fit_gate::FitDecision::TooBig {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::utility::admit_batch_describe_qwen38(
+            backend,
+            tier,
             needed_gb,
             available_gb,
-        } => {
+        ),
+        |_| {
             let advice = if describer.tiers.first() == Some(&tier) {
                 "It is the smallest tier, so choose another describer."
             } else {
                 "Choose a smaller tier."
             };
-            Err(WorkerError::InvalidPayload(format!(
-                "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has \
-                 {available_gb:.1} GB for it. {advice}",
-                describer.display_name()
-            )))
+            format!(
+                "The {tier} tier of the {} needs {:.1} GB of memory, but this worker has {:.1} GB \
+                 for it. {advice}",
+                describer.display_name(),
+                needed_gb.unwrap_or(0.0),
+                available_gb.unwrap_or(0.0)
+            )
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
         }
         _ => Ok(()),
     }
@@ -409,7 +417,7 @@ pub(crate) async fn tiered_describer_memory_admission(
             describer,
             tier,
             describer_tier_floor_gb(payload, describer, "mlx", tier),
-            crate::fit_gate::unified_total_gb(),
+            crate::admission::budget::probe_mlx_total_unified_gib().ok(),
         )
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1246,8 +1254,9 @@ pub(crate) trait BatchDescriber: Send + Sync {
     ) -> DescribeFuture;
 
     /// Preferred chunk size for [`Self::describe_batch`] and [`Self::condense_batch`] (`SW-7359`).
-    /// `1` (the default) keeps the single-item loop unchanged; a continuous-batching describer
-    /// returns `4..=8` so the engine decodes admitted chunks together.
+    /// Production describers keep the default of `1` so each image's result and progress are
+    /// published before starting the next image. This also checks cancellation between images
+    /// and bounds the memory held for vision and decode.
     fn batch_chunk_size(&self) -> usize {
         1
     }
@@ -1962,14 +1971,6 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 )
             },
         ))
-    }
-
-    fn batch_chunk_size(&self) -> usize {
-        if matches!(self.model, DescribeModel::Tiered(_)) {
-            BATCH_DESCRIBE_CHUNK_SIZE
-        } else {
-            1
-        }
     }
 
     fn describe_batch(

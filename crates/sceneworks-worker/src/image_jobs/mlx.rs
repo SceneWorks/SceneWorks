@@ -189,6 +189,11 @@ struct PreparedMlxImageTier {
     /// The manifest declaration alone made this spec Sequential while the fit gate admits the
     /// eager Resident load (sc-24806); the tier chooser may re-prepare it Resident.
     has_resident_alternative: bool,
+    /// Resolved tier label carried from `Plan` admission into `Run` admission.
+    admitted_tier: String,
+    /// Plan-phase admitted plan (`SW-7052` / `APP-4`), rechecked in the `Run` phase against
+    /// worker-local cache/budget state immediately before execution.
+    plan_admitted: Option<sceneworks_core::admission::AdmittedPlan>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -575,7 +580,7 @@ pub(super) async fn generate_stream_using(
     let quality_opt_in = crate::mlx_fit_gate::manifest_declares_decode_quality_policies(
         &request.model_manifest_entry,
     );
-    let memory_budget = crate::generator_cache::mlx_tier_budget(engine_id).await?;
+    let memory_budget = crate::admission::budget::probe_mlx_tier_budget(engine_id).await?;
     // Resolve every tier through the exact production composition BEFORE scoring it. No candidate
     // loads tensors, and the winning spec/plan are retained rather than rebuilt after selection.
     let prepare = |weights_dir: PathBuf,
@@ -900,8 +905,11 @@ pub(super) async fn generate_stream_using(
             plan: mlx_request_plan,
             inputs: mlx_request_inputs,
             has_resident_alternative,
+            admitted_tier: effective_tier.unwrap_or("default").to_owned(),
+            plan_admitted: None,
         })
     };
+    let exact_replay_pin = request.exact_replay_memory_pin();
     let default_tier = tier_key_for_resolved_dir(&request.model_manifest_entry, &weights_dir);
     let explicit_pick = flux3_plan.is_some() || mlx_resolved_tier_pick_is_exact(request);
     let tiers = default_tier
@@ -919,6 +927,7 @@ pub(super) async fn generate_stream_using(
     let selected = choose_mlx_request_tier(directories, |dir| {
         let prepare = &prepare;
         let repo = &repo;
+        let exact_replay_pin = exact_replay_pin.clone();
         async move {
         if calibration_opt_in || quality_opt_in {
             ensure_mlx_candidate_provenance(request, settings, repo, &dir).await?;
@@ -935,7 +944,14 @@ pub(super) async fn generate_stream_using(
         // sc-24806: a manifest BTR/staging row binds Sequential even when this request needs no
         // staging or block streaming. Re-prepare the same tier eager + Resident and keep it only if
         // it is admitted without staging and passes the load gate; otherwise keep the declared spec.
-        if prepared.has_resident_alternative && admission_needs_no_staging(&admission) {
+        let replay_pins_non_resident = exact_replay_pin.as_ref().is_some_and(|pin| {
+            sceneworks_core::admission::parse_strategy_rung_key(&pin.pinned_rung)
+                != Some(gen_core::MemoryStrategy::Resident)
+        });
+        if prepared.has_resident_alternative
+            && !replay_pins_non_resident
+            && admission_needs_no_staging(&admission)
+        {
             // A failed Resident probe keeps the admitted declared spec, as the shared helper does.
             let released = prepare(dir, true).ok().and_then(|resident| {
                 let resident_admission = crate::mlx_fit_gate::preflight_request(
@@ -971,8 +987,41 @@ pub(super) async fn generate_stream_using(
             rejected => rejected,
         };
         Ok(match admission {
-            crate::mlx_fit_gate::MlxRequestAdmission::Admitted(_) => MlxTierFit::Fits(prepared),
-            crate::mlx_fit_gate::MlxRequestAdmission::Rejected(error) => MlxTierFit::TooBig(error),
+            crate::mlx_fit_gate::MlxRequestAdmission::Admitted(evaluation) => {
+                // SW-7052 (APP-4): price and admit the candidate plan through the shared
+                // `AdmissionPipeline` (`Plan` phase) before loading weights.
+                match crate::admission::image::admit_mlx_image_plan(
+                    engine_id,
+                    &prepared.admitted_tier,
+                    &evaluation,
+                    exact_replay_pin.as_ref(),
+                ) {
+                    Ok(plan_admitted) => {
+                        prepared.plan_admitted = Some(plan_admitted);
+                        MlxTierFit::Fits(prepared)
+                    }
+                    Err(error) if exact_replay_pin.is_some() => return Err(error),
+                    Err(error) => MlxTierFit::TooBig(error),
+                }
+            }
+            crate::mlx_fit_gate::MlxRequestAdmission::Rejected(error) => {
+                if exact_replay_pin.is_some() {
+                    tracing::warn!(
+                        event = "mlx_exact_replay_preflight_rejected",
+                        engine = engine_id,
+                        tier = %prepared.admitted_tier,
+                        %error,
+                        "refusing exact replay fail-closed instead of downgrading quantization tier"
+                    );
+                    return Err(WorkerError::ReplayUnavailable(
+                        sceneworks_core::execution_receipt::ReplayUnavailable::new(
+                            "quality_rung_unavailable",
+                            "advanced.memoryStrategy.rung",
+                        ),
+                    ));
+                }
+                MlxTierFit::TooBig(error)
+            }
         })
         }
     }).await?;
@@ -987,7 +1036,14 @@ pub(super) async fn generate_stream_using(
         plan: mlx_request_plan,
         inputs: mlx_request_inputs,
         has_resident_alternative: _,
+        admitted_tier,
+        plan_admitted,
     } = selected;
+    let plan_admitted = plan_admitted.ok_or_else(|| {
+        WorkerError::Engine(format!(
+            "{engine_id}: Plan-phase admission did not produce an admitted plan"
+        ))
+    })?;
     // Descriptor-gated quant (mirrors the candle lane below): the MLX families advertise Q4/Q8
     // (`supported_quants`) and tolerate the Q8 default (a real quant on a dense convert, a no-op on an
     // already-packed turnkey). SANA joined this set in mlx-gen #654 (sc-8489): its descriptor now
@@ -1225,6 +1281,7 @@ pub(super) async fn generate_stream_using(
               loaded_policy,
               warm_policy,
               external_committed_bytes,
+              _provider_resident_bytes,
               render_plans,
               tx,
               cancel| {
@@ -1272,7 +1329,7 @@ pub(super) async fn generate_stream_using(
                     seeds[0],
                     batch.images() as usize,
                     |preview, on_progress| {
-                        let memory_evaluation =
+                        let raw_evaluation =
                             if let Some(reference_spec) = reference_pricing_spec.as_ref() {
                                 crate::mlx_fit_gate::evaluate_request_with_reference_spec(
                                     generator,
@@ -1295,6 +1352,19 @@ pub(super) async fn generate_stream_using(
                                     request_external_committed_bytes,
                                 )
                             }?;
+                        // SW-7052 (APP-4): recheck the Plan-admitted plan against live
+                        // worker-local cache/budget state (`Run` phase) and execute precisely
+                        // the admitted plan.
+                        let admitted_run = crate::admission::image::admit_mlx_image_run(
+                            &plan_admitted,
+                            engine_id,
+                            &admitted_tier,
+                            raw_evaluation,
+                            cache_state,
+                            exact_replay_pin.as_ref(),
+                        )?;
+                        let memory_evaluation = admitted_run.evaluation;
+                        let run_admitted_plan = admitted_run.admitted_plan;
                         let _request_memory_limit = memory_evaluation
                             .process_limit_bytes
                             .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
@@ -1360,6 +1430,10 @@ pub(super) async fn generate_stream_using(
                             ),
                         )
                         .unwrap_or_default();
+                        sceneworks_core::admission::stamp_memory_decision(
+                            &mut facts,
+                            &run_admitted_plan,
+                        );
                         if let Some(report) = execution_report.take() {
                             report.insert_image_facts(&mut facts)?;
                         }
@@ -1397,7 +1471,7 @@ pub(super) async fn generate_stream_using(
                 tx,
                 seeds,
                 move |index, seed, preview, prompt_enhancement, on_progress| {
-                    let memory_evaluation =
+                    let raw_evaluation =
                         if let Some(reference_spec) = reference_pricing_spec.as_ref() {
                             crate::mlx_fit_gate::evaluate_request_with_reference_spec(
                                 generator,
@@ -1420,6 +1494,19 @@ pub(super) async fn generate_stream_using(
                                 request_external_committed_bytes,
                             )
                         }?;
+                    // SW-7052 (APP-4): recheck the Plan-admitted plan against live worker-local
+                    // cache/budget state (`Run` phase) and pass precisely the admitted plan into
+                    // execution.
+                    let admitted_run = crate::admission::image::admit_mlx_image_run(
+                        &plan_admitted,
+                        engine_id,
+                        &admitted_tier,
+                        raw_evaluation,
+                        cache_state,
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    let memory_evaluation = admitted_run.evaluation;
+                    let run_admitted_plan = admitted_run.admitted_plan;
                     // Exact promoted MLX evidence may tighten the soft process limit for this request.
                     // The RAII guard restores the process-global/user limit after all retries and never
                     // touches the wired limit (#1947).
@@ -1568,6 +1655,10 @@ pub(super) async fn generate_stream_using(
                         ),
                     )
                     .unwrap_or_default();
+                    sceneworks_core::admission::stamp_memory_decision(
+                        &mut facts,
+                        &run_admitted_plan,
+                    );
                     if let Some(report) = execution_report.take() {
                         report.insert_image_facts(&mut facts)?;
                     }

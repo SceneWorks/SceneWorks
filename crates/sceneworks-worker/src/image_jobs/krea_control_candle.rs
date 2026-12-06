@@ -932,7 +932,9 @@ pub(super) async fn generate_candle_krea_control_stream(
     let runtime_evidence_verified = selected_text_encoder.is_none()
         && krea_control_runtime_evidence_verified(request, settings, tier, &base, &control);
 
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     // sc-13960 two-pass: walk the ladder against raw free, then — only if reclaiming the cudarc pool
     // would step it off a needless rung (a strict improvement; the reclaimed budget only grows) — evict
     // the resident generator and act on the reclaimed walk.
@@ -1081,7 +1083,7 @@ pub(super) async fn generate_candle_krea_control_stream(
             needed_gb,
             available_gb,
         } => {
-            return Err(WorkerError::InvalidPayload(format!(
+            let message = format!(
                 "Krea 2 pose-ControlNet at the {tier} base tier needs ~{needed} GB of VRAM (with \
                  headroom, sequential residency + tiled VAE decode + attention chunking) but \
                  GPU {gpu} has ~{available} GB available. Lower the output resolution or run on a card \
@@ -1089,7 +1091,30 @@ pub(super) async fn generate_candle_krea_control_stream(
                 needed = needed_gb.round() as i64,
                 available = available_gb.round() as i64,
                 gpu = settings.gpu_id,
-            )));
+            );
+            // Ensure the ladder peak passed to `AdmissionPipeline` strictly exceeds `available_gb`
+            // past `fit_gate::exceeds_budget`'s epsilon boundary so sub-ULP float rejections still
+            // refuse cleanly without panicking (matching `mlx_fit_gate/request.rs`).
+            let refusal_peak_gb = if crate::fit_gate::exceeds_budget(needed_gb, available_gb) {
+                needed_gb
+            } else {
+                needed_gb.max((available_gb + f64::EPSILON).next_up())
+            };
+            let decision = crate::admission::with_refusal_message(
+                crate::admission::image::admit_candle_krea_control_floor_first(
+                    KREA_CONTROL_ENGINE_ID,
+                    None,
+                    Some(refusal_peak_gb),
+                    Some(available_gb),
+                ),
+                |_| message.clone(),
+            );
+            return Err(match decision {
+                crate::admission::AdmissionDecision::Refuse(refusal) => {
+                    crate::admission::refusal_to_worker_error(refusal)
+                }
+                _ => WorkerError::InvalidPayload(message),
+            });
         }
     };
     // sc-13960: record the admitted control peak so a repeated control render (or a following

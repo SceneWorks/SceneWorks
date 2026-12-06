@@ -3036,10 +3036,13 @@ async fn prepare_training_submission(
         // co-located macOS API the declared unified-memory floor refuses an undersized Mac here,
         // before a job exists; the worker repeats the gate on every lane (VRAM on Candle).
         if sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel) {
-            if let Some(message) =
-                sceneworks_worker::iris_plan_memory_error(&target.base_model, &payload.config)
+            if let Some(refusal) = sceneworks_worker::admission::training::admit_iris_training_api(
+                &target.base_model,
+                &payload.config,
+            )
+            .refusal()
             {
-                return Err(ApiError::bad_request(message));
+                return Err(ApiError::from(refusal.clone()));
             }
         }
     }

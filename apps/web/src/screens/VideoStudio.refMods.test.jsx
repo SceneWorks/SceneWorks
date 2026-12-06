@@ -225,23 +225,60 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([]);
   });
 
-  // SW-6060: RefMods compose on the BASE checkpoint too — text-to-video, keyframes and clip
-  // continuation on `minimax_h3` — and the request never moves to the reference entry.
-  it("offers RefMods on the base entry and sends them with its own model and mode", async () => {
-    const context = baseContext({ videoModels: [MINIMAX] });
+  it.each([
+    MINIMAX,
+    {
+      ...MINIMAX,
+      id: "imported_fl2va",
+      name: "Imported FL2VA",
+      minimaxH3Partition: "fl2va",
+      capabilities: ["text_to_video", "image_to_video", "first_last_frame"],
+    },
+  ])("submits RefMods on $name with the selected model ID", async (model) => {
+    const context = baseContext({ videoModels: [model] });
     window.localStorage.setItem(
       "sceneworks-studio-video-project_1",
-      JSON.stringify({ mode: "text_to_video", model: MINIMAX.id, prompt: "A fox" }),
+      JSON.stringify({ mode: "text_to_video", model: model.id, prompt: "A fox" }),
     );
     await render(context);
-    expect(picker(), "the RefMod picker renders for minimax_h3").toBeTruthy();
+    expect(picker()).toBeTruthy();
     await addRefMod(picker(), "Bo");
     await click(generate());
     expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
-      model: "minimax_h3",
+      model: model.id,
       mode: "text_to_video",
       refModIds: [{ id: "refmod_bo", strength: 1 }],
       referenceAssetIds: [],
+    });
+  });
+
+  it("requires a contributing reference on an imported Ref2VA fine-tune", async () => {
+    const model = {
+      ...MINIMAX_REF,
+      id: "imported_ref2va",
+      name: "Imported Ref2VA",
+      minimaxH3Partition: "ref2va",
+      capabilities: ["reference_to_video"],
+    };
+    const context = baseContext({ videoModels: [model] });
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({
+        mode: "reference_to_video",
+        model: model.id,
+        prompt: "A fox",
+        refModIds: [{ id: "refmod_ada", strength: 0 }],
+      }),
+    );
+    await render(context);
+    expect(generate().disabled).toBe(true);
+    await addRefMod(picker(), "Bo");
+    expect(generate().disabled).toBe(false);
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+      model: model.id,
+      mode: "reference_to_video",
+      refModIds: [{ id: "refmod_ada", strength: 0 }, { id: "refmod_bo", strength: 1 }],
     });
   });
 

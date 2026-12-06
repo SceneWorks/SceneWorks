@@ -885,7 +885,9 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
     let runtime_overlay_bytes = contract.asset_facts.overlay_bytes;
     let artifact_is_certified = additional_artifacts_certified
         && candle_certified_load_spec("sdxl", settings, &spec, &request.model_manifest_entry, tier);
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
@@ -929,10 +931,30 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
     )?
     .ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "SDXL {} {} at {tier} has no exact shared memory strategy before load",
-            request.model, request_mode
-        ))
+        let decision = crate::admission::with_refusal_message(
+            crate::admission::image::admit_candle_bespoke_shared_ladder(
+                &request.model,
+                tier,
+                None,
+                budget.map(|b| crate::admission::budget::gib_to_bytes_rounded(b.free_gb)),
+                crate::admission::EvidenceBasis::Unpriced,
+            ),
+            |_| {
+                format!(
+                    "SDXL {} {} at {tier} has no exact shared memory strategy before load",
+                    request.model, request_mode
+                )
+            },
+        );
+        match decision {
+            crate::admission::AdmissionDecision::Refuse(refusal) => {
+                crate::admission::refusal_to_worker_error(refusal)
+            }
+            _ => WorkerError::InvalidPayload(format!(
+                "SDXL {} {} at {tier} has no exact shared memory strategy before load",
+                request.model, request_mode
+            )),
+        }
     })?;
     Ok((evaluation, spec))
 }
@@ -1034,29 +1056,41 @@ pub(super) async fn gate_with_evict_reclaim<D>(
     gate: impl Fn(Option<crate::vram_gate::VramBudget>) -> D,
     reclaim_improves: impl Fn(&D, &D) -> bool,
 ) -> WorkerResult<(D, Option<crate::vram_gate::VramBudget>)> {
-    let raw = gate(raw_budget);
-    let reclaimable = crate::vram_gate::reclaimable_pool_gb(gpu_id);
-    // Cold pool: nothing this process pooled to reclaim, hence nothing resident to evict — gate exactly
-    // as the pre-sc-13960 lanes did.
-    if reclaimable <= 0.0 {
-        return Ok((raw, raw_budget));
+    let reclaimable = crate::admission::budget::reclaimable_pool_gb(gpu_id);
+    let reclaimable_bytes = crate::admission::budget::gib_to_bytes_rounded(reclaimable);
+    let raw_domain = raw_budget
+        .map(|budget| crate::admission::budget::vram_budget_to_domain_budget(budget, 0.0));
+    let outcome = crate::admission::budget::probe_with_evict_reclaim(
+        raw_domain,
+        reclaimable_bytes,
+        "candle_reclaimable_pool",
+        |domain| {
+            let budget = match (raw_budget, domain) {
+                (Some(raw), Some(d)) if d.reclaimable_bytes == 0 => Some(raw),
+                (_, Some(d)) => Some(crate::admission::budget::domain_budget_to_vram_budget(d)),
+                _ => None,
+            };
+            gate(budget)
+        },
+        reclaim_improves,
+        crate::generator_cache::evict_cached_generator,
+    )
+    .await?;
+    if outcome.reclaimed_bytes > 0 {
+        tracing::info!(
+            gpu_id,
+            evicted = outcome.evicted,
+            reclaimable_gb = reclaimable,
+            "candle bespoke-lane VRAM gate: evicted the resident generator to reclaim its cudarc pool so \
+             this render admits at a higher residency (sc-13960)"
+        );
     }
-    let reclaimed_budget =
-        raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable));
-    let reclaimed = gate(reclaimed_budget);
-    if !reclaim_improves(&raw, &reclaimed) {
-        // Reclaim would not change the plan — keep the warm txt2img cache rather than evict for nothing.
-        return Ok((raw, raw_budget));
-    }
-    let evicted = crate::generator_cache::evict_cached_generator().await?;
-    tracing::info!(
-        gpu_id,
-        evicted,
-        reclaimable_gb = reclaimable,
-        "candle bespoke-lane VRAM gate: evicted the resident generator to reclaim its cudarc pool so \
-         this render admits at a higher residency (sc-13960)"
-    );
-    Ok((reclaimed, reclaimed_budget))
+    let resolved_budget = match (raw_budget, outcome.budget) {
+        (Some(raw), Some(d)) if d.reclaimable_bytes == 0 => Some(raw),
+        (_, Some(d)) => Some(crate::admission::budget::domain_budget_to_vram_budget(d)),
+        _ => None,
+    };
+    Ok((outcome.decision, resolved_budget))
 }
 
 #[cfg(native_lane)]

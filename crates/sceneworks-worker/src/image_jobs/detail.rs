@@ -469,7 +469,7 @@ fn detail_result(
     width: u32,
     height: u32,
     adapter: &str,
-    memory_receipt: Option<&(String, String)>,
+    memory_receipt: Option<&(gen_core::MemoryStrategy, u64, String)>,
     tile_reports: &[gen_core::generator::ExecutionIdentity],
 ) -> JsonObject {
     let source_asset_id = request.source_asset_id.clone().unwrap_or_default();
@@ -488,9 +488,20 @@ fn detail_result(
         "height": height,
     });
     let mut raw_adapter_settings = json!({ "detail": detail_settings, "realModelInference": true });
-    if let Some((strategy, revision)) = memory_receipt {
-        raw_adapter_settings["memoryStrategy"] = Value::String(strategy.clone());
-        raw_adapter_settings["memoryEvidenceRevision"] = Value::String(revision.clone());
+    if let Some((strategy, peak_bytes, revision)) = memory_receipt {
+        if let Some(map) = raw_adapter_settings.as_object_mut() {
+            sceneworks_core::admission::stamp_memory_strategy_rung(
+                map,
+                *strategy,
+                "candle",
+                None,
+                Some(*peak_bytes),
+            );
+            map.insert(
+                "memoryEvidenceRevision".to_owned(),
+                Value::String(revision.clone()),
+            );
+        }
     }
     let fact = json!({
         "assetId": asset_id,
@@ -746,13 +757,14 @@ pub(crate) async fn run_image_detail_job(
         )
         .await?;
         let receipt = (
-            format!("{:?}", evaluation.context.selection.strategy),
+            evaluation.context.selection.strategy,
+            evaluation.context.predicted_peak_bytes,
             evaluation.context.evidence_revision.clone(),
         );
         (paths, provider_spec, evaluation.context, Some(receipt))
     };
     #[cfg(target_os = "macos")]
-    let detail_memory_receipt: Option<(String, String)> = None;
+    let detail_memory_receipt: Option<(gen_core::MemoryStrategy, u64, String)> = None;
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(

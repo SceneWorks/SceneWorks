@@ -38,6 +38,7 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             Some(&download),
             Some(&frozen),
             Some("durable-child"),
+            false,
         )
         .unwrap();
     store.cancel_job(&first.id).unwrap();
@@ -48,6 +49,7 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             Some(&download),
             Some(&frozen),
             Some("durable-child"),
+            false,
         )
         .unwrap();
     assert_eq!(first.id, repeated.id);
@@ -64,7 +66,8 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             None,
             Some(&download),
             Some(&frozen),
-            Some("durable-child")
+            Some("durable-child"),
+            false,
         )
         .is_err());
     assert!(store
@@ -73,7 +76,8 @@ fn durable_child_enqueue_reuses_identity_but_rejects_changed_operation_or_author
             None,
             None,
             Some(&frozen),
-            Some("durable-child")
+            Some("durable-child"),
+            false,
         )
         .is_err());
     assert_eq!(store.download_binding(&first.id).unwrap(), Some(download));
@@ -1294,8 +1298,9 @@ fn a_measure_only_describe_job_is_model_free_and_a_condense_only_one_is_not() {
         );
     }
     let queued = store.unbound_queued_model_jobs(8).unwrap();
+    // Recover sources in queue order, so the newest priority describe job goes first.
     assert_eq!(
         queued.iter().map(|job| &job.id).collect::<Vec<_>>(),
-        vec![&condense.id, &numeric.id]
+        vec![&numeric.id, &condense.id]
     );
 }

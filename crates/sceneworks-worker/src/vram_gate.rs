@@ -45,7 +45,8 @@ pub(crate) use crate::fit_gate::{resolve_offload, FitDecision};
 /// fit-gate treat this GPU as a 10 GB card, so a too-big model is rejected (and, once Phase 1 lands,
 /// offloaded) exactly as it would be on real small hardware. Unset / non-positive ⇒ use the real
 /// live free VRAM.
-pub(crate) const CUDA_VRAM_CAP_ENV: &str = "SCENEWORKS_CUDA_VRAM_CAP_GB";
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const CUDA_VRAM_CAP_ENV: &str = crate::admission::budget::CUDA_VRAM_CAP_ENV;
 
 /// Fixed transient/runtime headroom (GB) added on top of a per-tier MEASURED peak (`candle.vramGbByTier`)
 /// to cover allocator slack + activation spikes not captured by the steady peak. Not added on top of

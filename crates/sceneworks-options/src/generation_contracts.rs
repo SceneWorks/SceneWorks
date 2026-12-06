@@ -137,6 +137,8 @@ pub struct ImageJobRequest<A = Value, M = Value> {
     pub fit_mode: String,
     #[serde(default = "default_requested_gpu")]
     pub requested_gpu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_image_editor: Option<bool>,
     #[serde(default, skip_serializing_if = "ImageUpscaleRequest::is_disabled")]
     pub upscale: ImageUpscaleRequest,
     /// The Image Studio "Hires.fix" toggle (epic 15983): an A1111-style second pass. The web sends

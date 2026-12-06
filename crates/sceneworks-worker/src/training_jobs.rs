@@ -3732,14 +3732,16 @@ async fn iris_training_preflight(
     ) {
         return Err(WorkerError::InvalidPayload(refusal));
     }
-    if let Some(refusal) = crate::iris_training::iris_plan_memory_refusal(
-        lane,
-        &plan.target.base_model,
-        &plan.config,
-        devices,
-        capacity,
-    ) {
-        return Err(WorkerError::InvalidPayload(refusal));
+    if let crate::admission::AdmissionDecision::Refuse(refusal) =
+        crate::admission::training::admit_iris_training_worker(
+            lane,
+            &plan.target.base_model,
+            &plan.config,
+            devices,
+            capacity,
+        )
+    {
+        return Err(crate::admission::refusal_to_worker_error(refusal));
     }
     // S7: a generation run needs the pinned root backbone AND the Qwen3-VL text encoder — repeated
     // here (cache-only, nothing downloads) so a job enqueued before an uninstall is refused with

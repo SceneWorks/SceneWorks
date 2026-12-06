@@ -710,6 +710,45 @@ pub(crate) fn floor_admitted_peak_bytes(
     )
 }
 
+/// Whether `candidate` passes structural and evidence eligibility for `request` under `contract`
+/// — the exact eligibility predicate used by [`select_strategy_with_allowance_credit`].
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn candidate_is_eligible(
+    request: RequestScope<'_>,
+    contract: &MemoryProviderContract,
+    candidate: &Candidate<'_>,
+) -> bool {
+    candidate_exclusion(request, contract, candidate).is_ok()
+}
+
+/// Compute the exact allowance-charged peak bytes for `candidate` using the same per-term
+/// allowance and optional resident-credit rule [`select_strategy_with_allowance_credit`] grades
+/// every candidate against (including any `extra_bytes` surcharge such as prefix KV cache).
+pub(crate) fn candidate_admitted_peak_bytes(
+    backend_kind: MemoryBackend,
+    candidate: &Candidate<'_>,
+    resident_allowance_credit_bytes: u64,
+    extra_bytes: u64,
+) -> u64 {
+    let subject = candidate.admission_subject(backend_kind);
+    let allowance = crate::ladder_margin_policy::admission_allowance(subject);
+    let peak = candidate
+        .evidence
+        .predicted_peak_bytes
+        .saturating_add(extra_bytes);
+    let allowance_peak = if candidate.selection.strategy == MemoryStrategy::Resident
+        && candidate.basis.is_estimate()
+    {
+        peak.saturating_sub(resident_allowance_credit_bytes)
+    } else {
+        peak
+    };
+    peak.saturating_add(allowance.bytes(
+        allowance_peak,
+        subject.unmodeled_activation_bytes.unwrap_or(0),
+    ))
+}
+
 /// Worker-owned live budget. Headroom is removed once from the live/reclaimable pool and once from
 /// the physical ceiling; exact equality fits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1057,18 +1096,12 @@ fn select_strategy_with_allowance_credit(
                     // basis, charged against the term that carries the uncertainty.
                     let subject = candidate.admission_subject(backend_kind);
                     let allowance = crate::ladder_margin_policy::admission_allowance(subject);
-                    let peak = candidate.evidence.predicted_peak_bytes;
-                    let allowance_peak = if strategy == MemoryStrategy::Resident
-                        && grade == CandidateGrade::Estimate
-                    {
-                        peak.saturating_sub(resident_allowance_credit_bytes)
-                    } else {
-                        peak
-                    };
-                    let admitted_peak_bytes = peak.saturating_add(allowance.bytes(
-                        allowance_peak,
-                        subject.unmodeled_activation_bytes.unwrap_or(0),
-                    ));
+                    let admitted_peak_bytes = candidate_admitted_peak_bytes(
+                        backend_kind,
+                        candidate,
+                        resident_allowance_credit_bytes,
+                        0,
+                    );
                     if grade == CandidateGrade::Estimate {
                         // sc-18096: record the estimate admission, which basis produced it, and
                         // both the raw and widened peaks, so a later OOM under this selection is

@@ -796,16 +796,10 @@ pub fn apply_minimax_h3_studio_surface_defaults(entry: &mut Map<String, Value>) 
             entry.insert(key.to_owned(), value.clone());
         }
     }
-    // SW-6060: the catalog entries' clip continuation, and RefMods on the base checkpoint, are not
-    // part of an imported checkpoint's declared task contract (its claim keeps the audited
-    // shapes, `video_eligibility::h3_imported_partition_shape`), so they are not advertised.
+    // Imported checkpoints accept RefMod conditioning in their declared modes.
+    // The catalog entries' clip continuation remains outside those modes.
     if let Some(capabilities) = entry.get_mut("capabilities").and_then(Value::as_array_mut) {
         capabilities.retain(|mode| mode.as_str() != Some("extend_clip"));
-    }
-    if partition == MiniMaxH3Partition::Fl2va {
-        if let Some(limits) = entry.get_mut("limits").and_then(Value::as_object_mut) {
-            limits.remove("maxRefMods");
-        }
     }
     for key in [
         "candle",
@@ -1178,6 +1172,7 @@ mod tests {
             stamp_imported_minimax_h3_entry(&mut entry, &assembly);
             apply_minimax_h3_studio_surface_defaults(&mut entry);
             assert_eq!(entry["capabilities"], json!(operations));
+            assert_eq!(entry["limits"]["maxRefMods"], 8, "{partition}");
             assert_eq!(
                 entry_partition_model(&entry, false).is_ok(),
                 partition != "ref2va"
@@ -1468,10 +1463,7 @@ mod tests {
             Some(MINIMAX_H3_IMPORT_FAMILY),
         );
         let base = builtin_base_partition_entry().expect("the shipped catalog carries minimax_h3");
-        // SW-6060: the catalog's continuation and base-checkpoint RefMods are not imported.
-        let mut base_limits = base["limits"].as_object().unwrap().clone();
-        assert_eq!(base_limits.remove("maxRefMods"), Some(json!(8)));
-        assert_eq!(entry["limits"], Value::Object(base_limits));
+        assert_eq!(entry["limits"], base["limits"]);
         assert!(base["capabilities"]
             .as_array()
             .unwrap()

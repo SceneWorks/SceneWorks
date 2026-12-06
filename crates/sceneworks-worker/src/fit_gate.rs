@@ -12,6 +12,10 @@
 /// The shared outcome of comparing a predicted resident peak with an available memory budget.
 /// `Unknown` means the backend has no reliable signal and therefore must not reject the job.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) enum FitDecision {
     Unknown,
     Fits,
@@ -87,6 +91,10 @@ pub(crate) const fn dedicated_vram_reserve() -> MemoryReserve {
 
 /// Select sequential residency when a resident load is too large and the provider advertises that
 /// capability. Every other decision is preserved unchanged.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) fn resolve_offload(decision: FitDecision, sequential_capable: bool) -> FitDecision {
     match decision {
         FitDecision::TooBig {
@@ -227,25 +235,19 @@ pub(crate) fn mochi_needed_gb(
 // ---------------------------------------------------------------------------------------------
 
 /// Largest SVD burst validated on a real 32 GB RTX PRO 4500.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_32GB_VALIDATED_MAX_FRAMES: u32 = 25;
 
 /// Largest SVD VAE decode chunk validated on a real 32 GB RTX PRO 4500.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_32GB_VALIDATED_MAX_DECODE_CHUNK: u32 = 8;
 
 /// Largest SVD denoise step count validated on a real 32 GB RTX PRO 4500.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_32GB_VALIDATED_MAX_STEPS: u32 = 25;
 
 /// Largest SVD output geometry validated on a real 32 GB RTX PRO 4500.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_32GB_VALIDATED_MAX_WIDTH: u32 = 1024;
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_32GB_VALIDATED_MAX_HEIGHT: u32 = 576;
 
 /// Physical-card class on which the complete SVD boundary was measured.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_VALIDATED_VRAM_GB: f64 = 32.0;
 
 /// Smallest physical-card class that can contain the measured default-profile high-water mark.
@@ -253,7 +255,6 @@ pub(crate) const SVD_VALIDATED_VRAM_GB: f64 = 32.0;
 /// The real run reached 17.521 GiB in the UNet stage. Rounding that observation up to 18 GB avoids
 /// claiming the validated tuple can run on a 16 GB card while leaving room for cards between the
 /// measured peak and the 32 GB validation card.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) const SVD_VALIDATED_PROFILE_MIN_VRAM_GB: f64 = 18.0;
 
 /// Whether a request on a 32 GB-or-smaller card crosses the real-hardware boundary established by
@@ -264,7 +265,6 @@ pub(crate) const SVD_VALIDATED_PROFILE_MIN_VRAM_GB: f64 = 18.0;
 /// `CU_MEMPOOL_ATTR_USED_MEM_HIGH` peaks of 7.245 GiB conditioning, 17.521 GiB UNet, and 15.071 GiB
 /// decode. Larger cards remain admitted without claiming an unmeasured minimum such as the old
 /// conservative 48 GB recommendation.
-#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 pub(crate) fn svd_profile_needs_larger_card(
     frames: u32,
     decode_chunk_size: u32,
@@ -284,6 +284,10 @@ pub(crate) fn svd_profile_needs_larger_card(
 }
 
 /// Compare against the lane-selected scalar: MLX total or CUDA allocatable free memory.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) fn fit_decision(needed_gb: Option<f64>, available_gb: Option<f64>) -> FitDecision {
     let (Some(needed_gb), Some(available_gb)) = (needed_gb, available_gb) else {
         return FitDecision::Unknown;
@@ -298,6 +302,10 @@ pub(crate) fn fit_decision(needed_gb: Option<f64>, available_gb: Option<f64>) ->
     }
 }
 
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) fn sequential_overflow_gb(
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
@@ -339,14 +347,10 @@ pub(crate) fn working_set_capacity_gb(
     Some(cap.map_or(capacity, |cap| cap.min(capacity)))
 }
 
-/// Unified-memory total under the existing small-device emulation policy.
+/// Unified-memory total under the existing small-device emulation policy via `admission::budget`.
 #[cfg(target_os = "macos")]
 pub(crate) fn unified_total_gb() -> Option<f64> {
-    crate::mlx_fit_gate::resolve_budget(
-        crate::mlx_fit_gate::probe_total_unified_memory_gib(),
-        crate::mlx_fit_gate::mlx_memory_cap_gb(),
-    )
-    .map(|budget| budget.total_gb)
+    crate::admission::budget::probe_mlx_total_unified_gib().ok()
 }
 
 /// Reserve-adjusted unified capacity. Kept signed for legacy callers that refuse a tiny machine.
@@ -362,36 +366,6 @@ pub(crate) fn unified_available_bytes(total: u64) -> u64 {
     total.saturating_sub(reserve)
 }
 
-#[cfg(native_lane)]
-pub(crate) async fn lane_total_gb(gpu_id: &str) -> Option<f64> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = gpu_id;
-        unified_total_gb()
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        crate::vram_gate::live_capped_budget(gpu_id)
-            .await
-            .map(|budget| budget.total_gb)
-    }
-}
-
-#[cfg(native_lane)]
-pub(crate) async fn lane_available_gb(gpu_id: &str) -> Option<f64> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = gpu_id;
-        unified_total_gb().map(unified_available_gb)
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        crate::vram_gate::live_capped_budget(gpu_id)
-            .await
-            .map(|budget| budget.free_gb - dedicated_vram_reserve().gb)
-    }
-}
-
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) fn working_set_capacity_bytes(
     working_set: Option<u64>,
@@ -400,11 +374,6 @@ pub(crate) fn working_set_capacity_bytes(
 ) -> Option<u64> {
     let capacity = working_set.or_else(fallback)?;
     Some(cap_gb.map_or(capacity, |cap| capacity.min((cap * BYTES_PER_GIB) as u64)))
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn working_set_ceiling_bytes() -> Option<u64> {
-    Some(crate::generator_cache::device_wired_ceiling_bytes() as u64).filter(|&bytes| bytes > 0)
 }
 
 /// A live dedicated-memory reading; its total and allocatable free capacity are distinct.

@@ -595,6 +595,13 @@ fn vector_admission_refusal(
         None
     };
     let Some(facts) = facts else {
+        let decision = crate::admission::utility::admit_starvector_memory(
+            &id,
+            backend.manifest_key(),
+            required_bytes,
+            None,
+        );
+        debug_assert!(decision.refusal().is_some());
         return Some(VectorAdmissionRefusal::DeviceMetadataUnavailable { model: id, backend });
     };
     if facts.device_class != backend.device_class() {
@@ -619,43 +626,58 @@ fn vector_admission_refusal(
             total_bytes: facts.total_bytes,
         });
     }
-    (facts.total_bytes < required_bytes).then_some(
-        VectorAdmissionRefusal::InsufficientDeviceMemory {
-            model: id,
-            backend,
-            required_bytes,
-            available_bytes: facts.total_bytes,
-        },
-    )
+    match crate::admission::utility::admit_starvector_memory(
+        &id,
+        backend.manifest_key(),
+        required_bytes,
+        Some(facts.total_bytes),
+    ) {
+        crate::admission::AdmissionDecision::Refuse(_) => {
+            Some(VectorAdmissionRefusal::InsufficientDeviceMemory {
+                model: id,
+                backend,
+                required_bytes,
+                available_bytes: facts.total_bytes,
+            })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
 async fn live_device_facts(_gpu_id: &str) -> Option<VectorDeviceFacts> {
-    let total_bytes = crate::gpu::total_unified_memory_gb().await? * BYTES_PER_GIB;
+    let total_bytes = crate::admission::budget::probe_mlx_total_unified_bytes().ok()?;
     Some(VectorDeviceFacts {
         device_class: MLX_DEVICE_CLASS,
         device_name: None,
-        total_bytes: total_bytes.round() as u64,
+        total_bytes,
     })
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 async fn live_device_facts(gpu_id: &str) -> Option<VectorDeviceFacts> {
-    let budget = crate::gpu::nvidia_vram_budget_gb(gpu_id).await?;
-    let display_name = crate::gpu::query_nvidia_gpus()
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok()?;
+    let discovered = crate::gpu::query_nvidia_gpus()
         .await
         .into_iter()
-        .find(|gpu| gpu.id == gpu_id)?
-        .name;
-    let suffix = format!(" ({} MB)", (budget.total_gb * 1024.0).round() as u64);
-    let device_name = display_name
+        .find(|gpu| gpu.id == gpu_id)?;
+    let suffix_mb = discovered
+        .utilization
+        .as_ref()
+        .and_then(|u| u.memory_total_mb)
+        .unwrap_or_else(|| (budget.total_gb * 1024.0).round() as u64);
+    let suffix = format!(" ({suffix_mb} MB)");
+    let device_name = discovered
+        .name
         .strip_suffix(&suffix)
-        .unwrap_or(&display_name)
+        .unwrap_or(&discovered.name)
         .to_owned();
     Some(VectorDeviceFacts {
         device_class: CANDLE_DEVICE_CLASS,
         device_name: Some(device_name),
-        total_bytes: (budget.total_gb * BYTES_PER_GIB).round() as u64,
+        total_bytes: crate::admission::budget::gib_to_bytes_rounded(budget.total_gb),
     })
 }
 

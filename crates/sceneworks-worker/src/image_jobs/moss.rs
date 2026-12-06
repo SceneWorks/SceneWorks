@@ -54,38 +54,20 @@ use runtime_cuda::memory_helpers::moss_image::memory_strategy as moss_memory;
 use runtime_macos::memory_helpers::moss_image::memory_strategy as moss_memory;
 
 fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = settings;
-        crate::mlx_fit_gate::live_request_budget("moss_image_sft")
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&settings.gpu_id)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "MOSS-Image device memory budget unavailable; refusing an unbounded load"
-                        .into(),
-                )
-            })?;
-        let bytes = |n: f64| (n * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
-        Ok(gen_core::MemoryBudget {
-            total_bytes: bytes(budget.total_gb),
-            committed_bytes: bytes((budget.total_gb - budget.free_gb).max(0.0)),
-            reclaimable_bytes: 0,
-            reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB),
-        })
-    }
+    crate::admission::budget::probe_moss_live_budget(&settings.gpu_id)
 }
 fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
-    // Credit belongs only to this exact cache entry: measured load ownership or its actual
-    // retained native census, bounded by current committed bytes. Source estimates earn no credit.
-    let resident = owned.min(budget.committed_bytes);
-    let incremental = peak.saturating_sub(resident);
-    if incremental > budget.effective_bytes() {
-        return Err(WorkerError::InvalidPayload(format!("MOSS-Image selected precision/context/batch needs {incremental} additional bytes; {} available after device headroom. Estimated total: {peak} bytes; {resident} bytes of this cached model already credited. Reduce dimensions, image count or context, select the smaller precision, or free device memory.", budget.effective_bytes())));
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    match crate::admission::image::admit_moss_image(backend, peak, owned, budget) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
@@ -119,11 +101,13 @@ fn moss_fitting_batch(
     owned: u64,
     budget: gen_core::MemoryBudget,
 ) -> WorkerResult<usize> {
-    let credit = owned.min(budget.committed_bytes);
-    (1..=remaining.min(peaks.len()))
-        .rev()
-        .find(|&images| peaks[images - 1].saturating_sub(credit) <= budget.effective_bytes())
-        .ok_or_else(|| moss_admit(peaks[0], owned, budget).unwrap_err())
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    crate::admission::image::select_moss_fitting_batch(backend, peaks, remaining, owned, budget)
+        .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
 }
 /// The actual worker factory boundary: a cold estimate receives no residency credit and must
 /// pass before the provider is allowed to construct or materialize any weights.

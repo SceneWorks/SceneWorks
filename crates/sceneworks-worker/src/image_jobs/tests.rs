@@ -2766,12 +2766,15 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                     context.geometry.reference_count = inputs.reference_count;
                     context.has_phases = inputs.has_phases;
                     context.cache_state = cache_state;
+                    let admitted_peak_bytes = context.predicted_peak_bytes;
                     Ok(crate::mlx_fit_gate::MlxRequestEvaluation {
                         memory: gen_core::GenerationMemory::default(),
                         context,
+                        admitted_peak_bytes,
                         decode_quality_decisions: Vec::new(),
                         process_limit_bytes: None,
                         prefix_kv_cache: None,
+                        equivalent_candidates: Vec::new(),
                     })
                 },
             )
@@ -3652,12 +3655,15 @@ fn imported_sdxl_mlx_driver_evaluates_every_shape_and_scopes_every_pass() {
                     context.geometry.reference_count = inputs.reference_count;
                     context.use_pid = inputs.use_pid;
                     context.cache_state = cache_state;
+                    let admitted_peak_bytes = context.predicted_peak_bytes;
                     Ok(crate::mlx_fit_gate::MlxRequestEvaluation {
                         memory: gen_core::GenerationMemory::default(),
                         context,
+                        admitted_peak_bytes,
                         decode_quality_decisions: Vec::new(),
                         process_limit_bytes: None,
                         prefix_kv_cache: None,
+                        equivalent_candidates: Vec::new(),
                     })
                 },
             )
@@ -3781,15 +3787,18 @@ fn dedicated_krea_edit_and_multiphase_helpers_open_the_exact_mlx_request_scope()
         context.use_pid = use_pid;
         context.has_phases = has_phases;
         context.optimization_authority = gen_core::MemoryOptimizationAuthority::Estimated;
+        let admitted_peak_bytes = context.predicted_peak_bytes;
         crate::mlx_fit_gate::MlxRequestEvaluation {
             memory: gen_core::GenerationMemory {
                 stream_transformer_blocks: true,
                 ..Default::default()
             },
             context,
+            admitted_peak_bytes,
             decode_quality_decisions: vec![],
             process_limit_bytes: None,
             prefix_kv_cache: None,
+            equivalent_candidates: Vec::new(),
         }
     };
 
@@ -29872,8 +29881,8 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
         "certification must reach admission as `additional_artifacts_certified`"
     );
     assert!(detail.contains("detail_memory_receipt.as_ref()"));
-    assert!(detail.contains("raw_adapter_settings[\"memoryStrategy\"]"));
-    assert!(detail.contains("raw_adapter_settings[\"memoryEvidenceRevision\"]"));
+    assert!(detail.contains("stamp_memory_strategy_rung("));
+    assert!(detail.contains("\"memoryEvidenceRevision\""));
     assert!(!detail.contains("packed/request-quantized detail is not supported"));
     assert!(render.contains("context.mode = if reference_count == 0"));
     let mode_call = base

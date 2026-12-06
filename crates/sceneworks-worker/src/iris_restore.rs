@@ -508,15 +508,17 @@ pub(crate) fn admission_error(
     plan: &RestorationPlan,
     total_gb: Option<f64>,
 ) -> Option<WorkerError> {
-    let total_gb = total_gb?;
-    let reserve = match lane {
-        RestoreLane::Mlx => MLX_RESERVE_GB,
-        RestoreLane::Candle => CANDLE_RESERVE_GB,
+    let (backend, reserve) = match lane {
+        RestoreLane::Mlx => ("mlx", MLX_RESERVE_GB),
+        RestoreLane::Candle => ("candle", CANDLE_RESERVE_GB),
     };
     let needed = needed_gb(lane, plan);
-    if total_gb + f64::EPSILON >= needed + reserve {
+    let decision =
+        crate::admission::utility::admit_iris_restoration(backend, needed, reserve, total_gb);
+    let crate::admission::AdmissionDecision::Refuse(refusal) = decision else {
         return None;
-    }
+    };
+    let total_gb = total_gb.unwrap_or(0.0);
     let (memory, device) = match lane {
         RestoreLane::Mlx => ("unified memory", "this Mac"),
         RestoreLane::Candle => ("VRAM", "this GPU"),
@@ -534,12 +536,15 @@ pub(crate) fn admission_error(
              lowers this; run on a card with more VRAM."
         }
     };
-    Some(WorkerError::InvalidPayload(format!(
+    let message = format!(
         "Iris restoration ({}) needs ~{:.0} GB of {memory} plus a {reserve:.0} GB reserve, but \
          {device} has ~{total_gb:.0} GB.{lever}",
         plan_summary(plan),
         needed.ceil(),
-    )))
+    );
+    Some(crate::admission::refusal_to_worker_error(
+        refusal.with_message(message),
+    ))
 }
 
 /// The total memory this worker's lane admits against: the unified total on a Mac and the physical
@@ -547,12 +552,16 @@ pub(crate) fn admission_error(
 /// caps (`SCENEWORKS_MLX_MEMORY_CAP_GB` / `SCENEWORKS_CUDA_VRAM_CAP_GB`).
 #[cfg(target_os = "macos")]
 pub(crate) async fn live_total_gb(settings: &Settings) -> Option<f64> {
-    crate::fit_gate::lane_total_gb(&settings.gpu_id).await
+    crate::admission::budget::probe_lane_total_gb(&settings.gpu_id)
+        .await
+        .ok()
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn live_total_gb(settings: &Settings) -> Option<f64> {
-    crate::fit_gate::lane_total_gb(&settings.gpu_id).await
+    crate::admission::budget::probe_lane_total_gb(&settings.gpu_id)
+        .await
+        .ok()
 }
 
 #[cfg(not(native_lane))]

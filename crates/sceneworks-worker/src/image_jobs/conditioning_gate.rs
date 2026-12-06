@@ -59,7 +59,9 @@ pub(super) async fn admit_conditioning_overlay(
     settings: &Settings,
     footprint: &ConditioningFootprint,
 ) -> WorkerResult<()> {
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let (fit, _budget) = gate_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,

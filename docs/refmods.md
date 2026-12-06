@@ -32,7 +32,7 @@ RefMods never appear in the LoRA picker, and LoRAs never appear in the RefMod pi
 
 ### Which models accept RefMods
 
-Both MiniMax-H3 video entries accept RefMods: up to **8 RefMods per request**
+MiniMax-H3 video models, including imported fine-tunes, accept up to **8 RefMods per request**
 (`limits.maxRefMods`). These do not count toward the 12-file native reference limit.
 **MiniMax-H3-Image** (`minimax_h3_image`) accepts the same files for still images,
 within its 16 reference slots: see [Using RefMods in Image
@@ -43,6 +43,13 @@ Each video entry keeps its own checkpoint, and a request never moves to the othe
 | --- | --- | --- | --- |
 | **MiniMax-H3** (`minimax_h3`) | base | text to video, image to video, first/last frame, extend clip | refused — use MiniMax-H3 References, or send the identity as a RefMod |
 | **MiniMax-H3 References** (`minimax_h3_ref`) | reference | reference to video (alone, beside native references, beside optional first/last keyframes, or with no reference at all), extend clip | images, clips and audio |
+| **Imported FL2VA fine-tune** | imported base | text to video, image to video, first/last frame | none |
+| **Imported Ref2VA fine-tune** | imported reference | reference to video with one or more contributing references | images, clips and audio |
+| **Imported hybrid fine-tune** | imported base or reference, selected by mode | FL2VA and Ref2VA modes above | follows the selected mode |
+
+On an imported Ref2VA checkpoint, a contributing RefMod can supply the visual reference by itself
+or accompany an audio reference. MiniMax-H3-Image also combines RefMods with compatible LoRA and
+LoKr adapters.
 
 - **Text only.** On MiniMax-H3 References, Reference to Video with no reference, or
   with only zero-strength RefMods, is a plain text render on the reference checkpoint.
@@ -520,7 +527,7 @@ while an unfinished job renders the RefMod or is creating or importing it.
 
 ## Using RefMods in Video Studio
 
-Choose **MiniMax-H3** or **MiniMax-H3 References** and a mode that takes RefMods (see
+Choose a **MiniMax-H3** video model and a mode that takes RefMods (see
 [Which models accept RefMods](#which-models-accept-refmods)). Open the **RefMods**
 settings tab, next to **Character & LoRAs**; its header says how many are selected and
 what they cost. Add saved RefMods with **Add RefMod**, or use **Use in Video Studio** on a

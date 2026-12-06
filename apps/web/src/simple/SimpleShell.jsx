@@ -379,14 +379,14 @@ export function SimpleShell({
                 <Icon.Sidebar collapsed={sidebarCollapsed} />
               </button>
             ) : null}
-            <div className="su-nav-scroll su-scroll">
-              <div className="su-brand">
-                <Logo size={30} />
-                <div>
-                  <div className="su-brand-name">SceneWorks</div>
-                  <div className="su-brand-sub">Simple</div>
-                </div>
+            <div className="su-brand">
+              <Logo size={30} />
+              <div>
+                <div className="su-brand-name">SceneWorks</div>
+                <div className="su-brand-sub">Simple</div>
               </div>
+            </div>
+            <div className="su-nav-scroll su-scroll">
               {workspaceSwitcher}
               {SIMPLE_SCREENS.map((group) => (
                 <React.Fragment key={group.group}>

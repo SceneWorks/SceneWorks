@@ -19,6 +19,10 @@
 
 use super::*;
 use base64::Engine as _;
+use sceneworks_core::options::h3_composition::{
+    is_minimax_h3_catalog_model, minimax_h3_composition_error, minimax_h3_continuation,
+    minimax_h3_imported_composition_error, MinimaxH3Composition,
+};
 use sceneworks_core::refmod::compose::{
     self, CurvePresetSource, NativeCondition, RefModCompositionPreview, RefModCurveEnvelope,
     RefModGeometry, RefModHintSource, ReferenceCanvas,
@@ -55,17 +59,12 @@ fn selections_of(payload: &JsonObject) -> Result<Vec<RefModSelection>, ApiError>
 async fn native_condition_tokens(
     state: &AppState,
     payload: &JsonObject,
+    h3: &MinimaxH3Composition,
 ) -> Result<Option<u64>, ApiError> {
     let images: Vec<String> = string_list(payload, "referenceAssetIds");
     let clips: Vec<String> = string_list(payload, "sourceClipAssetIds");
-    // The keyframes and continuation guide a catalog H3 request packs, by the shared composition
-    // reading of the payload (the one the API, the scheduler and the worker judge).
-    let h3 =
-        sceneworks_core::options::h3_composition::MinimaxH3Composition::from_payload(payload, None);
-    let h3_catalog =
-        sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model(&h3.model);
     let mut conditions = Vec::new();
-    if h3_catalog {
+    if is_minimax_h3_catalog_model(&h3.model) {
         conditions.extend(
             [h3.first_frame, h3.last_frame]
                 .into_iter()
@@ -73,11 +72,9 @@ async fn native_condition_tokens(
                 .map(|_| NativeCondition::Keyframe),
         );
         if h3.mode == "extend_clip" && h3.continuation_clip {
-            let guide = sceneworks_core::options::h3_composition::minimax_h3_continuation(
-                h3.anchor_frames.as_ref(),
-                h3.trim_overlap.as_ref(),
-            )
-            .map_err(ApiError::bad_request)?;
+            let guide =
+                minimax_h3_continuation(h3.anchor_frames.as_ref(), h3.trim_overlap.as_ref())
+                    .map_err(ApiError::bad_request)?;
             conditions.push(NativeCondition::GuideClip {
                 frames: guide.anchor_frames,
             });
@@ -214,6 +211,11 @@ pub(crate) async fn compose_ref_mods(
     // SW-6062: the preview judges a draft exactly as submission will: the selected model's
     // RefMod admission (`limits.maxRefMods`, and no composition on a model that takes no RefMods)
     // when the draft names one, every RefMod's artifact state, and the expanded token ceiling.
+    let frames = ReferenceCanvas::from_payload(&payload)
+        .ok()
+        .flatten()
+        .map(|canvas| canvas.frames);
+    let mut h3 = MinimaxH3Composition::from_payload(&payload, frames);
     let mut image_model = None;
     if let Some(model) = payload
         .get("model")
@@ -221,34 +223,30 @@ pub(crate) async fn compose_ref_mods(
         .map(str::trim)
         .filter(|model| !model.is_empty())
     {
-        image_model =
-            model_ref_mod_admission(&state, model, selections.len(), composition.as_ref())
-                .await?
-                .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("image"))
-                .map(|entry| (model.to_owned(), entry));
-        // The shared MiniMax-H3 composition rule submission runs (keyframes, continuation guide,
-        // native references beside RefMods), at the draft's frame count when it has a canvas —
-        // once the draft names its mode (a RefMod-only draft without one is still previewed).
-        let mode_named = image_model.is_none()
-            && payload
-                .get("mode")
-                .and_then(Value::as_str)
-                .is_some_and(|mode| !mode.trim().is_empty());
-        let frames = ReferenceCanvas::from_payload(&payload)
-            .ok()
-            .flatten()
-            .map(|canvas| canvas.frames);
-        if let Some(message) = mode_named
-            .then(|| {
-                sceneworks_core::options::h3_composition::minimax_h3_composition_error(
-                    &sceneworks_core::options::h3_composition::MinimaxH3Composition::from_payload(
-                        &payload, frames,
-                    ),
-                )
-            })
-            .flatten()
-        {
-            return Err(ApiError::bad_request(message));
+        use sceneworks_core::minimax_h3_import::{
+            entry_is_imported_minimax_h3, entry_partition_model,
+        };
+        let entry =
+            model_ref_mod_admission(&state, model, selections.len(), composition.as_ref()).await?;
+        match entry {
+            Some(entry) if entry.get("type").and_then(Value::as_str) == Some("image") => {
+                image_model = Some((model, entry));
+            }
+            entry if !h3.mode.trim().is_empty() => {
+                // Use the imported partition's conditioning rules and keyframe token costs.
+                let error = if let Some(entry) = entry.filter(entry_is_imported_minimax_h3) {
+                    h3.model = entry_partition_model(&entry, h3.mode == "reference_to_video")
+                        .map_err(ApiError::bad_request)?
+                        .to_owned();
+                    minimax_h3_imported_composition_error(&h3)
+                } else {
+                    minimax_h3_composition_error(&h3)
+                };
+                if let Some(message) = error {
+                    return Err(ApiError::bad_request(message));
+                }
+            }
+            _ => {}
         }
     }
     let project_id = payload.get("projectId").and_then(Value::as_str);
@@ -292,7 +290,7 @@ pub(crate) async fn compose_ref_mods(
             &geometries,
             &sources,
             composition.as_ref(),
-            native_condition_tokens(&state, &payload).await?,
+            native_condition_tokens(&state, &payload, &h3).await?,
         ),
     }
     .map_err(ApiError::bad_request)?;

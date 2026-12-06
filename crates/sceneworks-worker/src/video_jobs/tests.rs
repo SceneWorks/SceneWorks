@@ -2898,10 +2898,10 @@ fn both_candle_scail2_arms_attach_the_atomic_cold_load_plan() {
 #[test]
 fn scail2_cold_admission_uses_a_fresh_bounded_probe_without_blocking_the_request_runtime() {
     const CANDLE: &str = include_str!("candle.rs");
+    const BUDGET: &str = include_str!("../admission/budget.rs");
     const GPU: &str = include_str!("../gpu.rs");
-    let vram = crate::source_tests::facade_source("vram_gate.rs");
-    assert!(CANDLE.contains("live_capped_budget_fresh_blocking(&gpu_id)"));
-    assert!(vram.contains("crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id)"));
+    assert!(CANDLE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
+    assert!(BUDGET.contains("crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id)"));
     let helper = GPU
         .split_once("pub(crate) fn nvidia_vram_budget_gb_fresh_blocking(")
         .expect("fresh blocking NVIDIA helper")
@@ -4888,6 +4888,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     };
     let clip = EncodedClip::measure(&decoded);
     assert_eq!(clip.frames, 149, "counted off the frames, not predicted");
@@ -4911,6 +4912,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     };
     let clip = EncodedClip::measure(&zero_fps);
     assert_eq!(clip.fps, 1, "mirrors encode_inner's `decoded.fps.max(1)`");
@@ -4937,6 +4939,7 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     };
     let track = AudioTrack {
         samples: vec![0.0; 64],
@@ -9291,7 +9294,7 @@ fn candle_vace_fun_attaches_fail_closed_sequential_cold_admission() {
     assert!(arm.contains("vace_fun_cold_load_admission("));
     assert!(arm.contains("cold_load_admission,"));
     assert!(SOURCE.contains("wan_vace_fun_sequential_weight_bytes("));
-    assert!(SOURCE.contains("live_capped_budget_fresh_blocking(&gpu_id)"));
+    assert!(SOURCE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
 }
 
 /// sc-10997 (epic 6562): the candle Bernini VIDEO lane routes t2v + every editing/reference/
@@ -16949,6 +16952,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             adapter_apply_reports: Vec::new(),
             veda_execution: None,
             execution_report: None,
+            memory_decision: None,
         };
         let media_path = dir_guard.path().join(format!("clip_{frames}.mp4"));
         encode_media(&media_path, decoded, None, None)
@@ -16998,6 +17002,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     };
     let media_path = dir_guard.path().join("long_audio.mp4");
     encode_media(&media_path, decoded, None, None)
@@ -17881,6 +17886,7 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     };
 
     let error = encode_media(&media_path, decoded, None, None)
@@ -22510,6 +22516,7 @@ async fn stage_minimax_h3_clip_asset(
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     };
     encode_media(&media_path, decoded, None, None)
         .await
@@ -25552,13 +25559,15 @@ async fn minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_
     assert!(matches!(guide, Conditioning::GuideClip { ref frames, .. } if frames.len() == 22));
 }
 
-/// SW-6060 review: an IMPORTED Ref2VA checkpoint needs a contributing reference — a
-/// zero-strength-only RefMod set is refused before any load — and an imported base checkpoint
-/// takes no RefMods or continuation.
+/// The worker loads RefMods from the imported request and sends them to its declared checkpoint.
 #[cfg(native_lane)]
 #[test]
-fn imported_minimax_h3_partitions_keep_their_audited_compositions() {
-    use crate::video_jobs::minimax_h3::minimax_h3_validate_imported_partition;
+fn imported_minimax_h3_partitions_resolve_ref_mod_conditioning() {
+    use crate::video_jobs::minimax_h3::{
+        imported_minimax_h3_partition_request, load_minimax_h3_ref_mods,
+        minimax_h3_catalog_checkpoint, minimax_h3_ref_mod_composition, minimax_h3_task,
+        minimax_h3_task_name, minimax_h3_validate_imported_partition,
+    };
     let zero_only = minimax_h3_request(
         "minimax_h3_ref",
         json!({ "refModIds": [{ "id": "refmod_a", "strength": 0 }] }),
@@ -25570,12 +25579,71 @@ fn imported_minimax_h3_partitions_keep_their_audited_compositions() {
         message.contains("needs at least one reference"),
         "{message}"
     );
-    minimax_h3_validate_imported_partition(&minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_a", "strength": 0.5 }] }),
-    ))
-    .expect("a contributing RefMod is a reference");
-    let base_ref_mods =
-        minimax_h3_request("minimax_h3", json!({ "refModIds": [{ "id": "refmod_a" }] }));
-    assert!(minimax_h3_validate_imported_partition(&base_ref_mods).is_err());
+
+    let data = tempfile::tempdir().unwrap();
+    let latent = write_test_ref_mod(data.path(), "refmod_a", 1, 0.5);
+    let pin = pinned_ref_mod(data.path(), "refmod_a", Some(0.5));
+    for (partition, base, mode, checkpoint, task) in [
+        (
+            "fl2va",
+            "minimax_h3",
+            "text_to_video",
+            gen_core::H3Checkpoint::Base,
+            "t2va",
+        ),
+        (
+            "ref2va",
+            "minimax_h3_ref",
+            "reference_to_video",
+            gen_core::H3Checkpoint::Reference,
+            "ref2va",
+        ),
+        (
+            "hybrid",
+            "minimax_h3",
+            "text_to_video",
+            gen_core::H3Checkpoint::Base,
+            "t2va",
+        ),
+        (
+            "hybrid",
+            "minimax_h3",
+            "reference_to_video",
+            gen_core::H3Checkpoint::Reference,
+            "ref2va",
+        ),
+    ] {
+        let mut request = minimax_h3_request(
+            "imported_h3",
+            json!({
+                "mode": mode, "refModIds": [pin], "refModComposition": {"retention": 0.7}
+            }),
+        );
+        request.model_manifest_entry = json!({"baseModel":base,"minimaxH3Partition":partition})
+            .as_object()
+            .unwrap()
+            .clone();
+        sceneworks_core::minimax_h3_import::apply_minimax_h3_studio_surface_defaults(
+            &mut request.model_manifest_entry,
+        );
+        crate::video_jobs::ref_mod_preflight(&request).unwrap();
+        let semantics = imported_minimax_h3_partition_request(&request).unwrap();
+        minimax_h3_validate_imported_partition(&semantics).unwrap();
+        let conditioning = load_minimax_h3_ref_mods(data.path(), None, &semantics).unwrap();
+        assert!(
+            matches!(&conditioning[..], [Conditioning::RefModLatent { latent: actual, .. }] if actual == &latent)
+        );
+        let composition = minimax_h3_ref_mod_composition(&semantics).unwrap().unwrap();
+        assert_eq!(composition.retention, 0.7);
+        let resolution = minimax_h3_task(
+            &conditioning,
+            Some(&composition),
+            minimax_h3_catalog_checkpoint(&semantics.model),
+        )
+        .unwrap();
+        assert_eq!(resolution.checkpoint, checkpoint);
+        assert_eq!(minimax_h3_task_name(resolution.task), task);
+        assert!(resolution.is_composed());
+        assert_eq!(request.model, "imported_h3");
+    }
 }

@@ -1,37 +1,29 @@
 use super::*;
 use crate::dto::VectorSampling;
 
-pub(super) async fn create_generation_job_with_binding(
-    state: AppState,
-    job_type: JobType,
-    project_id: Option<String>,
-    project_name: Option<String>,
-    payload: JsonObject,
-    requested_gpu: String,
-    admission: (Option<JobStatus>, Option<Value>),
-) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_binding_once(
-        state,
-        job_type,
-        project_id,
-        project_name,
-        payload,
-        requested_gpu,
-        (admission.0, admission.1, None),
-    )
-    .await
+#[derive(Default)]
+pub(crate) struct GenerationJobAdmission {
+    pub(crate) initial_status: Option<JobStatus>,
+    pub(crate) download_binding: Option<Value>,
+    pub(crate) job_id: Option<String>,
+    pub(crate) from_image_editor: bool,
 }
 
-pub(crate) async fn create_generation_job_with_binding_once(
+pub(crate) async fn create_generation_job_with_binding(
     state: AppState,
     job_type: JobType,
     project_id: Option<String>,
     project_name: Option<String>,
     mut payload: JsonObject,
     requested_gpu: String,
-    admission: (Option<JobStatus>, Option<Value>, Option<String>),
+    admission: GenerationJobAdmission,
 ) -> Result<JobSnapshot, ApiError> {
-    let (initial_status, mut download_binding, job_id) = admission;
+    let GenerationJobAdmission {
+        initial_status,
+        mut download_binding,
+        job_id,
+        from_image_editor,
+    } = admission;
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
     // admitted, in the SAME transaction that enqueues it, so a later re-import or rescan cannot
@@ -130,6 +122,7 @@ pub(crate) async fn create_generation_job_with_binding_once(
             download_binding.as_ref(),
             portable_binding.as_ref(),
             job_id.as_deref(),
+            from_image_editor,
         )
     })
     .await?;
@@ -216,7 +209,7 @@ pub(crate) fn lossy_attention_enqueue_backend(state: &AppState) -> &'static str 
 }
 
 /// SW-6132: THE enqueue guard for `advanced.lossyAttention`, called by every path that writes a job
-/// (generation creates through [`create_generation_job_with_binding_once`], the generic
+/// (generation creates through [`create_generation_job_with_binding`], the generic
 /// `POST /api/v1/jobs`, retry and duplicate, the replayed vector raster child): no worker on an MLX
 /// host can claim the option, and a standalone engine-named job (upscale / restoration) is judged by
 /// its engine (`sceneworks_core::lossy_attention`). Model-catalog admission stays in the shared
@@ -323,6 +316,7 @@ pub(crate) async fn create_image_job(
     sceneworks_core::moss_image_advanced::normalize_carrier(&mut job_payload)
         .map_err(ApiError::bad_request)?;
     job_payload.remove("requestedGpu");
+    job_payload.remove("fromImageEditor");
     if payload.recipe_preset_id.is_none() {
         job_payload.remove("recipePresetId");
     }
@@ -619,15 +613,23 @@ pub(crate) async fn create_image_job(
                     .get("count")
                     .and_then(Value::as_u64)
                     .unwrap_or(1);
-                if let Some(message) = sceneworks_core::admission_geometry::refuse_over_envelope(
-                    &model_id,
-                    entry,
-                    width,
-                    height,
-                    u32::try_from(reference_count).unwrap_or(u32::MAX),
-                    u32::try_from(batch).unwrap_or(u32::MAX),
-                ) {
-                    return Err(ApiError::bad_request(message));
+                let domain = if cfg!(target_os = "macos") {
+                    sceneworks_core::admission::BudgetDomain::UnifiedMemory
+                } else {
+                    sceneworks_core::admission::BudgetDomain::DeviceVram
+                };
+                if let sceneworks_core::admission::AdmissionDecision::Refuse(refusal) =
+                    sceneworks_core::admission::AdmissionPipeline::admit_geometry_envelope(
+                        &model_id,
+                        entry,
+                        width,
+                        height,
+                        u32::try_from(reference_count).unwrap_or(u32::MAX),
+                        u32::try_from(batch).unwrap_or(u32::MAX),
+                        domain,
+                    )
+                {
+                    return Err(ApiError::from(refusal));
                 }
             }
         }
@@ -727,14 +729,18 @@ pub(crate) async fn create_image_job(
     // Create in `pending_caption` when an async caption is pending, else the default `queued`. The
     // POST returns 201 immediately either way — it never waits on the expansion (sc-9120).
     let initial_status = caption_request.as_ref().map(|_| JobStatus::PendingCaption);
-    let job = create_generation_job_with_status(
+    let job = create_generation_job_with_binding(
         state.clone(),
         job_type,
         project_id,
         project_name,
         job_payload,
         requested_gpu,
-        initial_status,
+        GenerationJobAdmission {
+            initial_status,
+            from_image_editor: payload.from_image_editor.unwrap_or_default(),
+            ..Default::default()
+        },
     )
     .await?;
     // Kick off the async expansion + promotion AFTER the job row exists. The watcher always leaves the
@@ -3060,7 +3066,7 @@ pub(crate) async fn create_video_job(
         ) {
             return Err(ApiError::bad_request(message));
         }
-        // SW-6056: RefMods reach only a model declaring `limits.maxRefMods` (the Ref2VA partition).
+        // RefMods follow the resolved model's declared cap, including imported H3 checkpoints.
         if let Some(message) = sceneworks_core::refmod::ref_mod_limit_error(
             &model_id,
             payload.ref_mod_ids.len(),
@@ -3962,10 +3968,11 @@ mod imported_minimax_h3_video_tests {
             .expect("worker advertises all imported bytes");
     }
 
-    async fn create_project(app: &axum::Router) {
+    async fn create_project(app: &axum::Router) -> String {
         let (status, project) =
             crate::tests::support::create_project(app.clone(), &"Imported H3").await;
         assert_eq!(status, StatusCode::CREATED, "project create: {project}");
+        project["id"].as_str().expect("project id").to_owned()
     }
 
     async fn catalog_row(app: &axum::Router) -> Value {
@@ -3980,13 +3987,13 @@ mod imported_minimax_h3_video_tests {
             .expect("the imported entry is listed")
     }
 
-    async fn enqueue_t2v(app: &axum::Router) -> (StatusCode, Value) {
+    async fn enqueue_t2v(app: &axum::Router, project_id: &str) -> (StatusCode, Value) {
         request(
             app.clone(),
             "POST",
             "/api/v1/video/jobs",
             json!({
-                "projectId": "project-1",
+                "projectId": project_id,
                 "model": IMPORTED_ID,
                 "mode": "text_to_video",
                 "prompt": "a courier crosses a rain-lit square"
@@ -4004,6 +4011,7 @@ mod imported_minimax_h3_video_tests {
 
         assert_eq!(row["type"], "video");
         assert_eq!(row["catalogScope"], "user");
+        assert_eq!(row["limits"]["maxRefMods"], 8);
         assert_eq!(
             row["capabilities"],
             json!(["text_to_video", "image_to_video", "first_last_frame"])
@@ -4051,20 +4059,71 @@ mod imported_minimax_h3_video_tests {
     }
 
     #[tokio::test]
-    async fn a_public_request_for_the_imported_h3_entry_enqueues_with_its_binding() {
+    async fn an_imported_h3_request_with_ref_mods_enqueues_with_its_binding() {
+        use base64::Engine as _;
+        use sceneworks_core::refmod::fixtures::{small_meta, small_refmod};
+
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let imported = imported_entry(&temp_dir, true);
         let (app, state) = app_and_state_with(&temp_dir, Value::Object(imported.entry.clone()));
         register_imported_h3_worker(&state, &Value::Object(imported.entry.clone()));
-        create_project(&app).await;
+        let project_id = create_project(&app).await;
 
-        let (status, job) = enqueue_t2v(&app).await;
+        let bytes = small_refmod(Some(&small_meta("Rain", "a raincoat")), [1, 2, 4], "F16", 0);
+        let (status, ref_mod) = request(app.clone(), "POST", "/api/v1/ref-mods/import", json!({
+            "sources": [{"fileName": "rain.safetensors", "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes)}]
+        })).await;
+        assert_eq!(status, StatusCode::CREATED, "{ref_mod}");
+        let id = ref_mod["imported"][0]["id"]
+            .as_str()
+            .expect("imported RefMod");
+        let artifact_hash = ref_mod["imported"][0]["artifactSha256"]
+            .as_str()
+            .expect("published RefMod digest");
+        let body = json!({
+            "projectId": project_id, "model": IMPORTED_ID, "mode": "text_to_video",
+            "prompt": "a courier crosses a rain-lit square",
+            "refModIds": [{"id": id, "strength": 0.8, "options": {"copies": 2}}],
+            "refModComposition": {"retention": 0.7}
+        });
+        let mut keyframe_draft = body.clone();
+        keyframe_draft["mode"] = json!("image_to_video");
+        keyframe_draft["sourceAssetId"] = json!("first");
+        keyframe_draft["width"] = json!(1344);
+        keyframe_draft["height"] = json!(768);
+        keyframe_draft["duration"] = json!(5.1667);
+        keyframe_draft["fps"] = json!(24);
+        let (status, preview) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/ref-mods/compose",
+            keyframe_draft,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["refModTokens"], 4);
+        assert_eq!(
+            preview["totalTokens"], 1012,
+            "42 × 24 keyframe tokens and 4 RefMod tokens"
+        );
+
+        let (status, job) = request(app, "POST", "/api/v1/video/jobs", body.clone()).await;
         assert_eq!(status, StatusCode::CREATED, "enqueue answered: {job}");
         assert_eq!(job["type"], "video_generate");
         assert_eq!(job["status"], "queued", "{job}");
         // The request names the IMPORTED id — no builtin id anywhere — and the worker receives the
         // plan identity and binding it resolves through.
         assert_eq!(job["payload"]["model"], IMPORTED_ID);
+        assert_eq!(job["payload"]["refModIds"][0]["id"], id);
+        assert_eq!(
+            job["payload"]["refModIds"][0]["artifactSha256"],
+            artifact_hash
+        );
+        assert_eq!(job["payload"]["refModIds"][0]["options"]["copies"], 2);
+        assert_eq!(
+            job["payload"]["refModComposition"],
+            body["refModComposition"]
+        );
         let entry = &job["payload"]["modelManifestEntry"];
         assert_eq!(
             entry["importPlan"]["checkpointId"],
@@ -4121,9 +4180,9 @@ mod imported_minimax_h3_video_tests {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let imported = imported_entry(&temp_dir, false);
         let app = app_with(&temp_dir, Value::Object(imported.entry.clone()));
-        create_project(&app).await;
+        let project_id = create_project(&app).await;
 
-        let (status, error) = enqueue_t2v(&app).await;
+        let (status, error) = enqueue_t2v(&app, &project_id).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "answered: {error}");
         assert!(
             error.to_string().contains("no backend implements it"),

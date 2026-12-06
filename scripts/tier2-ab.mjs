@@ -1372,6 +1372,16 @@ async function tail(file, bytes = 8000) {
 function runSides(cfg) {
   return cfg.allocation || cfg.routes.every((route) => route.scailCandidate) ? ["head"] : ["base", "head"];
 }
+export function workspaceMemberPackageNames(metadata) {
+  const packages = Array.isArray(metadata?.packages) ? metadata.packages : [];
+  const names = [...new Set(packages.map((pkg) => pkg?.name).filter((name) => typeof name === "string" && name.trim()))].sort();
+  fact(names.length > 0, "workspace metadata must list at least one member package");
+  return names;
+}
+export function sharedTargetWorkspaceCleanArgs(packageNames) {
+  fact(Array.isArray(packageNames) && packageNames.length > 0, "workspace package list must be non-empty");
+  return ["clean", "--release", "--locked", ...packageNames.flatMap((name) => ["-p", name])];
+}
 async function build(env, cfg, report) {
   const scratch = path.join(cfg.work, "scratch"), target = path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
   await mkdir(target, { recursive: true }); await mkdir(evidence, { recursive: true });
@@ -1380,13 +1390,26 @@ async function build(env, cfg, report) {
   const linkedSourceBuild = cfg.repairDir ? await readKreaLinkedSourceBuild(cfg) : null;
   if (linkedSourceBuild) assert.deepEqual(linkedSourceBuild.receipt, report.kreaLinkedSourceBuild);
   // Base first, then head: both share one target, so the second build reuses every unchanged
-  // dependency unit. Each binary (plus loose native libraries) is copied out before the next build.
+  // external/inference dependency unit while cleaning SceneWorks workspace packages so Cargo never
+  // reuses base's newer-mtime `.rlib` when head was checked out before base finished building.
+  // Each binary (plus loose native libraries) is copied out before the next build.
   for (const label of runSides(cfg)) {
     const [dir, sha] = label === "head" ? [cfg.headDir, cfg.headSha] : [cfg.baseDir, cfg.baseSha];
     const args = ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--message-format=json-render-diagnostics", ...(cfg.backend === "cuda" ? ["--features", "backend-candle", "--bin", "sceneworks-rust-api"] : [])];
     const log = path.join(scratch, `build-${label}.jsonl`), started = Date.now();
     // Build scripts of the compared commits run here: they get no credential the runner may hold.
     let cargoEnv = { ...scrubSecrets(env), CARGO_TARGET_DIR: target };
+    if (label === "head" && built.base) {
+      const { stdout } = await execFile("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"], {
+        cwd: dir, env: cargoEnv, timeout: 5 * 60_000, maxBuffer: 64 * 1024 ** 2,
+      });
+      const cleanArgs = sharedTargetWorkspaceCleanArgs(workspaceMemberPackageNames(JSON.parse(stdout)));
+      const clean = await runLogged("cargo", cleanArgs, { cwd: dir, env: cargoEnv, log: path.join(scratch, `clean-${label}.log`) });
+      if (clean.code !== 0) {
+        await writeFile(path.join(evidence, `clean-${label}.tail.log`), await tail(path.join(scratch, `clean-${label}.log`), 64_000));
+        throw new Error(`${label} workspace clean failed (${JSON.stringify(clean)}); see clean-${label}.tail.log`);
+      }
+    }
     let projector, projectorGit;
     if (label === "base" && report.base.kreaAppleRawProjector) {
       // Keep the locked Git source and its exact package identities. Cargo owns the private checkout.

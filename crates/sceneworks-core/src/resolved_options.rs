@@ -147,10 +147,53 @@ pub struct RouteLowResStart {
     pub scale: Option<f64>,
 }
 
-/// Typed syntax projection for `advanced.memoryStrategy` (`SW-F332`).
-#[derive(Debug, Clone, PartialEq, Default, serde::Deserialize)]
+/// Typed syntax projection for `advanced.memoryStrategy` (`SW-F332`, `OPT-6`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RouteMemoryStrategy {
+    #[serde(default)]
     pub rung: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_feature_id: Option<String>,
+}
+
+impl RouteMemoryStrategy {
+    /// Parse a canonical `{ "rung": ..., "selectedFeatureId": ... }` object or legacy string
+    /// spelling at the one-time binding boundary (`SW-F332`, `OPT-6`).
+    pub(crate) fn from_syntax_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Object(_) => serde_json::from_value(value.clone()).ok(),
+            Value::String(raw) => {
+                let rung = raw.trim();
+                (!rung.is_empty()).then(|| Self {
+                    rung: Some(rung.to_owned()),
+                    selected_feature_id: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Convert this typed `advanced.memoryStrategy` carrier into an `OPT-6`
+    /// [`crate::admission::ExactReplayPin`], preserving unrecognized rung spellings verbatim so
+    /// admission fails closed with `ReplayUnavailable`.
+    pub fn exact_replay_pin(&self) -> Option<crate::admission::ExactReplayPin> {
+        let rung = self
+            .rung
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let mut pin = crate::admission::ExactReplayPin::from_rung(rung);
+        if let Some(feature_id) = self
+            .selected_feature_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            pin = pin.with_feature_id(feature_id);
+        }
+        Some(pin)
+    }
 }
 
 impl AppearanceAuthoredInputs {
@@ -415,9 +458,11 @@ impl RouteOptionFacts {
                 serde_json::from_value(value.clone()).ok()
             }),
             cfg_zero_star: field(advanced, "cfgZeroStar", boolean),
-            memory_strategy: field(advanced, "memoryStrategy", |value| {
-                serde_json::from_value(value.clone()).ok()
-            }),
+            memory_strategy: field(
+                advanced,
+                "memoryStrategy",
+                RouteMemoryStrategy::from_syntax_value,
+            ),
             variant: crate::payload_util::optional_id(payload, "variant"),
             legacy_quant_honored: payload
                 .get("modelManifestEntry")
