@@ -392,7 +392,7 @@ async fn batch_describe_items_round_trip_on(worker_route: TestPortableRoute, lan
             .is_some(),
         "the describe job is bound when it is created"
     );
-    claim_job_as_worker_on_route(
+    let claim = claim_job_as_worker_on_route(
         &app,
         &job_id,
         WORKER,
@@ -444,10 +444,13 @@ async fn batch_describe_items_round_trip_on(worker_route: TestPortableRoute, lan
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "workerId": WORKER, "status": "canceled", "stage": "canceled", "progress": 1.0,
-            "message": "canceled", "result": { "processedCount": 2, "itemCount": 3 },
-        }),
+        with_attempt_claim(
+            json!({
+                "workerId": WORKER, "status": "canceled", "stage": "canceled", "progress": 1.0,
+                "message": "canceled", "result": { "processedCount": 2, "itemCount": 3 },
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");

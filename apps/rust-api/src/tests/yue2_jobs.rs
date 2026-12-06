@@ -106,6 +106,9 @@ pub(super) async fn claim(app: &axum::Router, worker: &str) -> Value {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{claimed}");
+    if !claimed["job"].is_null() {
+        let _ = extract_attempt_claim(&claimed);
+    }
     claimed["job"].clone()
 }
 
@@ -120,10 +123,13 @@ pub(super) async fn finish(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": status, "stage": status, "progress": 1, "message": "done",
-            "workerId": WORKER, "result": result, "error": error
-        }),
+        with_remembered_attempt_claim(
+            json!({
+                "status": status, "stage": status, "progress": 1, "message": "done",
+                "workerId": WORKER, "result": result, "error": error
+            }),
+            job_id,
+        ),
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{body}");
@@ -933,12 +939,15 @@ async fn timeline_exports_carry_and_enforce_the_usage_policy() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{export_id}/progress"),
-        json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
-        "workerId": "export-worker",
-        "result": {"generationSetId": "gsx", "assetWrites": [{
-            "type": "video", "assetId": "asset_export1", "mediaPath": "assets/videos/x.mp4",
-            "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
-        }]}}),
+        with_remembered_attempt_claim(
+            json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
+            "workerId": "export-worker",
+            "result": {"generationSetId": "gsx", "assetWrites": [{
+                "type": "video", "assetId": "asset_export1", "mediaPath": "assets/videos/x.mp4",
+                "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
+            }]}}),
+            &export_id,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1659,12 +1668,15 @@ async fn export_timeline(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{export_id}/progress"),
-        json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
-               "workerId": "export-worker",
-               "result": {"generationSetId": "gsx", "assetWrites": [{
-                   "type": "video", "assetId": export_asset, "mediaPath": format!("assets/videos/{export_asset}.mp4"),
-                   "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
-               }]}}),
+        with_remembered_attempt_claim(
+            json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
+                   "workerId": "export-worker",
+                   "result": {"generationSetId": "gsx", "assetWrites": [{
+                       "type": "video", "assetId": export_asset, "mediaPath": format!("assets/videos/{export_asset}.mp4"),
+                       "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
+                   }]}}),
+            &export_id,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");

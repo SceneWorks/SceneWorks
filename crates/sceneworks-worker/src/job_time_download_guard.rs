@@ -27,9 +27,8 @@
 //!    A gate that inherits those cfgs never fires on any required check.
 //!
 //! So the gate is plain `#[cfg(test)]` and reads source **text**. It compiles and runs on Linux with
-//! default features, on macOS, and on Windows — on every PR. Precedent is
-//! [`crate::candle_preview_wiring_tests`], which exists for the same reason, and whose comment
-//! stripper this reuses.
+//! default features, on macOS, and on Windows — on every PR, reusing [`crate::architecture_tests`]'s
+//! comment stripper.
 //!
 //! ## What it asserts
 //!

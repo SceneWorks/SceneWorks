@@ -1,6 +1,9 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::standard_tier_dir_for_repo;
-use super::candle_strict_control::completed_control_image;
+use super::candle_strict_control::{
+    completed_control_image, start_admitted_strict_control_stream, AdmittedCandleStrictControl,
+    StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::load_policy::apply_candle_image_load_shape;
 use super::load_spec::candle_artifact_path_matches;
@@ -29,13 +32,13 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
+#[cfg(test)]
 use serde_json::json;
 
 pub(super) fn flux1_control_adapter_source_bytes(
@@ -282,30 +285,6 @@ async fn ensure_flux1_control_candle_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle FLUX.1-dev control assets (parity with the MLX
-/// `flux1_control_raw_settings`). dev is dense bf16 (no quant) — no `mlxQuantize` key.
-fn flux1_control_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX1_CONTROL_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// The per-lane half of the candle FLUX.1-dev strict-control [`CandleStrictControl`] driver (sc-8412):
 /// the resolved base + Shakker control weight paths, the request numerics, and the resolved control-kind
 /// label (input-agnostic — used only to satisfy the engine's accepted-set check, shared across the pose
@@ -388,8 +367,6 @@ impl Flux1StrictControl {
 }
 
 impl CandleStrictControl for Flux1StrictControl {
-    type Model = Flux1DevControl;
-
     fn engine_id(&self) -> &'static str {
         FLUX1_CONTROL_CANDLE_ENGINE_ID
     }
@@ -427,6 +404,23 @@ impl CandleStrictControl for Flux1StrictControl {
             &overlays,
         ))
     }
+
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_admitted_strict_control_stream(self, ctx)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge pending `inference` adding `memory_strategy_contract()`
+// / admitted `load_with_memory_context` to `Flux1DevControlGenerator` (`SW-7058`).
+impl AdmittedCandleStrictControl for Flux1StrictControl {
+    type Model = Flux1DevControl;
 
     fn load(&self) -> WorkerResult<Self::Model> {
         let paths = self.paths();
@@ -552,13 +546,15 @@ pub(super) async fn generate_candle_flux1_control_stream(
         .to_owned();
 
     let pose_count = execution.pose_source_count();
-    let mut raw_settings = flux1_control_candle_raw_settings(
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
-        guidance,
         control_scale,
         pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(FLUX1_CONTROL_CANDLE_ENGINE),
     );
 
     let tier = match base.file_name().and_then(|name| name.to_str()) {

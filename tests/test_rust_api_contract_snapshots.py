@@ -58,13 +58,14 @@ UPDATED_SNAPSHOTS: dict[str, Any] = {}
 TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
 PREFIXED_ID_RE = re.compile(
     r"\b(project|asset|job|timeline|track|transition|genset|generation_set|"
-    r"look|character_lora|character|lora|worker)_[0-9a-f]{8,32}\b"
+    r"look|character_lora|character|lora|worker|att)_[0-9a-f]{8,32}\b"
 )
 UPLOAD_SUFFIX_RE = re.compile(r"\b([a-z0-9]+(?:-[a-z0-9]+)*)-[0-9a-f]{8}(?=\.)")
 TIMELINE_EXPORT_SNAPSHOT_RE = re.compile(
     r"\btimeline-exports/timeline_[0-9a-f]{32}_[0-9a-f]{32}\.json\b"
 )
 HEX_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
+ATTEMPT_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 CLAIM_WORKER_RE = re.compile(r"\bclaim-worker-[a-z]\b")
 
 
@@ -471,6 +472,8 @@ def _normalize_contract(
             return "<json-decode-error>"
         if path.endswith(".ticket") and HEX_TOKEN_RE.match(normalized):
             return "<event-ticket>"
+        if path.endswith(".attemptToken") and ATTEMPT_TOKEN_RE.match(normalized):
+            return "<attempt-token>"
         if normalized == "rust":
             return "<runtime>"
         if path.endswith(".startupMaintenance.status"):
@@ -489,6 +492,8 @@ def test_normalize_contract_preserves_distinct_id_relationships():
                 {"id": "asset_bbbbbbbb", "projectId": "project_11111111"},
             ],
             "selectedAssetId": "asset_aaaaaaaa",
+            "attemptId": "att_0123456789abcdef0123456789abcdef",
+            "attemptToken": "a" * 64,
         },
         (),
     )
@@ -497,6 +502,8 @@ def test_normalize_contract_preserves_distinct_id_relationships():
     assert normalized["assets"][1]["id"] == "asset_fixture_2"
     assert normalized["selectedAssetId"] == "asset_fixture"
     assert {asset["projectId"] for asset in normalized["assets"]} == {"project_fixture"}
+    assert normalized["attemptId"] == "att_fixture"
+    assert normalized["attemptToken"] == "<attempt-token>"
 
 
 def test_normalize_contract_preserves_the_immutable_timeline_export_path_shape():
@@ -2115,9 +2122,19 @@ def test_job_state_transition_contracts(contract_runtimes):
                 "progress": 1,
                 "message": "Worker canceled the job before completion.",
                 "workerId": "parity-worker",
+                **(
+                    {
+                        "attemptId": claimed.body["attemptId"],
+                        "attemptToken": claimed.body["attemptToken"],
+                    }
+                    if isinstance(claimed.body, dict)
+                    and claimed.body.get("attemptId")
+                    and claimed.body.get("attemptToken")
+                    else {}
+                ),
             },
         )
-        for runtime in contract_runtimes
+        for runtime, claimed in zip(contract_runtimes, claimed_jobs)
     ]
     assert_response_contract("job terminal progress response", baseline_runtime, candidate_runtime, canceled_jobs[0], canceled_jobs[1], expected_status=200, snapshot=True)
 

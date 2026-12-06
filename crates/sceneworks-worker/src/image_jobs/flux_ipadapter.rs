@@ -27,13 +27,13 @@ use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
+#[cfg(test)]
 use serde_json::json;
 
 // Candle (Windows/CUDA) FLUX XLabs IP-Adapter reference route (sc-5872, epic 5480) — reference-image
@@ -272,28 +272,6 @@ async fn ensure_flux_ipadapter_weights(
     Ok((adapter, encoder))
 }
 
-/// Flat telemetry recorded on candle FLUX IP-Adapter assets (parity with the SDXL/Kolors recipe-key
-/// shape).
-fn flux_ipadapter_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    ip_scale: f32,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
-    raw.insert(
-        "ipAdapterEngine".to_owned(),
-        Value::String(FLUX_IPADAPTER_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// The per-output request numerics of one FLUX IP-Adapter job. The pre-load planner and the render
 /// build each output's request from this one source, so the plan is compiled from the request it runs.
 struct FluxIpRequests {
@@ -435,7 +413,14 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| flux_ipadapter_default_repo(&request.model))
         .to_owned();
-    let mut raw_settings = flux_ipadapter_raw_settings(request, &repo, steps, guidance, ip_scale);
+    let mut raw_settings = super::sampling::ipadapter_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        ip_scale,
+        FLUX_IPADAPTER_ENGINE,
+    );
 
     // Per-image work items: (seed, prompt) — `request.count` images at the reference identity.
     let (width, height) = (request.width, request.height);
@@ -574,6 +559,10 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     };
     let planning_work = work.clone();
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to
+    // `FluxIpAdapterGenerator`, execute through `IpAdapterFlux::load_with_memory_context_spec` +
+    // `generate_with_memory_context_with_execution_report`.
     let (cancel, rx, blocking) = start_gen_stream_with_cancel(
         job.id.clone(),
         "flux_ipadapter",

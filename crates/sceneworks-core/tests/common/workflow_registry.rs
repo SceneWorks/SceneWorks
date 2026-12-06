@@ -509,7 +509,7 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
     },
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs.rs",
-        function: "write_image_asset",
+        function: "write_image_asset_staged",
         lane: "POST /api/v1/image/jobs (text_to_image / edit_image / character_image) and \
                POST /api/v1/image/interleave/jobs — the one funnel every generated image is \
                written through",
@@ -524,7 +524,7 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
     },
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs.rs",
-        function: "write_upscaled_asset",
+        function: "write_upscaled_asset_staged",
         lane: "POST /api/v1/image/jobs — the inline-upscaled variant's own PNG",
         disposition: SeamDisposition::Embeds(GENERATE_JOB_BUILDERS),
     },
@@ -534,7 +534,7 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
         lane: "POST /api/v1/image/jobs — sanitized per-output render facts on the existing share",
         disposition: SeamDisposition::Inert(
             "Mutates `share.advanced` on an envelope already constructed and written by \
-             `write_image_asset` and `upscaled_workflow_share`; it constructs and writes no \
+             `write_image_asset_staged` and `upscaled_workflow_share`; it constructs and writes no \
              envelope of its own.",
         ),
     },

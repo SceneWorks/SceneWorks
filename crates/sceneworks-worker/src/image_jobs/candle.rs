@@ -224,8 +224,6 @@ use super::stream::start_cached_gen_stream_with_request_state_using_prepared;
 #[cfg(not(target_os = "macos"))]
 use super::stream::PreparedRenderPlans;
 #[cfg(not(target_os = "macos"))]
-use super::streaming_result;
-#[cfg(not(target_os = "macos"))]
 use super::tier_quality_rank;
 #[cfg(not(target_os = "macos"))]
 use super::zimage_identity_candle_strength;
@@ -2600,7 +2598,7 @@ async fn generate_candle_registry_stream_using(
                 ProgressStage::LoadingModel,
                 0.0,
                 &disclosure.progress_message("Preparing render."),
-                Some(streaming_result(plan, asset_writes)),
+                Some(super::slim_step_result(plan)),
                 backend,
             ),
         )
@@ -2738,12 +2736,9 @@ async fn generate_candle_registry_stream_using(
     } else {
         Box::new(|_| Ok(Vec::new()))
     };
-    // sc-11023: record this admitted load's incurred peak as the reclaimable high-water for the NEXT
-    // gate only AFTER Plan admission and pre-load validation succeed, immediately before entering
-    // cache load so a refused Plan never pollutes `reclaimable_pool_store`.
-    if let Some(peak_gb) = incurred_peak {
-        crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-    }
+    // SW-7060 / LANE-3: peak residency is recorded automatically by `generator_cache` into
+    // `admission::budget` once the load succeeds, so failed plans never pollute the pool and
+    // image lanes perform zero manual `note_loaded_peak` bookkeeping.
     let run_gpu_id = settings.gpu_id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),

@@ -1680,7 +1680,7 @@ fn production_execution_has_no_raw_advanced_reads() {
                 (read.function.as_str(), read.key.as_str()),
                 ("explain_image_reference_error", "imageReference")
                     | ("resolved_steps_for_share", "numInferenceSteps")
-                    | ("write_image_asset", "phases")
+                    | ("write_image_asset_staged", "phases")
             )
     };
     // Curriculum preset construction reads the authored nested Iris template to build a new

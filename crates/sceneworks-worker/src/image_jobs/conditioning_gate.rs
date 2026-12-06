@@ -1,4 +1,3 @@
-use super::memory::gate_with_evict_reclaim;
 use crate::conditioning_fit::{ConditioningFit, ConditioningFootprint};
 use crate::Path;
 use crate::Settings;
@@ -40,21 +39,15 @@ use crate::WorkerResult;
 /// generator stays live and CO-RESIDENT with this load. Its cudarc pool pages are therefore NOT free,
 /// and crediting them against a raw gate would over-admit an OOM; so the first pass budgets RAW live
 /// free. But refusing a render that a warm-cache evict would have admitted is exactly the false reject
-/// this gate is least allowed to have, so [`gate_with_evict_reclaim`] takes a second pass against
-/// `free + reclaimable_pool` and, only when that turns the refusal into an admit, EVICTS the resident
-/// generator so the credit is honest. Same treatment as `qwen_edit_candle` and `krea_control_candle`,
-/// the other two `start_gen_stream` lanes.
+/// this gate is least allowed to have, so [`crate::admission::budget::probe_candle_vram_with_evict_reclaim`]
+/// takes a second pass against `free + reclaimable_pool` and, only when that turns the refusal into
+/// an admit, EVICTS the resident generator so the credit is honest. Same treatment as
+/// `qwen_edit_candle` and `krea_control_candle`, the other two conditioning lanes.
 ///
-/// ## Why no `note_loaded_peak`
+/// ## Residency tracking (`SW-7060` / `LANE-3`)
 ///
-/// The sibling lanes record their admitted peak as the reclaimable high-water. This one deliberately
-/// does not: [`crate::vram_gate::note_loaded_peak`] must never OVER-count the pool a load leaves behind
-/// (a later gate credits it, so an over-count over-admits an OOM), and this gate's number is a weights
-/// FLOOR — it under-states the real peak by every unpriced transient, which is the safe direction for
-/// admission and would be the unsafe direction here. The same reasoning
-/// `krea_control_fit::incurred_peak_gb` applies when control evidence is not current. The cost is bounded and is a
-/// *speed* cost only: a following gate under-credits the pool and may stage needlessly. Once an overlay
-/// cell is measured there is a peak honest enough to record.
+/// Residency high-water tracking is owned by `generator_cache` / `admission::budget`; this gate
+/// performs zero manual pool bookkeeping.
 pub(super) async fn admit_conditioning_overlay(
     settings: &Settings,
     footprint: &ConditioningFootprint,
@@ -62,7 +55,7 @@ pub(super) async fn admit_conditioning_overlay(
     let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
         .await
         .ok();
-    let (fit, _budget) = gate_with_evict_reclaim(
+    let (fit, _budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
         |budget| crate::conditioning_fit::decide(footprint, budget),
@@ -73,6 +66,7 @@ pub(super) async fn admit_conditioning_overlay(
             matches!(raw, ConditioningFit::TooBig { .. })
                 && !matches!(reclaimed, ConditioningFit::TooBig { .. })
         },
+        crate::generator_cache::evict_cached_generator,
     )
     .await?;
     crate::conditioning_fit::admit(&fit, footprint, &settings.gpu_id)

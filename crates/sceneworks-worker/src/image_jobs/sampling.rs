@@ -387,6 +387,97 @@ pub(super) fn mlx_raw_settings_for_bundle(
     raw
 }
 
+/// Append resolved user LoRA labels onto a lane telemetry map when at least one LoRA is present
+/// (the sc-4408 omit-when-absent contract).
+pub(super) fn attach_lora_labels(request: &ImageRequest, raw: &mut JsonObject) {
+    let loras: Vec<Value> = request
+        .loras
+        .iter()
+        .filter_map(super::metrics::lora_label)
+        .map(Value::String)
+        .collect();
+    if !loras.is_empty() {
+        raw.insert("loras".to_owned(), Value::Array(loras));
+    }
+}
+
+/// Shared flat telemetry recorded on image-edit assets across MLX and Candle edit lanes
+/// (`SW-7060`). Preserves exact per-backend key semantics: `quant_bits = Some(bits)` writes
+/// `"mlxQuantize"` (and `"guidanceScale": null` when `guidance` is `None`); `quant_bits = None`
+/// omits `"mlxQuantize"` and records `"guidanceScale"` only when `Some`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn edit_raw_settings(
+    request: &ImageRequest,
+    repo: &str,
+    steps: u32,
+    guidance: Option<f32>,
+    quant_bits: Option<Option<i64>>,
+    edit_engine: &str,
+    reference_count: Option<usize>,
+) -> JsonObject {
+    let mut raw = request.effective_advanced_wire();
+    raw.insert("realModelInference".to_owned(), Value::Bool(true));
+    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
+    raw.insert("numInferenceSteps".to_owned(), json!(steps));
+    if let Some(scale) = guidance {
+        raw.insert("guidanceScale".to_owned(), json!(scale));
+    } else if quant_bits.is_some() {
+        raw.insert("guidanceScale".to_owned(), Value::Null);
+    }
+    if let Some(bits) = quant_bits {
+        raw.insert(
+            "mlxQuantize".to_owned(),
+            bits.map(|b| json!(b)).unwrap_or(Value::Null),
+        );
+    }
+    raw.insert(
+        "editEngine".to_owned(),
+        Value::String(edit_engine.to_owned()),
+    );
+    if let Some(count) = reference_count {
+        raw.insert("referenceCount".to_owned(), json!(count));
+    }
+    raw
+}
+
+/// Shared flat telemetry recorded on Candle IP-Adapter assets (`sdxl`, `kolors`, `flux`) (`SW-7060`).
+#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+pub(super) fn ipadapter_raw_settings(
+    request: &ImageRequest,
+    repo: &str,
+    steps: u32,
+    guidance: f32,
+    ip_scale: f32,
+    engine: &str,
+) -> JsonObject {
+    let mut raw = request.effective_advanced_wire();
+    raw.insert("realModelInference".to_owned(), Value::Bool(true));
+    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
+    raw.insert("numInferenceSteps".to_owned(), json!(steps));
+    raw.insert("guidanceScale".to_owned(), json!(guidance));
+    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
+    raw.insert(
+        "ipAdapterEngine".to_owned(),
+        Value::String(engine.to_owned()),
+    );
+    raw
+}
+
+/// Shared flat telemetry base recorded on Candle external ComfyUI checkpoint assets (`SW-7060`).
+#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+pub(super) fn comfyui_raw_settings(request: &ImageRequest, steps: u32, engine: &str) -> JsonObject {
+    let mut raw = request.effective_advanced_wire();
+    raw.insert("realModelInference".to_owned(), Value::Bool(true));
+    raw.insert("numInferenceSteps".to_owned(), json!(steps));
+    raw.insert("mode".to_owned(), Value::String("text_to_image".to_owned()));
+    raw.insert("engine".to_owned(), Value::String(engine.to_owned()));
+    raw.insert(
+        "externalComfyuiBase".to_owned(),
+        Value::String(request.model.clone()),
+    );
+    raw
+}
+
 /// Emit an `image_pipeline_load_{start,complete}` event from inside a blocking
 /// generation closure (sc-3450), parity with the Python worker's pipeline-load
 /// events. On the backend path `crate::inference_runtime::load` is a single atomic call that also fuses
@@ -655,5 +746,59 @@ mod resolved_sampling_tests {
             malformed,
             Err(sceneworks_core::resolved_options::BindingError::InvalidEffectiveValue { .. })
         ));
+    }
+
+    #[test]
+    fn sw7060_shared_raw_settings_helpers_preserve_exact_telemetry_keys() {
+        let payload = json!({
+            "model": "external_base_demo",
+            "loras": [{ "name": "style-lora", "path": "/tmp/style.safetensors" }],
+            "advanced": {}
+        });
+        let request =
+            ImageRequest::from_resolved(payload.as_object().unwrap(), payload.as_object().unwrap())
+                .unwrap();
+
+        let mlx_edit = edit_raw_settings(
+            &request,
+            "repo/edit",
+            24,
+            None,
+            Some(Some(4)),
+            "krea_2_turbo_edit",
+            Some(2),
+        );
+        assert_eq!(mlx_edit["realModelInference"], json!(true));
+        assert_eq!(mlx_edit["repo"], json!("repo/edit"));
+        assert_eq!(mlx_edit["numInferenceSteps"], json!(24));
+        assert!(mlx_edit["guidanceScale"].is_null());
+        assert_eq!(mlx_edit["mlxQuantize"], json!(4));
+        assert_eq!(mlx_edit["editEngine"], json!("krea_2_turbo_edit"));
+        assert_eq!(mlx_edit["referenceCount"], json!(2));
+
+        let candle_edit = edit_raw_settings(
+            &request,
+            "repo/edit",
+            30,
+            Some(4.5),
+            None,
+            "candle_qwen_edit",
+            Some(1),
+        );
+        assert_eq!(candle_edit["guidanceScale"], json!(4.5));
+        assert!(!candle_edit.contains_key("mlxQuantize"));
+        assert_eq!(candle_edit["editEngine"], json!("candle_qwen_edit"));
+
+        let mut ip =
+            ipadapter_raw_settings(&request, "repo/ip", 28, 5.0, 0.75, "candle_sdxl_ipadapter");
+        assert_eq!(ip["ipAdapterScale"], json!(0.75));
+        assert_eq!(ip["ipAdapterEngine"], json!("candle_sdxl_ipadapter"));
+        attach_lora_labels(&request, &mut ip);
+        assert_eq!(ip["loras"], json!(["style-lora"]));
+
+        let comfy = comfyui_raw_settings(&request, 20, "candle_qwen_comfyui");
+        assert_eq!(comfy["mode"], json!("text_to_image"));
+        assert_eq!(comfy["engine"], json!("candle_qwen_comfyui"));
+        assert_eq!(comfy["externalComfyuiBase"], json!("external_base_demo"));
     }
 }

@@ -914,7 +914,10 @@ pub(super) async fn generate_krea_multiphase_stream(
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let (generation_memory, memory_strategy_context) = {
         let tier = candle_resolved_tier_key(request, &weights_dir, false);
-        let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+        // resident generator and cleared `reclaimable_pool_gb` to `0`, so bypass the 1s
+        // `nvidia-smi` heartbeat cache to observe the actual reclaimed free VRAM.
+        let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
             .await
             .ok();
         let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);

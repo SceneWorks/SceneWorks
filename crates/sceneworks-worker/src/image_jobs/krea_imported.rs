@@ -57,6 +57,10 @@ use super::prepare_cached_candle_base_floor;
 #[cfg(target_os = "macos")]
 use super::render::derive_base_pass_memory_context;
 use super::render::drive_hires_passes;
+#[cfg(not(target_os = "macos"))]
+use super::render::execute_planned_or_direct_single_image;
+#[cfg(not(target_os = "macos"))]
+use super::render::send_execution_report;
 use super::render::HiresRefinement;
 use super::resolve_seed;
 #[cfg(all(native_lane, all(not(target_os = "macos"), feature = "backend-candle")))]
@@ -66,11 +70,11 @@ use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items;
 use super::stream::drive_gen_items_scored;
 #[cfg(not(target_os = "macos"))]
+use super::stream::start_cached_gen_stream;
+#[cfg(not(target_os = "macos"))]
 use super::stream::start_cached_gen_stream_after_cold_admission_with_placement;
 #[cfg(target_os = "macos")]
 use super::stream::start_cached_gen_stream_with_request_state;
-#[cfg(not(target_os = "macos"))]
-use super::stream::start_gen_stream;
 #[cfg(not(target_os = "macos"))]
 use super::stream::ColdLoadAdmission;
 use super::stream::GenEvent;
@@ -1391,42 +1395,17 @@ pub(super) async fn generate_krea_imported_control_stream(
         "Krea 2 imported pose source preparation failed",
     )?;
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
-        KREA_IMPORTED_ENGINE,
+        KREA_IMPORTED_CONTROL_ENGINE_ID,
         adapter_count,
-        move || {
-            // The native control entrypoint reads the DiT from the single file (key-remap +
-            // coverage/shape validation against the base tier's architecture config, fail-closed),
-            // installs the job adapters, sources the shared TE/VAE/tokenizer from the base tier, and
-            // folds the pose control branch onto the file-loaded DiT — the builtin assembly with
-            // only the DiT swapped.
-            let paths = runtime_cuda::calibration::krea::Krea2ControlPaths {
-                root: base_dir,
-                native_dit: Some(dit),
-                convrot_dit: None,
-                control: control_weights,
-                adapters: spec.adapters.clone(),
-                branch_tier: gen_core::tier_integrity::control_branch_tier(spec.quantize),
-                chunk_attention: false,
-                offload_policy: gen_core::OffloadPolicy::Resident,
-            };
-            runtime_cuda::calibration::krea::Krea2Control::load_with_spec(&paths, &spec).map_err(
-                |error| {
-                    crate::generation_error(
-                        "Krea 2 imported checkpoint pose-control load failed",
-                        error,
-                    )
-                },
-            )
-        },
-        move |model, tx, cancel| {
-            // A typed fault classified mid-run must not let the model destructor touch the device.
-            let model = crate::DeviceOwned::new(model);
+        spec,
+        "Krea 2 imported checkpoint pose-control load failed".to_owned(),
+        move |generator, tx, cancel| {
             let user_control = user_control.as_ref();
             let control_source = control_source.as_ref();
-            // Build the per-job identity-likeness scorer ONCE on the generator-worker thread (the
-            // `!Send` face stack lives here); the source identity is embedded once, reused per pose.
+            // Build the per-job identity-likeness scorer ONCE on the owner thread (the `!Send`
+            // face stack lives here); the source identity is embedded once, reused per pose.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
@@ -1446,46 +1425,39 @@ pub(super) async fn generate_krea_imported_control_stream(
                     stickwidth,
                     None,
                 )?;
-                let control_request = runtime_cuda::calibration::krea::Krea2ControlRequest {
+                let mut req = GenerationRequest {
                     prompt: prompt.clone(),
                     guidance: sampling.guidance,
                     negative_prompt: sampling.negative_prompt.clone(),
-                    sampler: sampling.sampler.as_deref().map(str::to_owned),
-                    scheduler: sampling.scheduler.as_deref().map(str::to_owned),
+                    sampler: sampling.sampler.clone(),
+                    scheduler: sampling.scheduler.clone(),
                     scheduler_shift: sampling.scheduler_shift,
                     width,
                     height,
-                    steps: steps as usize,
-                    control_scale,
-                    text_style_gain,
-                    seed: seed as u64,
-                    tile_vae_decode: false,
-                    stage_residency: false,
-                    cancel: cancel.clone(),
+                    count: 1,
+                    steps: Some(steps),
+                    seed: Some(seed as u64),
+                    conditioning: vec![Conditioning::Control {
+                        image: control,
+                        kind: control_kind.clone(),
+                        scale: Some(control_scale),
+                    }],
                     preview,
+                    cancel: cancel.clone(),
+                    ..Default::default()
                 };
-                let completed = model
-                    .generate_with_execution_report(&control_request, &control, on_progress)
-                    .map_err(|error| {
-                        crate::generation_error("Krea imported pose generation failed", error)
-                    })?;
-                let image = match completed.generation.output {
-                    Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
-                        images.remove(0)
-                    }
-                    _ => {
-                        return Err(WorkerError::Engine(
-                            "Krea imported pose returned an incomplete image".into(),
-                        ))
-                    }
-                };
-                let mut facts = crate::JsonObject::new();
-                facts.insert(
-                    "workerExecutionReport".into(),
-                    serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
-                );
-                let _ =
-                    facts_tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                if let Some(gain) = text_style_gain {
+                    req.extensions.krea_mut().text_style_gain = Some(gain);
+                }
+                let (image, execution, _pag) = execute_planned_or_direct_single_image(
+                    generator,
+                    &mut req,
+                    None,
+                    None,
+                    "Krea imported pose",
+                    on_progress,
+                )?;
+                let _ = send_execution_report(&facts_tx, index, execution)?;
                 let (out_w, out_h, pixels) = (image.width, image.height, image.pixels);
                 let face_likeness = scorer
                     .as_ref()
@@ -1502,7 +1474,7 @@ pub(super) async fn generate_krea_imported_control_stream(
                     })
                     .transpose()?
                     .flatten();
-                checkpoint.publish_from(&facts_tx, || model.checkpoint_weight_facts());
+                checkpoint.publish(&facts_tx, generator);
                 Ok(Some((seed, out_w, out_h, pixels, face_likeness)))
             })
         },

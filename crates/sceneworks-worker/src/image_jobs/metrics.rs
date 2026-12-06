@@ -215,7 +215,7 @@ pub(super) fn effective_quant_label_gated(
 /// effective-settings metrics for an image job (epic 10402, sc-10406). A build
 /// with neither the MLX nor candle backend reports quant/guidance as none.
 #[cfg(native_lane)]
-pub(super) fn build_image_metrics(
+pub(crate) fn build_image_metrics(
     request: &ImageRequest,
     effective_steps: Option<u32>,
     image_count: u32,
@@ -233,7 +233,7 @@ pub(super) fn build_image_metrics(
     )
 }
 #[cfg(not(native_lane))]
-pub(super) fn build_image_metrics(
+pub(crate) fn build_image_metrics(
     request: &ImageRequest,
     effective_steps: Option<u32>,
     image_count: u32,

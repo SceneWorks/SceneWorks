@@ -1,0 +1,1787 @@
+//! End-to-end M11 / PLAN §4.4 fault-injection & redelivery integration tests (`SW-7059` / APP-5).
+//!
+//! Exercises ALL 7 M11 / §4.4 scenarios over the real Axum router, SQLite `JobsStore`,
+//! `ProjectStore` (`project.db`), and SSE event bus (`state.events.subscribe()`):
+//! 1. First-write failure (multi-image + interleaved `[img_0, img_1, doc.json]`)
+//! 2. Final-write failure (multi-image + interleaved `[img_0, img_1, doc.json]`)
+//! 3. Pre-commit / pre-receipt failure
+//! 4. Canceled attempt (racing user cancel right at commit barrier)
+//! 5. Superseded attempt (attempt 1 races stale-sweep / attempt 2 claim + vector & interleaved)
+//! 6. Post-commit / pre-promotion AND pre-notify faults + idempotent recovery
+//! 7. Post-commit lost acknowledgement + worker redelivery + conflict rejection + single notify
+//!
+//! Plus startup orphan staging reclamation preserving live and pending-promotion attempts.
+
+use std::path::PathBuf;
+
+use axum::http::StatusCode;
+use sceneworks_core::attempt_staging::{
+    cleanup_attempt_staging, staged_relative_path, write_attempt_marker, AttemptStagingMarker,
+    StagedCompanionFile, ATTEMPT_ID_KEY, ATTEMPT_TOKEN_KEY, FINALIZATION_KEY_KEY,
+    STAGED_COMPANIONS_KEY, STAGED_MEDIA_PATH_KEY,
+};
+use sceneworks_core::contracts::{JobStatus, JobType};
+use sceneworks_core::execution_receipt::{
+    OutputExecutionBinding, WorkerExecutionReceipt, EXECUTION_RECEIPT_VERSION,
+};
+use sceneworks_core::jobs_store::CreateJob;
+use serde_json::{json, Value};
+
+use super::support::{
+    bind_inserted_test_job, create_project, drain_event_names, portable_test_worker_claim,
+    portable_test_worker_registration, request, test_settings, with_test_worker_proof,
+    TestPortableRoute,
+};
+use crate::{create_app_with_state, AppState};
+
+struct TestClaim {
+    attempt_id: String,
+    attempt_token: String,
+    capability: String,
+}
+
+fn test_route() -> TestPortableRoute {
+    if cfg!(target_os = "macos") {
+        TestPortableRoute::MlxMacos
+    } else {
+        TestPortableRoute::CandleLinux
+    }
+}
+
+fn minimal_png_bytes(tag: u8) -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(4, 4, image::Rgb([tag, tag.wrapping_add(30), 200]));
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    img.write_to(&mut cursor, image::ImageFormat::Png).unwrap();
+    out
+}
+
+fn setup_app() -> (tempfile::TempDir, axum::Router, AppState) {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp);
+    let (app, state) = create_app_with_state(settings).unwrap();
+    (temp, app, state)
+}
+
+async fn create_test_project(app: axum::Router, name: &str) -> (String, PathBuf) {
+    let (status, project) = create_project(app, name).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "create project failed: {project}"
+    );
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let project_path = PathBuf::from(project["path"].as_str().unwrap());
+    (project_id, project_path)
+}
+
+async fn create_generation_job(state: &AppState, project_id: &str, job_type: JobType) -> String {
+    let payload = match job_type {
+        JobType::ImageInterleave => json!({
+            "projectId": project_id,
+            "model": "sensenova_u1_8b_infographic_v3_fast",
+            "prompt": "sunlit workshop",
+            "count": 2,
+            "width": 16,
+            "height": 16,
+        }),
+        JobType::VectorGenerate => json!({
+            "projectId": project_id,
+            "model": "starvector_1b_im2svg",
+            "mode": "text_to_svg",
+            "prompt": "sunlit icon",
+        }),
+        _ => json!({
+            "projectId": project_id,
+            "model": "sdxl",
+            "mode": "text_to_image",
+            "prompt": "sunlit workshop",
+            "count": 2,
+            "width": 16,
+            "height": 16,
+        }),
+    };
+    let job = state
+        .jobs_store
+        .create_job(CreateJob {
+            job_type,
+            project_id: Some(project_id.to_owned()),
+            project_name: None,
+            payload: payload.as_object().unwrap().clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+        })
+        .unwrap();
+    bind_inserted_test_job(state, &job.id, test_route());
+    job.id
+}
+
+async fn register_and_claim(
+    app: &axum::Router,
+    state: &AppState,
+    worker_id: &str,
+    capabilities: &[&str],
+    expected_job_id: &str,
+) -> TestClaim {
+    let route = test_route();
+    let reg = with_test_worker_proof(
+        portable_test_worker_registration(worker_id, capabilities, route),
+        &state.settings,
+        worker_id,
+    );
+    let (status, body) = request(app.clone(), "POST", "/api/v1/workers/register", reg).await;
+    assert_eq!(status, StatusCode::OK, "register failed: {body}");
+
+    let claim_body = with_test_worker_proof(
+        portable_test_worker_claim(worker_id, route),
+        &state.settings,
+        worker_id,
+    );
+    let (status, claimed) = request(app.clone(), "POST", "/api/v1/jobs/claim", claim_body).await;
+    assert_eq!(status, StatusCode::OK, "claim failed: {claimed}");
+    assert_eq!(claimed["job"]["id"], expected_job_id, "{claimed}");
+    TestClaim {
+        attempt_id: claimed[ATTEMPT_ID_KEY]
+            .as_str()
+            .expect("attemptId always minted")
+            .to_owned(),
+        attempt_token: claimed[ATTEMPT_TOKEN_KEY]
+            .as_str()
+            .expect("attemptToken always minted")
+            .to_owned(),
+        capability: claimed["executionClaimCapability"]
+            .as_str()
+            .expect("keyed executionClaimCapability")
+            .to_owned(),
+    }
+}
+
+fn stage_file(
+    project_path: &std::path::Path,
+    job_id: &str,
+    attempt_id: &str,
+    worker_id: &str,
+    target_rel: &str,
+    bytes: &[u8],
+) -> (String, String) {
+    write_attempt_marker(
+        project_path,
+        &AttemptStagingMarker {
+            job_id: job_id.to_owned(),
+            attempt_id: attempt_id.to_owned(),
+            worker_id: worker_id.to_owned(),
+            created_at: "2026-12-05T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let staged_rel = staged_relative_path(job_id, attempt_id, target_rel).unwrap();
+    let staged_abs = project_path.join(&staged_rel);
+    std::fs::create_dir_all(staged_abs.parent().unwrap()).unwrap();
+    std::fs::write(&staged_abs, bytes).unwrap();
+    let sha = sceneworks_core::hashing::sha256_file(&staged_abs).unwrap();
+    (staged_rel, sha)
+}
+
+fn image_asset_write(asset_id: &str, index: usize, media_rel: &str, staged_rel: &str) -> Value {
+    json!({
+        "assetId": asset_id,
+        "index": index,
+        "type": "image",
+        "displayName": format!("Image {index}"),
+        "createdAt": "2026-12-05T00:00:00Z",
+        "mimeType": "image/png",
+        "mediaPath": media_rel,
+        STAGED_MEDIA_PATH_KEY: staged_rel,
+        "width": 4,
+        "height": 4,
+        "model": "moss_image_sft",
+        "mode": "text_to_image",
+        "prompt": "sunlit workshop",
+    })
+}
+
+fn unavailable_receipt_for(
+    outputs: Vec<(usize, Vec<String>, Vec<String>)>,
+) -> WorkerExecutionReceipt {
+    WorkerExecutionReceipt {
+        version: EXECUTION_RECEIPT_VERSION,
+        execution: json!({
+            "state": "unavailable",
+            "reason": {
+                "code": "provider_report_unavailable",
+                "detail": "integration fixture",
+                "missing_facts": ["provider_resolved_execution"]
+            }
+        }),
+        outputs: outputs
+            .into_iter()
+            .map(
+                |(output_index, artifact_ids, artifact_sha256)| OutputExecutionBinding {
+                    output_index,
+                    execution: None,
+                    artifact_ids,
+                    artifact_sha256,
+                    stages: Vec::new(),
+                },
+            )
+            .collect(),
+        stages: Vec::new(),
+        low_res_start: None,
+        chained_denoise_passes: None,
+    }
+}
+
+fn count_public_files(project_path: &std::path::Path) -> usize {
+    fn walk(dir: &std::path::Path) -> usize {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut count = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                count += walk(&path);
+            } else if path.is_file() {
+                count += 1;
+            }
+        }
+        count
+    }
+    walk(&project_path.join("assets"))
+}
+
+fn project_db_asset_count(state: &AppState, project_id: &str) -> usize {
+    state
+        .project_store
+        .list_assets(
+            project_id,
+            true,
+            true,
+            sceneworks_core::project_store::AssetScope::All,
+        )
+        .unwrap()
+        .len()
+}
+
+/// M11 Scenario 1: First-write failure (multi-image AND interleaved document `[img_0, img_1, doc.json]`).
+/// -> 0 public artifacts, 0 `project.db` rows, owned staging cleaned.
+#[tokio::test]
+async fn m11_s1_first_write_failure_leaves_zero_public_artifacts_and_zero_db_rows() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S1 Project").await;
+
+    for (job_type, worker_id) in [
+        (JobType::ImageGenerate, "worker-s1-img"),
+        (JobType::ImageInterleave, "worker-s1-doc"),
+    ] {
+        let job_id = create_generation_job(&state, &project_id, job_type).await;
+        let claim = register_and_claim(
+            &app,
+            &state,
+            worker_id,
+            &[
+                "image_generate",
+                "image_interleave",
+                "gpu",
+                if cfg!(target_os = "macos") {
+                    "mlx"
+                } else {
+                    "candle"
+                },
+            ],
+            &job_id,
+        )
+        .await;
+
+        // First write fails immediately inside private attempt staging before writing any bytes.
+        write_attempt_marker(
+            &project_path,
+            &AttemptStagingMarker {
+                job_id: job_id.clone(),
+                attempt_id: claim.attempt_id.clone(),
+                worker_id: worker_id.to_owned(),
+                created_at: "2026-12-05T00:00:00Z".to_owned(),
+            },
+        )
+        .unwrap();
+        // Cleanup owned staging and report terminal Failed.
+        cleanup_attempt_staging(&project_path, &job_id, &claim.attempt_id).unwrap();
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/progress"),
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1.0,
+                "message": "First artifact write failed.",
+                "error": "injected disk full on first write",
+                "workerId": worker_id,
+                ATTEMPT_ID_KEY: claim.attempt_id,
+                ATTEMPT_TOKEN_KEY: claim.attempt_token,
+                FINALIZATION_KEY_KEY: format!("fin-{job_id}"),
+                "executionClaimCapability": claim.capability,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(count_public_files(&project_path), 0);
+        assert_eq!(project_db_asset_count(&state, &project_id), 0);
+        assert!(!project_path
+            .join(".staging/attempts")
+            .join(&job_id)
+            .join(&claim.attempt_id)
+            .exists());
+    }
+}
+
+/// M11 Scenario 2: Final-write failure (after writing earlier artifacts, failing on last artifact/document).
+/// -> 0 public artifacts, 0 `project.db` rows, owned staging cleaned.
+#[tokio::test]
+async fn m11_s2_final_write_failure_leaves_zero_public_artifacts_and_zero_db_rows() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S2 Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageInterleave).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-s2",
+        &[
+            "image_interleave",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    // Stage img_0 and img_1 privately, then fail while writing final `doc.json`.
+    let _ = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s2",
+        "assets/images/gs_s2/img_0.png",
+        &minimal_png_bytes(10),
+    );
+    let _ = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s2",
+        "assets/images/gs_s2/img_1.png",
+        &minimal_png_bytes(20),
+    );
+    // Non-terminal running update carries zero public assets.
+    let (status, running) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "running",
+            "stage": "generating",
+            "progress": 0.66,
+            "message": "Generated image 2/2.",
+            "workerId": "worker-s2",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{running}");
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+
+    // Final doc.json write fails -> worker cleans ONLY its attempt staging and reports Failed.
+    cleanup_attempt_staging(&project_path, &job_id, &claim.attempt_id).unwrap();
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "failed",
+            "stage": "failed",
+            "progress": 1.0,
+            "message": "Document write failed.",
+            "error": "injected failure writing doc.json",
+            "workerId": "worker-s2",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s2",
+            "executionClaimCapability": claim.capability,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+    assert!(!project_path
+        .join(".staging/attempts")
+        .join(&job_id)
+        .join(&claim.attempt_id)
+        .exists());
+}
+
+/// M11 Scenario 3: Pre-commit / pre-receipt failure (after final write + manifest hash, failing
+/// before SQLite terminal commit).
+/// -> 0 public artifacts, 0 `job.updated` completion events, owned staging cleaned.
+#[tokio::test]
+async fn m11_s3_pre_commit_pre_receipt_failure_leaves_zero_public_artifacts_and_zero_completion_events(
+) {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S3 Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-s3",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s3",
+        "assets/images/gs_s3/a0.png",
+        &minimal_png_bytes(31),
+    );
+    let mut events = state.events.subscribe();
+
+    // Submit a malformed/tampered receipt (wrong artifactId) so SQLite terminal commit rejects
+    // BEFORE committing or promoting anything.
+    let bad_receipt = unavailable_receipt_for(vec![(0, vec!["wrong_asset".into()], vec![sha_0])]);
+    let (status, rejected) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-s3",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s3",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": bad_receipt,
+            "result": {
+                "generationSetId": "gs_s3",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write("asset_s3_0", 0, "assets/images/gs_s3/a0.png", &staged_0)],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    cleanup_attempt_staging(&project_path, &job_id, &claim.attempt_id).unwrap();
+
+    let emitted = drain_event_names(&mut events).await;
+    assert!(
+        !emitted.iter().any(|name| name == "job.updated"),
+        "pre-commit rejection must emit zero job.updated completion events: {emitted:?}"
+    );
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+    assert_eq!(
+        state.jobs_store.get_job(&job_id).unwrap().status,
+        JobStatus::Preparing
+    );
+    assert!(!project_path
+        .join(".staging/attempts")
+        .join(&job_id)
+        .join(&claim.attempt_id)
+        .exists());
+}
+
+/// M11 Scenario 4: Canceled attempt (user cancels while attempt is writing or right at commit barrier).
+/// -> commit rejected with 409 `attempt_superseded`, 0 public artifacts, 0 `project.db` rows,
+/// owned staging cleaned.
+#[tokio::test]
+async fn m11_s4_canceled_attempt_rejected_at_commit_barrier_with_zero_public_artifacts() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S4 Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-s4",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s4",
+        "assets/images/gs_s4/a0.png",
+        &minimal_png_bytes(41),
+    );
+
+    // User requests cancellation right before worker hits the commit barrier!
+    let (cancel_status, cancel_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(cancel_status, StatusCode::OK, "{cancel_body}");
+    assert_eq!(cancel_body["cancelRequested"], true);
+
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_s4_0".into()], vec![sha_0])]);
+    let (status, rejected) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Late completion racing cancel.",
+            "workerId": "worker-s4",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s4",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": receipt,
+            "result": {
+                "generationSetId": "gs_s4",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write("asset_s4_0", 0, "assets/images/gs_s4/a0.png", &staged_0)],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    assert_eq!(rejected["code"], "attempt_superseded");
+    assert_eq!(rejected["context"]["reason"], "cancel_requested");
+
+    // Worker cleans its attempt staging and posts terminal Canceled with NO assetWrites.
+    cleanup_attempt_staging(&project_path, &job_id, &claim.attempt_id).unwrap();
+    let (canceled_status, canceled_job) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "canceled",
+            "stage": "canceled",
+            "progress": 1.0,
+            "message": "Image generation canceled by user.",
+            "workerId": "worker-s4",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s4-cancel",
+            "executionClaimCapability": claim.capability,
+        }),
+    )
+    .await;
+    assert_eq!(canceled_status, StatusCode::OK, "{canceled_job}");
+    assert_eq!(canceled_job["status"], "canceled");
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+    assert!(!project_path
+        .join(".staging/attempts")
+        .join(&job_id)
+        .join(&claim.attempt_id)
+        .exists());
+}
+
+/// M11 Scenario 5: Superseded attempt (attempt 1 races stale-sweep / attempt 2 claim) -> attempt 1
+/// rejected and cleans ONLY attempt 1's staging (attempt 2's staging untouched!), only winning
+/// attempt 2 publishes its ordered IDs (including vector SVG+preview+metadata companions).
+#[tokio::test]
+async fn m11_s5_superseded_attempt_cleans_only_own_staging_and_winning_attempt_publishes_ordered_ids(
+) {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S5 Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::VectorGenerate).await;
+    let caps = &[
+        "vector_generate",
+        "vector_text_to_svg",
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+    let claim_1 = register_and_claim(&app, &state, "worker-s5-old", caps, &job_id).await;
+
+    // Attempt 1 stages its vector files.
+    let (att1_svg_staged, att1_sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim_1.attempt_id,
+        "worker-s5-old",
+        "assets/images/gs_s5_1/asset_stale/vector.svg",
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'/>",
+    );
+
+    // Requeue job so attempt 2 claims the SAME job row (simulating stale sweep + reclaim).
+    let conn = rusqlite::Connection::open(state.jobs_store.db_path()).unwrap();
+    conn.execute(
+        "update jobs set status = 'queued', stage = 'queued', worker_id = null, attempt_token = null where id = ?1",
+        rusqlite::params![job_id],
+    )
+    .unwrap();
+    conn.execute(
+        "update workers set status = 'idle', current_job_id = null where id = 'worker-s5-old'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let claim_2 = register_and_claim(&app, &state, "worker-s5-win", caps, &job_id).await;
+    assert_ne!(claim_1.attempt_id, claim_2.attempt_id);
+
+    // Attempt 2 stages vector.svg + preview.png + provider-terminal.json in its OWN attempt dir.
+    let svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16'/></svg>";
+    let preview_bytes = minimal_png_bytes(55);
+    let transcript_bytes = br#"{"finishReason":"stop"}"#;
+    let (att2_svg_staged, att2_sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim_2.attempt_id,
+        "worker-s5-win",
+        "assets/images/gs_s5_2/asset_win/vector.svg",
+        svg_bytes,
+    );
+    let (att2_preview_staged, _) = stage_file(
+        &project_path,
+        &job_id,
+        &claim_2.attempt_id,
+        "worker-s5-win",
+        "assets/images/gs_s5_2/asset_win/preview.png",
+        &preview_bytes,
+    );
+    let (att2_transcript_staged, _) = stage_file(
+        &project_path,
+        &job_id,
+        &claim_2.attempt_id,
+        "worker-s5-win",
+        "assets/images/gs_s5_2/asset_win/provider-terminal.json",
+        transcript_bytes,
+    );
+
+    // Attempt 1 tries to commit -> rejected with 409 `attempt_superseded`!
+    let receipt_1 = unavailable_receipt_for(vec![(0, vec!["asset_stale".into()], vec![att1_sha])]);
+    let (status_1, body_1) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Stale vector.",
+            "workerId": "worker-s5-old",
+            ATTEMPT_ID_KEY: claim_1.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim_1.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s5-1",
+            "executionClaimCapability": claim_1.capability,
+            "executionReceipt": receipt_1,
+            "result": {
+                "generationSetId": "gs_s5_1",
+                "expectedCount": 1,
+                "assetWrites": [{
+                    "assetId": "asset_stale",
+                    "type": "vector",
+                    "mediaPath": "assets/images/gs_s5_1/asset_stale/vector.svg",
+                    STAGED_MEDIA_PATH_KEY: att1_svg_staged,
+                    "mimeType": "image/svg+xml",
+                    "width": 16,
+                    "height": 16,
+                    "displayName": "Stale",
+                    "createdAt": "2026-12-05T00:00:00Z",
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status_1, StatusCode::CONFLICT, "{body_1}");
+
+    // Attempt 1 cleans ONLY attempt 1's staging dir; attempt 2's staging MUST remain untouched!
+    cleanup_attempt_staging(&project_path, &job_id, &claim_1.attempt_id).unwrap();
+    assert!(!project_path
+        .join(".staging/attempts")
+        .join(&job_id)
+        .join(&claim_1.attempt_id)
+        .exists());
+    assert!(project_path.join(&att2_svg_staged).is_file());
+    assert!(project_path.join(&att2_preview_staged).is_file());
+
+    // Winning attempt 2 commits -> promotes vector.svg + preview.png + metadata & cleans empty staging!
+    let receipt_2 =
+        unavailable_receipt_for(vec![(0, vec!["asset_win".into()], vec![att2_sha.clone()])]);
+    let companions = vec![
+        StagedCompanionFile {
+            staged_path: att2_preview_staged,
+            target_path: "assets/images/gs_s5_2/asset_win/preview.png".into(),
+        },
+        StagedCompanionFile {
+            staged_path: att2_transcript_staged,
+            target_path: "assets/images/gs_s5_2/asset_win/provider-terminal.json".into(),
+        },
+    ];
+    let (status_2, body_2) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Winning vector.",
+            "workerId": "worker-s5-win",
+            ATTEMPT_ID_KEY: claim_2.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim_2.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s5-2",
+            "executionClaimCapability": claim_2.capability,
+            "executionReceipt": receipt_2,
+            "result": {
+                "generationSetId": "gs_s5_2",
+                "expectedCount": 1,
+                "assetWrites": [{
+                    "assetId": "asset_win",
+                    "type": "vector",
+                    "mediaPath": "assets/images/gs_s5_2/asset_win/vector.svg",
+                    STAGED_MEDIA_PATH_KEY: att2_svg_staged,
+                    STAGED_COMPANIONS_KEY: companions,
+                    "mimeType": "image/svg+xml",
+                    "width": 16,
+                    "height": 16,
+                    "displayName": "Winner",
+                    "createdAt": "2026-12-05T00:00:00Z",
+                    "preview": {
+                        "path": "assets/images/gs_s5_2/asset_win/preview.png",
+                        "mimeType": "image/png",
+                        "width": 16,
+                        "height": 16,
+                    }
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status_2, StatusCode::OK, "{body_2}");
+    assert_eq!(body_2["result"]["assetIds"], json!(["asset_win"]));
+    assert_eq!(
+        std::fs::read(project_path.join("assets/images/gs_s5_2/asset_win/vector.svg")).unwrap(),
+        svg_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/images/gs_s5_2/asset_win/preview.png")).unwrap(),
+        preview_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/images/gs_s5_2/asset_win/provider-terminal.json"))
+            .unwrap(),
+        transcript_bytes
+    );
+    assert!(!project_path
+        .join("assets/images/gs_s5_1/asset_stale/vector.svg")
+        .exists());
+    assert!(!project_path.join(".staging").exists());
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+    let stored_receipt = state
+        .jobs_store
+        .completed_execution_receipt(&job_id)
+        .unwrap()
+        .expect("winning vector attempt persisted trusted execution receipt");
+    assert_eq!(stored_receipt.outputs[0].artifact_ids, vec!["asset_win"]);
+    assert_eq!(stored_receipt.outputs[0].artifact_sha256, vec![att2_sha]);
+}
+
+/// M11 Scenario 6: Post-commit / pre-promotion AND pre-notify faults + idempotent recovery.
+/// -> durable pending side effects + notification outbox recover cleanly, promoting staged files
+/// idempotently (including multi-artifact interleaved `[img_0, img_1, doc.json]`), preserving
+/// ordered `assetIds` & immutable receipt, and emitting `"job.updated"` strictly AFTER promotion
+/// and indexing commit.
+#[tokio::test]
+async fn m11_s6_post_commit_pre_promotion_and_pre_notify_faults_recover_idempotently_and_emit_once()
+{
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S6 Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageInterleave).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-s6",
+        &[
+            "image_interleave",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    let img0_bytes = minimal_png_bytes(60);
+    let img1_bytes = minimal_png_bytes(61);
+    let doc_bytes = br#"{"schemaVersion":1,"segments":[{"type":"text","text":"hello"}]}"#;
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s6",
+        "assets/images/gs_s6/img_0.png",
+        &img0_bytes,
+    );
+    let (staged_1, sha_1) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s6",
+        "assets/images/gs_s6/img_1.png",
+        &img1_bytes,
+    );
+    let (staged_doc, sha_doc) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s6",
+        "assets/documents/doc_s6.json",
+        doc_bytes,
+    );
+
+    let receipt = unavailable_receipt_for(vec![
+        (0, vec!["asset_img_0".into()], vec![sha_0.clone()]),
+        (1, vec!["asset_img_1".into()], vec![sha_1.clone()]),
+        (2, vec!["asset_doc_0".into()], vec![sha_doc.clone()]),
+    ]);
+    let mut events = state.events.subscribe();
+
+    // Fault 6A: fail AFTER SQLite terminal commit, BEFORE promotion/indexing.
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    let (status, err_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Interleaved document ready.",
+            "workerId": "worker-s6",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-s6",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": receipt,
+            "result": {
+                "generationSetId": "gs_s6",
+                "expectedCount": 3,
+                "generationSet": {
+                    "id": "gs_s6",
+                    "model": "moss_image_sft",
+                    "mode": "interleave",
+                    "count": 3,
+                },
+                "assetWrites": [
+                    image_asset_write("asset_img_0", 0, "assets/images/gs_s6/img_0.png", &staged_0),
+                    image_asset_write("asset_img_1", 1, "assets/images/gs_s6/img_1.png", &staged_1),
+                    {
+                        "assetId": "asset_doc_0",
+                        "index": 2,
+                        "type": "document",
+                        "displayName": "Interleaved doc",
+                        "createdAt": "2026-12-05T00:00:00Z",
+                        "mimeType": "application/json",
+                        "mediaPath": "assets/documents/doc_s6.json",
+                        STAGED_MEDIA_PATH_KEY: staged_doc,
+                    }
+                ]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{err_body}");
+
+    // ZERO premature job.updated events, ZERO public files yet, ZERO project.db rows yet!
+    let premature = drain_event_names(&mut events).await;
+    assert!(
+        !premature.iter().any(|name| name == "job.updated"),
+        "must not emit job.updated before promotion/indexing: {premature:?}"
+    );
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+    assert!(state.jobs_store.completion_event_pending(&job_id).unwrap());
+
+    // Fault 6B: recovery promotes & indexes ALL 3 artifacts, then faults RIGHT BEFORE emitting
+    // the completion notification!
+    *state
+        .test_hooks
+        .progress_before_completion_notify_fail_once
+        .lock() = true;
+    let recovered_pre_notify =
+        crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
+            .await
+            .unwrap();
+    assert_eq!(recovered_pre_notify, 0);
+    let pre_notify_events = drain_event_names(&mut events).await;
+    assert!(
+        !pre_notify_events.iter().any(|name| name == "job.updated"),
+        "pre-notify fault must still suppress event until outbox clears: {pre_notify_events:?}"
+    );
+    // Promotion & indexing DID finish durably and empty staging dir was removed!
+    assert_eq!(
+        std::fs::read(project_path.join("assets/images/gs_s6/img_0.png")).unwrap(),
+        img0_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/images/gs_s6/img_1.png")).unwrap(),
+        img1_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/documents/doc_s6.json")).unwrap(),
+        doc_bytes
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+    assert!(!project_path.join(".staging").exists());
+    // Outbox bit STILL pending so next recovery pass delivers the notification!
+    assert!(state.jobs_store.completion_event_pending(&job_id).unwrap());
+
+    // Next recovery pass (after backoff window) drains the notification outbox ONCE!
+    let far_future = sceneworks_core::time::now_unix_seconds() + 3600;
+    let recovered_notify =
+        crate::jobs::recover_pending_terminal_progress_side_effects_as_of(&state, far_future)
+            .await
+            .unwrap();
+    assert_eq!(recovered_notify, 1);
+    let final_events = drain_event_names(&mut events).await;
+    assert_eq!(
+        final_events
+            .iter()
+            .filter(|name| name.as_str() == "job.updated")
+            .count(),
+        1,
+        "exactly one terminal job.updated must fire after promotion & indexing: {final_events:?}"
+    );
+    assert!(!state.jobs_store.completion_event_pending(&job_id).unwrap());
+
+    // Verify exact ordered assetIds and immutable TrustedExecutionReceipt!
+    let saved_job = state.jobs_store.get_job(&job_id).unwrap();
+    assert_eq!(
+        saved_job.result["assetIds"],
+        json!(["asset_img_0", "asset_img_1", "asset_doc_0"])
+    );
+    assert!(saved_job.result.get("assetWrites").is_none());
+    let stored_receipt = state
+        .jobs_store
+        .completed_execution_receipt(&job_id)
+        .unwrap()
+        .expect("trusted receipt available after recovery");
+    assert_eq!(stored_receipt.outputs.len(), 3);
+    assert_eq!(stored_receipt.outputs[0].artifact_sha256, vec![sha_0]);
+    assert_eq!(stored_receipt.outputs[1].artifact_sha256, vec![sha_1]);
+    assert_eq!(stored_receipt.outputs[2].artifact_sha256, vec![sha_doc]);
+}
+
+/// M11 Scenario 7: Post-commit lost acknowledgement + worker redelivery.
+/// -> worker retries with same `(attempt_id, finalization_key)`, receives exact committed
+/// `JobSnapshot` / receipt (does NOT call `fail_job`), conflicting redelivery payload is rejected,
+/// and only ONE completion notification fires.
+#[tokio::test]
+async fn m11_s7_post_commit_lost_ack_redelivery_returns_exact_snapshot_rejects_conflicts_and_notifies_once(
+) {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "S7 Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-s7",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s7",
+        "assets/images/gs_s7/img_0.png",
+        &minimal_png_bytes(70),
+    );
+    let (staged_1, sha_1) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-s7",
+        "assets/images/gs_s7/img_1.png",
+        &minimal_png_bytes(71),
+    );
+    let receipt = unavailable_receipt_for(vec![
+        (0, vec!["asset_s7_0".into()], vec![sha_0.clone()]),
+        (1, vec!["asset_s7_1".into()], vec![sha_1.clone()]),
+    ]);
+    let terminal_body = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Generated 2 outputs.",
+        "workerId": "worker-s7",
+        ATTEMPT_ID_KEY: claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-s7-stable",
+        "executionClaimCapability": claim.capability,
+        "executionReceipt": receipt,
+        "result": {
+            "generationSetId": "gs_s7",
+            "expectedCount": 2,
+            "assetWrites": [
+                image_asset_write("asset_s7_0", 0, "assets/images/gs_s7/img_0.png", &staged_0),
+                image_asset_write("asset_s7_1", 1, "assets/images/gs_s7/img_1.png", &staged_1),
+            ]
+        }
+    });
+
+    let mut events = state.events.subscribe();
+
+    // First delivery succeeds server-side (imagine worker lost the HTTP response on the wire).
+    let (s1, first_snap) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        terminal_body.clone(),
+    )
+    .await;
+    assert_eq!(s1, StatusCode::OK, "{first_snap}");
+    assert_eq!(
+        first_snap["result"]["assetIds"],
+        json!(["asset_s7_0", "asset_s7_1"])
+    );
+
+    // Worker redelivers the EXACT SAME payload with same `(attemptId, attemptToken, finalizationKey)`.
+    let (s2, redelivered_snap) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        terminal_body.clone(),
+    )
+    .await;
+    assert_eq!(s2, StatusCode::OK, "{redelivered_snap}");
+    assert_eq!(redelivered_snap["id"], first_snap["id"]);
+    assert_eq!(redelivered_snap["status"], "completed");
+    assert_eq!(
+        redelivered_snap["result"]["assetIds"],
+        first_snap["result"]["assetIds"]
+    );
+    assert_eq!(
+        redelivered_snap["result"]["assets"],
+        first_snap["result"]["assets"]
+    );
+
+    // Conflicting redelivery (reordered artifact_ids) is rejected with 409 conflicting_finalization!
+    let mut conflicting_order = terminal_body.clone();
+    conflicting_order["result"]["assetWrites"] = json!([
+        image_asset_write("asset_s7_1", 0, "assets/images/gs_s7/img_1.png", &staged_1),
+        image_asset_write("asset_s7_0", 1, "assets/images/gs_s7/img_0.png", &staged_0),
+    ]);
+    let (s_conflict, conflict_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        conflicting_order,
+    )
+    .await;
+    assert_eq!(s_conflict, StatusCode::CONFLICT, "{conflict_body}");
+    assert_eq!(conflict_body["code"], "conflicting_finalization");
+
+    // Conflicting redelivery (different status with same finalizationKey) is rejected with 409!
+    let mut conflicting_status = terminal_body;
+    conflicting_status["status"] = json!("failed");
+    conflicting_status["stage"] = json!("failed");
+    conflicting_status
+        .as_object_mut()
+        .unwrap()
+        .remove("executionReceipt");
+    let (s_status_conflict, status_conflict_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        conflicting_status,
+    )
+    .await;
+    assert_eq!(
+        s_status_conflict,
+        StatusCode::CONFLICT,
+        "{status_conflict_body}"
+    );
+    assert_eq!(status_conflict_body["code"], "conflicting_finalization");
+
+    // Across initial commit + redelivery + rejected conflicts, ONLY ONE terminal job.updated fired!
+    let emitted = drain_event_names(&mut events).await;
+    assert_eq!(
+        emitted
+            .iter()
+            .filter(|name| name.as_str() == "job.updated")
+            .count(),
+        1,
+        "exactly one completion notification must fire across lost-ack redelivery: {emitted:?}"
+    );
+}
+
+/// Startup orphan staging reclamation removes abandoned directories while preserving active and
+/// pending-promotion attempts.
+#[tokio::test]
+async fn m11_startup_orphan_staging_reclamation_preserves_live_and_pending_attempts() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "Orphan Sweep Project").await;
+
+    // 1. Pending-promotion terminal attempt (side effects pending -> must be preserved).
+    // Run this first so its terminal commit releases the shared GPU slot before claiming the
+    // live active attempt below.
+    let pending_job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let pending_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-orphan-pending",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &pending_job_id,
+    )
+    .await;
+    let (pending_staged, pending_sha) = stage_file(
+        &project_path,
+        &pending_job_id,
+        &pending_claim.attempt_id,
+        "worker-orphan-pending",
+        "assets/images/gs_pending/pending.png",
+        &minimal_png_bytes(82),
+    );
+    let pending_receipt = unavailable_receipt_for(vec![(
+        0,
+        vec!["asset_orphan_pending".into()],
+        vec![pending_sha],
+    )]);
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    let (pending_status, pending_err) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{pending_job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Committed pending side effects.",
+            "workerId": "worker-orphan-pending",
+            ATTEMPT_ID_KEY: pending_claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: pending_claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-orphan-pending",
+            "executionClaimCapability": pending_claim.capability,
+            "executionReceipt": pending_receipt,
+            "result": {
+                "generationSetId": "gs_pending",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write(
+                    "asset_orphan_pending",
+                    0,
+                    "assets/images/gs_pending/pending.png",
+                    &pending_staged,
+                )],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        pending_status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{pending_err}"
+    );
+
+    // 2. Live active attempt (must be preserved).
+    let live_job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let live_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-orphan-live",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &live_job_id,
+    )
+    .await;
+    let (live_staged, _) = stage_file(
+        &project_path,
+        &live_job_id,
+        &live_claim.attempt_id,
+        "worker-orphan-live",
+        "assets/images/gs_live/live.png",
+        &minimal_png_bytes(80),
+    );
+
+    // 3. Orphaned attempt dir for a nonexistent/abandoned job (must be reclaimed).
+    let (orphan_staged, _) = stage_file(
+        &project_path,
+        "job_crashed_orphan",
+        "att_dead_1234",
+        "worker-crashed",
+        "assets/images/gs_dead/dead.png",
+        &minimal_png_bytes(81),
+    );
+
+    // Verify point-in-time DB liveness check matches expected live/pending/orphan status.
+    assert!(state
+        .jobs_store
+        .is_attempt_staging_live(&live_job_id, &live_claim.attempt_id)
+        .unwrap());
+    assert!(state
+        .jobs_store
+        .is_attempt_staging_live(&pending_job_id, &pending_claim.attempt_id)
+        .unwrap());
+    assert!(!state
+        .jobs_store
+        .is_attempt_staging_live("job_crashed_orphan", "att_dead_1234")
+        .unwrap());
+
+    let reclaimed = crate::jobs::reclaim_orphaned_attempt_staging_once(&state)
+        .await
+        .unwrap();
+    assert_eq!(reclaimed, 1);
+    assert!(!project_path.join(&orphan_staged).exists());
+    assert!(project_path.join(&live_staged).is_file());
+    assert!(project_path.join(&pending_staged).is_file());
+}
+
+/// Regression test: HTTP `/api/v1/jobs/{id}/progress` MUST reject requests that omit
+/// `attemptId` / `attemptToken` with HTTP 409 `attempt_superseded` whenever the job holds an
+/// active server-minted `attempt_token` (both non-terminal and terminal updates).
+#[tokio::test]
+async fn attempt_progress_rejects_omitted_attempt_credentials_on_non_terminal_and_terminal_updates()
+{
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) =
+        create_test_project(app.clone(), "Auth Progress Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-auth-check",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+
+    // Non-terminal update omitting both attemptId and attemptToken -> 409 attempt_superseded.
+    let (non_term_status, non_term_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "running",
+            "stage": "generating",
+            "progress": 0.4,
+            "message": "Unauthenticated running update.",
+            "workerId": "worker-auth-check",
+        }),
+    )
+    .await;
+    assert_eq!(non_term_status, StatusCode::CONFLICT, "{non_term_body}");
+    assert_eq!(non_term_body["code"], "attempt_superseded");
+
+    // Non-terminal update omitting only attemptToken -> 409 attempt_superseded.
+    let (partial_status, partial_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "running",
+            "stage": "generating",
+            "progress": 0.5,
+            "message": "Missing attemptToken.",
+            "workerId": "worker-auth-check",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+        }),
+    )
+    .await;
+    assert_eq!(partial_status, StatusCode::CONFLICT, "{partial_body}");
+    assert_eq!(partial_body["code"], "attempt_superseded");
+
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-auth-check",
+        "assets/images/gs_auth/img_0.png",
+        &minimal_png_bytes(90),
+    );
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_auth_0".into()], vec![sha_0])]);
+
+    // Terminal completion omitting both attemptId and attemptToken -> 409 attempt_superseded,
+    // zero public artifacts, zero DB rows, job remains non-terminal.
+    let (term_status, term_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Unauthenticated completion.",
+            "workerId": "worker-auth-check",
+            FINALIZATION_KEY_KEY: "fin-auth-0",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": receipt,
+            "result": {
+                "generationSetId": "gs_auth",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write(
+                    "asset_auth_0",
+                    0,
+                    "assets/images/gs_auth/img_0.png",
+                    &staged_0,
+                )],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(term_status, StatusCode::CONFLICT, "{term_body}");
+    assert_eq!(term_body["code"], "attempt_superseded");
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+    assert_eq!(
+        state.jobs_store.get_job(&job_id).unwrap().status,
+        JobStatus::Preparing
+    );
+
+    // Supplying matching attemptId + attemptToken succeeds and promotes atomically.
+    let (ok_status, ok_body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Authenticated completion.",
+            "workerId": "worker-auth-check",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-auth-0",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": receipt,
+            "result": {
+                "generationSetId": "gs_auth",
+                "expectedCount": 1,
+                "assetWrites": [image_asset_write(
+                    "asset_auth_0",
+                    0,
+                    "assets/images/gs_auth/img_0.png",
+                    &staged_0,
+                )],
+            }
+        }),
+    )
+    .await;
+    assert_eq!(ok_status, StatusCode::OK, "{ok_body}");
+    assert_eq!(ok_body["result"]["assetIds"], json!(["asset_auth_0"]));
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+}
+
+/// Regression test: HTTP terminal redelivery MUST reject with 409 `conflicting_finalization` when
+/// `finalizationKey` is omitted, `result` is omitted, `mediaPath`/`generationSetId` is mutated
+/// despite matching `assetIds`, or `executionReceipt` presence mismatches the committed row.
+#[tokio::test]
+async fn m11_s7_redelivery_rejects_omitted_key_omitted_result_mutated_paths_and_receipt_mismatch() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) =
+        create_test_project(app.clone(), "Strict Redelivery Project").await;
+    let caps = &[
+        "image_generate",
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+
+    // Part A: Completed job committed WITH executionReceipt + result + finalizationKey.
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(&app, &state, "worker-strict-ok", caps, &job_id).await;
+    let (staged_0, sha_0) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-strict-ok",
+        "assets/images/gs_strict/img_0.png",
+        &minimal_png_bytes(91),
+    );
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_strict_0".into()], vec![sha_0])]);
+    let committed_body = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Done.",
+        "workerId": "worker-strict-ok",
+        ATTEMPT_ID_KEY: claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-strict-ok",
+        "executionClaimCapability": claim.capability,
+        "executionReceipt": receipt,
+        "result": {
+            "generationSetId": "gs_strict",
+            "expectedCount": 1,
+            "assetWrites": [image_asset_write(
+                "asset_strict_0",
+                0,
+                "assets/images/gs_strict/img_0.png",
+                &staged_0,
+            )],
+        }
+    });
+
+    let (s_init, init_snap) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        committed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_init, StatusCode::OK, "{init_snap}");
+
+    // Exact redelivery still succeeds even though `jobs.result_json` was rewritten post-commit.
+    let (s_retry, retry_snap) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        committed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_retry, StatusCode::OK, "{retry_snap}");
+
+    // 1. Omitted finalizationKey -> 409 conflicting_finalization.
+    let mut no_key = committed_body.clone();
+    no_key.as_object_mut().unwrap().remove(FINALIZATION_KEY_KEY);
+    let (s_no_key, b_no_key) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        no_key,
+    )
+    .await;
+    assert_eq!(s_no_key, StatusCode::CONFLICT, "{b_no_key}");
+    assert_eq!(b_no_key["code"], "conflicting_finalization");
+
+    // 2. Omitted result -> 409 conflicting_finalization.
+    let mut no_result = committed_body.clone();
+    no_result.as_object_mut().unwrap().remove("result");
+    let (s_no_result, b_no_result) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        no_result,
+    )
+    .await;
+    assert_eq!(s_no_result, StatusCode::CONFLICT, "{b_no_result}");
+    assert_eq!(b_no_result["code"], "conflicting_finalization");
+
+    // 3. Altered mediaPath with IDENTICAL assetId -> 409 conflicting_finalization.
+    let mut altered_path = committed_body.clone();
+    altered_path["result"]["assetWrites"][0]["mediaPath"] =
+        json!("assets/images/gs_strict/tampered.png");
+    let (s_altered_path, b_altered_path) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        altered_path,
+    )
+    .await;
+    assert_eq!(s_altered_path, StatusCode::CONFLICT, "{b_altered_path}");
+    assert_eq!(b_altered_path["code"], "conflicting_finalization");
+
+    // 4. Omitted executionReceipt when committed WITH one -> 409 conflicting_finalization.
+    let mut no_receipt = committed_body.clone();
+    no_receipt
+        .as_object_mut()
+        .unwrap()
+        .remove("executionReceipt");
+    let (s_no_receipt, b_no_receipt) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        no_receipt,
+    )
+    .await;
+    assert_eq!(s_no_receipt, StatusCode::CONFLICT, "{b_no_receipt}");
+    assert_eq!(b_no_receipt["code"], "conflicting_finalization");
+
+    // Part B: Failed job committed WITHOUT executionReceipt.
+    let fail_job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let fail_claim =
+        register_and_claim(&app, &state, "worker-strict-fail", caps, &fail_job_id).await;
+    let failed_body = json!({
+        "status": "failed",
+        "stage": "failed",
+        "progress": 1.0,
+        "message": "Generation failed.",
+        "error": "oom",
+        "workerId": "worker-strict-fail",
+        ATTEMPT_ID_KEY: fail_claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: fail_claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-strict-fail",
+        "executionClaimCapability": fail_claim.capability,
+    });
+    let (s_fail, b_fail) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        failed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_fail, StatusCode::OK, "{b_fail}");
+
+    // Exact failed redelivery succeeds.
+    let (s_fail_retry, b_fail_retry) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        failed_body.clone(),
+    )
+    .await;
+    assert_eq!(s_fail_retry, StatusCode::OK, "{b_fail_retry}");
+
+    // Failed redelivery omitting finalizationKey -> 409 conflicting_finalization.
+    let mut fail_no_key = failed_body.clone();
+    fail_no_key
+        .as_object_mut()
+        .unwrap()
+        .remove(FINALIZATION_KEY_KEY);
+    let (s_fail_no_key, b_fail_no_key) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        fail_no_key,
+    )
+    .await;
+    assert_eq!(s_fail_no_key, StatusCode::CONFLICT, "{b_fail_no_key}");
+    assert_eq!(b_fail_no_key["code"], "conflicting_finalization");
+
+    // Failed redelivery adding unexpected executionReceipt -> 409 conflicting_finalization.
+    let mut fail_extra_receipt = failed_body;
+    fail_extra_receipt["executionReceipt"] = json!(receipt);
+    let (s_extra_receipt, b_extra_receipt) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{fail_job_id}/progress"),
+        fail_extra_receipt,
+    )
+    .await;
+    assert_eq!(s_extra_receipt, StatusCode::CONFLICT, "{b_extra_receipt}");
+    assert_eq!(b_extra_receipt["code"], "conflicting_finalization");
+}
+
+/// Codex Round 2 P1 Security (`#discussion_r4814866562`):
+/// Attempt staging promotion must enforce a strict generated-output target allowlist so a buggy or
+/// compromised worker cannot overwrite `project.db`, `project.json`, or `generation-sets/...` via
+/// `mediaPath` or `stagedCompanions[].targetPath`, and a bad companion must never partially promote
+/// a valid primary asset.
+#[tokio::test]
+async fn m11_security_staged_promotion_rejects_project_metadata_targets_and_leaves_db_untouched() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) =
+        create_test_project(app.clone(), "Security Target Project").await;
+    let project_db_path = project_path.join("project.db");
+    let project_json_path = project_path.join("project.json");
+    let original_db = std::fs::read(&project_db_path).expect("project.db exists");
+    let original_json = std::fs::read(&project_json_path).expect("project.json exists");
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let caps = &[
+        "image_generate",
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+    let claim = register_and_claim(&app, &state, "worker-sec-target", caps, &job_id).await;
+
+    let (staged_good, good_sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-sec-target",
+        "assets/images/gs_sec/img_0.png",
+        &minimal_png_bytes(55),
+    );
+    let (staged_evil, evil_sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-sec-target",
+        "assets/images/gs_sec/payload.png",
+        b"NOT-A-VALID-SQLITE-HEADER-OVERWRITE",
+    );
+
+    // 1. Malicious `mediaPath: "project.db"` is rejected with 400 Bad Request before SQLite commit.
+    let evil_media_receipt =
+        unavailable_receipt_for(vec![(0, vec!["asset_evil".into()], vec![evil_sha.clone()])]);
+    let (s_db, b_db) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-sec-target",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-sec-db",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": evil_media_receipt,
+            "result": {
+                "assetWrites": [image_asset_write("asset_evil", 0, "project.db", &staged_evil)],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_db, StatusCode::BAD_REQUEST, "{b_db}");
+    assert_eq!(std::fs::read(&project_db_path).unwrap(), original_db);
+    assert_eq!(count_public_files(&project_path), 0);
+
+    // 2. Malicious `mediaPath: "project.json"` is also rejected with 400 Bad Request.
+    let (s_json, b_json) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-sec-target",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-sec-json",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": evil_media_receipt,
+            "result": {
+                "assetWrites": [image_asset_write("asset_evil", 0, "project.json", &staged_evil)],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_json, StatusCode::BAD_REQUEST, "{b_json}");
+    assert_eq!(std::fs::read(&project_json_path).unwrap(), original_json);
+    assert_eq!(count_public_files(&project_path), 0);
+
+    // 3. Valid primary paired with malicious `stagedCompanions[].targetPath: "project.db"` is
+    // rejected with 400 Bad Request, leaving BOTH `project.db` AND public `assets/` untouched.
+    let mut good_with_evil_companion = image_asset_write(
+        "asset_good",
+        0,
+        "assets/images/gs_sec/img_0.png",
+        &staged_good,
+    );
+    good_with_evil_companion[STAGED_COMPANIONS_KEY] = json!([StagedCompanionFile {
+        staged_path: staged_evil.clone(),
+        target_path: "project.db".to_owned(),
+    }]);
+    let good_receipt =
+        unavailable_receipt_for(vec![(0, vec!["asset_good".into()], vec![good_sha])]);
+    let (s_comp, b_comp) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Done.",
+            "workerId": "worker-sec-target",
+            ATTEMPT_ID_KEY: claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-sec-comp",
+            "executionClaimCapability": claim.capability,
+            "executionReceipt": good_receipt,
+            "result": {
+                "assetWrites": [good_with_evil_companion],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_comp, StatusCode::BAD_REQUEST, "{b_comp}");
+    assert_eq!(std::fs::read(&project_db_path).unwrap(), original_db);
+    assert_eq!(std::fs::read(&project_json_path).unwrap(), original_json);
+    assert_eq!(
+        count_public_files(&project_path),
+        0,
+        "valid primary must not be partially promoted when companion targetPath is rejected"
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+}

@@ -83,6 +83,10 @@ pub(crate) struct TestHooks {
     /// One-shot failure after terminal acceptance, used to prove the durable
     /// pending handoff survives an error and resumes on the owner's retry.
     pub(crate) progress_side_effects_fail_once: Arc<Mutex<bool>>,
+    /// One-shot failure after durable promotion/indexing cleared
+    /// `progress_side_effects_pending` but BEFORE clearing `completion_event_pending`
+    /// and emitting `"job.updated"` (`SW-7059` / M11 Scenario 6).
+    pub(crate) progress_before_completion_notify_fail_once: Arc<Mutex<bool>>,
     /// Persistent per-job failures and attempt counts for recovery fairness
     /// tests. Production builds contain neither field.
     pub(crate) progress_side_effects_fail_job_ids: Arc<Mutex<std::collections::HashSet<String>>>,

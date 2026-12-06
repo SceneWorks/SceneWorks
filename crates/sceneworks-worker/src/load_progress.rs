@@ -58,7 +58,15 @@ impl Session {
         api: &ApiClient,
         payload: ProgressRequest,
     ) -> WorkerResult<JobSnapshot> {
-        self.post_with_control(api, payload, false).await
+        self.post_with_control(api, payload, false, false).await
+    }
+
+    pub(crate) async fn post_terminal(
+        &self,
+        api: &ApiClient,
+        payload: ProgressRequest,
+    ) -> WorkerResult<JobSnapshot> {
+        self.post_with_control(api, payload, false, true).await
     }
 
     #[cfg(any(test, native_lane))]
@@ -67,7 +75,7 @@ impl Session {
         api: &ApiClient,
         payload: ProgressRequest,
     ) -> WorkerResult<JobSnapshot> {
-        self.post_with_control(api, payload, true).await
+        self.post_with_control(api, payload, true, false).await
     }
 
     async fn post_with_control(
@@ -75,6 +83,7 @@ impl Session {
         api: &ApiClient,
         mut payload: ProgressRequest,
         cancelling: bool,
+        redeliver_terminal: bool,
     ) -> WorkerResult<JobSnapshot> {
         let phase_update = matches!(
             payload.stage,
@@ -142,7 +151,11 @@ impl Session {
             }
         }
         let is_terminal = terminal(&payload.status);
-        let result = crate::progress::post_job_progress(api, &self.job_id, payload).await;
+        let result = if redeliver_terminal && is_terminal {
+            crate::progress::post_job_terminal_with_redelivery(api, &self.job_id, payload).await
+        } else {
+            crate::progress::post_job_progress(api, &self.job_id, payload).await
+        };
         if is_terminal && result.is_ok() {
             // Keep the latch while earlier queued requests drain. The terminal acknowledgement,
             // rather than merely scheduling its POST, ends cancellation's control precedence.
@@ -411,12 +424,14 @@ pub(crate) fn generate_text_batch(
     })
 }
 
-/// Captures both the inference floor callback and the worker's progress-ordering session.
+/// Captures the inference floor callback, quantization cache, progress-ordering session, and
+/// active claiming attempt credentials so spawned publishers and forwarders preserve them.
 #[derive(Clone)]
 pub(crate) struct Context {
     activity: LoadActivityContext,
     quantization: gen_core::QuantizationCacheContext,
     session: Option<Arc<Session>>,
+    attempt: Option<crate::generation_lane::staging::AttemptContext>,
 }
 impl Context {
     pub(crate) fn capture() -> Self {
@@ -427,11 +442,13 @@ impl Context {
                 .try_with(Arc::clone)
                 .ok()
                 .or_else(|| THREAD_JOB.with(|slot| slot.borrow().clone())),
+            attempt: crate::progress::current_attempt_context(),
         }
     }
     pub(crate) fn install(&self) -> impl Drop + '_ {
         struct Guard<Q> {
             previous: Option<Arc<Session>>,
+            _attempt: crate::progress::ThreadActiveAttemptGuard,
             _observer: LoadActivityObserver,
             _quantization: Q,
         }
@@ -448,6 +465,7 @@ impl Context {
         let runtime_weights = ();
         Guard {
             previous: THREAD_JOB.with(|slot| slot.replace(self.session.clone())),
+            _attempt: crate::progress::install_thread_active_attempt(self.attempt.clone()),
             _observer: self.activity.install(),
             _quantization: (quantization, runtime_weights),
         }
@@ -502,7 +520,11 @@ where
     F::Output: Send + 'static,
 {
     let context = Context::capture();
-    tokio::spawn(context.scope(future))
+    let attempt = context.attempt.clone();
+    tokio::spawn(crate::progress::with_active_attempt(
+        attempt,
+        context.scope(future),
+    ))
 }
 
 /// Add the verified source's cache without replacing the job's progress session.
@@ -549,6 +571,7 @@ pub(crate) fn with_job<F: Future>(
     let job_id = job_id.to_owned();
     async move {
         let (changed, rx) = watch::channel(0);
+        let attempt = crate::progress::current_attempt_context();
         let session = Arc::new(Session {
             job_id,
             state: Mutex::new(Latest::default()),
@@ -562,9 +585,13 @@ pub(crate) fn with_job<F: Future>(
                 activity: LoadActivityContext::capture(),
                 quantization: gen_core::QuantizationCacheContext::default(),
                 session: Some(session.clone()),
+                attempt: attempt.clone(),
             }
         };
-        let poster = tokio::spawn(session.clone().publish(api, rx));
+        let poster = tokio::spawn(crate::progress::with_active_attempt(
+            attempt,
+            session.clone().publish(api, rx),
+        ));
         struct Close(Arc<Session>, tokio::task::JoinHandle<()>);
         impl Drop for Close {
             fn drop(&mut self) {
@@ -1769,5 +1796,236 @@ mod tests {
             .position(|v| v == "Training step 1")
             .unwrap();
         assert_eq!(&received[compute..], &["Training step 1", "Done"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn observer_and_spawned_forwarder_stamp_attempt_credentials_on_claimed_job() {
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+        use sceneworks_core::attempt_staging::{
+            ATTEMPT_ID_KEY, ATTEMPT_TOKEN_KEY, FINALIZATION_KEY_KEY,
+        };
+        use sceneworks_core::contracts::{JobType, WorkerCapability};
+        use sceneworks_core::jobs_store::{
+            AttemptProgressBinding, CreateJob, JobsStore, ProgressUpdate, RegisterWorker,
+        };
+
+        #[derive(Clone)]
+        struct ClaimedApiState {
+            store: Arc<JobsStore>,
+            posts: Arc<Mutex<Vec<(StatusCode, Value)>>>,
+            changed: Arc<Notify>,
+        }
+
+        async fn claimed_progress(
+            State(state): State<ClaimedApiState>,
+            Path(job_id): Path<String>,
+            Json(body): Json<Value>,
+        ) -> impl IntoResponse {
+            let parsed: ProgressRequest =
+                serde_json::from_value(body.clone()).expect("valid progress request");
+            let attempt_id = parsed.extra.get(ATTEMPT_ID_KEY).and_then(Value::as_str);
+            let attempt_token = parsed.extra.get(ATTEMPT_TOKEN_KEY).and_then(Value::as_str);
+            let finalization_key = parsed
+                .extra
+                .get(FINALIZATION_KEY_KEY)
+                .and_then(Value::as_str);
+            let binding = AttemptProgressBinding {
+                attempt_id,
+                attempt_token,
+                finalization_key,
+            };
+            let update = ProgressUpdate {
+                status: parsed.status,
+                stage: parsed.stage,
+                progress: parsed.progress.as_f64().unwrap_or(0.0),
+                message: parsed.message,
+                error: parsed.error,
+                result: parsed.result,
+                eta_seconds: parsed.eta_seconds.as_ref().and_then(|n| n.as_f64()),
+                peak_gpu_memory_pct: parsed.peak_gpu_memory_pct.as_ref().and_then(|n| n.as_f64()),
+                peak_gpu_load_pct: parsed.peak_gpu_load_pct.as_ref().and_then(|n| n.as_f64()),
+                backend: parsed.backend,
+                worker_id: parsed.worker_id,
+            };
+            let response = match state.store.update_job_progress_with_attempt(
+                &job_id,
+                update,
+                Some(&binding),
+                None,
+                None,
+            ) {
+                Ok(outcome) => (
+                    StatusCode::OK,
+                    Json(serde_json::to_value(&outcome.job).unwrap()),
+                ),
+                Err(error) => (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({ "error": error.to_string() })),
+                ),
+            };
+            state.posts.lock().unwrap().push((response.0, body));
+            state.changed.notify_waiters();
+            response
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(JobsStore::new(temp.path().join("jobs.sqlite")));
+        store.initialize().unwrap();
+        store
+            .register_worker(RegisterWorker {
+                worker_id: "worker-test".into(),
+                gpu_id: "cpu".into(),
+                gpu_name: None,
+                capabilities: vec![WorkerCapability::ModelImport],
+                loaded_models: vec![],
+                utilization: None,
+            })
+            .unwrap();
+        let created = store
+            .create_job(CreateJob {
+                job_type: JobType::ModelImport,
+                project_id: None,
+                project_name: None,
+                payload: serde_json::json!({ "modelId": "test-model" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+            })
+            .unwrap();
+        let claimed = store
+            .claim_next_job("worker-test")
+            .unwrap()
+            .expect("worker claims queued job");
+        assert_eq!(claimed.id, created.id);
+        let attempt_claim = store
+            .active_attempt_claim(&claimed.id, "worker-test")
+            .unwrap()
+            .expect("claimed job must hold server-minted attemptId and attemptToken");
+
+        let state = ClaimedApiState {
+            store: store.clone(),
+            posts: Arc::new(Mutex::new(Vec::new())),
+            changed: Arc::new(Notify::new()),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/api/v1/jobs/:job_id/progress", post(claimed_progress))
+            .with_state(state.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut settings = crate::tests::test_settings("http://unused".to_owned(), None);
+        settings.api_url = format!("http://{addr}");
+        settings.worker_id = "worker-test".to_owned();
+        let api = ApiClient::new(&settings);
+        let job_id = claimed.id.clone();
+
+        // Negative control: without ACTIVE_ATTEMPT, the store rejects observer updates with 409.
+        with_job(&api, &job_id, async {
+            gen_core::LoadActivityContext::capture().report(Some(report("unscoped", 512)));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let notified = state.changed.notified();
+                    if !state.posts.lock().unwrap().is_empty() {
+                        break;
+                    }
+                    notified.await;
+                }
+            })
+            .await
+            .expect("unscoped observer post observed");
+        })
+        .await;
+        {
+            let posts = state.posts.lock().unwrap();
+            assert_eq!(posts.len(), 1);
+            assert_eq!(posts[0].0, StatusCode::CONFLICT);
+        }
+
+        // With ACTIVE_ATTEMPT scoped around with_job, BOTH observer-driven Session::publish
+        // updates (before any baseline) AND load_progress::spawn forwarders (matching
+        // upscale_jobs.rs's Iris tile forwarder) must stamp attemptId + attemptToken and
+        // succeed with 200 OK against the claimed job.
+        let attempt_ctx = crate::generation_lane::staging::AttemptContext::from_claim(
+            Some(attempt_claim.attempt_id.clone()),
+            Some(attempt_claim.attempt_token.clone()),
+        );
+        crate::progress::with_active_attempt(Some(attempt_ctx), async {
+            with_job(&api, &job_id, async {
+                gen_core::LoadActivityContext::capture()
+                    .report(Some(report("transformer", 1_000_000_000)));
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let notified = state.changed.notified();
+                        if state.posts.lock().unwrap().len() >= 2 {
+                            break;
+                        }
+                        notified.await;
+                    }
+                })
+                .await
+                .expect("scoped observer post observed");
+
+                let after_load = store.get_job(&job_id).unwrap();
+                assert_eq!(after_load.status, JobStatus::LoadingModel);
+                assert_eq!(after_load.message, "Loading transformer — 1.0 / 2.0 GB");
+
+                let forward_api = api.clone();
+                let forward_job = job_id.clone();
+                let forwarded = spawn(async move {
+                    crate::progress::update_job(
+                        &forward_api,
+                        &forward_job,
+                        crate::progress::progress_payload(
+                            JobStatus::Running,
+                            ProgressStage::Running,
+                            0.25,
+                            "Restoring image (tile 1/4).",
+                            None,
+                            None,
+                            None,
+                        ),
+                    )
+                    .await
+                })
+                .await
+                .unwrap()
+                .expect("spawned forwarder progress update must succeed with 200 OK");
+                assert_eq!(forwarded.status, JobStatus::Running);
+                assert_eq!(forwarded.message, "Restoring image (tile 1/4).");
+            })
+            .await;
+        })
+        .await;
+
+        let posts = state.posts.lock().unwrap();
+        assert_eq!(
+            posts.len(),
+            3,
+            "expected unscoped + observer + forwarder posts"
+        );
+        for idx in [1usize, 2usize] {
+            assert_eq!(posts[idx].0, StatusCode::OK, "post {idx}: {:?}", posts[idx]);
+            assert_eq!(
+                posts[idx].1[ATTEMPT_ID_KEY].as_str(),
+                Some(attempt_claim.attempt_id.as_str()),
+                "post {idx} must stamp attemptId"
+            );
+            assert_eq!(
+                posts[idx].1[ATTEMPT_TOKEN_KEY].as_str(),
+                Some(attempt_claim.attempt_token.as_str()),
+                "post {idx} must stamp attemptToken"
+            );
+        }
+        let persisted = store.get_job(&job_id).unwrap();
+        assert_eq!(persisted.status, JobStatus::Running);
+        assert_eq!(persisted.message, "Restoring image (tile 1/4).");
+
+        server.abort();
     }
 }

@@ -76,7 +76,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 // `EditGrouping` / `edit_grouping` moved to base.rs (sc-8946, F-144): they are the SHARED grouping for
 // the FLUX.2 / Qwen-Edit / SenseNova-U1 edit lanes, not FLUX.2-specific, so navigation lands in base.rs.
 
@@ -697,32 +696,6 @@ pub(super) fn flux2_edit_generate_one(
     }
 }
 
-fn flux2_edit_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    engine_id: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: Option<f32>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("editEngine".to_owned(), Value::String(engine_id.to_owned()));
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw
-}
-
 /// Real FLUX.2 edit generation: load the edit variant once, then `count` outputs each
 /// conditioned on the shared reference set. Mirrors [`generate_stream`]'s blocking-
 /// thread + streamed-events shape and reuses [`consume_gen_events`].
@@ -831,14 +804,14 @@ pub(super) async fn generate_flux2_edit_stream(
         request,
         execution,
         &grouping,
-        flux2_edit_raw_settings(
+        super::sampling::edit_raw_settings(
             request,
             &repo,
-            engine_id,
             steps,
-            quant_bits,
             guidance,
-            references.len(),
+            Some(quant_bits),
+            engine_id,
+            Some(references.len()),
         ),
     );
     let total = seeds.len();
@@ -1385,25 +1358,16 @@ pub(super) fn flux2_control_raw_settings(
     control_scale: f32,
     pose_count: usize,
 ) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX2_DEV_CONTROL_ENGINE_ID.to_owned()),
-    );
-    raw
+    super::tier_resolver::control_raw_settings(
+        request,
+        repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Mlx(quant_bits),
+        guidance,
+        Some(FLUX2_DEV_CONTROL_ENGINE_ID),
+    )
 }
 
 // sc-8946 (F-144): the FLUX.2-dev identity gate (`flux2_identity_strength`) and its init resolver

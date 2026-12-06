@@ -388,10 +388,11 @@ async fn adapter_import_cpu_contract() {
         assert_eq!(claimed["job"]["id"], job["id"]);
         assert_eq!(claimed["job"]["workerId"], utility.worker_id);
         assert_eq!(claimed["job"]["assignedGpu"], "cpu");
-        native::run_acceptance_utility_job(
+        native::run_acceptance_utility_job_with_attempt(
             &utility,
             serde_json::from_value(claimed["job"].clone()).unwrap(),
             claimed["executionClaimCapability"].as_str().map(str::to_owned),
+            Some(extract_attempt_claim(&claimed)),
         ).await;
         let (status, completed) = request(app.clone(), "GET", &format!("/api/v1/jobs/{}",job["id"].as_str().unwrap()), Value::Null).await;
         assert_eq!(status, StatusCode::OK, "{completed}");
@@ -729,6 +730,7 @@ async fn pre_model_library_and_dispatch_cpu_contract(
         let execution_claim_capability = claimed["executionClaimCapability"]
             .as_str()
             .map(str::to_owned);
+        let attempt_claim = extract_attempt_claim(&claimed);
         let (status, claimed) = request(
             app.clone(),
             "GET",
@@ -751,7 +753,13 @@ async fn pre_model_library_and_dispatch_cpu_contract(
         } else {
             job.payload.remove("modelManifestEntry");
         }
-        native::run_acceptance_utility_job(&worker, job, execution_claim_capability).await;
+        native::run_acceptance_utility_job_with_attempt(
+            &worker,
+            job,
+            execution_claim_capability,
+            Some(attempt_claim),
+        )
+        .await;
         let (status, failed) = request(
             app.clone(),
             "GET",

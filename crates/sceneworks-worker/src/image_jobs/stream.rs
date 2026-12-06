@@ -11,7 +11,6 @@ use super::CancelFlag;
 use super::Generator;
 #[cfg(target_os = "macos")]
 use super::ImageRequest;
-use super::LoadPhase;
 use super::LoadSpec;
 use super::Progress;
 use crate::heartbeat_while_blocking;
@@ -20,8 +19,6 @@ use crate::JsonObject;
 use crate::Settings;
 use crate::WorkerError;
 use crate::WorkerResult;
-#[cfg(native_lane)]
-use sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static FLUX_OWNER_TRACE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -40,78 +37,9 @@ fn trace_flux_owner(job_id: &str, engine_id: &str, phase: &'static str) {
     );
 }
 
-pub(super) enum GenEvent {
-    /// An output already encoded by its producing lane, persisted through shared assetWrites.
-    AssetWritten {
-        index: usize,
-        fact: JsonObject,
-    },
-    Step {
-        index: usize,
-        current: u32,
-        total: u32,
-    },
-    Decoding {
-        index: usize,
-    },
-    Upsampling {
-        index: usize,
-        tokens: u32,
-        max_tokens: u32,
-    },
-    Loading {
-        index: usize,
-        phase: LoadPhase,
-    },
-    /// One latent-resolution preview frame of image `index`'s developing render (epic 16624,
-    /// sc-16904). Forwarded from a [`gen_core::PreviewSink`] by [`preview_sink_for`]; engines
-    /// that don't emit previews simply never produce this variant.
-    Preview {
-        index: usize,
-        frame: gen_core::PreviewFrame,
-    },
-    /// Typed, provider-authored account of the prompt that actually reached image `index`'s
-    /// renderer. Only an active request-local sink can produce this event.
-    PromptEnhancement {
-        index: usize,
-        expected_prompt: String,
-        report: gen_core::PromptEnhancementReport,
-    },
-    /// The re-assembled three checkpoint facts of THIS load (sc-11045): the runtime handle only
-    /// answers `Generator::checkpoint_weight_facts()` after a materialization, which is strictly
-    /// after the route stamped its pre-load raw settings, so the producing lane rebuilds the fact
-    /// set on the blocking thread once the engine's receipt exists and sends the finished receipt
-    /// object here. Job-scoped rather than per-image: the consumer keeps the latest value
-    /// (publication is last-write-wins engine-side too) and applies it to every subsequent asset
-    /// write, replacing the pre-load `no-runtime-receipt` stamp. Lanes that hold no handle simply
-    /// never produce this variant.
-    //
-    #[cfg(native_lane)]
-    CheckpointWeightFacts {
-        facts: CheckpointWeightFactsV1,
-    },
-    /// Per-image provenance facts of image `index` (sc-25681): the engine's non-fatal warnings and
-    /// the applied adapter stack (`lane_controls::image_facts`). Sent before that image's
-    /// [`GenEvent::Image`] on the same channel; the consumer merges the block into that image's
-    /// `rawAdapterSettings`. Lanes with nothing to report never produce it.
-    ImageFacts {
-        index: usize,
-        facts: JsonObject,
-    },
-    Image {
-        index: usize,
-        seed: Option<i64>,
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
-        /// Pre-built `faceLikeness` sidecar block (epic 4406, sc-4409) for this image, or `None`
-        /// when the producing path did not score it. `consume_gen_events` inserts a `Some` block
-        /// verbatim into the per-image `rawAdapterSettings` under
-        /// [`face_likeness::FACE_LIKENESS_FACT_KEY`] — the omit-when-absent persistence seam, so a
-        /// path that doesn't score (every non-angle-set path) is untouched.
-        face_likeness: Option<JsonObject>,
-    },
-}
+/// Image routes emit directly into the shared `StreamSupervisor`-backed event stream
+/// (`SW-7057` / `LANE-4`).
+pub(super) type GenEvent = crate::generation_lane::consumer::StreamEvent;
 
 /// Correlate directory and sharded loaders with the prepared backbone. Their generators also
 /// report text encoders and other companions, which may use the same source codec.
@@ -729,6 +657,58 @@ where
             warm_policy
                 .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
             drive(generator, tx, cancel)
+        },
+    )
+}
+
+/// Cached stream seam for bespoke routes that compile pre-load [`gen_core::RenderPlan`] state
+/// before loading weights on the cache owner thread and execute through a cached `dyn Generator`.
+#[cfg(native_lane)]
+#[allow(dead_code)]
+pub(super) fn start_cached_gen_stream_prepared<P, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: LoadSpec,
+    load_error_context: String,
+    prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    P: 'static,
+    D: FnOnce(
+            &dyn Generator,
+            P,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    start_cached_gen_stream_with_request_state_using_prepared(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        prepare,
+        crate::inference_runtime::load,
+        move |generator,
+              _cache_state,
+              _loaded_policy,
+              warm_policy: crate::execution_planner::WarmPolicyProposal,
+              _external_committed_bytes,
+              _provider_resident_bytes,
+              prepared,
+              tx,
+              cancel| {
+            warm_policy
+                .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
+            drive(generator, prepared, tx, cancel)
         },
     )
 }

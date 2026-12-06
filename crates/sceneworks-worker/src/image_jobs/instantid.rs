@@ -1579,6 +1579,11 @@ pub(super) async fn generate_instantid_stream(
     let load_memory_identity = memory_identity.clone();
     let load_memory_context = memory_context.clone();
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): at pinned `inference c254600cc656`,
+    // `InstantIdGenerator` (MLX & Candle) omits `memory_strategy_contract()` / admitted
+    // `load_with_memory_context` as well as Pose/Angle/restore_face hooks. Keep routing through
+    // `DataDrivenImageRouteResolver` / `GenerationLane::plan` / `consume_gen_events` while
+    // executing through `InstantId::load_with_memory_context` + `begin_memory_request`.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "instantid",

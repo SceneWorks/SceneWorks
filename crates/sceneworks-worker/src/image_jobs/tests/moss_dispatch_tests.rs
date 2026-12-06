@@ -844,11 +844,17 @@ async fn exercise_candle_moss_dispatch(variant: MossImageVariant) {
         assert!(Path::new(&project.path)
             .join(writes[0]["mediaPath"].as_str().unwrap())
             .is_file());
+        // SW-7059 (§4.4): non-terminal Running updates emit slim progress on the candle
+        // backend without streaming `assetWrites` before authoritative terminal commit.
         assert!(control.posts.lock().unwrap().iter().any(|p| p["job"] == job
             && p["body"]["backend"] == "candle"
-            && p["body"]["result"]["assetWrites"]
-                .as_array()
-                .is_some_and(|v| v.len() == 1)));
+            && p["body"]["status"] == "running"));
+        assert!(
+            !control.posts.lock().unwrap().iter().any(|p| p["job"] == job
+                && p["body"]["result"]["assetWrites"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty()))
+        );
 
         // This peak cannot fit cold (73 > 60), but the same live cache entry owns 20 bytes.
         control.committed(30);

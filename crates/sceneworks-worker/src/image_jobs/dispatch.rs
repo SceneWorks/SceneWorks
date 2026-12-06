@@ -9,6 +9,30 @@ pub(super) enum ImageRouteOutcome {
     Handled,
     Unavailable,
 }
+
+fn flux_ip_adapter_pose_reject_message() -> String {
+    "FLUX.1 IP-Adapter reference conditioning cannot be combined with strict pose control; \
+     this backend has separate IP-Adapter and ControlNet providers, so refusing rather \
+     than silently dropping either requested conditioning"
+        .to_owned()
+}
+
+fn pose_control_base_missing_message(model: &str, backend_qualifier: &str) -> String {
+    format!(
+        "strict pose (advanced.poses) requested for model '{model}'{backend_qualifier}, but its \
+         control base snapshot is not installed — refusing rather than silently generating an \
+         unconditioned image; install the control base model to enable strict-pose generation"
+    )
+}
+
+fn pose_unsupported_message(model: &str, backend_label: &str, backend_key: &str) -> String {
+    format!(
+        "control intent (advanced.poses/controlMode/controlImage/controlWeights) is not supported \
+         for model '{model}' on the {backend_label} backend — refusing rather than silently \
+         generating an unconditioned image (wired {backend_label} control families: {})",
+        wired_pose_families(backend_key).join(", ")
+    )
+}
 #[cfg(target_os = "macos")]
 use super::bernini::generate_bernini_image_stream;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -67,9 +91,6 @@ use super::qwen_comfyui_candle::generate_candle_qwen_comfyui_stream;
 use super::qwen_control::generate_candle_qwen_control_stream;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::qwen_edit_candle::generate_candle_qwen_edit_stream;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::routing::wired_pose_families;
-#[cfg(target_os = "macos")]
 use super::routing::wired_pose_families;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::routing::CandleImageRoute;
@@ -439,34 +460,23 @@ pub(super) async fn execute_mlx_image_route(
             }
             ImageRoute::FluxIpAdapterPoseReject => {
                 return Err(WorkerError::InvalidPayload(
-                    "FLUX.1 IP-Adapter reference conditioning cannot be combined with strict pose control; \
-                     this backend has separate IP-Adapter and ControlNet providers, so refusing rather \
-                     than silently dropping either requested conditioning".to_owned(),
+                    flux_ip_adapter_pose_reject_message(),
                 ));
             }
             ImageRoute::PoseControlBaseMissing => {
-                // A strict-pose job on a WIRED MLX pose family (derived wired MLX pose family) whose control
-                // base/overlay snapshot is NOT installed (its `…_control_available` weight-gate failed, so
-                // it fell through). Refuse loudly rather than silently rendering an unconditioned image via
-                // the plain MLX lane and dropping the poses (sc-11796 for krea, generalized to every wired
-                // family in sc-11814) — the MLX twin of the candle `PoseControlBaseMissing` reject.
-                return Err(WorkerError::InvalidPayload(format!(
-                    "strict pose (advanced.poses) requested for model '{}', but its control base snapshot \
-                     is not installed — refusing rather than silently generating an unconditioned image; \
-                     install the control base model to enable strict-pose generation",
-                    request.model
-                )));
+                // A strict-pose job on a WIRED MLX pose family whose control base/overlay snapshot
+                // is NOT installed (sc-11796 / sc-11814). Refuse loudly rather than silently
+                // rendering plain txt2img and dropping the poses.
+                return Err(WorkerError::InvalidPayload(
+                    pose_control_base_missing_message(&request.model, ""),
+                ));
             }
             ImageRoute::PoseReject => {
-                // No-silent-T2I (sc-5968): control intent on an MLX model with NO pose-control lane
-                // that `mlx_available` would otherwise render as plain txt2img, dropping the intent.
-                // Refuse loudly — the MLX twin of the candle `PoseReject` reject.
-                return Err(WorkerError::InvalidPayload(format!(
-                    "control intent (advanced.poses/controlMode/controlImage/controlWeights) is not supported for model '{}' on the MLX backend — \
-                     refusing rather than silently generating an unconditioned image (wired MLX control \
-                     families: {})",
-                    request.model,
-                    wired_pose_families("mlx").join(", ")
+                // No-silent-T2I (sc-5968): control intent on an MLX model with NO pose-control lane.
+                return Err(WorkerError::InvalidPayload(pose_unsupported_message(
+                    &request.model,
+                    "MLX",
+                    "mlx",
                 )));
             }
             ImageRoute::Mlx => {
@@ -963,38 +973,25 @@ pub(super) async fn execute_candle_image_route(
                     .await?;
                 }
                 // No-silent-T2I (sc-5968): a strict-pose job on a candle model with NO pose lane must be
-                // REJECTED with a clear error, not silently rendered as plain txt2img (poses dropped) and
-                // not rerouted. The candle worker CLAIMS these (jobs_store `image_job_candle_pose_reject`)
-                // precisely to fail them loudly here.
+                // REJECTED with a clear error, not silently rendered as plain txt2img (poses dropped).
                 CandleImageRoute::PoseReject => {
-                    return Err(WorkerError::InvalidPayload(format!(
-                        "control intent (advanced.poses/controlMode/controlImage/controlWeights) is not supported for model '{}' on the candle backend — \
-                         refusing rather than silently generating an unconditioned image (wired candle control \
-                         families: {})",
-                        request.model,
-                        wired_pose_families("candle").join(", ")
+                    return Err(WorkerError::InvalidPayload(pose_unsupported_message(
+                        &request.model,
+                        "candle",
+                        "candle",
                     )));
                 }
                 CandleImageRoute::FluxIpAdapterPoseReject => {
                     return Err(WorkerError::InvalidPayload(
-                        "FLUX.1 IP-Adapter reference conditioning cannot be combined with strict pose control; \
-                         this backend has separate IP-Adapter and ControlNet providers, so refusing rather \
-                         than silently dropping either requested conditioning".to_owned(),
+                        flux_ip_adapter_pose_reject_message(),
                     ));
                 }
                 // No-silent-T2I (sc-11171, F-008): a strict-pose job on a WIRED candle pose family whose
-                // control base snapshot is NOT installed (the family's `…_control_available` weight-gate
-                // failed, so it fell through to here). The scheduler routed it to candle weight-blind
-                // (`zimage_control_candle_eligible` & siblings check only the payload), so REFUSE loudly
-                // rather than silently rendering plain txt2img and dropping the poses.
+                // control base snapshot is NOT installed.
                 CandleImageRoute::PoseControlBaseMissing => {
-                    return Err(WorkerError::InvalidPayload(format!(
-                        "strict pose (advanced.poses) requested for model '{}' on the candle backend, but \
-                         its control base snapshot is not installed — refusing rather than silently \
-                         generating an unconditioned image; install the control base model to enable \
-                         strict-pose generation",
-                        request.model
-                    )));
+                    return Err(WorkerError::InvalidPayload(
+                        pose_control_base_missing_message(&request.model, " on the candle backend"),
+                    ));
                 }
                 CandleImageRoute::MossImageEdit
                 | CandleImageRoute::QwenImage21Edit

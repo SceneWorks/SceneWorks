@@ -755,9 +755,11 @@ pub(super) async fn generate_candle_bernini_image_stream(
         false,
     );
 
-    // Live device budget, mirroring base.rs: credit the reclaimable pool the imminent single-slot
-    // evict will produce, then cap it to the configured CUDA ceiling.
-    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+    // Live device budget, mirroring base.rs: bypass the 1s `nvidia-smi` heartbeat cache (SW-7060)
+    // because `admit_candle_base_floor_with_resident_overlay` above may have evicted the resident
+    // generator and cleared `reclaimable_pool_gb` to `0`, then credit any still-resident pool and
+    // cap to the configured CUDA ceiling.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
         .await
         .ok();
     let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);
