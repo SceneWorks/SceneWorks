@@ -390,6 +390,12 @@ pub(crate) async fn promote_lora(
     let id_for_copy = lora_id.clone();
     let entry_for_copy = entry.clone();
     let project_id_for_copy = project_id.clone();
+    let mut approved_sources = vec![
+        data.clone(),
+        project.join("loras"),
+        sceneworks_core::hf_home::huggingface_hub_cache_dir(&data),
+    ];
+    approved_sources.extend(state.settings.external_model_roots.clone());
     #[cfg(test)]
     let copy_hook = state.test_hooks.lora_promotion_copy_once.lock().take();
     let (promoted, published_directory, staging) =
@@ -409,6 +415,7 @@ pub(crate) async fn promote_lora(
                 })
                 .ok_or_else(|| ApiError::bad_request("Install this LoRA before promoting it"))?;
             let installed = PathBuf::from(installed);
+            validate_import_source_path(&installed.to_string_lossy(), &approved_sources)?;
             let cached_sources = validated_lora_cached_sources(&entry_for_copy, &installed, &data)?;
             let (source_root, files) = if let Some(sources) = &cached_sources {
                 (
@@ -595,6 +602,32 @@ mod tests {
         write_test_safetensors(&adapter);
         std::fs::write(root.join("loras/manifest.jsonc"), serde_json::to_vec(&json!({"loras":[{"id":"existing","scope":"project","source":{"provider":"local","path":"loras/existing"},"files":["adapter.safetensors"]}]})).unwrap()).unwrap();
         (temp, settings, app, state, project)
+    }
+
+    #[tokio::test]
+    async fn lora_promotion_refuses_an_unapproved_absolute_source_in_a_saved_manifest() {
+        let (_temp, settings, app, _state, project) = promotion_fixture().await;
+        let external = tempfile::tempdir().unwrap();
+        let source = external.path().join("private.safetensors");
+        write_test_safetensors(&source);
+        let root = PathBuf::from(project["path"].as_str().unwrap());
+        std::fs::write(
+            root.join("loras/manifest.jsonc"),
+            serde_json::to_vec(&json!({"loras":[{"id":"external","scope":"project","source":{"provider":"local","path":source}}]})).unwrap(),
+        ).unwrap();
+        let (status, refused) = request(
+            app,
+            "POST",
+            &format!(
+                "/api/v1/loras/external/promote?projectId={}",
+                project["id"].as_str().unwrap()
+            ),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(source.is_file());
+        assert!(!settings.data_dir.join("promoted-loras/external").exists());
     }
 
     #[tokio::test]
