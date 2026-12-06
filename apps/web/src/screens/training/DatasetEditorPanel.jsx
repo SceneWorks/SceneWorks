@@ -45,7 +45,7 @@ function hasActiveFlags(entry) {
 
 // Health rail (sc-10481): the three counts the design calls out, plus a wide tile carrying
 // the readiness dot + sentence that used to live in a separate `.training-validity` row.
-function DatasetHealth({ health }) {
+function DatasetHealth({ health, video }) {
   return (
     <div className="training-health-grid" aria-label="Dataset health">
       <div>
@@ -63,7 +63,8 @@ function DatasetHealth({ health }) {
       <div className="training-health-status">
         <span className={health.valid ? "training-valid-dot valid" : "training-valid-dot"} />
         <span className="training-health-status-text">
-          {health.valid ? "Dataset is ready for downstream steps" : "Add image assets to build this dataset"}
+          {health.valid ? "Dataset is ready for downstream steps"
+            : video ? "Keep clips in Dataset Catalogs to build a video dataset" : "Add image assets to build this dataset"}
         </span>
       </div>
     </div>
@@ -196,18 +197,19 @@ export function DatasetEditorPanel({
     : null;
 
   const captionedCount = Math.max(0, health.itemCount - health.missingCaptions);
-  const visibleAssets = React.useMemo(() => captionFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
+  const visibleFilter = video && captionFilter === "flagged" ? "all" : captionFilter;
+  const visibleAssets = React.useMemo(() => visibleFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
     // Keep the active editor mounted until focus leaves, even when its first
     // keystroke resolves the Missing filter. Draft state remains owner-scoped.
     if (asset.id === focusedCaptionId) return true;
-    if (captionFilter === "missing") {
+    if (visibleFilter === "missing") {
       return !String(captionDraftById[asset.id]?.text ?? "").trim();
     }
-    if (captionFilter === "flagged") {
+    if (visibleFilter === "flagged") {
       return hasActiveFlags(readinessByKey?.get(asset.id));
     }
     return true;
-  }), [memberAssets, focusedCaptionId, captionFilter, captionDraftById, readinessByKey]);
+  }), [memberAssets, focusedCaptionId, visibleFilter, captionDraftById, readinessByKey]);
   // Only derivable once the report exists — an item with no entry is "not assessed yet",
   // never silently ready (sc-6534).
   const readyCount = React.useMemo(
@@ -332,7 +334,7 @@ export function DatasetEditorPanel({
               ) : null}
             </div>
             <p className="dataset-identity-copy">
-              Curate the images and captions that teach this LoRA. Fix flags below, then train from the{" "}
+              {video ? "Review the clips and captions, then train from the" : "Curate the images and captions that teach this LoRA. Fix flags below, then train from the"}{" "}
               <button className="link-button" onClick={() => setActiveView?.("Train")} type="button">
                 Training Studio
               </button>
@@ -496,7 +498,7 @@ export function DatasetEditorPanel({
 
         <div className="work-panel-divider" />
 
-        <DatasetHealth health={health} />
+        <DatasetHealth health={health} video={video} />
 
         {!video && (readiness || readinessLoading) ? (
           <>
@@ -596,7 +598,7 @@ export function DatasetEditorPanel({
           ) : null}
           <div className="segmented-control" role="group" aria-label={video ? "Filter clips" : "Filter images"}>
             <button
-              className={captionFilter === "all" ? "active" : ""}
+              className={visibleFilter === "all" ? "active" : ""}
               onClick={() => setCaptionFilter("all")}
               type="button"
             >
