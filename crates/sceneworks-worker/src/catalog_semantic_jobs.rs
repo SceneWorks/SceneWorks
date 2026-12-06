@@ -630,7 +630,7 @@ async fn generate_vision_json(
     image_path: PathBuf,
 ) -> WorkerResult<String> {
     use gen_core::core_llm::{
-        CancelFlag, Constraint, Content, Message, ModelRequirements, Role, Sampling, TextLlmRequest,
+        CancelFlag, Constraint, Content, Message, Role, Sampling, TextLlmRequest,
     };
 
     let image = crate::load_progress::spawn_blocking(move || {
@@ -640,17 +640,16 @@ async fn generate_vision_json(
     .map_err(|error| crate::task_join_error("catalog vision image decode", error))??;
     let cancel = CancelFlag::new();
     let blocking_cancel = cancel.clone();
-    let spec = gen_core::core_llm::LoadSpec {
-        source: weights_dir.to_string_lossy().into_owned(),
-        cancel: Some(cancel.clone()),
-        // Only a separable Prism GGUF load needs an explicit projector artifact. Every SceneWorks
-        // vision model is a snapshot directory whose projector is part of the model, so the
-        // default `projector_source: None` is the load this code has always performed — it does
-        // not turn vision off. Every other load option keeps its default too (dense weights, the
-        // backend's own decode defaults), so a load option the contract adds needs no edit here.
-        ..Default::default()
-    };
-    let requirements = ModelRequirements::default().with_constraint(Constraint::Json);
+    // The catalog's vision model is the Vision Captioner: it loads as batch describe loads it, so
+    // a switch between the two reuses it (SW-F394). Its snapshot directory carries its own
+    // projector, so the load names none.
+    let (mut spec, requirements) = crate::batch_describe_jobs::describer_load(
+        crate::batch_describe_jobs::DescribeModel::VisionCaptioner,
+        &weights_dir,
+        None,
+        None,
+    );
+    spec.cancel = Some(cancel.clone());
     // sc-20682: the worker-wide compressed-KV opt-in (off unless the operator enabled it); a
     // multimodal request always runs dense, with that reason, recorded as `llm_kv_cache`.
     let kv_compression = crate::llm_kv_cache::worker_default_policy();

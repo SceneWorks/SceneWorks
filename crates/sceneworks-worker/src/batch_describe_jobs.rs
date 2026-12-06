@@ -1405,6 +1405,12 @@ impl VisionCaptionerDescriber {
         self.block_draft = draft;
         self
     }
+
+    /// The same describer naming Loop's installed MTP head `source` in its load.
+    pub(crate) fn with_mtp_head_source(mut self, source: Option<String>) -> Self {
+        self.mtp_head_source = source;
+        self
+    }
 }
 
 /// One `describe_generation_stats` event per generation: what the decode cost and which path it
@@ -1496,6 +1502,32 @@ pub(crate) fn vision_describer_load(
     )
 }
 
+/// The refine-cache load of `model` from `weights_dir`, with its installed block draft and Loop's
+/// MTP head: its spec and requirements, which together are the cache key. Every feature that loads
+/// a model batch describe runs through the refine cache (the Vision Captioner, a tiered describer's
+/// tier, Loop) builds its load here, so switching between those features reuses the resident model
+/// rather than loading a second copy beside it (SW-F394). The requirements only choose the
+/// provider; each caller's decode constraint is its own.
+#[cfg(native_lane)]
+pub(crate) fn describer_load(
+    model: DescribeModel,
+    weights_dir: &Path,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    mtp_head_source: Option<String>,
+) -> (
+    gen_core::core_llm::LoadSpec,
+    gen_core::core_llm::ModelRequirements,
+) {
+    let (mut spec, requirements) = vision_describer_load(weights_dir, block_draft);
+    spec.mtp_head_source = mtp_head_source;
+    let requirements = if model == DescribeModel::Loop {
+        crate::loop_utility::requirements()
+    } else {
+        requirements
+    };
+    (spec, requirements)
+}
+
 #[cfg(native_lane)]
 impl VisionCaptionerDescriber {
     /// The cache key both generations use: the condensing step must hit the model the describe
@@ -1507,15 +1539,12 @@ impl VisionCaptionerDescriber {
         gen_core::core_llm::LoadSpec,
         gen_core::core_llm::ModelRequirements,
     ) {
-        let (mut spec, requirements) =
-            vision_describer_load(&self.weights_dir, self.block_draft.as_ref());
-        spec.mtp_head_source = self.mtp_head_source.clone();
-        let requirements = if self.model == DescribeModel::Loop {
-            crate::loop_utility::requirements()
-        } else {
-            requirements
-        };
-        (spec, requirements)
+        describer_load(
+            self.model,
+            &self.weights_dir,
+            self.block_draft.as_ref(),
+            self.mtp_head_source.clone(),
+        )
     }
 }
 
@@ -2809,17 +2838,17 @@ pub(crate) async fn run_dataset_batch_describe_job(
                     .with_block_draft(block_draft),
             )
         }
-        DescribeModel::Loop => {
-            let mut describer = VisionCaptionerDescriber::new(
+        DescribeModel::Loop => Box::new(
+            VisionCaptionerDescriber::new(
                 DescribeModel::Loop,
                 crate::loop_utility::weights_dir(settings, &job.payload).await?,
                 job.id.clone(),
-            );
-            describer.mtp_head_source =
+            )
+            .with_mtp_head_source(
                 crate::loop_utility::installed_mtp_head(&settings.data_dir, &job.payload)
-                    .map(|dir| dir.to_string_lossy().into_owned());
-            Box::new(describer)
-        }
+                    .map(|dir| dir.to_string_lossy().into_owned()),
+            ),
+        ),
         DescribeModel::JoyCaption => Box::new(JoyCaptionDescriber::spawn(
             resolve_app_managed_model_dir(settings, JOYCAPTION_REPO, "JoyCaption model path")?,
             job.id.clone(),

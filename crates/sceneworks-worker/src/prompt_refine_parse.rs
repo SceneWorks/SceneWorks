@@ -26,9 +26,12 @@ pub(super) struct RefineRequest {
     /// The installed block draft a refine, describe or film plan on a tiered describer
     /// loads with, at its tier's precision. An expansion carries its own in `h3_expand`.
     pub(super) describer_block_draft: Option<crate::block_draft::BlockDraftChoice>,
-    /// Whether the job loads a tiered describer's tier folder, which batch describe loads too
-    /// (SW-F394). `false` for every other model and task.
-    pub(super) tiered_describer_load: bool,
+    /// The batch-describe model whose load this job makes ([`describer_load`]): the Vision
+    /// Captioner, a tiered describer's tier or Loop (SW-F394). `None` for every other model and
+    /// task.
+    ///
+    /// [`describer_load`]: crate::batch_describe_jobs::describer_load
+    pub(super) describer_load: Option<crate::batch_describe_jobs::DescribeModel>,
     /// The tiered describer, and its tier, whose memory floor a "Prompt from image" task checks before
     /// its load ([`floor_checked_from_image`]). `None` for every other model and task.
     ///
@@ -291,7 +294,7 @@ pub(super) async fn parse_refine_request(
     };
     let mut describer_block_draft = None;
     let mut floor_check = None;
-    let mut tiered_describer_load = false;
+    let mut describer_load = None;
     // "Prompt from image" (a prose prompt, or Ideogram's caption) runs any tiered describer. The
     // film planner and the refiner run only the Qwen3.8 27B checkpoint.
     let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model)).filter(
@@ -339,14 +342,18 @@ pub(super) async fn parse_refine_request(
                 describer.model_id,
                 Some(tier),
             );
-            tiered_describer_load = true;
+            describer_load = Some(crate::batch_describe_jobs::DescribeModel::Tiered(describer));
             crate::batch_describe_jobs::tiered_describer_weights_dir(settings, describer, tier)?
         }
         (None, None) if model == sceneworks_core::loop_utility::MODEL_REPO => {
             thinking_mode = gen_core::core_llm::ThinkingMode::Disabled;
+            describer_load = Some(crate::batch_describe_jobs::DescribeModel::Loop);
             crate::loop_utility::weights_dir(settings, payload).await?
         }
         (None, None) => {
+            if model == sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO {
+                describer_load = Some(crate::batch_describe_jobs::DescribeModel::VisionCaptioner);
+            }
             resolve_app_managed_model_dir(settings, &model, "prompt-refine model path")?
         }
     };
@@ -526,7 +533,7 @@ pub(super) async fn parse_refine_request(
         user_message,
         h3_expand,
         describer_block_draft,
-        tiered_describer_load,
+        describer_load,
         floor_check,
     })
 }

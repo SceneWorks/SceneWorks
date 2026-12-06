@@ -987,18 +987,17 @@ pub(crate) fn vision_image_ref(
 /// The refine-cache load a refine job makes: its spec (without the job's cancel flag) and its
 /// requirements, which together are the cache key.
 ///
-/// SW-F394: a tiered describer's tier loads exactly as batch describe loads it
-/// ([`vision_describer_load`]), so switching between the two features reuses the resident tier
-/// instead of loading a second copy beside it. The requirements only choose the provider; the
-/// decode constraint is the task's own ([`json_decode_constraint`]).
+/// SW-F394: a model batch describe also loads (the Vision Captioner, a tiered describer's tier,
+/// Loop) loads exactly as batch describe loads it ([`describer_load`]), so switching between the two
+/// features reuses the resident model instead of loading a second copy beside it. The requirements
+/// only choose the provider; the decode constraint is the task's own ([`json_decode_constraint`]).
 ///
-/// [`vision_describer_load`]: crate::batch_describe_jobs::vision_describer_load
+/// [`describer_load`]: crate::batch_describe_jobs::describer_load
 #[cfg(native_lane)]
 pub(crate) fn refine_load(
-    model: &str,
     weights_dir: &Path,
     block_draft: Option<&crate::block_draft::BlockDraftChoice>,
-    tiered_describer_load: bool,
+    describer_load: Option<crate::batch_describe_jobs::DescribeModel>,
     emits_json: bool,
     data_dir: &Path,
     payload: &JsonObject,
@@ -1006,9 +1005,21 @@ pub(crate) fn refine_load(
     gen_core::core_llm::LoadSpec,
     gen_core::core_llm::ModelRequirements,
 ) {
+    use crate::batch_describe_jobs::DescribeModel;
     use gen_core::core_llm::{Constraint, LoadSpec, ModelRequirements};
-    if tiered_describer_load {
-        return crate::batch_describe_jobs::vision_describer_load(weights_dir, block_draft);
+    match describer_load {
+        Some(DescribeModel::Loop) => {
+            return crate::loop_utility::load(weights_dir, data_dir, payload);
+        }
+        Some(describer) => {
+            return crate::batch_describe_jobs::describer_load(
+                describer,
+                weights_dir,
+                block_draft,
+                None,
+            );
+        }
+        None => {}
     }
     let spec = crate::block_draft::with_block_draft(
         LoadSpec {
@@ -1029,12 +1040,7 @@ pub(crate) fn refine_load(
     // provider/cache identity. After load, [`json_decode_constraint`] decides whether to apply the
     // mask to this decode: an active thinking channel must first be allowed to close before the
     // final JSON answer begins.
-    if model == sceneworks_core::loop_utility::MODEL_REPO {
-        (
-            crate::loop_utility::with_mtp_head(spec, data_dir, payload),
-            crate::loop_utility::requirements(),
-        )
-    } else if emits_json {
+    if emits_json {
         (
             spec,
             ModelRequirements::default().with_constraint(Constraint::Json),
@@ -1132,7 +1138,7 @@ pub(crate) async fn run_prompt_refine_job(
         prompt_exclusions,
         h3_expand,
         describer_block_draft,
-        tiered_describer_load,
+        describer_load,
         floor_check,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
@@ -1190,10 +1196,9 @@ pub(crate) async fn run_prompt_refine_job(
         sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model))
             .map(|_| weights_dir.to_string_lossy().into_owned());
     let (mut refine_spec, refine_reqs) = refine_load(
-        &model,
         &weights_dir,
         block_draft.as_ref(),
-        tiered_describer_load,
+        describer_load,
         task.emits_json(),
         &settings.data_dir,
         &job.payload,
