@@ -15,7 +15,8 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, Response, StatusCode};
 use axum::Json;
 use sceneworks_core::catalog_local_sources::{
-    canonical_source_directory, require_disjoint_catalog_paths, LOCAL_IMAGE_SOURCE_KIND,
+    canonical_source_directory, require_disjoint_catalog_paths, CatalogDirectory,
+    LOCAL_IMAGE_SOURCE_KIND,
 };
 use sceneworks_core::catalog_store::{
     AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings,
@@ -148,6 +149,12 @@ pub(crate) struct CatalogBulkReviewRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogUndoReviewRequest {
+    expected_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SaveCatalogViewRequest {
     name: String,
     query: CatalogSearchRequest,
@@ -274,7 +281,7 @@ pub(crate) struct CatalogCurationQueryResponse {
     items: Vec<CatalogRecord>,
     reviews: Vec<CatalogRecordReview>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    can_undo_review: Option<bool>,
+    undo_review_token: Option<String>,
     next_cursor: Option<String>,
     total_count: Option<u64>,
 }
@@ -315,16 +322,15 @@ fn validate_catalog_source_roots(
     destination: &FsPath,
     selected_source: Option<&FsPath>,
 ) -> Result<(), CatalogError> {
-    let invalid = |error: std::io::Error| CatalogError::InvalidCatalog(error.to_string());
     if let Some(source) = selected_source {
-        require_disjoint_catalog_paths(destination, source).map_err(invalid)?;
+        require_disjoint_catalog_paths(destination, source)?;
         if let Some(config_root) = registry.registry_path().parent() {
-            require_disjoint_catalog_paths(config_root, source).map_err(invalid)?;
+            require_disjoint_catalog_paths(config_root, source)?;
         }
     }
     for attachment in registry.list()? {
         if let Some(source) = selected_source {
-            require_disjoint_catalog_paths(&attachment.path, source).map_err(invalid)?;
+            require_disjoint_catalog_paths(&attachment.path, source)?;
         }
         if let Ok(catalog) = registry.open_attached(&attachment.id) {
             if let Some(source) = catalog
@@ -333,7 +339,7 @@ fn validate_catalog_source_roots(
                 .as_ref()
                 .and_then(local_source)
             {
-                require_disjoint_catalog_paths(destination, source).map_err(invalid)?;
+                require_disjoint_catalog_paths(destination, source)?;
             }
         }
     }
@@ -436,14 +442,12 @@ pub(crate) async fn attach_catalog(
         let _locations = CATALOG_LOCATIONS.lock();
         let registry = CatalogRegistry::new(config_dir);
         validate_catalog_source_roots(&registry, &request.path, None)?;
-        let existing = registry.open_catalog(&request.path)?;
-        let source = existing.contract_state()?.source_config;
+        let source = Catalog::probe_source_config(&request.path)?;
         validate_catalog_source_roots(
             &registry,
             &request.path,
             source.as_ref().and_then(local_source),
         )?;
-        existing.close();
         let attached = registry.attach(request.path)?;
         let catalog = registry.open_attached(&attached.id)?;
         catalog_response(&attached, &catalog)
@@ -519,21 +523,21 @@ pub(crate) async fn curate_catalog(
             .iter()
             .map(|record| record.id.clone())
             .collect::<Vec<_>>();
-        let can_undo_review = if catalog
+        let undo_review_token = if catalog
             .contract_state()?
             .source_config
             .as_ref()
             .and_then(local_source)
             .is_some()
         {
-            Some(catalog.has_local_review_undo()?)
+            catalog.local_review_undo_token()?
         } else {
             None
         };
         Ok(CatalogCurationQueryResponse {
             contract_version: CATALOG_API_CONTRACT_VERSION,
             reviews: catalog.record_reviews(&record_ids)?,
-            can_undo_review,
+            undo_review_token,
             items: page.records,
             next_cursor: page.next_cursor,
             total_count: page.total_count,
@@ -1459,11 +1463,12 @@ pub(crate) async fn bulk_review_catalog_records(
 pub(crate) async fn undo_catalog_record_reviews(
     State(state): State<AppState>,
     Path(catalog_id): Path<String>,
+    ApiJson(request): ApiJson<CatalogUndoReviewRequest>,
 ) -> Result<Json<CatalogBulkReviewResult>, ApiError> {
     let result = catalog_call(move || {
         CatalogRegistry::new(state.settings.config_dir.clone())
             .open_attached(&catalog_id)?
-            .undo_local_review()
+            .undo_local_review(&request.expected_token)
     })
     .await?;
     Ok(Json(result))
@@ -1552,6 +1557,31 @@ pub(crate) async fn catalog_record_thumbnail(
                     .and_then(Value::as_str)
             })
             .ok_or_else(|| CatalogError::NotFound("Catalog thumbnail was not found".to_owned()))?;
+        if record
+            .metadata
+            .pointer("/localSource/relativePath")
+            .is_some()
+        {
+            let file = FsPath::new(relative)
+                .strip_prefix(local_images::THUMBNAIL_DIRECTORY)
+                .ok()
+                .and_then(FsPath::to_str)
+                .ok_or_else(|| {
+                    CatalogError::NotFound("Catalog thumbnail was not found".to_owned())
+                })?;
+            let directory = CatalogDirectory::open(catalog.root())?
+                .directory(FsPath::new(local_images::THUMBNAIL_DIRECTORY), false)?;
+            let bytes = directory
+                .read(file, local_images::THUMBNAIL_MAX_BYTES)
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        CatalogError::NotFound("Catalog thumbnail was not found".to_owned())
+                    } else {
+                        error.into()
+                    }
+                })?;
+            return Ok((bytes, "image/jpeg", true));
+        }
         let path =
             Catalog::resolve_local_image_under(catalog.root(), relative).map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
@@ -1578,11 +1608,7 @@ pub(crate) async fn catalog_record_thumbnail(
             Some("gif") => "image/gif",
             _ => "application/octet-stream",
         };
-        let is_local = record
-            .metadata
-            .pointer("/localSource/relativePath")
-            .is_some();
-        Ok((std::fs::read(path)?, content_type, is_local))
+        Ok((std::fs::read(path)?, content_type, false))
     })
     .await?;
     Response::builder()

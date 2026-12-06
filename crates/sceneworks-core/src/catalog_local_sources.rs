@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use crate::catalog_store::CatalogError;
 use crate::safe_path::{is_link_or_reparse_point, portable_relative_path_parts};
 
 pub const LOCAL_IMAGE_SOURCE_KIND: &str = "local_images";
@@ -20,14 +21,11 @@ pub fn canonical_source_directory(path: &Path) -> io::Result<PathBuf> {
     path.canonicalize()
 }
 
-pub fn require_disjoint_catalog_paths(storage: &Path, source: &Path) -> io::Result<()> {
+pub fn require_disjoint_catalog_paths(storage: &Path, source: &Path) -> Result<(), CatalogError> {
     let storage = canonical_location(storage)?;
     let source = canonical_location(source)?;
     if storage.starts_with(&source) || source.starts_with(&storage) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Catalog storage and read-only source folders must not overlap",
-        ));
+        return Err(CatalogError::SourceOverlap);
     }
     Ok(())
 }
@@ -50,35 +48,103 @@ fn canonical_location(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Read a bounded regular file through its configured root without traversing links.
-/// Callers retaining an image or clip must also verify the expected content fingerprint.
-pub fn read_source_file(root: &Path, relative: &str, max_bytes: u64) -> io::Result<Vec<u8>> {
-    if !root.is_absolute() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Catalog source directory must be absolute",
-        ));
+/// An opened directory. Names passed to it are single portable components;
+/// every descent, file open, and mutation stays relative to the held handle.
+#[derive(Debug)]
+pub struct CatalogDirectory(File);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CatalogEntryKind {
+    Directory,
+    File,
+    Other,
+}
+
+impl CatalogDirectory {
+    pub fn open(root: &Path) -> io::Result<Self> {
+        open_root_directory(root).map(Self)
     }
+
+    pub fn directory(&self, relative: &Path, create: bool) -> io::Result<Self> {
+        let mut directory = self.0.try_clone()?;
+        for component in relative.components() {
+            let name = component.as_os_str();
+            validate_component(name)?;
+            directory = open_child_directory(&directory, name, create)?;
+        }
+        Ok(Self(directory))
+    }
+
+    pub fn entries(&mut self) -> io::Result<Vec<(std::ffi::OsString, CatalogEntryKind)>> {
+        read_entries(&mut self.0)
+    }
+
+    pub fn read(&self, name: &str, max_bytes: u64) -> io::Result<Vec<u8>> {
+        let name = std::ffi::OsStr::new(name);
+        validate_component(name)?;
+        let file = open_child_file(&self.0, name, false)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || is_link_or_reparse_point(&metadata) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Catalog source entry is not a regular file",
+            ));
+        }
+        if metadata.len() > max_bytes {
+            return Err(source_size_error());
+        }
+        let mut bytes = Vec::new();
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(source_size_error());
+        }
+        Ok(bytes)
+    }
+
+    /// The caller publishes its reference only after this succeeds. If the
+    /// process dies during a write, the next generation validates the bytes.
+    pub fn write_new(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        let name = std::ffi::OsStr::new(name);
+        validate_component(name)?;
+        let mut file = open_child_file(&self.0, name, true)?;
+        let result = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if result.is_err() {
+            let _ = unlink_child_file(&self.0, name);
+        }
+        result
+    }
+
+    pub fn remove_file(&self, name: &str) -> io::Result<()> {
+        let name = std::ffi::OsStr::new(name);
+        validate_component(name)?;
+        unlink_child_file(&self.0, name)
+    }
+}
+
+fn validate_component(name: &std::ffi::OsStr) -> io::Result<()> {
+    let value = name.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    if value.contains('/') {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    portable_relative_path_parts(value)
+        .map_err(|detail| io::Error::new(io::ErrorKind::InvalidInput, detail))?;
+    Ok(())
+}
+
+pub fn read_source_file(root: &Path, relative: &str, max_bytes: u64) -> io::Result<Vec<u8>> {
     let relative = portable_relative_path_parts(relative)
         .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-    let file = open_source_file(root, &relative)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || is_link_or_reparse_point(&metadata) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Catalog source entry is not a regular file",
-        ));
-    }
-    if metadata.len() > max_bytes {
-        return Err(source_size_error());
-    }
-    let mut bytes = Vec::new();
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(source_size_error());
-    }
-    Ok(bytes)
+    let parent = relative.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let file_name = relative
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    CatalogDirectory::open(root)?
+        .directory(parent, false)?
+        .read(file_name, max_bytes)
 }
 
 fn source_size_error() -> io::Error {
@@ -89,71 +155,187 @@ fn source_size_error() -> io::Error {
 }
 
 #[cfg(unix)]
-fn open_source_file(root: &Path, relative: &Path) -> io::Result<File> {
+fn open_root_directory(root: &Path) -> io::Result<File> {
     use rustix::fs::{open, openat, Mode, OFlags};
     use std::path::Component;
-
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let directory_flags = flags | OFlags::DIRECTORY;
-    let mut directory = open("/", directory_flags, Mode::empty())?;
-    for component in root
-        .components()
-        .chain(relative.parent().into_iter().flat_map(Path::components))
-    {
+    if !root.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let mut directory = open("/", flags, Mode::empty())?;
+    for component in root.components() {
         match component {
             Component::RootDir => {}
-            Component::Normal(name) => {
-                directory = openat(&directory, name, directory_flags, Mode::empty())?;
-            }
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Invalid catalog source directory",
-                ));
-            }
+            Component::Normal(name) => directory = openat(&directory, name, flags, Mode::empty())?,
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
         }
     }
-    let file_name = relative.file_name().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Catalog source path is empty")
-    })?;
-    Ok(openat(&directory, file_name, flags, Mode::empty())?.into())
+    Ok(directory.into())
+}
+
+#[cfg(unix)]
+fn open_child_directory(parent: &File, name: &std::ffi::OsStr, create: bool) -> io::Result<File> {
+    use rustix::fs::{mkdirat, openat, Mode, OFlags};
+    use rustix::io::Errno;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let file = match openat(parent, name, flags, Mode::empty()) {
+        Err(Errno::NOENT) if create => {
+            match mkdirat(parent, name, Mode::RUSR | Mode::WUSR | Mode::XUSR) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+            openat(parent, name, flags, Mode::empty())?
+        }
+        result => result?,
+    };
+    Ok(file.into())
+}
+
+#[cfg(unix)]
+fn open_child_file(parent: &File, name: &std::ffi::OsStr, create: bool) -> io::Result<File> {
+    use rustix::fs::{openat, Mode, OFlags};
+    let flags = OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    Ok(if create {
+        openat(
+            parent,
+            name,
+            flags | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
+            Mode::RUSR | Mode::WUSR,
+        )?
+    } else {
+        openat(parent, name, flags | OFlags::RDONLY, Mode::empty())?
+    }
+    .into())
+}
+
+#[cfg(unix)]
+fn unlink_child_file(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    use rustix::fs::{unlinkat, AtFlags};
+    Ok(unlinkat(parent, name, AtFlags::empty())?)
+}
+
+#[cfg(unix)]
+fn read_entries(parent: &mut File) -> io::Result<Vec<(std::ffi::OsString, CatalogEntryKind)>> {
+    use rustix::fs::{statat, AtFlags, Dir, FileType};
+    use rustix::io::Errno;
+    use std::os::unix::ffi::OsStrExt;
+    let mut entries = Vec::new();
+    for entry in Dir::read_from(&*parent)? {
+        let entry = entry?;
+        let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+        if matches!(name.to_str(), Some("." | "..")) {
+            continue;
+        }
+        let stat = match statat(&*parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(Errno::NOENT) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let kind = match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => CatalogEntryKind::Directory,
+            FileType::RegularFile => CatalogEntryKind::File,
+            _ => CatalogEntryKind::Other,
+        };
+        entries.push((name.to_owned(), kind));
+    }
+    Ok(entries)
 }
 
 #[cfg(windows)]
-fn open_source_file(root: &Path, relative: &Path) -> io::Result<File> {
+fn open_root_directory(root: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-
-    let path = root.join(relative);
-    let validate = || {
-        let mut path = path.as_path();
-        loop {
-            if is_link_or_reparse_point(&fs::symlink_metadata(path)?) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Catalog source cannot follow a link or junction",
-                ));
-            }
-            if path == root {
-                break;
-            }
-            path = path.parent().ok_or(io::ErrorKind::PermissionDenied)?;
-        }
-        if canonical_source_directory(root)? != root {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(())
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     };
-    validate()?;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&path)?;
-    validate()?;
-    if !opened_windows_path(&file)?.starts_with(root) {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    if !root.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    Ok(file)
+    let directory = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(root)?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir()
+        || is_link_or_reparse_point(&metadata)
+        || opened_windows_path(&directory)? != root
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(directory)
+}
+
+#[cfg(windows)]
+fn open_child_directory(parent: &File, name: &std::ffi::OsStr, create: bool) -> io::Result<File> {
+    let mut options = fs_at::OpenOptions::default();
+    options.read(true).follow(false);
+    let child = match options.open_dir_at(parent, name) {
+        Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+            match options.mkdir_at(parent, name) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    options.open_dir_at(parent, name)?
+                }
+                result => result?,
+            }
+        }
+        result => result?,
+    };
+    let metadata = child.metadata()?;
+    if !metadata.is_dir() || is_link_or_reparse_point(&metadata) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(child)
+}
+
+#[cfg(windows)]
+fn open_child_file(parent: &File, name: &std::ffi::OsStr, create: bool) -> io::Result<File> {
+    let mut options = fs_at::OpenOptions::default();
+    options.read(true).follow(false);
+    if create {
+        options
+            .write(fs_at::OpenOptionsWriteMode::Write)
+            .create_new(true);
+    }
+    options.open_at(parent, name)
+}
+
+#[cfg(windows)]
+fn unlink_child_file(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    fs_at::OpenOptions::default().unlink_at(parent, name)
+}
+
+#[cfg(windows)]
+fn read_entries(parent: &mut File) -> io::Result<Vec<(std::ffi::OsString, CatalogEntryKind)>> {
+    use fs_at::os::windows::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+
+    let names = fs_at::read_dir(parent)?
+        .map(|entry| entry.map(|entry| entry.name().to_owned()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut options = fs_at::OpenOptions::default();
+    options.desired_access(FILE_READ_ATTRIBUTES).follow(false);
+    let mut entries = Vec::new();
+    for name in names {
+        if matches!(name.to_str(), Some("." | "..")) {
+            continue;
+        }
+        let child = match options.open_path_at(parent, &name) {
+            Ok(child) => child,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let metadata = child.metadata()?;
+        let kind = if is_link_or_reparse_point(&metadata) {
+            CatalogEntryKind::Other
+        } else if metadata.is_dir() {
+            CatalogEntryKind::Directory
+        } else if metadata.is_file() {
+            CatalogEntryKind::File
+        } else {
+            CatalogEntryKind::Other
+        };
+        entries.push((name, kind));
+    }
+    Ok(entries)
 }
 
 #[cfg(windows)]
@@ -203,6 +385,35 @@ mod tests {
         assert!(read_source_file(&root, "nested/photo.txt", 6).is_err());
         assert!(read_source_file(&root, "../nested/photo.txt", 7).is_err());
         assert!(read_source_file(&root, "nested", 7).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_replacement_does_not_redirect_enumeration_publication_or_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("thumbnails")).unwrap();
+        fs::write(outside.path().join("protected.jpg"), b"protected").unwrap();
+        let directory = CatalogDirectory::open(&root).unwrap();
+        let mut thumbnail_directory = directory.directory(Path::new("thumbnails"), false).unwrap();
+        fs::rename(root.join("thumbnails"), root.join("owned")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("thumbnails")).unwrap();
+
+        assert!(thumbnail_directory.entries().unwrap().is_empty());
+        assert!(directory.directory(Path::new("thumbnails"), false).is_err());
+        thumbnail_directory
+            .write_new("protected.jpg", b"thumbnail")
+            .unwrap();
+        assert_eq!(
+            fs::read(root.join("owned/protected.jpg")).unwrap(),
+            b"thumbnail"
+        );
+        thumbnail_directory.remove_file("protected.jpg").unwrap();
+        assert_eq!(
+            fs::read(outside.path().join("protected.jpg")).unwrap(),
+            b"protected"
+        );
     }
 
     #[cfg(unix)]

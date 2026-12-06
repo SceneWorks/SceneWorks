@@ -66,8 +66,8 @@ function safeCatalogError(error, action) {
   const message = String(error?.message ?? "").toLowerCase();
   if (message.includes("not found")) return "That catalog is no longer attached. Refresh the list and try again.";
   if (message.includes("already")) return "That folder is already attached as a catalog.";
-  if (message.includes("must not overlap")) return "Choose a catalog folder outside the read-only source and its parent folders.";
-  if (message.includes("source changed or is unavailable")) return "The source changed or is unavailable. Refresh the catalog and review the file again.";
+  if (error?.code === "catalog_source_overlap") return "Choose a catalog folder outside the read-only source and its parent folders.";
+  if (error?.code === "catalog_review_out_of_date") return "The source or bulk review changed. Refresh the catalog and try again.";
   if (message.includes("absolute")) return "Choose or enter an absolute folder path.";
   if (message.includes("incompatible")) return "This catalog was created by an incompatible SceneWorks version.";
   if (message.includes("corrupt") || message.includes("invalid")) {
@@ -92,6 +92,7 @@ function count(value) {
 
 function CatalogListItem({ catalog, selected, onSelect }) {
   const processing = catalog.processing ?? {};
+  const localImages = catalog.sourceConfig?.kind === LOCAL_IMAGE_SOURCE_KIND;
   return (
     <button
       aria-current={selected ? "true" : undefined}
@@ -107,9 +108,9 @@ function CatalogListItem({ catalog, selected, onSelect }) {
         {catalog.availability === "available" ? processingLabel(processing.state) : "Unavailable"}
       </span>
       <span className="catalog-list-metrics">
-        {count(catalog.counts?.recordCount)} rows
+        {count(catalog.counts?.recordCount)} {localImages ? "images" : "rows"}
         <span aria-hidden="true"> · </span>
-        {count(catalog.counts?.processedCount)} analyzed
+        {count(catalog.counts?.processedCount)} {localImages ? "scanned" : "analyzed"}
         <span aria-hidden="true"> · </span>
         {formatBytes(catalog.storage?.totalBytes)}
       </span>
@@ -286,7 +287,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
   const [items, setItems] = useState([]);
   const [reviews, setReviews] = useState({});
   const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const [canUndoReview, setCanUndoReview] = useState(false);
+  const [undoReviewToken, setUndoReviewToken] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [facets, setFacets] = useState([]);
   const [savedViews, setSavedViews] = useState([]);
@@ -317,6 +318,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
   const materializeGenerationRef = useRef(0);
   const refreshedInventory = useRef(inventoryVersion);
   const runRef = useRef(null);
+  const submittedQueryRef = useRef(initialQuery);
 
   useEffect(() => {
     const mutationController = new AbortController();
@@ -358,6 +360,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     abortRef.current = controller;
     setBusy(true);
     setError("");
+    if (!append) submittedQueryRef.current = nextQuery;
     if (!append && !preserveReview) {
       setSelectedRecord(null);
       setSelectedIds(new Set());
@@ -394,7 +397,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         ...(append ? current : {}),
         ...Object.fromEntries((page.reviews ?? []).map((review) => [review.recordId, review])),
       }));
-      setCanUndoReview(Boolean(page.canUndoReview));
+      setUndoReviewToken(page.undoReviewToken ?? null);
       if (preserveReview) {
         setSelectedRecord((record) => page.items?.find((item) => item.id === record?.id) ?? null);
       }
@@ -409,7 +412,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
   }
 
   useEffect(() => {
-    runRef.current = () => run(query, null, false, true);
+    runRef.current = () => run(submittedQueryRef.current, null, false, true);
   });
   useEffect(() => {
     if (!inventoryVersion || inventoryVersion === refreshedInventory.current) return;
@@ -442,7 +445,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
       setSavedViews([]);
       setProjects([]);
     }
-    if (!controller.signal.aborted) await run(query);
+    if (!controller.signal.aborted) await run(local ? query : PRIMARY_CURATION);
   }
 
   async function saveView(event) {
@@ -490,9 +493,9 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         return next;
       });
       setRejectionReason("");
-      if (local && (query.reviewDecision || canUndoReview)) {
+      if (local && (submittedQueryRef.current.reviewDecision || undoReviewToken)) {
         setSelectedIds(new Set());
-        await run(query, null, false, true);
+        await runRef.current?.();
       }
     } catch (err) {
       if (!signal.aborted) setError(safeCatalogError(err, "save the record review"));
@@ -505,18 +508,22 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
     const signal = mutationAbortRef.current.signal;
     const records = items.filter((record) => selectedIds.has(record.id) && reviewable(record))
       .map((record) => ({ recordId: record.id, expectedContentHash: record.metadata.acquisition.contentHash }));
-    if (reviewBusy || (decision !== null && !records.length)) return;
+    if (reviewBusy || (decision === null ? !undoReviewToken : !records.length)) return;
     setReviewBusy(true);
     try {
       const result = decision === null
-        ? await catalogsApi.catalogsItemUndoReview(catalogId, token, { method: "POST", signal })
+        ? await catalogsApi.catalogsItemUndoReview(catalogId, token, {
+          method: "POST",
+          body: JSON.stringify({ expectedToken: undoReviewToken }),
+          signal,
+        })
         : await catalogsApi.catalogsItemBulkReview(catalogId, token, {
           method: "POST",
           body: JSON.stringify({ decision, records }),
           signal,
         });
       if (signal.aborted) return;
-      setCanUndoReview(result.canUndo);
+      setUndoReviewToken(result.undoToken ?? null);
       setSelectedIds(new Set());
       setReviews((current) => {
         const next = { ...current };
@@ -524,7 +531,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         for (const review of result.reviews) next[review.recordId] = review;
         return next;
       });
-      if (query.reviewDecision) await run(query, null, false, true);
+      if (submittedQueryRef.current.reviewDecision) await runRef.current?.();
     } catch (err) {
       if (!signal.aborted) setError(safeCatalogError(err, "update the selected reviews"));
     } finally {
@@ -837,7 +844,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
             <button className="secondary-action" disabled={!selectedIds.size || reviewBusy} key={decision}
               onClick={() => submitBulkReview(decision)} type="button">{label} selected</button>
           ))}
-          <button className="secondary-action" disabled={!canUndoReview || reviewBusy}
+          <button className="secondary-action" disabled={!undoReviewToken || reviewBusy}
             onClick={() => submitBulkReview(null)} type="button">Undo last bulk decision</button>
           <span className="field-hint">With a thumbnail focused, K keeps, R rejects, and U clears the decision.</span>
         </div>
@@ -881,7 +888,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
         <aside className="catalog-record-inspector">
           <div className="catalog-section-heading"><h4>Inspect record</h4><button onClick={() => setSelectedRecord(null)} type="button">Close</button></div>
           <strong>{selectedRecord.metadata?.localSource?.relativePath ?? selectedRecord.id}</strong>
-          <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p>
+          {(!local || selectedRecord.metadata?.caption) ? <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p> : null}
           {!local ? <code>{JSON.stringify(selectedRecord.metadata?.analysis ?? {}, null, 2)}</code> : null}
           <div className="catalog-record-review-actions">
             {local ? REVIEW_DECISIONS.map(([decision, label]) => (
@@ -1394,7 +1401,9 @@ export function DatasetCatalogsScreen() {
 
               <CatalogCuration key={selected.id} catalogId={selected.id} token={token}
                 sourceKind={selected.sourceConfig?.kind}
-                inventoryVersion={selectedIsLocalImages && selected.processing?.state === "completed" ? selected.processing.updatedAt : null} />
+                inventoryVersion={selectedIsLocalImages && selected.processing?.state === "completed"
+                  ? `${selected.processingControl?.revision}:${selected.processing.updatedAt}`
+                  : null} />
 
               <section className="catalog-detail-section" aria-labelledby="catalog-source-title">
                 <h3 id="catalog-source-title">Source configuration</h3>

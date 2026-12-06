@@ -1,13 +1,12 @@
 //! Read-only local photo scanner for Dataset Catalogs.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
 use sceneworks_core::catalog_local_sources::{
-    canonical_source_directory, read_source_file, require_disjoint_catalog_paths,
+    require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind,
 };
 use sceneworks_core::catalog_store::{
     catalog_timestamp_now, Catalog, CatalogError, CatalogProcessingDesiredState,
@@ -16,7 +15,7 @@ use sceneworks_core::catalog_store::{
 };
 use sceneworks_core::hashing::sha256_bytes;
 use sceneworks_core::image_decode::{decode_image_bounded, ImageDecodeLimits};
-use sceneworks_core::safe_path::{is_link_or_reparse_point, portable_relative_path_parts};
+use sceneworks_core::safe_path::portable_relative_path_parts;
 use serde_json::{json, Value};
 
 use super::{
@@ -24,8 +23,9 @@ use super::{
 };
 
 const MAX_SOURCE_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-const THUMBNAIL_DIRECTORY: &str = "thumbnails/local-images";
+pub(super) const THUMBNAIL_DIRECTORY: &str = "thumbnails/local-images";
 const THUMBNAIL_EDGE: u32 = 256;
+pub(super) const THUMBNAIL_MAX_BYTES: u64 = 512 * 1024;
 
 pub(super) async fn run_local_image_scan(
     prepared: PreparedCatalogScan,
@@ -97,58 +97,47 @@ fn scan(
         .iter()
         .map(|record| (record.id.as_str(), record))
         .collect::<HashMap<_, _>>();
-    let thumbnail_root = thumbnail_directory(catalog)?;
+    let catalog_directory = CatalogDirectory::open(catalog.root())?;
+    let mut thumbnails = catalog_directory.directory(Path::new(THUMBNAIL_DIRECTORY), true)?;
     let mut records = Vec::new();
-    let mut directories = Vec::new();
-    let source_online = match canonical_source_directory(source) {
-        Ok(canonical) if canonical == source => {
-            directories.push(source.to_path_buf());
-            true
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Selected source directory changed",
-            )
-            .into())
-        }
+    let source_root = match CatalogDirectory::open(source) {
+        Ok(directory) => Some(directory),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
-    while let Some(directory) = directories.pop() {
-        ensure_running(catalog, cancellation)?;
-        if canonical_source_directory(&directory)? != directory || !directory.starts_with(source) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Catalog path escapes its source folder",
-            )
-            .into());
-        }
-        for entry in fs::read_dir(directory)? {
-            if cancellation.is_cancelled() {
-                return Err(io::Error::from(io::ErrorKind::Interrupted).into());
-            }
-            let entry = entry?;
-            let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)?;
-            if is_link_or_reparse_point(&metadata) {
-                continue;
-            }
-            if metadata.is_dir() {
-                directories.push(path);
-                continue;
-            }
-            if !metadata.is_file() || !supported_image_path(&path) {
-                continue;
-            }
-            progress.candidate_count += 1;
-            progress.processed_count += 1;
-            if let Some(relative) = source_relative_path(source, &path) {
+    if let Some(root) = &source_root {
+        let mut directories = vec![PathBuf::new()];
+        while let Some(relative_dir) = directories.pop() {
+            ensure_running(catalog, cancellation)?;
+            let mut directory = root.directory(&relative_dir, false)?;
+            for (name, kind) in directory.entries()? {
+                if cancellation.is_cancelled() {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+                }
+                let path = relative_dir.join(&name);
+                let Some(relative) = source_relative_path(&path) else {
+                    if kind == CatalogEntryKind::File && supported_image_path(&path) {
+                        progress.candidate_count += 1;
+                        progress.processed_count += 1;
+                        progress.error_count += 1;
+                    }
+                    continue;
+                };
+                if kind == CatalogEntryKind::Directory {
+                    directories.push(path);
+                    continue;
+                }
+                if kind != CatalogEntryKind::File || !supported_image_path(&path) {
+                    continue;
+                }
+                progress.candidate_count += 1;
+                progress.processed_count += 1;
                 let id = format!("local-{}", sha256_bytes(relative.as_bytes()));
                 let record = index_image(
-                    source,
-                    &thumbnail_root,
+                    &directory,
+                    &thumbnails,
                     &relative,
+                    name.to_str().expect("validated portable path"),
                     &id,
                     prior_by_id.get(id.as_str()).copied(),
                 )?;
@@ -158,13 +147,11 @@ fn scan(
                     progress.error_count += 1;
                 }
                 records.push(record);
-            } else {
-                progress.error_count += 1;
-            }
-            if progress.processed_count.is_multiple_of(32) {
-                ensure_running(catalog, cancellation)?;
-                progress.updated_at = catalog_timestamp_now();
-                catalog.set_processing_progress(progress)?;
+                if progress.processed_count.is_multiple_of(32) {
+                    ensure_running(catalog, cancellation)?;
+                    progress.updated_at = catalog_timestamp_now();
+                    catalog.set_processing_progress(progress)?;
+                }
             }
         }
     }
@@ -179,7 +166,7 @@ fn scan(
         .count();
     drop(prior_by_id);
     progress.state = CatalogProcessingState::Completed;
-    progress.message = Some(if source_online {
+    progress.message = Some(if source_root.is_some() {
         format!(
             "{} available, {} unreadable, {missing} missing",
             progress.accepted_count, progress.error_count
@@ -189,7 +176,7 @@ fn scan(
     });
     progress.updated_at = catalog_timestamp_now();
     catalog.replace_local_inventory(prior, records, progress)?;
-    if let Err(error) = prune_thumbnails(catalog, &thumbnail_root) {
+    if let Err(error) = prune_thumbnails(catalog, &mut thumbnails) {
         tracing::warn!(%error, "Could not clean old local image thumbnails");
     }
     Ok(())
@@ -225,10 +212,8 @@ fn indexed_images(catalog: &Catalog) -> Result<Vec<CatalogRecord>, CatalogError>
     }
 }
 
-fn source_relative_path(root: &Path, path: &Path) -> Option<String> {
+fn source_relative_path(path: &Path) -> Option<String> {
     let relative = path
-        .strip_prefix(root)
-        .ok()?
         .components()
         .map(|part| part.as_os_str().to_str())
         .collect::<Option<Vec<_>>>()?
@@ -247,26 +232,11 @@ fn supported_image_path(path: &Path) -> bool {
         })
 }
 
-fn thumbnail_directory(catalog: &Catalog) -> Result<PathBuf, CatalogError> {
-    let mut path = catalog.root().to_owned();
-    for component in THUMBNAIL_DIRECTORY.split('/') {
-        path.push(component);
-        match fs::create_dir(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
-        if canonical_source_directory(&path)? != path {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-        }
-    }
-    Ok(path)
-}
-
 fn index_image(
-    source: &Path,
-    thumbnails: &Path,
+    source: &CatalogDirectory,
+    thumbnails: &CatalogDirectory,
     relative: &str,
+    source_name: &str,
     id: &str,
     prior: Option<&CatalogRecord>,
 ) -> Result<NewCatalogRecord, CatalogError> {
@@ -282,14 +252,13 @@ fn index_image(
             "acquisition": { "availability": "unreadable" },
         }),
     };
-    let Ok(bytes) = read_source_file(source, relative, MAX_SOURCE_IMAGE_BYTES) else {
+    let Ok(bytes) = source.read(source_name, MAX_SOURCE_IMAGE_BYTES) else {
         return Ok(record);
     };
     let hash = sha256_bytes(&bytes);
     record.metadata["acquisition"]["contentHash"] = Value::String(hash.clone());
     let filename = format!("{hash}.jpg");
     let thumbnail_path = format!("{THUMBNAIL_DIRECTORY}/{filename}");
-    let file = thumbnails.join(&filename);
     if let Some(previous) = prior.filter(|previous| {
         previous
             .metadata
@@ -297,8 +266,11 @@ fn index_image(
             .and_then(Value::as_str)
             == Some(hash.as_str())
             && previous.thumbnail_path.as_deref() == Some(thumbnail_path.as_str())
-            && fs::symlink_metadata(&file)
-                .is_ok_and(|metadata| metadata.is_file() && !is_link_or_reparse_point(&metadata))
+            && thumbnails
+                .read(&filename, THUMBNAIL_MAX_BYTES)
+                .is_ok_and(|bytes| {
+                    bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9])
+                })
     }) {
         record.metadata["acquisition"] = previous.metadata["acquisition"].clone();
         record.metadata["acquisition"]["availability"] = Value::String("available".to_owned());
@@ -321,7 +293,17 @@ fn index_image(
     JpegEncoder::new_with_quality(&mut encoded, 82)
         .encode_image(&thumb)
         .map_err(io::Error::other)?;
-    sceneworks_core::fsutil::write_atomic(&file, &encoded)?;
+    if !thumbnails
+        .read(&filename, THUMBNAIL_MAX_BYTES)
+        .is_ok_and(|bytes| bytes == encoded)
+    {
+        match thumbnails.remove_file(&filename) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        thumbnails.write_new(&filename, &encoded)?;
+    }
     record.metadata["acquisition"] = json!({
         "availability": "available",
         "contentHash": hash,
@@ -332,25 +314,26 @@ fn index_image(
     Ok(record)
 }
 
-fn prune_thumbnails(catalog: &Catalog, directory: &Path) -> Result<(), CatalogError> {
-    if canonical_source_directory(directory)? != directory {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-    }
+fn prune_thumbnails(
+    catalog: &Catalog,
+    directory: &mut CatalogDirectory,
+) -> Result<(), CatalogError> {
     let in_use = indexed_images(catalog)?
         .into_iter()
         .filter_map(|record| record.thumbnail_path)
         .collect::<HashSet<_>>();
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name();
+    for (name, kind) in directory.entries()? {
         let Some(filename) = name.to_str() else {
             continue;
         };
         let owned = filename.strip_suffix(".jpg").is_some_and(|hash| {
             hash.len() == 64 && hash.bytes().all(|symbol| symbol.is_ascii_hexdigit())
         });
-        if owned && !in_use.contains(&format!("{THUMBNAIL_DIRECTORY}/{filename}")) {
-            fs::remove_file(entry.path())?;
+        if owned
+            && kind == CatalogEntryKind::File
+            && !in_use.contains(&format!("{THUMBNAIL_DIRECTORY}/{filename}"))
+        {
+            directory.remove_file(filename)?;
         }
     }
     Ok(())

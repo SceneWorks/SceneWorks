@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{
-    params, params_from_iter, Connection, ErrorCode, OptionalExtension, Transaction,
+    params, params_from_iter, Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction,
     TransactionBehavior,
 };
 use serde::{Deserialize, Serialize};
@@ -262,6 +262,8 @@ pub enum CatalogError {
     NotFound(String),
     AlreadyExists(String),
     Conflict(String),
+    SourceOverlap,
+    ReviewOutOfDate,
     Corrupt { path: PathBuf, detail: String },
     Incompatible { found: u32, supported: u32 },
 }
@@ -276,6 +278,12 @@ impl std::fmt::Display for CatalogError {
             Self::NotFound(detail) => write!(formatter, "{detail}"),
             Self::AlreadyExists(detail) => write!(formatter, "{detail}"),
             Self::Conflict(detail) => write!(formatter, "{detail}"),
+            Self::SourceOverlap => {
+                formatter.write_str("Catalog storage and read-only source folders must not overlap")
+            }
+            Self::ReviewOutOfDate => {
+                formatter.write_str("The source or bulk review changed. Refresh before continuing.")
+            }
             Self::Corrupt { path, detail } => {
                 write!(
                     formatter,
@@ -420,7 +428,13 @@ pub struct CatalogReviewTarget {
 pub struct CatalogBulkReviewResult {
     pub record_ids: Vec<String>,
     pub reviews: Vec<CatalogRecordReview>,
-    pub can_undo: bool,
+    pub undo_token: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ReviewUndo {
+    token: String,
+    entries: Vec<ReviewUndoEntry>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -768,6 +782,55 @@ impl Catalog {
             descriptor,
             connection,
         })
+    }
+
+    /// Inspect the persisted source before attachment can configure SQLite or migrate.
+    /// Immutable SQLite mode cannot create sidecars. A nonempty WAL invalidates
+    /// the probe because immutable mode would ignore newer source metadata.
+    pub fn probe_source_config(root: &Path) -> CatalogResult<Option<CatalogSourceConfig>> {
+        let root = canonical_catalog_root(root)?;
+        let database_path = root.join(CATALOG_DATABASE_FILE);
+        let metadata = fs::symlink_metadata(&database_path)?;
+        if !metadata.is_file() || crate::safe_path::is_link_or_reparse_point(&metadata) {
+            return Err(CatalogError::InvalidCatalog(
+                "Catalog database must be a regular file".to_owned(),
+            ));
+        }
+        let verify_no_wal =
+            || match fs::symlink_metadata(root.join(format!("{CATALOG_DATABASE_FILE}-wal"))) {
+                Ok(metadata)
+                    if metadata.is_file()
+                        && metadata.len() == 0
+                        && !crate::safe_path::is_link_or_reparse_point(&metadata) =>
+                {
+                    Ok(())
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(CatalogError::Io(error)),
+                Ok(_) => Err(CatalogError::Conflict(
+                    "Close other processes using this catalog before attaching it".to_owned(),
+                )),
+            };
+        verify_no_wal()?;
+        let mut uri = url::Url::from_file_path(&database_path).map_err(|()| {
+            CatalogError::InvalidCatalog("Invalid catalog database path".to_owned())
+        })?;
+        uri.query_pairs_mut().append_pair("immutable", "1");
+        let connection = Connection::open_with_flags(
+            uri.as_str(),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let payload = connection
+            .query_row(
+                "select value from catalog_metadata where key = ?1",
+                [SOURCE_CONFIG_METADATA_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        verify_no_wal()?;
+        parse_contract_payload(&database_path, SOURCE_CONFIG_METADATA_KEY, payload)
     }
 
     pub fn open(root: impl AsRef<Path>) -> CatalogResult<Self> {
@@ -1686,8 +1749,8 @@ impl Catalog {
 
     /// The last bulk operation belongs to the catalog and survives closing or
     /// reopening the UI. Later edits invalidate only the touched entries.
-    pub fn has_local_review_undo(&self) -> CatalogResult<bool> {
-        Ok(!load_review_undo(&self.connection, &self.database_path())?.is_empty())
+    pub fn local_review_undo_token(&self) -> CatalogResult<Option<String>> {
+        Ok(load_review_undo(&self.connection, &self.database_path())?.map(|undo| undo.token))
     }
 
     pub fn bulk_local_review(
@@ -1726,22 +1789,32 @@ impl Catalog {
                 result.reviews.push(review);
             }
         }
-        save_review_undo(&transaction, &database_path, &prior)?;
+        let undo = ReviewUndo {
+            token: random_hex(16)?,
+            entries: prior,
+        };
+        save_review_undo(&transaction, &database_path, Some(&undo))?;
         upsert_catalog_metadata(&transaction, &database_path, &[], 0, true)?;
         transaction
             .commit()
             .map_err(|error| map_sqlite_error(&database_path, error))?;
-        result.can_undo = true;
+        result.undo_token = Some(undo.token);
         Ok(result)
     }
 
-    pub fn undo_local_review(&self) -> CatalogResult<CatalogBulkReviewResult> {
+    pub fn undo_local_review(
+        &self,
+        expected_token: &str,
+    ) -> CatalogResult<CatalogBulkReviewResult> {
         let database_path = self.database_path();
         let transaction =
             Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
                 .map_err(|error| map_sqlite_error(&database_path, error))?;
         let mut result = CatalogBulkReviewResult::default();
-        for entry in load_review_undo(&transaction, &database_path)? {
+        let undo = load_review_undo(&transaction, &database_path)?
+            .filter(|undo| undo.token == expected_token)
+            .ok_or(CatalogError::ReviewOutOfDate)?;
+        for entry in undo.entries {
             let (decision, reason) = entry
                 .prior
                 .map_or((CatalogReviewDecision::Default, None), |review| {
@@ -1759,7 +1832,7 @@ impl Catalog {
             }
         }
         if !result.record_ids.is_empty() {
-            save_review_undo(&transaction, &database_path, &[])?;
+            save_review_undo(&transaction, &database_path, None)?;
             upsert_catalog_metadata(&transaction, &database_path, &[], 0, true)?;
         }
         transaction
@@ -1970,8 +2043,7 @@ impl Catalog {
                         "Local images require exactly one source folder".to_owned(),
                     ));
                 };
-                crate::catalog_local_sources::require_disjoint_catalog_paths(self.root(), path)
-                    .map_err(|error| CatalogError::InvalidCatalog(error.to_string()))?;
+                crate::catalog_local_sources::require_disjoint_catalog_paths(self.root(), path)?;
             }
         }
         validate_contract_state(&normalized)?;
@@ -3541,9 +3613,7 @@ fn validate_review_target(
             || content_hash.is_none()
             || target.expected_content_hash != content_hash)
     {
-        return Err(CatalogError::Conflict(
-            "Catalog source changed or is unavailable; refresh before reviewing it".to_owned(),
-        ));
+        return Err(CatalogError::ReviewOutOfDate);
     }
     Ok(local)
 }
@@ -3642,7 +3712,7 @@ fn read_review(
 fn load_review_undo(
     connection: &Connection,
     database_path: &Path,
-) -> CatalogResult<Vec<ReviewUndoEntry>> {
+) -> CatalogResult<Option<ReviewUndo>> {
     let payload: Option<String> = connection
         .query_row(
             "select value from catalog_metadata where key = ?1",
@@ -3653,24 +3723,25 @@ fn load_review_undo(
         .map_err(|error| map_sqlite_error(database_path, error))?;
     Ok(payload
         .map(|payload| serde_json::from_str(&payload))
-        .transpose()?
-        .unwrap_or_default())
+        .transpose()?)
 }
 
 fn save_review_undo(
     transaction: &Transaction<'_>,
     database_path: &Path,
-    entries: &[ReviewUndoEntry],
+    undo: Option<&ReviewUndo>,
 ) -> CatalogResult<()> {
-    transaction
-        .execute(
+    match undo {
+        Some(undo) => transaction.execute(
             "insert or replace into catalog_metadata(key, value) values (?1, ?2)",
-            params![
-                LOCAL_REVIEW_UNDO_METADATA_KEY,
-                serde_json::to_string(entries)?
-            ],
-        )
-        .map_err(|error| map_sqlite_error(database_path, error))?;
+            params![LOCAL_REVIEW_UNDO_METADATA_KEY, serde_json::to_string(undo)?],
+        ),
+        None => transaction.execute(
+            "delete from catalog_metadata where key = ?1",
+            [LOCAL_REVIEW_UNDO_METADATA_KEY],
+        ),
+    }
+    .map_err(|error| map_sqlite_error(database_path, error))?;
     Ok(())
 }
 
@@ -3679,11 +3750,13 @@ fn discard_undo_targets(
     database_path: &Path,
     discard: impl Fn(&str) -> bool,
 ) -> CatalogResult<()> {
-    let mut entries = load_review_undo(transaction, database_path)?;
-    let before = entries.len();
-    entries.retain(|entry| !discard(&entry.record_id));
-    if entries.len() != before {
-        save_review_undo(transaction, database_path, &entries)?;
+    if let Some(mut undo) = load_review_undo(transaction, database_path)? {
+        let count = undo.entries.len();
+        undo.entries.retain(|entry| !discard(&entry.record_id));
+        if undo.entries.len() != count {
+            let remaining = (!undo.entries.is_empty()).then_some(&undo);
+            save_review_undo(transaction, database_path, remaining)?;
+        }
     }
     Ok(())
 }

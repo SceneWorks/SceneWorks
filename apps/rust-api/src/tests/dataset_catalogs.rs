@@ -3826,6 +3826,7 @@ async fn local_image_folder_review_rescan_and_undo_survive_restart() {
     ).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert!(!source.join("catalog").exists());
+    assert_eq!(refused["code"], "catalog_source_overlap");
     let (status, created) = request(
         app.clone(), "POST", "/api/v1/catalogs",
         json!({"name":"Local images", "path":catalog_dir, "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
@@ -3895,6 +3896,7 @@ async fn local_image_folder_review_rescan_and_undo_survive_restart() {
     assert_eq!(status, StatusCode::OK, "{bulk}");
     assert_eq!(decide(a, "default", &a_hash).await.0, StatusCode::OK);
 
+    let old_token = bulk["undoToken"].as_str().unwrap();
     state.catalog_scan_supervisor.shutdown().await;
     drop(app);
     let (app, state) = create_app_with_state(settings).unwrap();
@@ -3902,11 +3904,46 @@ async fn local_image_folder_review_rescan_and_undo_survive_restart() {
         app.clone(),
         "POST",
         &format!("{prefix}/reviews/undo"),
-        Value::Null,
+        json!({"expectedToken":old_token}),
     )
     .await;
     assert_eq!(undone["recordIds"], json!([b]));
     assert_eq!(undone["reviews"], json!([]));
+
+    let (_, newer_bulk) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/bulk"),
+        json!({"decision":"include", "records":[{"recordId":b, "expectedContentHash":b_hash}]}),
+    )
+    .await;
+    let newer_token = newer_bulk["undoToken"].as_str().unwrap();
+    assert_ne!(old_token, newer_token);
+    let (status, stale) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":old_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(stale["code"], "catalog_review_out_of_date");
+    let (_, page) = request(app.clone(), "POST", &query, json!({"limit":20})).await;
+    assert_eq!(page["undoReviewToken"], newer_token);
+    assert!(page["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|review| review["recordId"] == b && review["decision"] == "include"));
+    let (status, undone) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":newer_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{undone}");
+    assert_eq!(undone["recordIds"], json!([b]));
 
     assert_eq!(
         request(
@@ -4003,4 +4040,51 @@ async fn local_image_folder_review_rescan_and_undo_survive_restart() {
         std::fs::read(unplugged.join("nested/portrait.txt")).unwrap(),
         b"Original caption"
     );
+}
+
+#[tokio::test]
+async fn attaching_a_catalog_moved_into_its_read_only_source_performs_no_writes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("pictures");
+    let initial = temporary.path().join("catalog");
+    let conflicting = source.join("catalog");
+    std::fs::create_dir(&source).unwrap();
+    let catalog = sceneworks_core::catalog_store::Catalog::create(&initial, "Photos").unwrap();
+    let mut contract = catalog.contract_state().unwrap();
+    contract.source_config = Some(CatalogSourceConfig {
+        kind: "local_images".to_owned(),
+        paths: vec![source],
+        options: json!({}),
+    });
+    catalog.set_contract_state(&contract).unwrap();
+    catalog.close();
+    std::fs::rename(&initial, &conflicting).unwrap();
+
+    let snapshot = || {
+        std::fs::read_dir(&conflicting)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let bytes = if entry.file_type().unwrap().is_file() {
+                    std::fs::read(entry.path()).unwrap()
+                } else {
+                    Vec::new()
+                };
+                (entry.file_name(), bytes)
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    let app = create_app(settings).unwrap();
+    let (status, refused) = request(
+        app,
+        "POST",
+        "/api/v1/catalogs/attach",
+        json!({"path":conflicting}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["code"], "catalog_source_overlap");
+    assert_eq!(snapshot(), before);
 }

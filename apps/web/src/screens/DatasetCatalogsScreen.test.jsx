@@ -808,6 +808,8 @@ describe("DatasetCatalogsScreen", () => {
     })];
     const originalFetch = fetch.getMockImplementation();
     const decisions = [];
+    let delayReview = false;
+    const lateReview = deferred();
     const localRecord = {
       id: "local-record",
       thumbnailPath: "thumbnails/portrait.jpg",
@@ -821,15 +823,16 @@ describe("DatasetCatalogsScreen", () => {
       if (path.endsWith("/curation/query")) {
         const query = JSON.parse(options.body);
         decisions.push(query.filters.find((item) => item.field === "reviewDecision")?.values);
-        return response({ items: [localRecord], reviews: [], totalCount: 1, canUndoReview: false });
+        return response({ items: [localRecord], reviews: [], totalCount: 1 });
       }
+      if (path.endsWith("/review") && delayReview) return lateReview.promise;
       if (path.endsWith("/reviews/bulk")) {
         requests.push({ path, body: JSON.parse(options.body) });
-        return response({ recordIds: ["local-record"], reviews: [{ recordId: "local-record", decision: "exclude" }], canUndo: true });
+        return response({ recordIds: ["local-record"], reviews: [{ recordId: "local-record", decision: "exclude" }], undoToken: "bulk-41" });
       }
       if (path.endsWith("/reviews/undo")) {
-        requests.push({ path });
-        return response({ recordIds: ["local-record"], reviews: [], canUndo: false });
+        requests.push({ path, body: JSON.parse(options.body) });
+        return response({ recordIds: ["local-record"], reviews: [], undoToken: null });
       }
       return originalFetch(url, options);
     });
@@ -849,13 +852,22 @@ describe("DatasetCatalogsScreen", () => {
     });
     expect(tile.className).toContain("--exclude");
     await act(async () => button("Undo last bulk decision").click());
-    expect(requests.some((entry) => entry.path.endsWith("/reviews/undo"))).toBe(true);
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/undo")).body)
+      .toEqual({ expectedToken: "bulk-41" });
     expect(tile.className).toContain("--default");
     const reviewFilter = [...container.querySelectorAll("select")].find((item) => item.textContent.includes("All decisions"));
+    await act(async () => {
+      reviewFilter.value = "exclude";
+      reviewFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(decisions.at(-1)).toEqual(["exclude"]);
+    delayReview = true;
+    await act(async () => tile.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true })));
     await act(async () => {
       reviewFilter.value = "include";
       reviewFilter.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    await act(async () => lateReview.resolve(await response({ recordId: "local-record", decision: "exclude" })));
     expect(decisions.at(-1)).toEqual(["include"]);
     expect(button("Rescan source folder")).toBeTruthy();
   });
