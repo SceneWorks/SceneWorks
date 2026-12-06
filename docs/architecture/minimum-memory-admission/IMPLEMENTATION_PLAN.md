@@ -1,13 +1,12 @@
 # Minimum-memory admission: implementation plan
 
-**Status:** draft 0.6, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
+**Status:** draft 0.7, for review with [REQUIREMENTS.md](REQUIREMENTS.md). No CodeGraph items exist. After
 Michael approves a reviewed draft, this plan becomes one SW feature written with a single `create_work`
 call, every item `ready`, with the `blocked_by` edges below.
 
 The plan follows Michael's decisions of 2026-12-06 (REQUIREMENTS §5): the recommendations for D1–D6, D9
 and D10; D7 (b), drop ctime; D8, no new refusals and a warning below the minimum; D11, survey and implement
-missing memory and speed optimizations before the campaign. D12 (new in draft 0.6) is open; the plan
-follows its recommendation (a).
+missing memory and speed optimizations before the campaign. D12 (new in draft 0.6): (a).
 
 ## 1. Shape
 
@@ -30,7 +29,7 @@ follows its recommendation (a).
   `utility_dispatch.rs` and in the API submit path. Lane items add their provider in their own module and
   touch the shared files only to register it.
 - **Optimizations before measurement:** MMA-10 surveys every lane for missing memory and speed
-  optimizations; each finding becomes its own task (MMA-11 onward, added with `sync_plan` as found), and
+  optimizations; each finding becomes its own task (OPT-1 onward, added with `sync_plan` as found), and
   every such task blocks MMA-9, so the campaign measures the optimized engines once.
 - **One terminal item:** MMA-9 owns the final inference pin, the measurement campaign, store and matrix
   regeneration, the decision-diff, the feature-end review and the final PR per repository.
@@ -246,12 +245,12 @@ size: low to medium.
   - The final matrix shows both measured anchors for every shipped model quant in §4, or Michael's recorded
     decision for one that could not be captured (AT4).
   - AT1–AT3 pass on a CUDA runner and a Mac runner.
-  - The decision-diff shows no new refusal on the regenerated store (AT5); AT6 and AT7 pass.
+  - The decision-diff shows no new refusal on the regenerated store (AT5); AT6 to AT8 pass.
 - **Inherits:** E9, E10.
 - **Touches:** the inference pin sites, `config/memory-anchors.json`, `config/memory-calibration-plan.json`,
   `docs/generated/*`; the existing `.github/workflows/memory-catalog-campaign.yml` is dispatched, not
   changed.
-- **Blocked by:** MMA-3, MMA-4, MMA-5, MMA-6, MMA-7, MMA-8, MMA-10, and every task MMA-10 creates.
+- **Blocked by:** MMA-3, MMA-4, MMA-5, MMA-6, MMA-7, MMA-8, MMA-10, MMA-11, and every task MMA-10 creates.
 - **Validation:** the campaign is the evidence, dispatched once through the existing workflow on the CUDA
   and Mac runners after the live runner inventory check; not on Michael's dev Mac.
 
@@ -262,7 +261,7 @@ size: low to medium.
   SceneWorks and inference already implement, and with established techniques for its job kind. Record each
   missing optimization as a finding (REQUIREMENTS E11: expected effect plus its source), whether it keeps
   output equivalent, whether it raises peak memory, the repository it changes and a size estimate, and
-  create one CodeGraph task per finding (MMA-11 onward) with `sync_plan`, each blocking MMA-9. A finding
+  create one CodeGraph task per finding (OPT-1 onward) with `sync_plan`, each blocking MMA-9. A finding
   that changes output beyond the recorded quality bound is created with a blocking question to Michael
   about shipping it as a user option.
 - **Starting points, not findings:** LLM layer streaming and trainer block swap (named in D11); Qwen3.8-27B
@@ -281,7 +280,7 @@ size: low to medium.
 - **Size:** no code; about 2–4 agent-days of reading and small timing probes. Confidence: low.
 - **Validation:** the survey table is reviewed once by an independent reviewer for missed lanes.
 
-### MMA-11 onward · tasks · One per optimization MMA-10 finds
+### OPT-1 onward · tasks · One per optimization MMA-10 finds
 
 Created by MMA-10, not now: their number and sizes are unknown until the survey. Each follows the same
 delivery as the other items (its own branch and worktree, one local review, merge into the feature branch
@@ -289,6 +288,29 @@ of its repository). An inference task lands on the inference feature branch; the
 uses it carries the interim feature pin in the same batch, and MMA-9 sets the final pin. A task whose
 optimization Michael declines as a user option is closed with his decision. A task that changes a lane's composition selection in SceneWorks merges after that lane's item
 (MMA-3 to MMA-7).
+
+### MMA-11 · story · Running out of memory fails the job, not the Mac
+
+- **Goal:** on MLX, a job that exhausts memory ends as a typed out-of-memory job failure while the worker
+  and the machine stay up (REQUIREMENTS E12): a derived MLX memory limit that leaves the OS reserve, a
+  cache limit, an in-process guard that stops the job through its cancel flag when system memory pressure
+  turns critical, and the last-resort termination D13 decides.
+- **Acceptance:**
+  - With a stubbed pressure source turning critical mid-job, the job stops at its next engine eval point,
+    fails with the typed out-of-memory error naming peak footprint, minimum and budget, the worker drops
+    its cached models, and the next job runs.
+  - The derived default MLX limit equals unified memory less the OS reserve; a user's Settings ceiling
+    still overrides it.
+  - (D13 (a)) With the stub held critical past the grace period after the cancel, the desktop app
+    terminates and restarts the worker sidecar, and the job fails with the same error.
+- **Inherits:** E5, E10, E12.
+- **Touches:** `crates/sceneworks-worker/src/generator_cache.rs` (derived limit `:840-866`, cache limit);
+  new `crates/sceneworks-worker/src/memory_guard.rs` (footprint and pressure reader, cancel); the job
+  error type and failure text; `apps/desktop/src/setup.rs` (last-resort watch, restart, failure text).
+- **Blocked by:** none.
+- **Size:** ~900 lines.
+- **Validation:** unit tests with stubbed footprint and pressure sources; a real-weight check of the
+  guard in MMA-9 on a CI Mac runner, never on Michael's dev Mac.
 
 ## 3. Dependencies
 
@@ -299,13 +321,14 @@ MMA-1 ──► MMA-2 ──┬──► MMA-3 ──┐
                   ├──► MMA-6 ──┼──► MMA-9
                   └──► MMA-7 ──┤
 MMA-8 ─────────────────────────┤
-MMA-10 ──► MMA-11…n ───────────┘
+MMA-10 ──► OPT-1…n ────────────┤
+MMA-11 ────────────────────────┘
 ```
 
 MMA-3 to MMA-7 can run in parallel once MMA-2 lands. They share three files, each in a separate part:
 `admission/minimum.rs` (one provider each), the registration call in `utility_dispatch.rs`, and
 `admission/utility.rs` (MMA-5 the describer functions, MMA-7 the RefMod functions). Merge them into the
-feature branch one at a time. MMA-8 and MMA-10 can start at once.
+feature branch one at a time. MMA-8, MMA-10 and MMA-11 can start at once.
 
 ## 4. How the decisions shaped the plan
 
@@ -316,7 +339,8 @@ feature branch one at a time. MMA-8 and MMA-10 can start at once.
 | D8 (no new refusals) | MMA-1 builds the warning path and the today's-refusal-rule seam end to end, including the app; MMA-3 to MMA-7 refuse below the minimum only where today's rule refuses, at the point REQUIREMENTS E3 names, and warn otherwise; the API never refuses on the minimum. |
 | D10 (a), made precise | MMA-3 down-tiers only to installed tiers after resolution, never below today's chooser. |
 | D11 (b), widened to speed | MMA-10 and the tasks it creates; a mirrored inference feature branch with interim pins; MMA-9 sets the final pin and re-captures model quants the tasks changed. |
-| D12 (open) | (a): as planned. (b): MMA-1 to MMA-7 add a capacity-versus-measured-minimum refusal before the source guard. (c): MMA-1 adds a hold-and-confirm step to the queue and both interfaces. |
+| D13 (open) | (a): MMA-11 includes the desktop last-resort termination. (b): MMA-11 drops its third criterion. |
+| D12 (a) | Lanes whose refusal rule reads model files warn at submit and before the source guard, and refuse where they refuse today. |
 
 ## 5. Campaign size (MMA-9)
 

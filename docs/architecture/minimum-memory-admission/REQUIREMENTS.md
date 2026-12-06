@@ -1,6 +1,6 @@
 # Minimum-memory admission: requirements
 
-**Status:** draft 0.6, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
+**Status:** draft 0.7, for review. Michael decided D1–D11 on 2026-12-06 (§5). Nothing here is tracked in
 CodeGraph yet; items are created only after Michael approves a reviewed draft. Review dispositions are in [REVIEW_LOG.md](REVIEW_LOG.md). The sliced plan
 is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -225,8 +225,9 @@ LTX weights).
 
 Each decision lists the options and the recommendation the drafts carried. **Michael decided all eleven on
 2026-12-06:** the recommendation for D1–D6, D9 and D10; option (b) for D7; for D8 and D11 an answer outside
-the listed options, recorded under each. The requirements in §6 follow these decisions. **D12 is new in
-draft 0.6 and open**; §6 follows its recommendation until Michael decides.
+the listed options, recorded under each. The requirements in §6 follow these decisions. D12, new in draft
+0.6, is decided (a). **D13 is new in draft 0.7 and open**; §6 follows its recommendation until Michael
+decides.
 
 **D1 — Where the minimum lives.**
 - (a) *Recommended.* The checked-in anchor store `config/memory-anchors.json`. The store is packaged into the
@@ -353,6 +354,18 @@ downloads it before today's refusal.
   new refusal wherever today's rule would have admitted, so it needs an exception to D8.
 - (c) Hold the job before its download and ask the user to confirm, showing the minimum and the download
   size. No refusal, but a new step in the queue that waits on the user.
+- **Decided: (a)** (Michael, 2026-12-06).
+
+**D13 — Last-resort termination of the Mac worker.** (Raised with E12.) E12 stops a job cooperatively,
+through its cancel flag at the engine's next eval point, when system memory pressure turns critical. One
+engine eval can allocate a lot before it returns, so pressure can stay critical after the cancel.
+- (a) *Recommended.* If pressure stays critical for a short grace period after the cancel (about 10
+  seconds; the exact value set in MMA-11), the desktop app, a separate process, terminates the worker
+  sidecar and restarts it. Risk: a signal during a Metal command buffer has wedged the Mac's GPU client
+  until reboot before (2026-08-17). A kernel panic also ends in a reboot, and loses unsaved work in every
+  app.
+- (b) Never terminate. Rely on the soft limit and the cooperative stop; a burst inside one eval can still
+  freeze or panic the Mac.
 
 ## 6. Requirements
 
@@ -499,7 +512,8 @@ capacity or live budget it was compared with, and the phase (submit, claim or Ru
 submit (E4); the worker updates it at claim and Run. The worker's memory stamp (`advanced.memoryStrategy`,
 one writer per SW-F352 ADM-5) still records the minimum, its basis and the selected composition, and only
 the worker writes it. The app shows the warning in the submit result and on the job card, in the full and
-simple interfaces. It says the job may run out of memory and, on a Mac, may slow or freeze the machine. A
+simple interfaces. It says the job may run out of memory; on a Mac, that it may slow the machine before
+E12 stops it. A
 request with no minimum (D3) carries no warning.
 
 **Accept:** for one cell per job kind:
@@ -611,7 +625,38 @@ without a loan.
 **Accept:** the survey's findings table lists, per lane, what was checked and what was found, with each
 finding's effect, source and task.
 
-## 7. Feature acceptance tests## 7. Feature acceptance tests
+### E12 — Running out of memory fails the job, not the Mac
+
+D8 lets a job run below its minimum. On CUDA running out of memory is a catchable allocation error. On a
+Mac it is not: unified-memory exhaustion today ends in heavy swap, a watchdog timeout or a kernel panic. On
+2026-09-21 an 8B LLM job grew the process to 90 GB and the 128 GB dev Mac panicked on a watchdog
+timeout. The MLX limit the worker had applied was 135 GB on a 137 GB host, so it bounded nothing: the derived
+default sits at about total memory (`generator_cache.rs:840-866`), and MLX's limit only delays allocations,
+it does not fail them. macOS offers no public hard memory cap for a process that this design could rely
+on, as far as the author knows. So the worker bounds itself:
+
+- **A limit that leaves room for the OS.** The derived default MLX memory limit becomes unified memory less
+  the OS reserve SW-F352 already applies, and an MLX cache limit returns freed buffers. A user's Settings
+  ceiling still overrides both. The wired limit stays untouched on the derived path (#1947).
+- **A cooperative stop.** While an MLX job runs, a worker thread reads the system memory-pressure level and
+  the worker's physical footprint (`proc_pid_rusage` `ri_phys_footprint`, the reading the CI guard
+  `scripts/ci/iris-mlx-real-weights/tree_guard.py` uses) about four times a second. When pressure turns
+  critical, it sets the job's cancel flag with reason "out of memory". The engine stops at its next eval
+  point; no signal interrupts a Metal command buffer. The worker drops its cached models and the job fails
+  with a typed out-of-memory error naming the peak footprint, the minimum and the budget. Pressure that is
+  only elevated (swap without danger) does not stop a job.
+- **A last resort**, as D13 decides.
+
+This is a job failure, not a refusal: the job was admitted and ran, so ADM-7 and D8 are unaffected, and it
+is not a memory gate.
+
+**Accept:**
+- With a stubbed pressure source turning critical mid-job, the job fails with the typed out-of-memory error
+  at its next eval point, the worker stays up and the next job runs.
+- On a CI Mac runner, a real-weight job sized above the runner's memory ends with that error and the
+  runner's memory pressure returns to normal without a reboot.
+
+## 7. Feature acceptance tests
 
 1. **AT1, refuse before files.** On a CUDA runner and on a Mac runner, an Iris training job below its
    minimum that today's rule refuses is refused within one second of claim, with no download, no file verification and no
@@ -629,6 +674,8 @@ finding's effect, source and task.
    the app shows the out-of-memory warning in the submit result and on the job card.
 7. **AT7, optimizations landed.** Every task the E11 survey created is complete, and the campaign's captures
    were taken at the pin that contains them.
+8. **AT8, out of memory on a Mac.** A real-weight MLX job far above a CI Mac runner's memory fails with the
+   typed out-of-memory error, and the runner keeps running jobs without a reboot (E12).
 
 ## 8. Relationship to other work
 

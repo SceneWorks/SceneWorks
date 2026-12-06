@@ -15,6 +15,7 @@ approve the requirements; only Michael does.
 | 0.4 | 2026-12-06 | Michael's round 1 correction R1-2: two anchors per model quant. New term "model quant"; job mode becomes a derivation axis; E1, E2, E9, D5, AT4, MMA-2, MMA-9 and the campaign size rewritten; §3.3 counts which combinations hold both anchors. |
 | 0.5 | 2026-12-06 | Michael's decisions on D1–D11 (round 2 below): recommendations for D1–D6, D9, D10; D7 (b); D8 no new refusals with a warning; D11 survey and implement memory and speed optimizations. E3, E4, E5, E8, E9, E10, new E11, AT1, AT5, AT6, AT7; plan MMA-1, MMA-3 to MMA-9, new MMA-10 and MMA-11 onward, inference repository added. |
 | 0.6 | 2026-12-06 | Review round 3 below: "today's refusal rule" defined and kept fixed; per-lane E3 table of where a refusal can move before the source guard; new open decision D12; D10 made precise; replay pins exempt; warning in its own job field; pin sequence per FEATURE_DEVELOPMENT.md; memory-raising speed features as droppable rungs; MMA-1 skeleton also runs the early-refusal path on Iris training. |
+| 0.7 | 2026-12-06 | Michael decided D12 (a). In answer to his question whether a Mac out-of-memory freeze or panic can be prevented at the system level: new E12 (the worker bounds itself: an MLX limit that leaves the OS reserve, a cooperative stop on critical memory pressure, a typed out-of-memory failure), new open decision D13 (last-resort termination), AT8, plan MMA-11; optimization-survey tasks renamed OPT-1 onward. |
 
 ## Round 0: internal adversarial review of draft 0.1 (2026-12-05)
 
@@ -84,3 +85,10 @@ before accepting them.
 | R3-11 | MINOR | E4's remote-worker capacity was uncited and could warn when one of several workers fits. | **Accepted.** E4 uses the largest compatible worker's `utilization.memory_total_mb` (`apps/rust-api/src/workers.rs:152-188`). |
 | R3-12 | MINOR | A refusal moved before the download compares with an earlier budget than today. | **Accepted as stated** in E3: memory other processes free during the download is not counted. |
 | R3-13 | MINOR | E8 did not say which ctime comparisons drop, and the recorded digest reaches loader seals. | **Accepted.** E8 lists the lookup and the three before- and after-read checks, and states the loader-seal reach of the D7 risk. |
+
+## Round 4: Michael (2026-12-06)
+
+| # | Input | Disposition |
+|---|---|---|
+| R4-1 | "D12: a" | **Accepted.** D12 records (a); plan §4 updated. |
+| R4-2 | On the Mac risk under D8: "Surely there must be someway to prevent this at a system level." | **Accepted as new scope: E12 and MMA-11.** Evidence: the 2026-09-21 panic (an 8B LLM grew the process to 90 GB; watchdog timeout) happened with an MLX limit of 135 GB on a 137 GB host, because the derived default sits at about total memory (`generator_cache.rs:840-866`) and MLX's limit only delays allocations. The desktop app already restarts a worker killed by jetsam (`apps/desktop/src/setup.rs`, sc-18182), and the CI guard already reads `ri_phys_footprint`. E12 lowers the derived limit by the OS reserve, adds a cache limit and an in-process guard that cancels the job cooperatively on critical memory pressure. Whether the desktop app may terminate the worker as a last resort is open as D13, because a signal mid-command-buffer has wedged the GPU client before. |
