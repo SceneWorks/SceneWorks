@@ -651,6 +651,10 @@ pub struct CreateJob {
     /// non-claimable pre-dispatch states. Any other value is rejected so a job cannot be born
     /// mid-lifecycle (for example `running`) or terminal.
     pub initial_status: Option<JobStatus>,
+    /// Submit-time below-minimum memory warning (`SW-7417`, `E4`, `E5`), persisted atomically in
+    /// the same SQLite transaction as the job insert (`memory_warning_json`, outside
+    /// `payload_json`). Never overwrites an existing row on idempotent retry hit.
+    pub memory_warning: Option<crate::admission::MemoryWarning>,
 }
 
 impl CreateJob {
@@ -2728,6 +2732,7 @@ impl JobsStore {
                         duplicate_of_job_id: None,
                         attempts: 1,
                         initial_status: None,
+                        memory_warning: None,
                     },
                     Some(id.clone()),
                     None,
@@ -3092,6 +3097,7 @@ impl JobsStore {
                 // ran with (already caption-rewritten if it was an Ideogram auto-caption job),
                 // so it never re-enters `pending_caption` (sc-9120).
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             source_provenance.as_ref(),
@@ -3248,6 +3254,7 @@ impl JobsStore {
                 // A duplicate copies the (already-rewritten) payload and re-enters the queue
                 // claimable — never `pending_caption` (sc-9120).
                 initial_status: None,
+                memory_warning: None,
             },
             id,
             source_provenance.as_ref(),
@@ -5089,6 +5096,7 @@ impl JobsStore {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             provenance,
@@ -6308,6 +6316,11 @@ impl JobsStore {
         };
         let automatically_prioritized = from_image_editor || is_language_model_job(&request);
         let claim_facts = ClaimRoutingFacts::from_parts(&request.job_type, &request.payload);
+        let memory_warning_json = request
+            .memory_warning
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         connection.execute(
             "
             insert into jobs (
@@ -6317,7 +6330,7 @@ impl JobsStore {
               claim_required_capability, claim_real_training, claim_model_key_1,
               claim_model_key_2, claim_model_key_3, claim_model_key_4, claim_requires_nvfp4,
               progress, stage, message, attempts, source_job_id, duplicate_of_job_id,
-              created_at, updated_at, model_provenance_json
+              created_at, updated_at, model_provenance_json, memory_warning_json
             ) values (
               ?1, ?2, ?12,
               case when ?13 != 0
@@ -6325,7 +6338,7 @@ impl JobsStore {
                    else 0 end,
               ?3, ?4, ?5, '{}', ?6,
               ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?27,
-              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26
+              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26, ?28
             )
             ",
             params![
@@ -6356,6 +6369,7 @@ impl JobsStore {
                 claim_facts.model_key(3),
                 optional_dumps(provenance)?,
                 i64::from(claim_facts.requires_nvfp4),
+                memory_warning_json,
             ],
         )?;
         self.get_job_on_connection(connection, &job_id)

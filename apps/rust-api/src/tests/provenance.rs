@@ -116,6 +116,7 @@ async fn provenance_api_handoff_persists_all_asset_modes_and_survives_restart_an
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             Some(&trusted),
         )
@@ -622,6 +623,7 @@ async fn unfrozen_legacy_carriers_remain_unknown_without_terminal_persistence_re
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     for _ in 0..2 {
@@ -667,6 +669,7 @@ async fn native_worker_sidecars_retain_clip_provenance_in_frames_films_and_job_r
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             Some(&trusted),
         )
@@ -896,6 +899,7 @@ async fn typed_http_admission_freezes_catalog_authority_before_asset_persistence
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let bytes = std::fs::read(&source).unwrap();
@@ -939,6 +943,7 @@ async fn typed_http_admission_freezes_catalog_authority_before_asset_persistence
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let catalog_path = state

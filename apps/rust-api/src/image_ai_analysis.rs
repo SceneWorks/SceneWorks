@@ -497,6 +497,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let root = analysis::cache_root(&state.settings.data_dir).unwrap();
@@ -745,6 +746,7 @@ mod tests {
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 },
             )
             .unwrap();

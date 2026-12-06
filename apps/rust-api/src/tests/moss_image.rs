@@ -1380,6 +1380,7 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         payload: json!({"model":"moss_image_sft", "mode":"edit_image", "prompt":"edit", "referenceAssetIds":[parent["id"]], "count":2, "width":16, "height":16}).as_object().unwrap().clone(),
         requested_gpu: "auto".into(), source_job_id: None, duplicate_of_job_id: None,
         attempts: 1, initial_status: None,
+        memory_warning: None,
     }).unwrap();
     let claim = claim_job_as_worker(
         &app,
@@ -1977,6 +1978,7 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let claim = claim_job_as_worker(

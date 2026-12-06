@@ -5210,6 +5210,12 @@ pub const BYTES_PER_GIB: f64 = 1_073_741_824.0;
 /// take the legacy reserve rather than silently adopting a new policy.
 pub const LEGACY_UNIFIED_FALLBACK_RESERVE_GB: f64 = 2.0;
 
+/// The macOS OS/app reserve held out of unified memory for MLX residency policy and Iris MLX
+/// training admission (`mlx_fit_gate::OS_APP_RESERVE_GB`, `iris_training::under_floor`). Declared
+/// here so core minimum-memory admission (`MinimumReserveRule`) and worker admission share one
+/// constant rather than two copies.
+pub const MLX_OS_APP_RESERVE_GB: f64 = 4.0;
+
 /// Dedicated-VRAM allocator/context slack the Candle lane charges once on top of a per-tier
 /// measured peak (`fit_gate::dedicated_vram_reserve`, `vram_gate::HEADROOM_GB`). Declared here so
 /// the catalog's memory guidance (`crate::memory_guidance`) quotes the same reserve the worker

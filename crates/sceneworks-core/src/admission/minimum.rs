@@ -14,8 +14,9 @@ use serde_json::Value;
 use crate::contracts::{JobType, JsonObject};
 use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::memory_anchor::{
-    inference_canvas, AnchorBackend, DecodeTile, ImageDeriveRequest, MemoryAnchorStore,
-    ModelQuantKey, OptimizedImageScaleRequest, RequestRegime,
+    gib_to_bytes, inference_canvas, AnchorBackend, DecodeTile, ImageDeriveRequest,
+    MemoryAnchorStore, ModelQuantKey, OptimizedImageScaleRequest, RequestRegime,
+    MLX_OS_APP_RESERVE_GB,
 };
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
 use crate::resolved_options::{RouteField, RouteOptionFacts};
@@ -26,8 +27,8 @@ use crate::training::iris::{
 use crate::training::TrainingConfig;
 
 use super::{
-    AdmissionPhase, AdmissionRefusal, BackendBudget, BudgetDomain, EvidenceBasis, MemoryWarning,
-    MemoryWarningPhase,
+    AdmissionPhase, AdmissionRefusal, BackendBudget, BudgetDomain, DomainBudget, EvidenceBasis,
+    MemoryWarning, MemoryWarningPhase,
 };
 
 const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
@@ -112,6 +113,45 @@ impl<'a> MinimumLookupContext<'a> {
     }
 }
 
+/// Reserve semantics carried by a [`ComputedMinimum`] (`SW-7417`, `E3`, `E4`, `E10`).
+///
+/// Different lanes record minimums with different reserve conventions:
+/// - Measured/derived image/video minimums are raw peak bytes and must be compared against the
+///   host budget/capacity after subtracting the backend's SW-F352 reserve
+///   (`LEGACY_UNIFIED_FALLBACK_RESERVE_GB` on MLX, `DEDICATED_VRAM_ALLOCATOR_SLACK_GB` on Candle).
+/// - Iris Candle training floors already fold dedicated-VRAM allocator slack into each table row
+///   (`iris_training::under_floor` uses `reserve = 0.0`), so subtracting an extra 2 GiB would
+///   double-count reserve.
+/// - Iris MLX training floors are judged against unified memory minus `MLX_OS_APP_RESERVE_GB`
+///   (4.0 GiB), which is stricter than `LEGACY_UNIFIED_FALLBACK_RESERVE_GB` (2.0 GiB).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MinimumReserveRule {
+    /// Apply the backend's standard SW-F352 reserve already carried by the probed budget/capacity.
+    BackendDefault,
+    /// Minimum already folds in the backend reserve (no reserve subtracted from raw total/free).
+    IncludedInMinimum,
+    /// Apply at least this many reserve bytes (`default_reserve_bytes.max(min_reserve_bytes)`),
+    /// e.g. Iris MLX `MLX_OS_APP_RESERVE_GB` (4.0 GiB).
+    AtLeastBytes(u64),
+}
+
+impl MinimumReserveRule {
+    /// Resolve the reserve in bytes to subtract given the probe/capacity's default reserve.
+    pub const fn resolve_reserve_bytes(self, default_reserve_bytes: u64) -> u64 {
+        match self {
+            Self::BackendDefault => default_reserve_bytes,
+            Self::IncludedInMinimum => 0,
+            Self::AtLeastBytes(min_reserve_bytes) => {
+                if default_reserve_bytes > min_reserve_bytes {
+                    default_reserve_bytes
+                } else {
+                    min_reserve_bytes
+                }
+            }
+        }
+    }
+}
+
 /// Computed absolute minimum memory requirement for a job at its request geometry (`E1`, `E2`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputedMinimum {
@@ -123,6 +163,8 @@ pub struct ComputedMinimum {
     pub minimum_bytes: u64,
     pub basis: EvidenceBasis,
     pub source_anchor_id: Option<String>,
+    /// Reserve semantics to apply when comparing `minimum_bytes` against a host budget/capacity.
+    pub reserve_rule: MinimumReserveRule,
     /// Whether the request carries an exact-replay rung pin (`E5`), in which case admission never
     /// switches its composition and exact-replay semantics remain unchanged.
     pub exact_replay_pinned: bool,
@@ -320,6 +362,7 @@ impl MinimumProvider for ImageMinimumProvider {
                 minimum_bytes: derived.peak_bytes(),
                 basis,
                 source_anchor_id: Some(opt.id.clone()),
+                reserve_rule: MinimumReserveRule::BackendDefault,
                 exact_replay_pinned,
                 unpriced_overlay,
             }));
@@ -351,6 +394,7 @@ impl MinimumProvider for ImageMinimumProvider {
                         minimum_bytes: derived.peak_bytes().saturating_add(overlay_bytes),
                         basis: EvidenceBasis::AnchorDerived,
                         source_anchor_id: Some(base.id.clone()),
+                        reserve_rule: MinimumReserveRule::BackendDefault,
                         exact_replay_pinned,
                         unpriced_overlay,
                     }));
@@ -441,6 +485,13 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
         let tier =
             iris_training_tier_label(&plan.target.kernel, &plan.target.base_model, &plan.config);
         let minimum_bytes = u64::from(floor.gib).saturating_mul(BYTES_PER_GIB);
+        // Iris MLX floors are judged against unified memory minus `MLX_OS_APP_RESERVE_GB` (4.0 GiB),
+        // whereas Iris Candle floors already fold dedicated-VRAM allocator slack into each table row.
+        let reserve_rule = if lane == "mlx" {
+            MinimumReserveRule::AtLeastBytes(gib_to_bytes(MLX_OS_APP_RESERVE_GB))
+        } else {
+            MinimumReserveRule::IncludedInMinimum
+        };
         Some(MinimumResolution::Resolved(ComputedMinimum {
             job_kind: MinimumJobKind::Training,
             model_id: plan.target.base_model,
@@ -450,6 +501,7 @@ impl MinimumProvider for IrisTrainingMinimumProvider {
             minimum_bytes,
             basis: EvidenceBasis::Floor,
             source_anchor_id: None,
+            reserve_rule,
             exact_replay_pinned: false,
             unpriced_overlay: false,
         }))
@@ -573,7 +625,19 @@ pub fn evaluate_pre_guard_minimum(
             return PreGuardDecision::Abstain { reason };
         }
     };
+    evaluate_pre_guard_with_minimum(ctx, minimum, refusal_providers, budget)
+}
 
+/// Evaluate the worker pre-source-guard check for an already-computed [`ComputedMinimum`].
+///
+/// Allows async callers (such as `utility_dispatch`) to compute the catalog-only minimum first and
+/// skip expensive GPU/unified-memory probes altogether for unrouted jobs.
+pub fn evaluate_pre_guard_with_minimum(
+    ctx: &MinimumLookupContext<'_>,
+    minimum: ComputedMinimum,
+    refusal_providers: &[&dyn RefusalRuleProvider],
+    budget: &dyn BackendBudget,
+) -> PreGuardDecision {
     let matching_provider = refusal_providers.iter().find_map(|provider| {
         provider
             .eligibility(ctx.job_type, ctx.payload)
@@ -612,7 +676,17 @@ pub fn evaluate_pre_guard_minimum(
         };
     };
 
-    let live_budget_bytes = domain_budget.effective_bytes();
+    let effective_reserve_bytes = minimum
+        .reserve_rule
+        .resolve_reserve_bytes(domain_budget.reserve_bytes);
+    let adjusted_domain = DomainBudget::new(
+        minimum.domain,
+        domain_budget.total_bytes,
+        domain_budget.committed_bytes,
+        domain_budget.reclaimable_bytes,
+        effective_reserve_bytes,
+    );
+    let live_budget_bytes = adjusted_domain.effective_bytes();
     if live_budget_bytes >= minimum.minimum_bytes {
         return PreGuardDecision::Fits {
             minimum,
@@ -631,7 +705,7 @@ pub fn evaluate_pre_guard_minimum(
                 minimum: &minimum,
                 live_budget_bytes: Some(live_budget_bytes),
                 total_capacity_bytes: Some(domain_budget.total_bytes),
-                reserve_bytes: domain_budget.reserve_bytes,
+                reserve_bytes: effective_reserve_bytes,
                 visible_devices: ctx.visible_devices,
             };
             if let LegacyRefusalVerdict::Refuse(refusal) = provider.evaluate_refusal(&refusal_ctx) {
@@ -758,6 +832,14 @@ pub fn evaluate_submit_capacity_minimum(
             return SubmitCapacityDecision::NoWarning { reason };
         }
     };
+    evaluate_submit_capacity_with_minimum(minimum, capacity)
+}
+
+/// Evaluate the API submit-time check for an already-computed [`ComputedMinimum`].
+pub fn evaluate_submit_capacity_with_minimum(
+    minimum: ComputedMinimum,
+    capacity: Option<HostCapacity>,
+) -> SubmitCapacityDecision {
     let Some(capacity) = capacity else {
         return SubmitCapacityDecision::NoWarning {
             reason: "no compatible worker capacity known".to_owned(),
@@ -772,7 +854,10 @@ pub fn evaluate_submit_capacity_minimum(
             ),
         };
     }
-    let usable_capacity_bytes = capacity.usable_bytes();
+    let effective_reserve_bytes = minimum
+        .reserve_rule
+        .resolve_reserve_bytes(capacity.reserve_bytes);
+    let usable_capacity_bytes = capacity.total_bytes.saturating_sub(effective_reserve_bytes);
     if minimum.minimum_bytes > usable_capacity_bytes {
         let warning = MemoryWarning::below_minimum(
             Some(minimum.model_id.clone()),
@@ -1487,5 +1572,161 @@ mod tests {
         let ctx = MinimumLookupContext::new(&JobType::ImageGenerate, &payload, "mlx", Some(store));
         let min = registry.compute(&ctx).resolved().expect("min").clone();
         assert!(min.exact_replay_pinned);
+    }
+
+    #[test]
+    fn reserve_alignment_iris_mlx_uses_os_app_reserve_and_candle_does_not_double_subtract() {
+        let registry = MinimumRegistry::default_providers();
+        let iris_adapter_256 = json_obj(json!({
+            "dryRun": false,
+            "plan": {
+                "target": {
+                    "kernel": crate::training::iris::IRIS_TRAINING_KERNEL,
+                    "baseModel": "iris_3b"
+                },
+                "config": {
+                    "rank": 16,
+                    "alpha": 16,
+                    "learningRate": 0.0001,
+                    "steps": 100,
+                    "batchSize": 1,
+                    "gradientAccumulation": 1,
+                    "resolution": 256,
+                    "saveEvery": 50,
+                    "seed": 42,
+                    "optimizer": "adamw",
+                    "advanced": {
+                        "networkType": "lora"
+                    }
+                }
+            }
+        }));
+
+        // Iris MLX adapter@256px (floor 16 GiB) on an 18 GiB Mac with legacy 2 GiB probe reserve:
+        // MinimumReserveRule::AtLeastBytes(4 GiB) applies OS_APP_RESERVE_GB (4 GiB) so effective
+        // budget is 14 GiB < 16 GiB, invoking the catalog-only refusal rule.
+        let mlx_ctx =
+            MinimumLookupContext::new(&JobType::LoraTrain, &iris_adapter_256, "mlx", None);
+        let mlx_min = registry
+            .compute(&mlx_ctx)
+            .resolved()
+            .expect("iris mlx min")
+            .clone();
+        assert_eq!(mlx_min.minimum_bytes, 16 * BYTES_PER_GIB);
+        assert_eq!(
+            mlx_min.reserve_rule,
+            MinimumReserveRule::AtLeastBytes(4 * BYTES_PER_GIB)
+        );
+        let mac_18_gib_legacy_reserve = StubBudget::with_total_and_reserve(
+            "mlx",
+            BudgetDomain::UnifiedMemory,
+            18 * BYTES_PER_GIB,
+            2 * BYTES_PER_GIB,
+        );
+        let refusing = StubCatalogRefusalProvider {
+            should_refuse: true,
+        };
+        match evaluate_pre_guard_minimum(
+            &mlx_ctx,
+            &registry,
+            &[&refusing],
+            &mac_18_gib_legacy_reserve,
+        ) {
+            PreGuardDecision::Refuse { refusal, .. } => {
+                assert_eq!(refusal.budget_bytes, Some(14 * BYTES_PER_GIB));
+                assert_eq!(refusal.minimum_bytes, Some(16 * BYTES_PER_GIB));
+            }
+            other => panic!("18 GiB Mac Iris MLX adapter@256px must refuse, got {other:?}"),
+        }
+
+        // Iris Candle adapter@256px (floor 24 GiB) on a 24 GiB card carrying SW-F352's 2 GiB
+        // dedicated-VRAM reserve: IncludedInMinimum avoids double-subtracting the 2 GiB reserve.
+        let candle_ctx =
+            MinimumLookupContext::new(&JobType::LoraTrain, &iris_adapter_256, "candle", None);
+        let candle_min = registry
+            .compute(&candle_ctx)
+            .resolved()
+            .expect("iris candle min")
+            .clone();
+        assert_eq!(candle_min.minimum_bytes, 24 * BYTES_PER_GIB);
+        assert_eq!(
+            candle_min.reserve_rule,
+            MinimumReserveRule::IncludedInMinimum
+        );
+        let candle_24_gib_budget = StubBudget::with_total_and_reserve(
+            "candle",
+            BudgetDomain::DeviceVram,
+            24 * BYTES_PER_GIB,
+            2 * BYTES_PER_GIB,
+        );
+        assert!(matches!(
+            evaluate_pre_guard_minimum(&candle_ctx, &registry, &[&refusing], &candle_24_gib_budget),
+            PreGuardDecision::Fits {
+                live_budget_bytes,
+                ..
+            } if live_budget_bytes == 24 * BYTES_PER_GIB
+        ));
+        let candle_24_gib_cap = HostCapacity::new(
+            BudgetDomain::DeviceVram,
+            24 * BYTES_PER_GIB,
+            2 * BYTES_PER_GIB,
+        );
+        assert!(matches!(
+            evaluate_submit_capacity_minimum(&candle_ctx, &registry, Some(candle_24_gib_cap)),
+            SubmitCapacityDecision::Fits {
+                usable_capacity_bytes,
+                ..
+            } if usable_capacity_bytes == 24 * BYTES_PER_GIB
+        ));
+    }
+
+    #[test]
+    fn reserve_alignment_candle_non_iris_keeps_dedicated_vram_reserve_on_submit_and_claim() {
+        let store = packaged_memory_anchors().expect("packaged store loads");
+        let registry = MinimumRegistry::default_providers();
+        let payload = json_obj(json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+        }));
+        let ctx =
+            MinimumLookupContext::new(&JobType::ImageGenerate, &payload, "candle", Some(store));
+        let min = registry
+            .compute(&ctx)
+            .resolved()
+            .expect("minimax_h3_image candle bf16 min")
+            .clone();
+        assert_eq!(min.reserve_rule, MinimumReserveRule::BackendDefault);
+        // minimax_h3_image bf16 optimized peak is ~3.63 GiB (< 4 GiB raw, > 2 GiB after 2 GiB slack).
+        assert!(min.minimum_bytes > 2 * BYTES_PER_GIB && min.minimum_bytes < 4 * BYTES_PER_GIB);
+
+        let cap_4_gib = HostCapacity::new(
+            BudgetDomain::DeviceVram,
+            4 * BYTES_PER_GIB,
+            2 * BYTES_PER_GIB,
+        );
+        let submit = evaluate_submit_capacity_minimum(&ctx, &registry, Some(cap_4_gib));
+        let submit_warn = submit
+            .warning()
+            .expect("4 GiB Candle card with 2 GiB reserve must emit submit warning");
+        assert_eq!(submit_warn.budget_bytes, 2 * BYTES_PER_GIB);
+        assert_eq!(submit_warn.phase, MemoryWarningPhase::Submit);
+
+        let budget_4_gib = StubBudget::with_total_and_reserve(
+            "candle",
+            BudgetDomain::DeviceVram,
+            4 * BYTES_PER_GIB,
+            2 * BYTES_PER_GIB,
+        );
+        match evaluate_pre_guard_minimum(&ctx, &registry, &[], &budget_4_gib) {
+            PreGuardDecision::Warn { warning, .. } => {
+                assert_eq!(warning.budget_bytes, 2 * BYTES_PER_GIB);
+                assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+            }
+            other => panic!(
+                "4 GiB Candle card with 2 GiB reserve must emit claim warning, got {other:?}"
+            ),
+        }
     }
 }

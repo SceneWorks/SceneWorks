@@ -862,6 +862,7 @@ pub(crate) async fn create_training_dataset_caption_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1053,6 +1054,7 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1261,6 +1263,7 @@ pub(crate) async fn create_training_dataset_analysis_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1373,6 +1376,7 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1571,6 +1575,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1743,6 +1748,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -2262,6 +2268,7 @@ pub(crate) async fn create_training_dataset_upscale_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -3305,7 +3312,7 @@ async fn enqueue_training_submission(
     let portable_binding =
         portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        let mut job = store.create_job_with_id_and_portable_binding(
+        store.create_job_with_id_and_portable_binding(
             job_id,
             CreateJob {
                 job_type: training_job_type,
@@ -3317,13 +3324,10 @@ async fn enqueue_training_submission(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             portable_binding.as_ref(),
-        )?;
-        if let Some(warning) = memory_warning.as_ref() {
-            job = store.set_job_memory_warning(&job.id, Some(warning))?;
-        }
-        Ok(job)
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);

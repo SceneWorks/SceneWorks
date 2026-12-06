@@ -1089,6 +1089,7 @@ async fn replays_cannot_swap_the_model_inject_a_block_or_share_a_run() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     // Mutation that reds this: accepting a block the persisted payload did not carry.
@@ -1302,6 +1303,7 @@ fn stored_yue2_job(state: &AppState, project_id: &str, payload_extra: Value) -> 
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap()
         .id
@@ -1397,6 +1399,7 @@ async fn usage_policies_survive_derivation_and_re_export() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     // Directly inserted, so it is a legacy unbound carrier: bind it the way the API's historical
@@ -1469,6 +1472,7 @@ async fn finish_generic_audio(
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     bind_inserted_test_job(state, &job.id, TestPortableRoute::MlxMacos);

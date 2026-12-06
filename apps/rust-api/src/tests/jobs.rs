@@ -25,6 +25,7 @@ async fn batch_image_tags_follow_the_durable_job_into_every_output() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let facts = ["base", "upscaled"].map(|id| {
@@ -3385,6 +3386,7 @@ async fn historical_path_only_import_fails_before_worker_claim() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let (status, claim) = request(
@@ -3448,6 +3450,7 @@ async fn versionless_claim_never_reaches_an_unbound_historical_model_job() {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
     let entry = crate::models::resolve_model_manifest_entry(&state, "custom_tts")
         .await
@@ -3535,6 +3538,7 @@ async fn stalled_historical_metadata_never_delays_a_claim_past_its_deadline() {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
     let entry = crate::models::resolve_model_manifest_entry(&state, "custom_tts")
         .await
@@ -3642,6 +3646,7 @@ async fn historical_audio_carrier_refuses_same_id_catalog_replacement() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     write_catalog(&"b".repeat(40));
@@ -4459,6 +4464,7 @@ async fn historical_upgrade_re_resolves_the_authored_text_encoder() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let (status, _) = request(
@@ -4667,6 +4673,7 @@ async fn public_job_boundaries_hide_selected_text_encoder_path_but_worker_claim_
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 },
                 Some(&provenance),
             )
@@ -8219,6 +8226,7 @@ async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Opti
             duplicate_of_job_id: None,
             attempts: 0,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     // Re-create the saved completed record without running a retired provider.
@@ -8633,6 +8641,7 @@ async fn historical_convrot_retry_and_duplicate_refresh_only_verified_plan_preci
             duplicate_of_job_id: None,
             attempts: 0,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     assert!(state

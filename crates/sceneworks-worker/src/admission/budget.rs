@@ -1279,6 +1279,12 @@ pub fn mlx_unified_reserve_bytes(total_gib: f64) -> u64 {
     gib_to_bytes_rounded(crate::fit_gate::legacy_unified_reserve(total_gib).gb)
 }
 
+/// Dedicated-VRAM allocator slack in bytes for Candle capacity/budget checks (`SW-7417`, `E3`,
+/// `E4`, `E10`). Matches SW-F352's [`crate::fit_gate::DEDICATED_VRAM_ALLOCATOR_SLACK_GB`].
+pub fn candle_vram_reserve_bytes() -> u64 {
+    gib_to_bytes_rounded(crate::fit_gate::DEDICATED_VRAM_ALLOCATOR_SLACK_GB)
+}
+
 /// Probe the co-located macOS MLX host's total unified capacity less the SW-F352 reserve
 /// (`SW-7417`, `E4`). Honours `SCENEWORKS_MLX_MEMORY_CAP_GB`.
 pub fn probe_mlx_total_unified_capacity(
@@ -1291,6 +1297,161 @@ pub fn probe_mlx_total_unified_capacity(
         total_bytes,
         reserve_bytes,
     ))
+}
+
+/// Build a non-evicting live unified-memory snapshot for worker claim-time pre-guard admission
+/// (`SW-7417`, `E3`, `E5`).
+///
+/// Combines total unified memory (honouring `SCENEWORKS_MLX_MEMORY_CAP_GB`), live available
+/// unified memory (from `vm_stat`, capturing active non-reclaimable memory from other apps/OS),
+/// and reclaimable in-process memory (`cached_generator_bytes + mlx_allocator_cache_bytes`,
+/// clamped to `committed_bytes`) WITHOUT calling `mlx_rs::memory::clear_cache()`.
+pub(crate) fn mlx_live_pre_guard_snapshot_from_readings(
+    raw_total_bytes: Option<u64>,
+    cap_gb: Option<f64>,
+    raw_available_bytes: Option<u64>,
+    mlx_allocator_cache_bytes: u64,
+    cached_generator_bytes: u64,
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    let total_gib = resolve_emulated_unified_total_gib(raw_total_bytes.map(bytes_to_gib), cap_gb)?;
+    let total_bytes = if cap_gb.is_some() {
+        gib_to_bytes_rounded(total_gib)
+    } else {
+        raw_total_bytes.unwrap_or_else(|| gib_to_bytes_rounded(total_gib))
+    };
+    let reserve_bytes = mlx_unified_reserve_bytes(total_gib);
+    let free_bytes = raw_available_bytes.map_or(total_bytes, |avail| avail.min(total_bytes));
+    let committed_bytes = total_bytes.saturating_sub(free_bytes);
+    let reclaimable_bytes = cached_generator_bytes
+        .saturating_add(mlx_allocator_cache_bytes)
+        .min(committed_bytes);
+    let cache_state = if reclaimable_bytes > 0 {
+        MemoryCacheState::Warm
+    } else {
+        MemoryCacheState::Cold
+    };
+    Ok(mlx_unified_snapshot_from_bytes(
+        total_bytes,
+        committed_bytes,
+        reclaimable_bytes,
+        reserve_bytes,
+        cache_state,
+    ))
+}
+
+/// Non-evicting live unified-memory snapshot for worker claim-time pre-guard checks (`SW-7417`,
+/// `E3`). Never calls `mlx_rs::memory::clear_cache()` and never evicts cached generators.
+pub(crate) async fn probe_mlx_pre_guard_live_snapshot(
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    let raw_total_bytes = raw_unified_memory_bytes();
+    let cap_gb = mlx_memory_cap_gb();
+    #[cfg(target_os = "macos")]
+    let (raw_available_bytes, mlx_allocator_cache_bytes) = (
+        probe_macos_available_unified_bytes().await,
+        mlx_rs::memory::get_cache_memory() as u64,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (raw_available_bytes, mlx_allocator_cache_bytes) = (None, 0u64);
+    let cached_generator_bytes = cached_generator_residency_bytes();
+    mlx_live_pre_guard_snapshot_from_readings(
+        raw_total_bytes,
+        cap_gb,
+        raw_available_bytes,
+        mlx_allocator_cache_bytes,
+        cached_generator_bytes,
+    )
+}
+
+/// Aggregate a worker's single- or multi-GPU (`"0,1"`) Candle preflight snapshots over an
+/// injectable per-card probe (`SW-7417`, `E3`, `E10`).
+///
+/// Splits comma-separated `gpu_id` using [`crate::iris_training::worker_gpu_ids`]:
+/// - Fails closed with [`BudgetUnavailable`] if `gpu_id` lists no NVIDIA GPU or if any listed
+///   card is unreadable (matching `iris_training::worker_card_capacity_gb`).
+/// - For multiple cards, takes the smallest card's `total_bytes` (matching Iris per-card capacity)
+///   and the busiest/smallest card's live headroom (`free + reclaimable`), preserving SW-F352's
+///   dedicated-VRAM reserve.
+pub(crate) async fn probe_candle_multi_gpu_preflight_snapshot_with<F, Fut>(
+    gpu_id: &str,
+    probe_card: F,
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<MemoryBudgetSnapshot, BudgetUnavailable>>,
+{
+    let ids = crate::iris_training::worker_gpu_ids(gpu_id);
+    if ids.is_empty() {
+        return Err(BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            format!("no NVIDIA GPU id configured in {gpu_id:?}"),
+        )
+        .with_source("nvidia_smi:cached_preflight"));
+    }
+    if ids.len() == 1 {
+        return probe_card(ids[0].clone()).await;
+    }
+    let mut min_total: Option<u64> = None;
+    let mut min_live_before_reserve: Option<u64> = None;
+    let mut max_reserve: u64 = 0;
+    let mut cache_state = MemoryCacheState::Cold;
+    for id in ids {
+        let snapshot = probe_card(id).await?;
+        let domain = snapshot.domain(BudgetDomain::DeviceVram).ok_or_else(|| {
+            BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "Candle preflight snapshot omitted DeviceVram domain",
+            )
+            .with_source("nvidia_smi:cached_preflight")
+        })?;
+        let live_before_reserve = domain
+            .free_bytes()
+            .saturating_add(domain.reclaimable_bytes)
+            .min(domain.total_bytes);
+        min_total = Some(min_total.map_or(domain.total_bytes, |prev| prev.min(domain.total_bytes)));
+        min_live_before_reserve = Some(
+            min_live_before_reserve
+                .map_or(live_before_reserve, |prev| prev.min(live_before_reserve)),
+        );
+        max_reserve = max_reserve.max(domain.reserve_bytes);
+        if snapshot.cache_state == MemoryCacheState::Warm {
+            cache_state = MemoryCacheState::Warm;
+        }
+    }
+    let total_bytes = min_total.ok_or_else(|| {
+        BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            format!("CUDA VRAM budget unavailable for GPUs {gpu_id:?}"),
+        )
+        .with_source("nvidia_smi:cached_preflight")
+    })?;
+    let live_bytes = min_live_before_reserve.unwrap_or(0).min(total_bytes);
+    let device = DomainBudget::from_total_and_free(
+        BudgetDomain::DeviceVram,
+        total_bytes,
+        live_bytes,
+        0,
+        max_reserve,
+    );
+    Ok(MemoryBudgetSnapshot::single_domain(device, cache_state))
+}
+
+/// Non-evicting Candle preflight snapshot for worker claim-time pre-guard checks (`SW-7417`, `E3`).
+///
+/// Supports both single-GPU (`"0"`) and comma-separated multi-GPU (`"0,1"`) worker configs and
+/// retains SW-F352's [`crate::fit_gate::DEDICATED_VRAM_ALLOCATOR_SLACK_GB`] (2.0 GiB) reserve
+/// (`MinimumReserveRule` avoids double-subtracting it for Iris Candle floors).
+pub(crate) async fn probe_candle_pre_guard_snapshot(
+    gpu_id: &str,
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    probe_candle_multi_gpu_preflight_snapshot_with(gpu_id, |id| async move {
+        CandleBackendBudget::cached_preflight(id)
+            .probe_async(AdmissionPhase::Plan, "")
+            .await
+    })
+    .await
 }
 
 /// Metal recommended working-set ceiling in bytes on macOS (`None` if zero or unavailable).

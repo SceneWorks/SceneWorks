@@ -508,8 +508,9 @@ async fn run_utility_job_inner(
 
 /// Pre-source-guard minimum-memory check (`SW-7417`, `E3`, `E5`).
 ///
-/// Evaluates the job's minimum from catalog/store data alone against a non-evicting live budget
-/// probe before `begin_source_guard_before_fetch_cancelable`, any download, or any eviction.
+/// Computes the catalog-only minimum FIRST (so unrouted utility/download/CLIP jobs never run a
+/// GPU/unified-memory probe), then evaluates it against a non-evicting live budget probe before
+/// `begin_source_guard_before_fetch_cancelable`, any download, or any eviction.
 async fn evaluate_worker_pre_guard_minimum(
     settings: &Settings,
     job: &JobSnapshot,
@@ -517,37 +518,22 @@ async fn evaluate_worker_pre_guard_minimum(
     let backend = crate::portable_runtime_backend(settings);
     let visible_devices = crate::iris_dist::visible_training_devices(settings);
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
-    let decision = if backend == "mlx" {
-        let budget = crate::admission::budget::MlxBackendBudget::total_capacity();
-        evaluate_worker_pre_guard_minimum_with_budget(
-            &job.job_type,
-            &job.payload,
-            backend,
-            visible_devices,
-            store,
-            &budget,
-        )
-    } else {
-        let probe =
-            crate::admission::budget::CandleBackendBudget::cached_preflight(&settings.gpu_id)
-                .with_reserve_gb(0.0)
-                .probe_async(crate::admission::AdmissionPhase::Plan, "")
-                .await;
-        let budget = crate::admission::image::SnapshotBackendBudget::single(
-            "candle",
-            probe,
-            0,
-            crate::admission::MarginPolicy::ZERO,
-        );
-        evaluate_worker_pre_guard_minimum_with_budget(
-            &job.job_type,
-            &job.payload,
-            backend,
-            visible_devices,
-            store,
-            &budget,
-        )
-    };
+    let gpu_id = settings.gpu_id.as_str();
+    let decision = evaluate_worker_pre_guard_minimum_with_probe(
+        &job.job_type,
+        &job.payload,
+        backend,
+        visible_devices,
+        store,
+        || async move {
+            if backend == "mlx" {
+                crate::admission::budget::probe_mlx_pre_guard_live_snapshot().await
+            } else {
+                crate::admission::budget::probe_candle_pre_guard_snapshot(gpu_id).await
+            }
+        },
+    )
+    .await;
     match decision {
         crate::admission::PreGuardDecision::Abstain { .. }
         | crate::admission::PreGuardDecision::Fits { .. } => Ok(None),
@@ -559,7 +545,51 @@ async fn evaluate_worker_pre_guard_minimum(
     }
 }
 
-/// Pure, injectable worker pre-guard minimum evaluation shared by production dispatch and tests.
+/// Async worker pre-guard minimum evaluation with an injectable live-snapshot probe (`SW-7417`,
+/// `E3`). Computes the catalog-only minimum FIRST so unrouted utility/download/CLIP jobs never
+/// invoke the budget probe.
+pub(crate) async fn evaluate_worker_pre_guard_minimum_with_probe<F, Fut>(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    visible_devices: u64,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    probe_snapshot: F,
+) -> crate::admission::PreGuardDecision
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<
+        Output = Result<
+            crate::admission::MemoryBudgetSnapshot,
+            crate::admission::BudgetUnavailable,
+        >,
+    >,
+{
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, backend, store)
+        .with_visible_devices(visible_devices);
+    let minimum = match registry.compute(&ctx) {
+        crate::admission::MinimumResolution::Resolved(min) => min,
+        crate::admission::MinimumResolution::None { reason, .. } => {
+            return crate::admission::PreGuardDecision::Abstain { reason };
+        }
+    };
+    let probe = probe_snapshot().await;
+    let backend_static: &'static str = if backend == "mlx" { "mlx" } else { "candle" };
+    let budget = crate::admission::image::SnapshotBackendBudget::single(
+        backend_static,
+        probe,
+        0,
+        crate::admission::MarginPolicy::ZERO,
+    );
+    let providers = crate::admission::pre_guard_refusal_rule_providers();
+    let provider_refs: Vec<&dyn crate::admission::RefusalRuleProvider> =
+        providers.iter().map(|p| p.as_ref()).collect();
+    crate::admission::evaluate_pre_guard_with_minimum(&ctx, minimum, &provider_refs, &budget)
+}
+
+/// Pure, injectable worker pre-guard minimum evaluation shared by tests.
+#[cfg(test)]
 pub(crate) fn evaluate_worker_pre_guard_minimum_with_budget(
     job_type: &JobType,
     payload: &JsonObject,
@@ -1645,6 +1675,7 @@ async fn cancel_barrier_409_finalizes_standalone_job_canceled_and_survives_idle_
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let claimed = store
@@ -2153,5 +2184,383 @@ mod minimum_admission_pre_guard_tests {
         )
         .expect("pre-guard must let replay-pinned request reach today's decision point");
         assert!(reached_lane_decision);
+    }
+
+    fn iris_training_payload(network_type: &str, resolution: u32) -> serde_json::Value {
+        json!({
+            "dryRun": false,
+            "plan": {
+                "target": {
+                    "kernel": sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+                    "baseModel": "iris_3b"
+                },
+                "config": {
+                    "rank": 16,
+                    "alpha": 16,
+                    "learningRate": 0.0001,
+                    "steps": 100,
+                    "batchSize": 1,
+                    "gradientAccumulation": 1,
+                    "resolution": resolution,
+                    "saveEvery": 50,
+                    "seed": 42,
+                    "optimizer": "adamw",
+                    "advanced": {
+                        "networkType": network_type
+                    }
+                }
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn multi_gpu_candle_iris_job_on_two_80gib_cards_is_not_refused() {
+        let reserve_bytes = crate::admission::budget::candle_vram_reserve_bytes();
+        let make_card = |total_gib: u64, free_gib: u64| {
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::from_total_and_free(
+                    BudgetDomain::DeviceVram,
+                    total_gib * GIB,
+                    free_gib * GIB,
+                    0,
+                    reserve_bytes,
+                ),
+                MemoryCacheState::Cold,
+            ))
+        };
+        let two_80_gib = crate::admission::budget::probe_candle_multi_gpu_preflight_snapshot_with(
+            "0,1",
+            move |id| async move {
+                match id.as_str() {
+                    "0" | "1" => make_card(80, 78),
+                    other => Err(crate::admission::BudgetUnavailable::new(
+                        BudgetDomain::DeviceVram,
+                        "vram_probe_unavailable",
+                        format!("unknown GPU {other}"),
+                    )),
+                }
+            },
+        )
+        .await
+        .expect("multi-GPU 0,1 probe must split comma-separated GPU ids");
+        let domain = two_80_gib
+            .domain(BudgetDomain::DeviceVram)
+            .expect("DeviceVram domain");
+        assert_eq!(domain.total_bytes, 80 * GIB);
+
+        // Valid multi-GPU Iris Candle full_ac@1024px job (79 GiB floor) on two 80 GiB cards must
+        // NOT be refused — previously passing raw "0,1" returned BudgetUnavailable -> Refuse.
+        let mut payload = iris_training_payload("full", 1024)
+            .as_object()
+            .cloned()
+            .unwrap();
+        payload["plan"]["config"]["advanced"]["iris"] = json!({
+            "activation_checkpointing": "full"
+        });
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            Ok(two_80_gib),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let decision = evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            "candle",
+            2,
+            None,
+            &budget,
+        );
+        // Live headroom is 78 GiB (< 79 GiB floor), but total capacity is 80 GiB (>= 79 GiB):
+        // IrisTrainingRefusalRuleProvider admits, so pre-guard warns rather than refusing!
+        assert!(
+            matches!(decision, PreGuardDecision::Warn { .. }),
+            "valid multi-GPU 0,1 Iris job on two 80 GiB cards (78 GiB free) must warn, not refuse, got {decision:?}"
+        );
+
+        // With 80 GiB free on both 80 GiB cards, the same 79 GiB full_ac@1024px job Fits cleanly.
+        let two_80_gib_idle =
+            crate::admission::budget::probe_candle_multi_gpu_preflight_snapshot_with(
+                "0,1",
+                move |id| async move {
+                    match id.as_str() {
+                        "0" | "1" => make_card(80, 80),
+                        other => Err(crate::admission::BudgetUnavailable::new(
+                            BudgetDomain::DeviceVram,
+                            "vram_probe_unavailable",
+                            format!("unknown GPU {other}"),
+                        )),
+                    }
+                },
+            )
+            .await
+            .expect("multi-GPU 0,1 idle probe succeeds");
+        let idle_budget = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            Ok(two_80_gib_idle),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let idle_decision = evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            "candle",
+            2,
+            None,
+            &idle_budget,
+        );
+        assert!(
+            matches!(idle_decision, PreGuardDecision::Fits { live_budget_bytes, .. } if live_budget_bytes == 80 * GIB),
+            "valid multi-GPU 0,1 Iris job on two idle 80 GiB cards must Fit, got {idle_decision:?}"
+        );
+
+        // Heterogeneous pair ("0,1" = 96 GiB + 48 GiB) uses the smallest card (48 GiB), and an
+        // unreadable card ("0,7") fails closed just like `iris_training::worker_card_capacity_gb`.
+        let heterogeneous =
+            crate::admission::budget::probe_candle_multi_gpu_preflight_snapshot_with(
+                "0,1",
+                move |id| async move {
+                    match id.as_str() {
+                        "0" => make_card(96, 90),
+                        "1" => make_card(48, 40),
+                        other => Err(crate::admission::BudgetUnavailable::new(
+                            BudgetDomain::DeviceVram,
+                            "vram_probe_unavailable",
+                            format!("unknown GPU {other}"),
+                        )),
+                    }
+                },
+            )
+            .await
+            .expect("heterogeneous 0,1 probe succeeds");
+        let het_domain = heterogeneous
+            .domain(BudgetDomain::DeviceVram)
+            .expect("DeviceVram domain");
+        assert_eq!(het_domain.total_bytes, 48 * GIB);
+        assert_eq!(het_domain.free_bytes(), 40 * GIB);
+
+        let missing_card =
+            crate::admission::budget::probe_candle_multi_gpu_preflight_snapshot_with(
+                "0,7",
+                move |id| async move {
+                    match id.as_str() {
+                        "0" => make_card(80, 80),
+                        other => Err(crate::admission::BudgetUnavailable::new(
+                            BudgetDomain::DeviceVram,
+                            "vram_probe_unavailable",
+                            format!("unknown GPU {other}"),
+                        )),
+                    }
+                },
+            )
+            .await;
+        assert!(
+            missing_card.is_err(),
+            "unreadable card in multi-GPU list must return BudgetUnavailable"
+        );
+    }
+
+    #[test]
+    fn iris_mlx_adapter_256_on_18gib_mac_refuses_before_source_guard() {
+        let mut job = stub_job(JobType::LoraTrain, iris_training_payload("lora", 256));
+        // Mirror `MlxBackendBudget::total_capacity()` on an 18 GiB Mac: 18 GiB total minus 2 GiB
+        // legacy unified reserve (16 GiB raw effective). Iris MLX applies OS_APP_RESERVE_GB (4 GiB)
+        // -> 14 GiB usable < 16 GiB floor -> MUST refuse BEFORE source guard!
+        let snapshot_18_gib = crate::admission::budget::mlx_live_pre_guard_snapshot_from_readings(
+            Some(18 * GIB),
+            None,
+            Some(18 * GIB),
+            0,
+            0,
+        )
+        .expect("18 GiB MLX snapshot");
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(snapshot_18_gib),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let refusal = execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "mlx",
+            1,
+            &budget,
+            |_job| panic!("source guard must NEVER be called for 18 GiB Mac Iris adapter@256px"),
+            |_job| panic!("downloader must NEVER be called for 18 GiB Mac Iris adapter@256px"),
+            |_job| panic!("evictor must NEVER be called for 18 GiB Mac Iris adapter@256px"),
+            |_job| panic!("handler must NEVER be called for 18 GiB Mac Iris adapter@256px"),
+        )
+        .expect_err("18 GiB Mac running Iris adapter@256px must refuse before source guard");
+
+        assert_eq!(refusal.model.as_deref(), Some("iris_3b"));
+        assert_eq!(refusal.tier.as_deref(), Some("adapter"));
+        assert_eq!(refusal.backend.as_deref(), Some("mlx"));
+        assert_eq!(refusal.minimum_bytes, Some(16 * GIB));
+        assert_eq!(refusal.budget_bytes, Some(14 * GIB));
+    }
+
+    #[test]
+    fn candle_4gib_card_minimax_h3_bf16_emits_claim_warning_with_2gib_reserve() {
+        let mut job = stub_job(
+            JobType::ImageGenerate,
+            json!({
+                "model": "minimax_h3_image",
+                "width": 1024,
+                "height": 1024,
+                "count": 1,
+                "variant": "bf16"
+            }),
+        );
+        let reserve_bytes = crate::admission::budget::candle_vram_reserve_bytes();
+        assert_eq!(reserve_bytes, 2 * GIB);
+        // 4 GiB Candle card with 4 GiB free and SW-F352's 2 GiB dedicated-VRAM allocator slack:
+        // usable = 2 GiB < minimax_h3_image bf16 minimum (~3.63 GiB) -> must emit Claim warning!
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "candle",
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::from_total_and_free(
+                    BudgetDomain::DeviceVram,
+                    4 * GIB,
+                    4 * GIB,
+                    0,
+                    reserve_bytes,
+                ),
+                MemoryCacheState::Cold,
+            )),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let mut handler_warning: Option<MemoryWarning> = None;
+        execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "candle",
+            1,
+            &budget,
+            |_job| false,
+            |_job| {},
+            |_job| {},
+            |job| {
+                handler_warning = job.memory_warning.clone();
+            },
+        )
+        .expect("minimax_h3_image on 4 GiB Candle card warns and continues (D8)");
+
+        let warning = handler_warning.expect("4 GiB Candle card must emit Claim warning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+        assert_eq!(warning.backend.as_deref(), Some("candle"));
+        assert_eq!(warning.budget_bytes, 2 * GIB);
+        assert!(warning.minimum_bytes > 2 * GIB && warning.minimum_bytes < 4 * GIB);
+    }
+
+    #[tokio::test]
+    async fn unrouted_utility_download_and_clip_jobs_skip_budget_probe() {
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+        for job_type in [
+            JobType::ModelDownload,
+            JobType::ImageAiAnalysis,
+            JobType::DatasetAnalysis,
+            JobType::CatalogAnalysis,
+            JobType::Placeholder,
+        ] {
+            let decision = evaluate_worker_pre_guard_minimum_with_probe(
+                &job_type,
+                &JsonObject::new(),
+                "candle",
+                1,
+                store,
+                || async {
+                    panic!(
+                        "unrouted job type {} must NEVER invoke a GPU/memory probe",
+                        job_type.as_str()
+                    );
+                },
+            )
+            .await;
+            assert!(
+                matches!(decision, PreGuardDecision::Abstain { .. }),
+                "expected Abstain for unrouted job {}, got {decision:?}",
+                job_type.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn mlx_live_non_reclaimable_memory_below_minimax_h3_minimum_emits_claim_warning() {
+        let mut job = stub_job(
+            JobType::ImageGenerate,
+            json!({
+                "model": "minimax_h3_image",
+                "width": 1024,
+                "height": 1024,
+                "count": 1,
+                "variant": "q4"
+            }),
+        );
+        // 36 GiB Mac with 33 GiB active non-reclaimable memory (only 3 GiB live available, 0
+        // cached generator residency, 0 MLX allocator cache) -> 3 GiB - 2 GiB reserve = 1 GiB
+        // effective live headroom < ~2.02 GB minimax_h3_image MLX q4 minimum -> Claim warning!
+        let live_pressured = crate::admission::budget::mlx_live_pre_guard_snapshot_from_readings(
+            Some(36 * GIB),
+            None,
+            Some(3 * GIB),
+            0,
+            0,
+        )
+        .expect("live MLX snapshot");
+        let budget = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(live_pressured),
+            0,
+            MarginPolicy::ZERO,
+        );
+        let mut handler_warning: Option<MemoryWarning> = None;
+        execute_pre_guard_sequence_with_stubs(
+            &mut job,
+            "mlx",
+            1,
+            &budget,
+            |_job| false,
+            |_job| {},
+            |_job| {},
+            |job| {
+                handler_warning = job.memory_warning.clone();
+            },
+        )
+        .expect("pressured MLX minimax_h3_image warns and runs (D8)");
+
+        let warning = handler_warning
+            .expect("active non-reclaimable memory pushing MLX headroom below minimum must warn");
+        assert_eq!(warning.phase, MemoryWarningPhase::Claim);
+        assert_eq!(warning.budget_bytes, GIB);
+        assert!(warning.minimum_bytes > GIB);
+
+        // Negative control: if 8 GiB of that committed memory is reclaimable cached generator
+        // residency, live effective headroom is 3 + 8 - 2 = 9 GiB >= minimum -> Fits (no warning).
+        let live_reclaimable = crate::admission::budget::mlx_live_pre_guard_snapshot_from_readings(
+            Some(36 * GIB),
+            None,
+            Some(3 * GIB),
+            0,
+            8 * GIB,
+        )
+        .expect("live MLX snapshot with reclaimable cached generator");
+        let budget_reclaimable = crate::admission::image::SnapshotBackendBudget::single(
+            "mlx",
+            Ok(live_reclaimable),
+            8 * GIB,
+            MarginPolicy::ZERO,
+        );
+        let decision = evaluate_worker_pre_guard_minimum_with_budget(
+            &job.job_type,
+            &job.payload,
+            "mlx",
+            1,
+            sceneworks_core::memory_anchor::packaged_memory_anchors(),
+            &budget_reclaimable,
+        );
+        assert!(
+            matches!(decision, PreGuardDecision::Fits { live_budget_bytes, .. } if live_budget_bytes == 9 * GIB),
+            "reclaimable cached generator residency must credit live headroom without eviction, got {decision:?}"
+        );
     }
 }

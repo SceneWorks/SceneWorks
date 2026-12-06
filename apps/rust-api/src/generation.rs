@@ -111,7 +111,7 @@ pub(crate) async fn create_generation_job_with_binding(
         })
         .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        let mut job = store.create_job_with_portable_binding_once(
+        store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type,
                 project_id,
@@ -122,17 +122,14 @@ pub(crate) async fn create_generation_job_with_binding(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status,
+                memory_warning,
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
             portable_binding.as_ref(),
             job_id.as_deref(),
             from_image_editor,
-        )?;
-        if let Some(warning) = memory_warning.as_ref() {
-            job = store.set_job_memory_warning(&job.id, Some(warning))?;
-        }
-        Ok(job)
+        )
     })
     .await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
@@ -1281,6 +1278,7 @@ async fn enqueue_replayed_vector_raster_child(
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 },
                 provenance.as_ref(),
                 download_binding.as_ref(),
@@ -1703,6 +1701,7 @@ async fn create_vector_prompt_workflow_internal(
                     duplicate_of_job_id,
                     attempts,
                     initial_status: Some(JobStatus::PendingWorkflow),
+                    memory_warning: None,
                 },
                 portable_binding.as_ref(),
             )

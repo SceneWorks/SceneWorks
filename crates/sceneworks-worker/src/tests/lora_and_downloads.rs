@@ -1553,6 +1553,7 @@ async fn spawn_tree_stub_with_bodies(
                     duplicate_of_job_id: job.duplicate_of_job_id,
                     attempts: job.attempts,
                     initial_status: None,
+                    memory_warning: None,
                 },
             )
             .unwrap();
