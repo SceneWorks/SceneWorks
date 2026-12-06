@@ -18,7 +18,6 @@ use super::WeightsSource;
 use crate::huggingface_snapshot_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -258,28 +257,6 @@ fn resolve_plan_backed_zimage_comfyui_paths(
     }))
 }
 
-/// Flat telemetry recorded on candle ComfyUI Z-Image assets. No guidance — Z-Image-Turbo is distilled.
-fn zimage_comfyui_raw_settings(
-    request: &ImageRequest,
-    steps: u32,
-    adapter_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("mode".to_owned(), Value::String("text_to_image".to_owned()));
-    raw.insert(
-        "engine".to_owned(),
-        Value::String(ZIMAGE_COMFYUI_CANDLE_ENGINE.to_owned()),
-    );
-    raw.insert(
-        "externalComfyuiBase".to_owned(),
-        Value::String(request.model.clone()),
-    );
-    raw.insert("adapterCount".to_owned(), json!(adapter_count));
-    raw
-}
-
 /// A selected encoder replaces the legacy ComfyUI text-encoder component (the provider rejects dual
 /// sources); default/absence keeps the imported encoder byte-for-byte. All still-consumed File tokens
 /// and the contract receipt are finalized atomically on the spec used by admission and load.
@@ -379,7 +356,9 @@ pub(super) async fn generate_candle_zimage_comfyui_stream(
     let (width, height) = (request.width, request.height);
     let steps =
         resolved_option_or_manifest_u32(request, "steps", ZIMAGE_COMFYUI_DEFAULT_STEPS, 1..=50);
-    let raw_settings = zimage_comfyui_raw_settings(request, steps, adapter_count);
+    let mut raw_settings =
+        super::sampling::comfyui_raw_settings(request, steps, ZIMAGE_COMFYUI_CANDLE_ENGINE);
+    raw_settings.insert("adapterCount".to_owned(), json!(adapter_count));
     let conditioning =
         super::conditioning::resolve_img2img_init_generic(request, settings, project_path)?
             .map(|(image, strength)| Conditioning::Reference {

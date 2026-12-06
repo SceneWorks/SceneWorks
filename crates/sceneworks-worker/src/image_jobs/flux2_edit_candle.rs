@@ -30,14 +30,12 @@ use super::ImageRequest;
 use super::PromptEnhance;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 pub(super) fn flux2_edit_adapter_source_bytes(
     adapters: &[gen_core::AdapterSpec],
@@ -248,32 +246,6 @@ pub(super) fn flux2_edit_candle_reference_ids(request: &ImageRequest) -> Vec<Str
 // the same helper the macOS FLUX.2 edit lane and the candle Z-Image edit lane use. Its pad/outpaint
 // arm rides `gen_core::imageops::contain_box`, so an off-aspect Image-Edit source letterboxes with
 // exactly the geometry any outpaint mask would, with no per-lane rounding drift.
-
-/// Flat telemetry recorded on candle FLUX.2 edit assets (parity with the macOS FLUX.2 edit recipe keys).
-fn flux2_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    quant_bits: Option<i64>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(FLUX2_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
 
 /// Load the FLUX.2 edit reference set: the `N ∈ [1, 5]` reference images (plural `referenceAssetIds`,
 /// else the single `sourceAssetId` — [`flux2_edit_candle_reference_ids`]), each pre-fit to the render
@@ -489,13 +461,14 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     let repo = flux2_edit_candle_repo(request);
     // `pid_weights`/`use_pid`/`width`/`height` were resolved above (ahead of the reference fit) so the
     // PiD output tier (sc-10054) could size the effective base; `use_pid`/`with_pid` stay in lockstep.
-    let mut raw_settings = flux2_edit_candle_raw_settings(
+    let mut raw_settings = super::sampling::edit_raw_settings(
         request,
         &repo,
         steps,
-        guidance,
-        quant_bits,
-        references.len(),
+        Some(guidance),
+        Some(quant_bits),
+        FLUX2_EDIT_CANDLE_ENGINE,
+        Some(references.len()),
     );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));

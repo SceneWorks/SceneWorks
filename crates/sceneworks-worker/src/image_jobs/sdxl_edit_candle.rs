@@ -27,7 +27,6 @@ use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -178,30 +177,6 @@ fn sdxl_edit_candle_guidance(request: &ImageRequest) -> f32 {
 // `gen_core::imageops::contain_box`, so the letterboxed source and the outpaint mask stay pixel-
 // aligned with no per-lane rounding drift.
 
-/// Flat telemetry recorded on candle SDXL edit assets (the sub-mode + strength that drove it; parity with
-/// the macOS SDXL advanced recipe keys).
-fn sdxl_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    strength: f32,
-    mode_tag: &str,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("strength".to_owned(), json!(strength));
-    raw.insert("editMode".to_owned(), Value::String(mode_tag.to_owned()));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(SDXL_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Load the SDXL edit source asset (the `sourceAssetId` is required for every edit sub-mode) as an engine
 /// [`Image`].
 fn load_sdxl_edit_source(
@@ -341,8 +316,17 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
     // PiD output tier (sc-10054) could size the effective base. SDXL edit composes the SDXL VAE, so it
     // shares the one `sdxl` student; the inpaint/outpaint mask blend ends in a single decode, so PiD sees
     // the same final latent as the VAE path — the output is just the tier's 2K/4K.
-    let mut raw_settings =
-        sdxl_edit_candle_raw_settings(request, &repo, steps, guidance, strength, mode_tag);
+    let mut raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        Some(guidance),
+        None,
+        SDXL_EDIT_CANDLE_ENGINE,
+        None,
+    );
+    raw_settings.insert("strength".to_owned(), json!(strength));
+    raw_settings.insert("editMode".to_owned(), Value::String(mode_tag.to_owned()));
     // Mark PiD output on the sidecar (epic 7840): the NSCLv1 non-commercial restriction flows to PiD-
     // decoded output. Record whether PiD ACTUALLY ran (not merely whether it was requested) — a request
     // that opted in but has no cached snapshots decodes on the native VAE.

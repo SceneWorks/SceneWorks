@@ -29,7 +29,6 @@ use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -215,28 +214,6 @@ async fn ensure_kolors_ipadapter_weights(
     Ok(cache)
 }
 
-/// Flat telemetry recorded on candle Kolors IP-Adapter assets (parity with the SDXL/InstantID recipe-key
-/// shape).
-fn kolors_ipadapter_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    ip_scale: f32,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
-    raw.insert(
-        "ipAdapterEngine".to_owned(),
-        Value::String(KOLORS_IPADAPTER_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Real candle Kolors IP-Adapter generation: resolve the reference + weights on the async side, then
 /// load the `IpAdapterKolors` provider once + generate each image on the blocking thread. `request.count`
 /// images, each its own seed; `generate` takes the per-job `CancelFlag` + a `Progress` callback, so
@@ -332,7 +309,14 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                 .unwrap_or(KOLORS_IPADAPTER_DEFAULT_REPO)
         })
         .to_owned();
-    let mut raw_settings = kolors_ipadapter_raw_settings(request, &repo, steps, guidance, ip_scale);
+    let mut raw_settings = super::sampling::ipadapter_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        ip_scale,
+        KOLORS_IPADAPTER_ENGINE,
+    );
 
     // Per-image work items: (seed, prompt) — `request.count` images at the reference identity.
     let (width, height) = (request.width, request.height);

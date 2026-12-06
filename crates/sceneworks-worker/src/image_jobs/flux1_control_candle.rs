@@ -32,13 +32,13 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
+#[cfg(test)]
 use serde_json::json;
 
 pub(super) fn flux1_control_adapter_source_bytes(
@@ -283,30 +283,6 @@ async fn ensure_flux1_control_candle_weights(
     // ControlNet checkpoint (sc-9879). Registered overlays carry their own immutable pin.
     ensure_hf_cached_file(&context, &repo, &revision, &file, &dst).await?;
     Ok(dst)
-}
-
-/// Flat telemetry recorded on candle FLUX.1-dev control assets (parity with the MLX
-/// `flux1_control_raw_settings`). dev is dense bf16 (no quant) — no `mlxQuantize` key.
-fn flux1_control_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX1_CONTROL_CANDLE_ENGINE.to_owned()),
-    );
-    raw
 }
 
 /// The per-lane half of the candle FLUX.1-dev strict-control [`CandleStrictControl`] driver (sc-8412):
@@ -570,13 +546,15 @@ pub(super) async fn generate_candle_flux1_control_stream(
         .to_owned();
 
     let pose_count = execution.pose_source_count();
-    let mut raw_settings = flux1_control_candle_raw_settings(
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
-        guidance,
         control_scale,
         pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(FLUX1_CONTROL_CANDLE_ENGINE),
     );
 
     let tier = match base.file_name().and_then(|name| name.to_str()) {

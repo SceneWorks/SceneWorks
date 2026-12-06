@@ -5,12 +5,6 @@ use super::candle_strict_control::{
 };
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
-#[cfg(target_os = "macos")]
-use super::qwen::qwen_control_raw_settings;
-#[cfg(target_os = "macos")]
-use super::qwen::QWEN_CONTROL_ENGINE_ID;
-#[cfg(target_os = "macos")]
-use super::qwen::QWEN_CONTROL_FILE;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
@@ -32,7 +26,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -304,27 +297,6 @@ async fn ensure_qwen_control_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle Qwen control assets.
-pub(super) fn qwen_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    super::tier_resolver::control_raw_settings(
-        request,
-        repo,
-        steps,
-        control_scale,
-        pose_count,
-        super::tier_resolver::ControlBackend::Candle,
-        Some(guidance),
-        Some(QWEN_CONTROL_ENGINE),
-    )
-}
-
 /// The per-lane half of the candle Qwen 2512-Fun strict-control [`CandleStrictControl`] driver (sc-8304 /
 /// sc-8350): the resolved base + 2512-Fun-Union control weight paths + the request numerics. Qwen runs
 /// true CFG, so it carries a negative prompt + guidance. Moved onto the blocking thread, loaded once,
@@ -545,8 +517,16 @@ pub(super) async fn generate_candle_qwen_control_stream(
         .to_owned();
 
     let pose_count = execution.pose_source_count();
-    let raw_settings =
-        qwen_control_raw_settings(request, &repo, steps, guidance, control_scale, pose_count);
+    let raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(QWEN_CONTROL_ENGINE),
+    );
     // The adapter stack rides the LoadSpec, not `QwenFunControlPaths`: `load_with_spec` rebuilds the
     // paths from the admitted spec, so a stack left only on the paths struct is silently dropped.
     let adapters = resolve_adapters(request, settings)?;

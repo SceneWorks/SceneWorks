@@ -13,6 +13,7 @@
 //!   across Candle bespoke lanes, refiner caches, audio, DLSS 5, RefMod, and video.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gen_core::MemoryCacheState;
@@ -354,11 +355,31 @@ pub(crate) fn reclaimable_pool_store() -> &'static Mutex<std::collections::HashM
     STORE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
+static CACHED_GENERATOR_RESIDENCY_HIGH_WATER_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Record observed resident bytes for a generator owned by `generator_cache` as a monotonic
+/// process-wide high-water mark (`SW-7060` / `LANE-3`).
+///
+/// Replaces manual per-lane `note_loaded_peak` bookkeeping in `image_jobs/*`: every cached
+/// generator load or in-place reconfiguration updates this residency owner automatically.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+pub(crate) fn record_cached_generator_residency_bytes(bytes: u64) {
+    if bytes > 0 {
+        CACHED_GENERATOR_RESIDENCY_HIGH_WATER_BYTES.fetch_max(bytes, Ordering::Relaxed);
+    }
+}
+
+/// Process-wide high-water resident bytes observed by `generator_cache` (`0` before any cached
+/// generator has loaded).
+pub(crate) fn cached_generator_residency_high_water_bytes() -> u64 {
+    CACHED_GENERATOR_RESIDENCY_HIGH_WATER_BYTES.load(Ordering::Relaxed)
+}
+
 /// Record the peak VRAM (GiB) an admitted load will occupy on `gpu_id`, as a monotonic high-water.
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+///
+/// Retained strictly for unit tests and the CUDA GPU smoke harness (`qwen_edit_candle_gpu_smoke`);
+/// production image lanes rely on `generator_cache` -> [`record_cached_generator_residency_bytes`].
+#[cfg(test)]
 pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
     if !peak_gb.is_finite() || peak_gb <= 0.0 {
         return;
@@ -372,14 +393,21 @@ pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
     }
 }
 
-/// Reclaimable in-process VRAM pool (GiB) recorded for `gpu_id` (`0.0` on cold start).
-pub(crate) fn reclaimable_pool_gb(gpu_id: &str) -> f64 {
-    reclaimable_pool_store()
+/// Pure helper combining any per-GPU recorded pool (GiB) with the cache-owned resident high-water.
+pub(crate) fn reclaimable_pool_gb_with_cached_bytes(gpu_id: &str, cached_bytes: u64) -> f64 {
+    let per_gpu = reclaimable_pool_store()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .get(gpu_id)
         .copied()
-        .unwrap_or(0.0)
+        .unwrap_or(0.0);
+    let cached_gb = cached_bytes as f64 / BYTES_PER_GIB;
+    per_gpu.max(cached_gb)
+}
+
+/// Reclaimable in-process VRAM pool (GiB) recorded for `gpu_id` (`0.0` on cold start).
+pub(crate) fn reclaimable_pool_gb(gpu_id: &str) -> f64 {
+    reclaimable_pool_gb_with_cached_bytes(gpu_id, cached_generator_residency_high_water_bytes())
 }
 
 /// Reclaimable in-process VRAM pool in exact bytes for `gpu_id`.
@@ -476,6 +504,56 @@ where
         evicted,
         reclaimed_bytes: credit.reclaimable_bytes,
     })
+}
+
+/// Candle VRAM specialization of [`probe_with_evict_reclaim`] (`SW-7060` / `LANE-3`):
+/// adapts an optional [`VramBudget`] to a [`DomainBudget`], credits [`reclaimable_pool_bytes`]
+/// on the second pass, and invokes `evict` at most once only when `reclaim_improves` returns
+/// `true`. Replaces the deleted `image_jobs::memory::gate_with_evict_reclaim` wrapper.
+#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+pub(crate) async fn probe_candle_vram_with_evict_reclaim<D, Fut>(
+    gpu_id: &str,
+    raw_budget: Option<VramBudget>,
+    gate: impl Fn(Option<VramBudget>) -> D,
+    reclaim_improves: impl Fn(&D, &D) -> bool,
+    evict: impl FnOnce() -> Fut,
+) -> WorkerResult<(D, Option<VramBudget>)>
+where
+    Fut: Future<Output = WorkerResult<bool>>,
+{
+    let reclaimable_bytes = reclaimable_pool_bytes(gpu_id);
+    let raw_domain = raw_budget.map(|budget| vram_budget_to_domain_budget(budget, 0.0));
+    let outcome = probe_with_evict_reclaim(
+        raw_domain,
+        reclaimable_bytes,
+        "candle_reclaimable_pool",
+        |domain| {
+            let budget = match (raw_budget, domain) {
+                (Some(raw), Some(d)) if d.reclaimable_bytes == 0 => Some(raw),
+                (_, Some(d)) => Some(domain_budget_to_vram_budget(d)),
+                _ => None,
+            };
+            gate(budget)
+        },
+        reclaim_improves,
+        evict,
+    )
+    .await?;
+    if outcome.reclaimed_bytes > 0 {
+        tracing::info!(
+            gpu_id,
+            evicted = outcome.evicted,
+            reclaimable_bytes = outcome.reclaimed_bytes,
+            "candle VRAM admission: evicted the resident generator to reclaim its pool for a \
+             higher-residency plan"
+        );
+    }
+    let resolved_budget = match (raw_budget, outcome.budget) {
+        (Some(raw), Some(d)) if d.reclaimable_bytes == 0 => Some(raw),
+        (_, Some(d)) => Some(domain_budget_to_vram_budget(d)),
+        _ => None,
+    };
+    Ok((outcome.decision, resolved_budget))
 }
 
 // ---------------------------------------------------------------------------

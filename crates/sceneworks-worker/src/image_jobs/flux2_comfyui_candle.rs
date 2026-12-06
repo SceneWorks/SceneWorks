@@ -17,7 +17,6 @@ use super::WeightsSource;
 use crate::huggingface_snapshot_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -327,46 +326,6 @@ fn flux2_comfyui_guidance(request: &ImageRequest) -> Option<f32> {
         .map(|value| value as f32)
 }
 
-/// Flat telemetry recorded on candle ComfyUI FLUX.2-dev assets.
-fn flux2_comfyui_raw_settings(
-    request: &ImageRequest,
-    steps: u32,
-    guidance: Option<f32>,
-    quant: Option<Quant>,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("mode".to_owned(), Value::String("text_to_image".to_owned()));
-    raw.insert(
-        "engine".to_owned(),
-        Value::String(FLUX2_COMFYUI_CANDLE_ENGINE.to_owned()),
-    );
-    raw.insert(
-        "externalComfyuiBase".to_owned(),
-        Value::String(request.model.clone()),
-    );
-    if let Some(quant) = quant {
-        let bits = match quant {
-            Quant::Q4 => json!(4),
-            Quant::Q8 => json!(8),
-            Quant::Nvfp4 | Quant::Fp8Rowwise => Value::Null,
-        };
-        raw.insert("mlxQuantize".into(), bits);
-        if quant == Quant::Nvfp4 {
-            raw.insert("quantTier".into(), json!("nvfp4"));
-        } else {
-            raw.remove("quantTier");
-        }
-    } else {
-        sceneworks_core::source_precision::clear_advanced_precision_selectors(&mut raw);
-    }
-    if let Some(scale) = guidance {
-        raw.insert("guidanceScale".into(), json!(scale));
-    }
-    raw
-}
-
 /// Finalizes the imported DiT token and any selected descriptor-validated encoder receipt on the same
 /// spec consumed by admission and the registered provider. Default/absence keeps the snapshot encoder
 /// implicit.
@@ -449,7 +408,26 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
         resolved_option_or_manifest_u32(request, "steps", FLUX2_COMFYUI_DEFAULT_STEPS, 1..=50);
     let guidance = flux2_comfyui_guidance(request);
     let quant = paths.quant;
-    let raw_settings = flux2_comfyui_raw_settings(request, steps, guidance, quant);
+    let mut raw_settings =
+        super::sampling::comfyui_raw_settings(request, steps, FLUX2_COMFYUI_CANDLE_ENGINE);
+    if let Some(quant) = quant {
+        let bits = match quant {
+            Quant::Q4 => json!(4),
+            Quant::Q8 => json!(8),
+            Quant::Nvfp4 | Quant::Fp8Rowwise => Value::Null,
+        };
+        raw_settings.insert("mlxQuantize".into(), bits);
+        if quant == Quant::Nvfp4 {
+            raw_settings.insert("quantTier".into(), json!("nvfp4"));
+        } else {
+            raw_settings.remove("quantTier");
+        }
+    } else {
+        sceneworks_core::source_precision::clear_advanced_precision_selectors(&mut raw_settings);
+    }
+    if let Some(scale) = guidance {
+        raw_settings.insert("guidanceScale".into(), json!(scale));
+    }
     let (spec, snapshot_dir) = prepare_flux2_comfyui_load_spec_for_request(
         paths,
         quant,

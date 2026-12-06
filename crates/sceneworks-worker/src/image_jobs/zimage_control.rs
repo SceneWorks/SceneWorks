@@ -16,8 +16,6 @@ use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32_with;
 use super::strict_control::trusted_control_weight_revision;
-#[cfg(target_os = "macos")]
-use super::zimage::zimage_control_raw_settings;
 use super::CancelFlag;
 use super::CandleStrictControl;
 use super::Image;
@@ -35,7 +33,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -322,29 +319,6 @@ async fn ensure_zimage_control_weights(
     // own immutable pin.
     ensure_hf_cached_file(&context, &repo, &revision, &file, &dst).await?;
     Ok(dst)
-}
-
-/// Flat telemetry recorded on candle Z-Image control assets. `guidance` is recorded only for the base
-/// `z_image` model (sc-8680, real CFG); Turbo is guidance-distilled (single cond forward), so it omits it.
-fn zimage_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    control_scale: f32,
-    pose_count: usize,
-    is_base: bool,
-    guidance: f32,
-) -> JsonObject {
-    super::tier_resolver::control_raw_settings(
-        request,
-        repo,
-        steps,
-        control_scale,
-        pose_count,
-        super::tier_resolver::ControlBackend::Candle,
-        is_base.then_some(guidance),
-        Some(ZIMAGE_CTRL_ENGINE),
-    )
 }
 
 /// The per-lane half of the candle Z-Image strict-control [`CandleStrictControl`] driver (sc-8304): the
@@ -645,14 +619,15 @@ pub(super) async fn generate_candle_zimage_control_stream(
         pid_output_tier(request),
     );
 
-    let mut raw_settings = zimage_control_raw_settings(
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
         control_scale,
         pose_count,
-        is_base,
-        guidance,
+        super::tier_resolver::ControlBackend::Candle,
+        is_base.then_some(guidance),
+        Some(ZIMAGE_CTRL_ENGINE),
     );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));

@@ -20537,11 +20537,10 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
 /// epic 16948 / sc-16962: the two preview-wired bespoke strict-control lanes put the job's **live**
 /// sink on their request, not the inert default.
 ///
-/// This is the compiled half of the guard (the source-level half is
-/// [`crate::candle_preview_wiring_tests`], which runs on every platform because both candle CI lanes
-/// are dispatch-only). It builds each provider's request through the same `control_request` the
-/// driver calls, hands it a recording sink, and proves a frame emitted on that request reaches the
-/// closure — the property `preview: Default::default()` silently destroys.
+/// This is the compiled guard for live preview sink delivery (replacing the retired source-level
+/// scan deleted in SW-7060). It builds each provider's request through the same `control_request`
+/// the driver calls, hands it a recording sink, and proves a frame emitted on that request reaches
+/// the closure — the property `preview: Default::default()` silently destroys.
 ///
 /// Deliberately asserts on DELIVERY rather than `is_active()` alone: an active-but-wrong sink (say,
 /// a second sink built locally) would still pass an `is_active()` check.

@@ -6,7 +6,6 @@
 //! catalog tier, so they use an explicitly weaker on-disk weights floor. Both checks
 //! run before the handler hands control to `start_*_gen_stream`.
 
-use super::memory::gate_with_evict_reclaim;
 use super::nvfp4_host_eligible;
 use super::nvfp4_selected;
 use super::quantization::gate_tier_key_resolved;
@@ -213,7 +212,7 @@ pub(super) async fn admit_candle_base(
     let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
         .await
         .ok();
-    let (plan, budget) = gate_with_evict_reclaim(
+    let (plan, budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
         |budget| match crate::admission::image::admit_candle_base_load(
@@ -236,19 +235,14 @@ pub(super) async fn admit_candle_base(
             crate::admission::AdmissionDecision::NotRouted { .. } => LoadPlan::Resident,
         },
         |raw, reclaimed| raw != reclaimed,
+        crate::generator_cache::evict_cached_generator,
     )
     .await?;
     let available_gb = budget.map_or(0.0, |budget| budget.free_gb);
 
     match plan {
-        LoadPlan::Resident => {
-            crate::vram_gate::note_loaded_peak(&settings.gpu_id, resident_peak_gb);
-            Ok(gen_core::OffloadPolicy::Resident)
-        }
+        LoadPlan::Resident => Ok(gen_core::OffloadPolicy::Resident),
         LoadPlan::Sequential => {
-            if let Some(peak_gb) = sequential_needed {
-                crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-            }
             tracing::info!(
                 model = %request.model,
                 lane,
@@ -301,7 +295,7 @@ pub(super) async fn admit_candle_base_floor_with_resident_overlay(
     let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
         .await
         .ok();
-    let (plan, budget) = gate_with_evict_reclaim(
+    let (plan, budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
         |budget| match crate::admission::image::admit_candle_base_load(
@@ -317,11 +311,11 @@ pub(super) async fn admit_candle_base_floor_with_resident_overlay(
             _ => LoadPlan::Resident,
         },
         |raw, reclaimed| raw != reclaimed,
+        crate::generator_cache::evict_cached_generator,
     )
     .await?;
     match plan {
         LoadPlan::Resident => {
-            crate::vram_gate::note_loaded_peak(&settings.gpu_id, floor_gb);
             tracing::info!(
                 model,
                 lane,
@@ -426,10 +420,8 @@ impl CachedCandleBaseFloorAdmission {
     /// cache entry that remains alive until this gate succeeds. A historical process-global peak is
     /// not valid credit: after large -> small, it can describe memory already returned to the driver.
     ///
-    /// This gate never READS the process-global pool, but an admitted load still WRITES its weight
-    /// bytes there ([`crate::vram_gate::note_loaded_peak`]) — the lanes that do budget
-    /// `free + reclaimable_pool` must not stay blind to an evictable resident that arrived through
-    /// this lane.
+    /// Residency high-water recording is owned by `generator_cache` once the cold load actually
+    /// succeeds (`SW-7060` / `LANE-3`), so a failed load never pollutes the reclaimable pool.
     pub(super) fn admit(self, resident_reclaimable_weight_bytes: u64) -> WorkerResult<()> {
         let floor_bytes = self.request_peak_floor_bytes();
         let Some(floor_gb) = (floor_bytes > 0)
@@ -465,19 +457,6 @@ impl CachedCandleBaseFloorAdmission {
         };
         match load_plan {
             LoadPlan::Resident => {
-                // Record this occupancy in the process-global reclaimable high-water (sc-11023).
-                // The single-slot cache evicts this entry before any later different-model load,
-                // so the lanes that budget `free + reclaimable_pool` (the generic txt2img gate,
-                // `gate_with_evict_reclaim`) may credit it. Without this note, a fresh worker
-                // whose only loads came through this lane gates stock models against raw free
-                // while the import sits resident — a false TooBig reject for a load that fits
-                // once the cache evicts the import. Weights only, no headroom: evicting a
-                // resident generator cannot promise to reclaim that allowance (see
-                // `reclaimable_weight_bytes`).
-                crate::vram_gate::note_loaded_peak(
-                    &self.gpu_id,
-                    self.reclaimable_weight_bytes() as f64 / BYTES_PER_GIB,
-                );
                 tracing::info!(
                     model = self.model,
                     lane = self.lane,
@@ -711,16 +690,11 @@ mod tests {
     }
 
     #[test]
-    fn cached_admission_notes_its_weights_into_the_reclaimable_pool() {
-        // A fresh worker whose only load came through the cached imported/ComfyUI lane must still
-        // leave a reclaimable high-water behind: the generic txt2img gate budgets
-        // `free + reclaimable_pool`, and a pool blind to this resident occupant falsely rejects a
-        // stock model that fits once the single-slot cache evicts the import (the "needs ~49 GB
-        // but GPU 0 has ~43 GB" reject with a ~23 GB Kreamania checkpoint resident).
-        //
-        // The admission reads the process-global small-card cap, which other tests set (the depth
-        // lane's 4 GB emulation refused this 8 GB floor on Windows CI). Pin a card that fits the
-        // floor under the crate-wide env lock instead of inheriting whatever a sibling left there.
+    fn cached_admission_hands_reclaimable_weights_to_cache_residency_owner() {
+        // SW-7060 / LANE-3: cold floor admission no longer mutates the process-global reclaimable
+        // pool directly before the generator load succeeds. Instead, it exposes exact weight bytes
+        // (`reclaimable_weight_bytes`, headroom excluded) to `generator_cache`, which records
+        // observed residency into `admission::budget` after the load completes.
         let _env = crate::test_env::EnvVars::set(&[(crate::vram_gate::CUDA_VRAM_CAP_ENV, "24")]);
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         let gpu_id = "base-admission-cached-note-gpu";
@@ -736,14 +710,24 @@ mod tests {
             materialized_hires_weight_bytes: None,
             runtime: runtime.handle().clone(),
         };
+        let reclaimable_bytes = admission.reclaimable_weight_bytes();
+        assert_eq!(reclaimable_bytes, (6.0 * BYTES_PER_GIB) as u64);
         admission.admit(0).expect("floor admission admits");
         assert_eq!(
             crate::vram_gate::reclaimable_pool_gb(gpu_id),
+            0.0,
+            "pre-load admission must not manually pollute reclaimable_pool before load succeeds"
+        );
+        assert_eq!(
+            crate::admission::budget::reclaimable_pool_gb_with_cached_bytes(
+                gpu_id,
+                reclaimable_bytes
+            ),
             6.0,
-            "the admitted import's weight bytes (headroom excluded) seed the pool"
+            "cache-owned residency bytes seed the reclaimable pool once load succeeds"
         );
 
-        // The un-gateable zero-weight branch admits without a floor and records nothing.
+        // The un-gateable zero-weight branch admits without a floor and exposes zero reclaimable bytes.
         let empty_gpu = "base-admission-cached-note-empty-gpu";
         let admission = CachedCandleBaseFloorAdmission {
             model: "kreamania_fixture".to_owned(),
@@ -757,6 +741,7 @@ mod tests {
             materialized_hires_weight_bytes: None,
             runtime: runtime.handle().clone(),
         };
+        assert_eq!(admission.reclaimable_weight_bytes(), 0);
         admission.admit(0).expect("un-gateable admission admits");
         assert_eq!(crate::vram_gate::reclaimable_pool_gb(empty_gpu), 0.0);
     }

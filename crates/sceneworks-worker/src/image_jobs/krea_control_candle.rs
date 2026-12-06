@@ -37,8 +37,6 @@ use super::krea_control::KREA_CONTROL_SCALE_CAP;
 #[cfg(target_os = "macos")]
 use super::krea_control::KREA_CONTROL_WEIGHTS_ENV;
 use super::load_spec::attach_manifest_text_encoder;
-use super::memory::gate_with_evict_reclaim;
-use super::metrics::lora_label;
 use super::nvfp4_host_eligible;
 use super::nvfp4_selected;
 #[cfg(test)]
@@ -73,7 +71,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 // Candle (Windows/CUDA) Krea 2 pose-ControlNet route (sc-8464, epic 8459) — `krea_2_turbo` +
 // `advanced.poses` off-Mac via `runtime_cuda::providers::krea::Krea2Control`. The first Krea backbone control lane and
@@ -499,39 +496,6 @@ async fn ensure_krea_control_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle Krea control assets.
-fn krea_control_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(KREA_CONTROL_ENGINE.to_owned()),
-    );
-    // User LoRA labels applied on top of the pose control branch (sc-11721) — mirrors the
-    // `image_settings_metrics` `loras` field so the control-lane asset records what rode alongside the
-    // pose lock. Omitted when no LoRA was requested (the sc-4408 omit-when-absent contract).
-    let loras: Vec<Value> = request
-        .loras
-        .iter()
-        .filter_map(lora_label)
-        .map(Value::String)
-        .collect();
-    if !loras.is_empty() {
-        raw.insert("loras".to_owned(), Value::Array(loras));
-    }
-    raw
-}
-
 /// The per-lane half of the candle Krea strict-control [`CandleStrictControl`] driver: the resolved
 /// finalized `LoadSpec` + overlay + request numerics. Routed through the registered cached
 /// `"krea_2_turbo_control"` `dyn Generator` (`SW-7058`).
@@ -768,8 +732,17 @@ pub(super) async fn generate_candle_krea_control_stream(
         .to_owned();
 
     let pose_count = execution.pose_source_count();
-    let raw_settings =
-        krea_control_candle_raw_settings(request, &repo, steps, control_scale, pose_count);
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        None,
+        Some(KREA_CONTROL_ENGINE),
+    );
+    super::sampling::attach_lora_labels(request, &mut raw_settings);
 
     // VRAM fit ladder (sc-11754, epic 8459 → epic 10765). The control lane is diverted around the base.rs
     // `generate_candle_stream` fit-gate, so it gets its own here: predict the control-lane peak (base tier
@@ -897,7 +870,7 @@ pub(super) async fn generate_candle_krea_control_stream(
     // sc-13960 two-pass: walk the ladder against raw free, then — only if reclaiming the cudarc pool
     // would step it off a needless rung (a strict improvement; the reclaimed budget only grows) — evict
     // the resident generator and act on the reclaimed walk.
-    let (fit, _budget) = gate_with_evict_reclaim(
+    let (fit, _budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
         // sc-16069: ONE seam (`fit_ladder_for_entry`) reads every manifest row for the resolved tier,
@@ -939,16 +912,9 @@ pub(super) async fn generate_candle_krea_control_stream(
                 )
             ) && raw != reclaimed
         },
+        crate::generator_cache::evict_cached_generator,
     )
     .await?;
-    // The peak this admitted load actually leaves in the cudarc pool (sc-13960) — recorded below as the
-    // reclaimable high-water. Computed before the by-value match consumes `fit`; `None` on a reject.
-    let incurred_peak = crate::krea_control_fit::incurred_peak_gb_with_adapter_bytes(
-        &fit,
-        &request.model_manifest_entry,
-        tier,
-        adapter_bytes,
-    );
     let (offload_policy, tile_vae_decode, chunk_attention) = match fit {
         // Big-card fast path (or no signal): monolithic full-speed decode, unchunked attention.
         crate::krea_control_fit::KreaControlFit::Unknown
@@ -1076,13 +1042,8 @@ pub(super) async fn generate_candle_krea_control_stream(
             });
         }
     };
-    // sc-13960: record the admitted control peak so a repeated control render (or a following
-    // txt2img/edit gate) can reclaim these pooled pages — the control lane recorded nothing before this,
-    // which is why its own repeated renders could not reclaim. Dropped when `run_candle_strict_control`
-    // returns; `None` (unmeasured / rejected) ⇒ no-op.
-    if let Some(peak_gb) = incurred_peak {
-        crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-    }
+    // SW-7060 / LANE-3: peak residency is recorded automatically by `generator_cache` into
+    // `admission::budget` when `"krea_2_turbo_control"` loads.
 
     let provider = KreaStrictControl {
         load_spec: memory_spec,

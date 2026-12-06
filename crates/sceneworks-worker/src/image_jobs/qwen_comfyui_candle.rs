@@ -16,7 +16,6 @@ use super::WeightsSource;
 use crate::huggingface_snapshot_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -285,31 +284,6 @@ fn qwen_comfyui_snapshot_dir(settings: &Settings) -> Option<PathBuf> {
         })
 }
 
-/// Flat telemetry recorded on candle ComfyUI Qwen-Image assets. Qwen-Image base is non-distilled, so
-/// unlike the Z-Image comfyui lane it records true-CFG guidance.
-fn qwen_comfyui_raw_settings(
-    request: &ImageRequest,
-    steps: u32,
-    guidance: Option<f32>,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("mode".to_owned(), Value::String("text_to_image".to_owned()));
-    raw.insert(
-        "engine".to_owned(),
-        Value::String(QWEN_COMFYUI_CANDLE_ENGINE.to_owned()),
-    );
-    raw.insert(
-        "externalComfyuiBase".to_owned(),
-        Value::String(request.model.clone()),
-    );
-    if let Some(scale) = guidance {
-        raw.insert("guidanceScale".to_owned(), json!(scale));
-    }
-    raw
-}
-
 /// The imported transformer/VAE tokens and descriptor-validated text-encoder receipt are finalized
 /// together, before cache admission or provider load. An absent/default choice preserves the legacy
 /// snapshot encoder.
@@ -439,7 +413,11 @@ pub(super) async fn generate_candle_qwen_comfyui_stream(
         let trimmed = request.negative_prompt.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
-    let raw_settings = qwen_comfyui_raw_settings(request, steps, guidance);
+    let mut raw_settings =
+        super::sampling::comfyui_raw_settings(request, steps, QWEN_COMFYUI_CANDLE_ENGINE);
+    if let Some(scale) = guidance {
+        raw_settings.insert("guidanceScale".to_owned(), json!(scale));
+    }
 
     // Per-image work items: (seed, prompt) — `request.count` renders.
     let work: Vec<(i64, String)> = (0..request.count as usize)

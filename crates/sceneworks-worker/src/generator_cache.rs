@@ -149,6 +149,27 @@ const fn provider_resident_delta(
     post_load_committed_bytes.saturating_sub(pre_load_committed_bytes)
 }
 
+/// Conservative observed resident bytes for a generator owned by `generator_cache` (`LANE-3`):
+/// takes the maximum of the measured cold-load device delta, any route-bound reclaimable weight
+/// floor, and the provider's own retained-weight census.
+fn observed_cached_residency_bytes(
+    provider_resident_bytes: u64,
+    reclaimable_weight_bytes: u64,
+    retained_weight_bytes: Option<u64>,
+) -> u64 {
+    provider_resident_bytes
+        .max(reclaimable_weight_bytes)
+        .max(retained_weight_bytes.unwrap_or(0))
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+fn record_observed_residency_bytes(bytes: u64) {
+    crate::admission::budget::record_cached_generator_residency_bytes(bytes);
+}
+
+#[cfg(any(target_os = "macos", not(feature = "backend-candle"), test))]
+fn record_observed_residency_bytes(_bytes: u64) {}
+
 /// Constructed only after imported plan authority and the actual prepared source seals agree.
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedH3CacheContext {
@@ -1782,15 +1803,20 @@ where
             OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
             OffloadPolicy::Sequential => 0,
         };
+        let provider_resident_bytes =
+            provider_resident_delta(external_committed_bytes, post_load_committed_bytes);
+        let observed_residency = observed_cached_residency_bytes(
+            provider_resident_bytes,
+            reclaimable_weight_bytes,
+            generator.retained_weight_bytes(),
+        );
+        record_observed_residency_bytes(observed_residency);
         Ok(CachedGenerator {
             generator,
             loaded_policy,
             external_committed_bytes,
             reclaimable_weight_bytes,
-            provider_resident_bytes: provider_resident_delta(
-                external_committed_bytes,
-                post_load_committed_bytes,
-            ),
+            provider_resident_bytes,
         })
     };
     let run = move |cached: &CachedGenerator, access, prepared| {
@@ -1870,6 +1896,12 @@ where
                 OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
                 OffloadPolicy::Sequential => 0,
             };
+            let observed_residency = observed_cached_residency_bytes(
+                cached.provider_resident_bytes,
+                cached.reclaimable_weight_bytes,
+                cached.generator.retained_weight_bytes(),
+            );
+            record_observed_residency_bytes(observed_residency);
             if adapters {
                 tracing::info!(
                     event = "generator_cache_adapters_reconfigured",
@@ -5916,6 +5948,23 @@ mod tests {
         assert!(
             after.is_ok(),
             "non-Mac owner should keep serving: {after:?}"
+        );
+    }
+
+    #[test]
+    fn sw7060_observed_cached_residency_bytes_takes_max_of_live_delta_floor_and_retained() {
+        assert_eq!(observed_cached_residency_bytes(0, 0, None), 0);
+        assert_eq!(
+            observed_cached_residency_bytes(4_000, 2_000, Some(3_000)),
+            4_000
+        );
+        assert_eq!(
+            observed_cached_residency_bytes(1_000, 6_000, Some(3_000)),
+            6_000
+        );
+        assert_eq!(
+            observed_cached_residency_bytes(1_000, 2_000, Some(8_000)),
+            8_000
         );
     }
 }

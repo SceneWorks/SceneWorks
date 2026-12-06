@@ -15,7 +15,6 @@ use super::load_spec::candle_certified_load_spec;
 use super::load_spec::candle_pinned_hf_artifact_path;
 use super::load_spec::load_spec;
 use super::memory::apply_request_scoped_candle_residency;
-use super::memory::gate_with_evict_reclaim;
 use super::memory::installed_tier_keys;
 use super::memory::vram_reject_tail_for_tier;
 use super::memory::ResolutionLever;
@@ -52,7 +51,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 /// User-adapter residency for the pinned Qwen Edit provider. Packed tiers always use deferred
 /// residuals. Dense tiers do so for plain LoRA and PEFT-stamped LoKr, but fold LoHa and untagged
@@ -726,40 +724,6 @@ fn qwen_edit_candle_guidance(request: &ImageRequest) -> f32 {
         })
 }
 
-/// Flat telemetry recorded on candle Qwen-Image-Edit assets. `base_dir` is the RESOLVED base
-/// ([`resolve_qwen_edit_candle_base`]) — the tier label is read back off it, so the record names the
-/// weights that actually loaded.
-fn qwen_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    base_dir: &Path,
-    steps: u32,
-    guidance: f32,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(QWEN_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    // sc-13534: record the TIER that ran, not just the repo. Every tier of this family lives in one
-    // turnkey repo, so `repo` is constant while the tier is the thing that varies — without this the
-    // asset record cannot say whether q4 or q8 produced the image, which is precisely the question this
-    // story exists to answer. Read from the RESOLVED dir (the same basename the fit-gate budgets), so
-    // the label describes what loaded rather than what was requested — mirroring `nvfp4_selected`'s
-    // "the recorded label is gated on the resolver's own output" rule. `None` for a `modelPath` override
-    // or any dir with no recognizable tier basename: omit the key rather than assert a tier we can't see.
-    if let Some(tier) = tier_key_from_resolved_dir(base_dir) {
-        raw.insert("quantTier".to_owned(), Value::String(tier.to_owned()));
-    }
-    raw
-}
-
 /// Load the ordered Qwen edit reference set.
 fn load_qwen_edit_references(
     request: &ImageRequest,
@@ -929,8 +893,19 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     } else {
         references.len()
     };
-    let mut raw_settings =
-        qwen_edit_candle_raw_settings(request, &repo, &qwen_base, steps, guidance, reference_count);
+    let mut raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        Some(guidance),
+        None,
+        QWEN_EDIT_CANDLE_ENGINE,
+        Some(reference_count),
+    );
+    // sc-13534: record the resolved tier that actually loaded.
+    if let Some(tier) = tier_key_from_resolved_dir(&qwen_base) {
+        raw_settings.insert("quantTier".to_owned(), Value::String(tier.to_owned()));
+    }
     // Record the Lightning recipe for telemetry / A-B parity (matches the MLX `distillLora` key format).
     if lightning {
         raw_settings.insert("sampler".to_owned(), Value::String("lightning".to_owned()));
@@ -1019,18 +994,6 @@ pub(super) async fn generate_candle_qwen_edit_stream(
             tier,
             user_adapter_bytes,
         );
-        let needed = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
-            &request.model_manifest_entry,
-            tier,
-            user_adapter_bytes.saturating_add(pag_workspace_bytes),
-        );
-        // Second-stage gate input (sc-10856): the tier's MEASURED sequential peak (the largest single
-        // working set once the VL encoder is dropped). `None` for an unmeasured tier ⇒ best-effort stage.
-        let sequential_needed = crate::vram_gate::predicted_sequential_peak_gb_with_adapter_bytes(
-            &request.model_manifest_entry,
-            tier,
-            user_adapter_bytes.saturating_add(pag_workspace_bytes),
-        );
         let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
             .await
             .ok();
@@ -1096,7 +1059,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         // sc-13960 two-pass: ask the shared selector against raw free, then — only if reclaiming the
         // pool changes its result — evict the resident generator and ask it again. The legacy gate's
         // coarse plan type is only an adapter for that reclaim helper; it never selects a rung.
-        let (plan, budget) = gate_with_evict_reclaim(
+        let (plan, budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
             &settings.gpu_id,
             raw_budget,
             |budget| {
@@ -1108,6 +1071,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 )
             },
             |raw, reclaimed| raw != reclaimed,
+            crate::generator_cache::evict_cached_generator,
         )
         .await?;
         let evaluation = evaluate_memory(budget)?;
@@ -1187,27 +1151,13 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                     "candle Qwen-Edit shared selector admitted constrained residency (VL encoder \
                      dropped before the DiT)"
                 );
-                // sc-13588: record the admitted SEQUENTIAL peak as the reclaimable high-water for the next
-                // gate — the QwenEdit this admits is dropped when `start_gen_stream`'s closure returns, so
-                // its pages return to cudarc's process pool; a later gate (base.rs / video, or a repeated
-                // edit via `gate_with_evict_reclaim`) that evicts + reclaims must credit this peak or it
-                // under-counts the pool and false-rejects a load that fits.
-                if let Some(peak_gb) = sequential_needed {
-                    crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-                }
                 true
             }
             crate::vram_gate::LoadPlan::Reject => {
                 unreachable!("Qwen Reject is handled before an execution context is consumed")
             }
-            // Resident admit. Record the historical resident peak as reclaimable high-water when one is
-            // available; it is accounting only and cannot affect the already-authoritative selection.
-            crate::vram_gate::LoadPlan::Resident => {
-                if let Some(peak_gb) = needed {
-                    crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-                }
-                false
-            }
+            // Resident admit (SW-7060 / LANE-3: peak residency is recorded by `generator_cache`).
+            crate::vram_gate::LoadPlan::Resident => false,
         };
         (
             use_sequential,

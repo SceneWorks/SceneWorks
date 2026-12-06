@@ -34,14 +34,12 @@ use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 // Candle (Windows/CUDA) SDXL IP-Adapter-Plus reference route (sc-5488, epic 5480) â€” reference-image
 // (identity) conditioning on SDXL/RealVisXL off-Mac via `runtime_cuda::providers::sdxl::IpAdapterSdxl`. The
@@ -258,28 +256,6 @@ async fn ensure_sdxl_ipadapter_weights(
     Ok((bundle, encoder))
 }
 
-/// Flat telemetry recorded on candle SDXL IP-Adapter assets (parity with the InstantID/`mlx_raw_settings`
-/// recipe-key shape).
-fn sdxl_ipadapter_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    ip_scale: f32,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
-    raw.insert(
-        "ipAdapterEngine".to_owned(),
-        Value::String(SDXL_IPADAPTER_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Real candle SDXL IP-Adapter generation: resolve the reference + weights on the async side, then load
 /// the `IpAdapterSdxl` provider once + generate each image on the blocking thread. `request.count`
 /// images, each its own seed; the engine `generate` takes the per-job `CancelFlag` + a `Progress`
@@ -382,7 +358,14 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
     let use_pid = pid_weights.is_some();
 
-    let mut raw_settings = sdxl_ipadapter_raw_settings(request, &repo, steps, guidance, ip_scale);
+    let mut raw_settings = super::sampling::ipadapter_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        ip_scale,
+        SDXL_IPADAPTER_ENGINE,
+    );
     // Mark PiD output on the sidecar (epic 7840): the NSCLv1 NC restriction flows to PiD output. Record
     // whether PiD ACTUALLY ran (opted in AND snapshots cached), not merely whether it was requested.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));

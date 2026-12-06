@@ -216,11 +216,10 @@ pub(crate) fn code_without_comments(source: &str) -> String {
 /// (the production source remains compiled by rustc), but it understands nested block comments and
 /// escaped quoted strings so a `JobType::Variant` mention outside code cannot satisfy the guard.
 ///
-/// Shared with [`crate::candle_preview_wiring_tests`] (sc-16962), whose guard reads the candle image
-/// lanes' own source: without comment stripping, a doc comment that NAMES the forbidden
-/// `preview: Default::default()` would trip the guard it documents. [`crate::job_time_download_guard`]
-/// (sc-17637) uses it for the same reason — ~25 doc comments name `ensure_hf_cached_file` in files
-/// that never call it.
+/// Shared with [`crate::job_time_download_guard`] (sc-17637): without comment stripping, doc
+/// comments naming a forbidden symbol (e.g. ~25 doc comments naming `ensure_hf_cached_file` in
+/// files that never call it) would trip the guard they document. (Previously also shared with the
+/// retired `candle_preview_wiring_tests` source scan deleted in SW-7060.)
 pub(crate) fn code_without_comments_or_literals(source: &str) -> String {
     let comment_free = code_without_comments(source);
     let bytes = comment_free.as_bytes();

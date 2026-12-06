@@ -45,14 +45,12 @@ use super::WeightsSource;
 use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
 use gen_core::generator::ExecutionIdentity;
-use serde_json::json;
 // ---------------------------------------------------------------------------
 // FLUX.1-dev strict-control Fun-Controlnet-Union (macOS, sc-8244; engine E2 sc-8239):
 // the `flux1_dev_control` registry generator — the Shakker
@@ -263,37 +261,6 @@ pub(super) fn flux1_control_generate_one(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn flux1_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: Option<f32>,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX1_DEV_CONTROL_ENGINE_ID.to_owned()),
-    );
-    raw
-}
-
 /// Build the FLUX.1-dev control LoadSpec: the base dev snapshot + the Shakker Union-Pro-2.0 overlay
 /// (+ quant + adapters). The dev base + control overlay load dense bf16 and quantize in place under
 /// `with_quant` (the FLUX.1 control loader only wires dense bf16 + spec.quantize).
@@ -447,14 +414,15 @@ pub(super) async fn generate_flux1_dev_control_stream(
     };
     let poses = execution.poses().to_vec();
     let count = poses.len();
-    let raw_settings = flux1_control_raw_settings(
+    let raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
-        quant_bits,
-        guidance,
         control_scale,
         count,
+        super::tier_resolver::ControlBackend::Mlx(quant_bits),
+        guidance,
+        Some(FLUX1_DEV_CONTROL_ENGINE_ID),
     );
     // Strict control shares one seed across the set so noise-derived attributes (hair, wardrobe,
     // lighting) stay constant while only the control changes (FLUX.2 / Z-Image parity).

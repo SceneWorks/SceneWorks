@@ -5,8 +5,6 @@ use super::candle_strict_control::{
     StrictControlStreamContext,
 };
 use super::conditioning::pose_entries;
-#[cfg(target_os = "macos")]
-use super::kolors::kolors_control_raw_settings;
 use super::load_spec::candle_artifact_path_matches;
 use super::load_spec::candle_certified_hf_artifact_path;
 use super::memory::candle_resolved_tier_key;
@@ -36,7 +34,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -231,29 +228,6 @@ async fn ensure_kolors_control_weights(
     // ControlNet checkpoint (sc-9879). Registered overlays carry their own immutable pin.
     ensure_hf_cached_file(&context, &repo, &revision, &file, &dst).await?;
     Ok(dst)
-}
-
-/// Flat telemetry recorded on candle Kolors control assets.
-fn kolors_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.effective_advanced_wire();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(KOLORS_CONTROL_ENGINE.to_owned()),
-    );
-    raw
 }
 
 /// The [`STRICT_CONTROL_ENGINES`] catalog id this candle lane validates `advanced.controlMode` against —
@@ -539,8 +513,16 @@ pub(super) async fn generate_candle_kolors_control_stream(
         use_pid,
         pid_output_tier(request),
     );
-    let mut raw_settings =
-        kolors_control_raw_settings(request, &repo, steps, guidance, control_scale, pose_count);
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(KOLORS_CONTROL_ENGINE),
+    );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));
 

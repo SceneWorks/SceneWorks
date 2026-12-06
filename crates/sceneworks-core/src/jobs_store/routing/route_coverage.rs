@@ -412,14 +412,58 @@ fn image_operation_conditioning(operation: &str) -> &'static [&'static str] {
     }
 }
 
-/// A Candle request that lands on a bespoke production lane is served by that lane: the generic
-/// text-to-image lane refuses every conditioning carrier.
-fn candle_bespoke_lane(job: &JobSnapshot) -> Option<String> {
+/// A Candle request that lands on a bespoke production lane is served by that lane only when its
+/// promoted backing route (where applicable) is still present in the candidate `sga.capabilities/2`
+/// export (`PIPE-18` / `SW-7060`).
+fn candle_bespoke_lane(engine: &Engine, job: &JobSnapshot) -> Option<String> {
     use super::candle::{image_job_candle_lane, CandleImageLane};
-    match image_job_candle_lane(job) {
-        None | Some(CandleImageLane::TextToImage) => None,
-        Some(lane) => Some(format!("{lane:?}")),
+    let lane = image_job_candle_lane(job)?;
+    if matches!(lane, CandleImageLane::TextToImage) {
+        return None;
     }
+    let model = job
+        .payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let backing_route = match lane {
+        CandleImageLane::Pulid => Some("pulid_flux"),
+        CandleImageLane::InstantId => Some("instantid"),
+        CandleImageLane::Flux1Control => Some("flux1_dev_control"),
+        CandleImageLane::FluxIpAdapter => Some(if model == "flux_schnell" {
+            "flux1_schnell_ip_adapter"
+        } else {
+            "flux1_dev_ip_adapter"
+        }),
+        CandleImageLane::Flux2Control => Some("flux2_dev_control"),
+        CandleImageLane::Flux2Edit => Some(if model == "flux2_dev" {
+            "flux2_dev_edit"
+        } else {
+            "flux2_klein_9b_edit"
+        }),
+        CandleImageLane::SdxlControl => Some("sdxl_control"),
+        CandleImageLane::SdxlEdit => Some("sdxl_edit"),
+        CandleImageLane::SdxlIpAdapter => Some("sdxl_ip_adapter"),
+        CandleImageLane::KolorsControl => Some("kolors_control"),
+        CandleImageLane::KolorsIpAdapter => Some("kolors_ip_adapter"),
+        CandleImageLane::QwenControl => Some("qwen_image_control"),
+        CandleImageLane::KreaControl => Some("krea_2_turbo_control"),
+        CandleImageLane::ZImageControl => Some(if model == "z_image_turbo" {
+            "z_image_turbo_control"
+        } else {
+            "z_image_control"
+        }),
+        CandleImageLane::QwenEdit
+            if super::candle::CANDLE_QWEN_EDIT_ROUTE_ALIASES.contains(&model) =>
+        {
+            Some(model)
+        }
+        _ => None,
+    };
+    if let Some(route_id) = backing_route {
+        engine.route(route_id)?;
+    }
+    Some(format!("{lane:?}"))
 }
 
 fn conditioning_meaning(spec: &ModelSpec, mode: &str) -> &'static str {
@@ -815,8 +859,16 @@ fn bind_image(
             request: Some(request_json(job)),
         };
     }
+    // Direct-dispatch bespoke models (`pulid_flux_dev` -> `pulid_flux`, `instantid_realvisxl` ->
+    // `instantid`) MUST resolve to their declared route in the candidate `sga.capabilities/2`
+    // export; never mask a removed route behind a generic bespoke-lane fallback (`PIPE-18` / `B1`).
+    if let Some(bespoke_route_id) = route_bindings::bespoke_image_route_id(id) {
+        if engine.route(bespoke_route_id).is_none() {
+            return Binding::none(vec![bespoke_route_id.to_owned()], Some(request_json(job)));
+        }
+    }
     let bespoke = if engine.backend == "candle" {
-        candle_bespoke_lane(job)
+        candle_bespoke_lane(engine, job)
     } else {
         let carrier = job.payload.contains_key("referenceAssetId")
             || job.payload.contains_key("referenceAssetIds")
@@ -1549,6 +1601,61 @@ mod tests {
             assert_eq!(cell.binding, "registry");
             assert_eq!(cell.providers, vec![model.to_owned()]);
         }
+    }
+
+    #[test]
+    fn removing_shipping_bespoke_image_route_from_export_fails_reconciliation() {
+        // PIPE-18 / B1 discriminating negative test (SW-7060): removing a shipping bespoke image
+        // route (`pulid_flux` on MLX, `qwen_image_edit_2511` on Candle) from the candidate export
+        // must fail reconciliation by surfacing those cells in `report.missing`.
+        let strip_route = |src: &str, route_id: &str| {
+            let mut value: Value = serde_json::from_str(src).unwrap();
+            assert!(
+                value["routes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(route_id)
+                    .is_some(),
+                "expected shipping route {route_id} in baseline export"
+            );
+            serde_json::to_string(&value).unwrap()
+        };
+
+        let without_mlx_pulid =
+            reconcile(&strip_route(MACOS_MLX_JSON, "pulid_flux"), CANDLE_CUDA_JSON).unwrap();
+        assert!(
+            without_mlx_pulid
+                .missing
+                .iter()
+                .any(|cell| cell.starts_with("macos/mlx/pulid_flux_dev/")),
+            "removing pulid_flux from macos-mlx export must fail reconciliation: {:?}",
+            without_mlx_pulid.missing
+        );
+
+        let without_candle_pulid =
+            reconcile(MACOS_MLX_JSON, &strip_route(CANDLE_CUDA_JSON, "pulid_flux")).unwrap();
+        assert!(
+            without_candle_pulid
+                .missing
+                .iter()
+                .any(|cell| cell.starts_with("cuda/candle/pulid_flux_dev/")),
+            "removing pulid_flux from candle-cuda export must fail reconciliation: {:?}",
+            without_candle_pulid.missing
+        );
+
+        let without_candle_flux_ip = reconcile(
+            MACOS_MLX_JSON,
+            &strip_route(CANDLE_CUDA_JSON, "flux1_dev_ip_adapter"),
+        )
+        .unwrap();
+        assert!(
+            without_candle_flux_ip
+                .missing
+                .iter()
+                .any(|cell| cell == "cuda/candle/flux_dev/operation/character_image"),
+            "removing flux1_dev_ip_adapter from candle-cuda export must fail reconciliation: {:?}",
+            without_candle_flux_ip.missing
+        );
     }
 
     #[test]

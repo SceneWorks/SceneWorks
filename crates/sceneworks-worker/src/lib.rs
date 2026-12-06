@@ -2502,13 +2502,6 @@ mod manifest_pins;
 #[cfg(test)]
 mod architecture_tests;
 
-// Source-level drift guard for the bespoke candle preview wiring (epic 16948, sc-16962). Deliberately
-// NOT cfg-gated to `backend-candle`: the lanes it guards are, and both candle CI lanes are
-// dispatch-only, so a compiled test over them would never run on an ordinary PR — exactly when the
-// "make it compile with `preview: Default::default()`" regression lands.
-#[cfg(test)]
-mod candle_preview_wiring_tests;
-
 // The epic-17625 regression gate (sc-17637, AC9): no new job-time download, no new
 // `<data_dir>/cache` weight destination. Deliberately NOT cfg-gated for the same reason as the guard
 // above, only more so — every download helper and all of its call sites are gated
