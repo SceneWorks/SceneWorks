@@ -1,5 +1,5 @@
 use super::*;
-use sceneworks_core::training::CaptionMode;
+use sceneworks_core::training::{CaptionMode, TrainingModality};
 mod continuation;
 pub(crate) use continuation::{
     continue_training_job, list_saved_training_runs, remove_saved_training_run,
@@ -2842,7 +2842,7 @@ async fn prepare_training_submission(
     // first (idempotent; only bumps the version if it actually rewrote a file), then build the plan
     // from the normalized dataset. A dry run only resolves/validates the plan (no decode), so it stays
     // side-effect-free and skips this.
-    if !payload.dry_run {
+    if !payload.dry_run && dataset.modality == TrainingModality::Image {
         let dataset_id = payload.dataset_id.clone();
         dataset = project_call(state.clone(), {
             let project_id = project_id.clone();
@@ -3090,6 +3090,9 @@ async fn prepare_training_submission(
         created_at: now_rfc3339(),
     })
     .map_err(training_plan_error_to_api_error)?;
+    let ltx_clip_preparation =
+        sceneworks_core::training::ltx_clip::for_saved_dataset(&dataset, &plan)
+            .map_err(ApiError::bad_request)?;
     // Iris resume / new phase / load-from: the client named a previous run; SceneWorks derives the
     // checkpoint/export path from that run's trusted ids and hands it to the trainer.
     crate::iris_training::resolve_iris_run_sources(&state, &project_id, &mut plan).await?;
@@ -3251,6 +3254,13 @@ async fn prepare_training_submission(
     job_payload.insert("outputName".to_owned(), Value::String(output_name));
     job_payload.insert("plan".to_owned(), plan_value);
     job_payload.insert("manifestEntry".to_owned(), manifest_entry);
+    if let Some(preparation) = ltx_clip_preparation {
+        job_payload.insert(
+            sceneworks_core::training::ltx_clip::PREPARATION_KEY.to_owned(),
+            serde_json::to_value(preparation)
+                .map_err(|error| ApiError::internal(error.to_string()))?,
+        );
+    }
     if let Some(receipts) = iris_receipts {
         job_payload.insert(
             crate::iris_curricula::IRIS_RECEIPTS_KEY.to_owned(),

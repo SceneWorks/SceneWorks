@@ -217,6 +217,14 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    if payload
+        .payload
+        .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+    {
+        return Err(ApiError::bad_request(
+            "Submit saved LTX-2.5 clips through Training Studio.",
+        ));
+    }
     if payload.job_type == JobType::PromptRefine {
         crate::catalogs::local_videos::require_shot_route(
             payload.payload.get("task").and_then(Value::as_str),
@@ -1733,6 +1741,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
+    validate_ltx_clip_replay(&job.payload, payload_changes)?;
     if job.job_type == JobType::PromptRefine {
         // A catalog caption is associated with a single shot and job id. A
         // generic replay cannot allocate the source frames or replace that link.
@@ -2495,6 +2504,70 @@ async fn validate_and_canonicalize_merged_generation_payload(
         portable_binding,
         fresh_portable_selection,
     ))
+}
+
+fn validate_ltx_clip_replay(persisted: &JsonObject, changes: &JsonObject) -> Result<(), ApiError> {
+    let key = sceneworks_core::training::ltx_clip::PREPARATION_KEY;
+    if changes.contains_key(key) {
+        return Err(ApiError::bad_request(
+            "LTX-2.5 clip preparation is resolved from the saved dataset.",
+        ));
+    }
+    if persisted.contains_key(key) {
+        if changes.keys().any(|field| field != "plan") {
+            return Err(ApiError::bad_request(
+                "Start a new Training Studio job to change a saved clip run.",
+            ));
+        }
+        if let Some(plan) = changes.get("plan") {
+            // The normal retry route may change only the resume switch on the frozen plan.
+            let frozen = |value: &Value| {
+                let mut value = value.clone();
+                if let Some(advanced) = value
+                    .pointer_mut("/config/advanced")
+                    .and_then(Value::as_object_mut)
+                {
+                    advanced.remove("resume");
+                }
+                value
+            };
+            if persisted.get("plan").map(frozen) != Some(frozen(plan)) {
+                return Err(ApiError::bad_request("Start a new Training Studio job to change the saved clips or training settings."));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod ltx_clip_replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_keeps_server_preparation_and_its_training_inputs_frozen() {
+        let persisted = json!({"ltxClipPreparation":{"workflow":"t2v_lora"}, "plan":{
+            "config":{"advanced":{"ltxWorkflow":"t2v_lora"}}, "dataset":{"items":[{"caption":"original"}]}
+        }}).as_object().unwrap().clone();
+        assert!(validate_ltx_clip_replay(&persisted, &JsonObject::new()).is_ok());
+        let mut plan = persisted["plan"].clone();
+        plan["config"]["advanced"]["resume"] = json!(false);
+        assert!(
+            validate_ltx_clip_replay(&persisted, json!({"plan":plan}).as_object().unwrap()).is_ok()
+        );
+        plan["dataset"]["items"][0]["caption"] = json!("changed");
+        for change in [
+            json!({"plan":plan}),
+            json!({"ltxClipPreparation":null}),
+            json!({"dryRun":true}),
+        ] {
+            assert!(validate_ltx_clip_replay(&persisted, change.as_object().unwrap()).is_err());
+        }
+        assert!(validate_ltx_clip_replay(
+            &JsonObject::new(),
+            json!({"ltxClipPreparation":{}}).as_object().unwrap()
+        )
+        .is_err());
+    }
 }
 
 /// New source facts can migrate a saved carrier only after verifying their frozen byte identity.
@@ -4441,6 +4514,24 @@ pub(crate) async fn register_trained_lora(
     // provenance) the submit step captured. `source.path` stays relative so
     // `normalize_lora_entry` resolves it under the scope root.
     let mut entry = manifest_entry;
+    if job
+        .payload
+        .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+    {
+        let result = job
+            .result
+            .get("ltxPreparedClips")
+            .filter(|receipts| receipts.as_array().is_some_and(|items| !items.is_empty()))
+            .ok_or_else(|| {
+                ApiError::internal("Completed clip training has no preparation provenance")
+            })?;
+        let provenance = entry
+            .get_mut("provenance")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| ApiError::internal("Completed clip training has no run provenance"))?;
+        provenance.insert("trainingJobId".to_owned(), json!(job.id));
+        provenance.insert("ltxPreparedClips".to_owned(), result.clone());
+    }
     entry.insert("id".to_owned(), Value::String(lora_id.clone()));
     entry.insert("scope".to_owned(), Value::String(scope));
     entry.insert(

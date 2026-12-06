@@ -35,6 +35,7 @@ impl crate::contracts::string_enum_sealed::Sealed for TrainingOutputKind {}
 impl crate::contracts::StringEnum for TrainingOutputKind {}
 pub mod flux3;
 pub mod iris;
+pub mod ltx_clip;
 
 /// Schema version stamped on persisted training contracts.
 pub const TRAINING_CONTRACT_SCHEMA_VERSION: u32 = 1;
@@ -2159,7 +2160,7 @@ fn ltx_2_5_video_lora_target() -> TrainingTarget {
         "LTX-2.5 Video LoRA",
         "ltx_2_5",
         "SceneWorks/ltx-2.5-mlx",
-        "Train the full LTX-2.5 video/audio LoRA workflow surface from native preprocessed datasets. Apple Silicon uses MLX; Windows/Linux NVIDIA uses candle/CUDA.",
+        "Train LTX-2.5 video/audio LoRAs from saved Catalog clips for text-to-video and image-to-video, or attach prepared bundles for any supported workflow. Apple Silicon uses MLX. Windows/Linux NVIDIA uses Candle/CUDA.",
     )
 }
 

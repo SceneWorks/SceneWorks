@@ -8892,3 +8892,91 @@ async fn minimax_h3_image_edit_dataset_trains_up_to_sixteen_ordered_references()
         );
     }
 }
+
+#[tokio::test]
+async fn saved_ltx_clip_dry_run_freezes_catalog_inputs_without_an_encoder_install() {
+    use sceneworks_core::{
+        project_store::ProjectStore,
+        training_store::{
+            ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput, TrainingDatasetItemInput,
+        },
+    };
+
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, _) = create_app_with_state(settings.clone()).unwrap();
+    let (_, project) = create_project_with_request(app.clone(), &"Catalog training", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let catalog = temporary.path().join("catalog");
+    std::fs::create_dir(&catalog).unwrap();
+    let clip = catalog.join("source.mp4");
+    // Materializer input for this metadata-only test; the dedicated native proof checks real MP4.
+    let bytes = b"\x00\x00\x00\x0cftypmp42";
+    std::fs::write(&clip, bytes).unwrap();
+    let profile =
+        json!({"target":"ltx25", "geometry":{"width":512,"height":512,"frames":9,"fps":24}});
+    let digest = sceneworks_core::hashing::sha256_bytes(bytes);
+    let item: TrainingDatasetItemInput = serde_json::from_value(json!({
+        "id":"clip", "caption":{"text":"a turning prism", "triggerWords":["prismtoken"]}
+    }))
+    .unwrap();
+    let create: TrainingDatasetCreateInput = serde_json::from_value(json!({
+        "name":"Verified clips", "modality":"video", "items":[{"id":"clip"}]
+    }))
+    .unwrap();
+    let store = ProjectStore::new(settings.data_dir.clone(), "test");
+    let (dataset, _) = store
+        .create_training_dataset_from_protected_source(
+            project_id,
+            create,
+            vec![ExternalTrainingDatasetItemInput {
+                item,
+                source_path: clip.clone(),
+                expected_content_hash: digest.clone(),
+                expected_width: 512,
+                expected_height: 512,
+                extra: serde_json::from_value(json!({"videoSource": {
+                    "catalogId":"catalog", "recordId":"clip", "profile": profile,
+                    "hasAudio":true, "selectedRange":{"frameCount":25}
+                }}))
+                .unwrap(),
+            }],
+            serde_json::from_value(json!({"catalogMaterialization": {
+                "contractVersion":1,"mode":"kept-local-videos","catalog":{"id":"catalog"},
+                "selectedRecordIds":["clip"],"videoProfile":profile
+            }}))
+            .unwrap(),
+            "ltx-dry-run",
+            &catalog,
+        )
+        .unwrap();
+    std::fs::remove_file(clip).unwrap();
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["id"] == "ltx_2_5_video_lora")
+        .unwrap();
+    let (status, job) = request(
+        app,
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({"targetId":target["id"],"datasetId":dataset.id,"datasetVersion":dataset.version,
+            "config":target["defaults"],"outputName":"Dry run from saved clips","dryRun":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let payload = private_training_payload(&settings.data_dir, job["id"].as_str().unwrap());
+    let receipt = &payload["ltxClipPreparation"]["items"][0];
+    assert_eq!(receipt["mediaSha256"], digest);
+    assert_eq!(receipt["geometry"]["frames"], 9);
+    let item = &payload["plan"]["dataset"]["items"][0];
+    assert!(item["caption"].as_str().unwrap().contains("prismtoken"));
+    assert!(item["ltxPreparedBundlePath"].is_null());
+    assert!(
+        !sceneworks_core::training::ltx_clip::requests_audio_encoder(payload.as_object().unwrap())
+    );
+}

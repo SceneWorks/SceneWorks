@@ -671,9 +671,7 @@ impl TrainingDatasetStore {
         let destination = prepared_dir.join(format!("{item_id}.safetensors"));
         let staged = prepared_dir.join(format!(".{item_id}.{}.tmp", random_hex(8)?));
         fs::copy(source_path, &staged)?;
-        let receipt = match validate_ltx_prepared_bundle_header(&staged)
-            .and_then(|()| prepared_bundle_receipt(&staged))
-        {
+        let receipt = match inspect_ltx_prepared_bundle(&staged) {
             Ok(receipt) => receipt,
             Err(error) => {
                 let _ = fs::remove_file(&staged);
@@ -1587,14 +1585,101 @@ fn python_round(value: f64) -> u64 {
     }
 }
 
-struct PreparedBundleReceipt {
-    size: u64,
-    sha256: String,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparedBundleReceipt {
+    pub size: u64,
+    pub sha256: String,
 }
 
-fn prepared_bundle_receipt(path: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
+fn inspect_ltx_prepared_bundle(path: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
+    validate_ltx_prepared_bundle_header(path)?;
     let (sha256, size) = crate::hashing::sha256_reader(fs::File::open(path)?)?;
     Ok(PreparedBundleReceipt { size, sha256 })
+}
+
+/// Immutable native artifacts use their own namespace. Writes and cleanup stay under the opened
+/// cache directory even if a dataset path is redirected while a job is running.
+pub struct NativeLtxPreparedCache {
+    directory: CatalogDirectory,
+    relative_path: String,
+}
+
+impl NativeLtxPreparedCache {
+    pub fn open(dataset_root: &Path, item_id: &str, fingerprint: &str) -> ProjectStoreResult<Self> {
+        if !is_safe_id(item_id) || crate::hashing::sha256_digest_from_hex(fingerprint).is_none() {
+            return Err(invalid_prepared_bundle("invalid native bundle identity"));
+        }
+        let relative_dir = format!("prepared/native/{item_id}/{fingerprint}");
+        let directory =
+            CatalogDirectory::open(dataset_root)?.directory(Path::new(&relative_dir), true)?;
+        Ok(Self {
+            directory,
+            relative_path: format!("{relative_dir}/bundle.safetensors"),
+        })
+    }
+
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+
+    fn lock(&self) -> std::io::Result<crate::file_lock::FileLock> {
+        if let Err(error) = self.directory.write_new("lock", &[]) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+        }
+        crate::file_lock::FileLock::exclusive(self.directory.open_file("lock")?)
+    }
+
+    pub fn lookup(&self) -> ProjectStoreResult<Option<PreparedBundleReceipt>> {
+        let _lock = self.lock()?;
+        self.lookup_locked()
+    }
+
+    fn lookup_locked(&self) -> ProjectStoreResult<Option<PreparedBundleReceipt>> {
+        let recorded = match self.directory.read("receipt.json", 512) {
+            Ok(bytes) => serde_json::from_slice::<PreparedBundleReceipt>(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let Some(recorded) = recorded else {
+            return Ok(None);
+        };
+        let file = match self.directory.open_file("bundle.safetensors") {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if file.metadata()?.len() != recorded.size {
+            return Ok(None);
+        }
+        let (sha256, size) = crate::hashing::sha256_reader(file)?;
+        Ok((recorded == PreparedBundleReceipt { sha256, size }).then_some(recorded))
+    }
+
+    pub fn install(&self, source: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
+        let _lock = self.lock()?;
+        if let Some(receipt) = self.lookup_locked()? {
+            return Ok(receipt);
+        }
+        let receipt = inspect_ltx_prepared_bundle(source)?;
+        for name in ["receipt.json", "bundle.safetensors"] {
+            if let Err(error) = self.directory.remove_file(name) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error.into());
+                }
+            }
+        }
+        let mut source = fs::File::open(source)?;
+        self.directory
+            .write_new_with("bundle.safetensors", |output| {
+                std::io::copy(&mut source, output).map(|_| ())
+            })?;
+        let bytes = serde_json::to_vec(&receipt)
+            .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
+        self.directory.write_new("receipt.json", &bytes)?;
+        Ok(receipt)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4117,6 +4202,39 @@ mod tests {
         bytes.extend_from_slice(&header);
         bytes.resize(bytes.len() + 1024, 0);
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn native_ltx_cache_reuses_committed_bytes_and_preserves_manual_slot() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let staged = root.join("staged.safetensors");
+        write_prepared_bundle(&staged, "ltx-prepared-v1");
+        let current = NativeLtxPreparedCache::open(root, "clip", &"a".repeat(64)).unwrap();
+        let manual = root.join("prepared/clip.safetensors");
+        fs::write(&manual, b"manual bundle").unwrap();
+        assert!(current.lookup().unwrap().is_none());
+        let receipt = current.install(&staged).unwrap();
+        assert_eq!(current.lookup().unwrap(), Some(receipt.clone()));
+
+        let changed = NativeLtxPreparedCache::open(root, "clip", &"b".repeat(64)).unwrap();
+        assert!(changed.lookup().unwrap().is_none());
+        let mut tampered = fs::read(root.join(current.relative_path())).unwrap();
+        *tampered.last_mut().unwrap() ^= 1;
+        fs::write(root.join(current.relative_path()), tampered).unwrap();
+        assert!(current.lookup().unwrap().is_none());
+        assert_eq!(current.install(&staged).unwrap(), receipt);
+        assert_eq!(fs::read(manual).unwrap(), b"manual bundle");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_ltx_cache_refuses_a_redirected_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), root.path().join("prepared")).unwrap();
+        assert!(NativeLtxPreparedCache::open(root.path(), "clip", &"a".repeat(64)).is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
     }
 
     #[test]
