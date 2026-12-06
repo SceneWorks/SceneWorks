@@ -209,8 +209,8 @@ export async function qwen4InstallPlan(selectedCase, platform = process.platform
   return {model:qwen4Model, tier, os, install, plannedBytes:install.reduce((sum, row) => sum + row.estimatedSizeBytes, 0),
     excluded:excluded.map(row => ({repo:row.repo, variant:row.variant, files:row.files}))};
 }
-// The real training request selects the normal installed q4 base and one audio encoder used
-// by automatic preparation. Preview and generation auxiliaries do not enter this case.
+// Training opens Dev/q4. The portable source guard still binds and checks the complete q4
+// download (both trees), plus the one audio encoder selected by automatic preparation.
 export async function ltxCatalogAssetPlan(platform = process.platform, manifest = null) {
   assert(['darwin','win32'].includes(platform), 'native LTX training platform required');
   const os = platform === 'darwin' ? 'macos' : 'windows';
@@ -225,10 +225,13 @@ export async function ltxCatalogAssetPlan(platform = process.platform, manifest 
   assert.deepEqual([...primary[0].files].sort(), ['dev/q4/*','distilled/q4/*']);
   assert.equal(audio[0].files.length, 1);
   assert.match(audio[0].files[0], /\/ltx-2\.5-audio-vae-bf16\.safetensors$/);
+  assert.match(audio[0].expectedSha256 ?? '', /^[a-f0-9]{64}$/);
+  assert(Number.isSafeInteger(audio[0].expectedSizeBytes) && audio[0].expectedSizeBytes > 0, 'pinned audio encoder byte count required');
   const install = [...primary, ...audio].map(row => {
     assert(/^[a-f0-9]{40}$/.test(row.revision) && !/^0+$/.test(row.revision), 'immutable LTX snapshot required');
     assert(row.files.every(file => typeof file === 'string' && !file.includes('..') && !path.posix.isAbsolute(file) && !path.win32.isAbsolute(file)), 'relative LTX artifact selector required');
-    return {repo:row.repo, revision:row.revision, variant:row.variant, coRequisite:row.coRequisite === true, component:row.componentId ?? null, files:row.files};
+    return {repo:row.repo, revision:row.revision, variant:row.variant, coRequisite:row.coRequisite === true, component:row.componentId ?? null, files:row.files,
+      expectedSha256:row.expectedSha256, expectedSizeBytes:row.expectedSizeBytes};
   });
   return {model,tier,os,install,excluded:[]};
 }
@@ -263,7 +266,7 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
       for (let page = 0; url && page < 100; page += 1) {
         const response = await fetchImpl(url, {headers:{'user-agent':'sceneworks-ci'}});
         assert(response.ok, `tree listing failed for ${key}: ${response.status}`);
-        for (const item of await response.json()) if (item.type === 'file') files.push({path:item.path, size:item.size});
+        for (const item of await response.json()) if (item.type === 'file') files.push({path:item.path, size:item.size, sha256:item.lfs?.oid});
         url = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
       }
       listings.set(key, files);
@@ -274,6 +277,11 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
   for (const row of plan.install) {
     const files = (await listing(row.repo, row.revision)).filter(file => row.files.some(pattern => globMatches(pattern, file.path)));
     for (const pattern of row.files) assert(files.some(file => globMatches(pattern, file.path)), `${row.repo}: nothing matches ${pattern}`);
+    if (row.expectedSha256) {
+      assert.equal(files.length, 1, 'a pinned digest identifies one artifact');
+      assert.equal(files[0].sha256, row.expectedSha256, 'publisher audio encoder digest differs from the compiled manifest');
+      assert.equal(files[0].size, row.expectedSizeBytes, 'publisher audio encoder size differs from the compiled manifest');
+    }
     install.push({...row, resolved:files.map(file => file.path), resolvedFiles:files, resolvedBytes:files.reduce((sum, file) => sum + (file.size ?? 0), 0)});
   }
   const tierRepo = plan.install.find(row => !row.coRequisite);

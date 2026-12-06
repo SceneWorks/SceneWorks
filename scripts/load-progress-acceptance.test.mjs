@@ -487,13 +487,18 @@ test('LTX catalog training selects one ignored test on the secondary Mac or guar
 
 test('LTX asset preflight selects the platform q4 base and exact audio encoder only', async () => {
   const video = (platform, repo) => ({repo,variant:'q4',platforms:[platform],revision:'a'.repeat(40),files:['distilled/q4/*','dev/q4/*']});
-  const audio = {repo:'SceneWorks/ltx-2.5-mlx',variant:'q4',componentId:'ltx25_clip_audio_encoder',coRequisite:true,required:'soft',platforms:['macos','windows'],revision:'b'.repeat(40),files:['dev/vae/ltx-2.5-audio-vae-bf16.safetensors']};
+  const audio = {repo:'SceneWorks/ltx-2.5-mlx',variant:'q4',componentId:'ltx25_clip_audio_encoder',coRequisite:true,required:'soft',platforms:['macos','windows'],revision:'b'.repeat(40),files:['dev/vae/ltx-2.5-audio-vae-bf16.safetensors'],expectedSha256:'c'.repeat(64),expectedSizeBytes:2048};
   const mac = video('macos','SceneWorks/ltx-2.5-mlx');
   const win = video('windows','SceneWorks/ltx-2.5-candle');
   const manifest = [{id:'ltx_2_5',downloads:[mac,win,audio,{...audio,componentId:'enhancer'}]}];
   assert.deepEqual((await ltxCatalogAssetPlan('darwin',manifest)).install.map(row => row.repo), [mac.repo,audio.repo]);
   const plan = await ltxCatalogAssetPlan('win32',manifest);
   assert.deepEqual(plan.install.map(row => [row.repo,row.revision,row.component]), [[win.repo,win.revision,null],[audio.repo,audio.revision,audio.componentId]]);
+  const metadata = (audioSha) => async (url) => ({ok:true,headers:{get:()=>null},json:async()=>url.includes(win.repo)
+    ? ['dev/q4/transformer.safetensors','distilled/q4/transformer.safetensors'].map(path => ({type:'file',path,size:1024}))
+    : [{type:'file',path:audio.files[0],size:audio.expectedSizeBytes,lfs:{oid:audioSha}}]});
+  assert.equal((await resolveInstallFiles(plan,metadata(audio.expectedSha256))).install[1].resolvedBytes, audio.expectedSizeBytes);
+  await assert.rejects(resolveInstallFiles(plan,metadata('d'.repeat(64))), /audio encoder digest differs/);
   await assert.rejects(ltxCatalogAssetPlan('win32',[{id:'ltx_2_5',downloads:[win]}]), /audio encoder required/);
 });
 
