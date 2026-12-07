@@ -8091,7 +8091,7 @@
       }
     },
     {
-      "id": "qwen_image_2_1_turbo:candle:bf16:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-c7d704ad8f171b58e07a",
+      "id": "qwen_image_2_1_turbo:candle:bf16:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-526e7769b05a9ab7b2c2",
       "modelQuantId": "qwen_image_2_1_turbo:candle:bf16",
       "modelId": "qwen_image_2_1_turbo",
       "modelFamily": "qwen-image-2-1",
@@ -8119,11 +8119,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-candle-evidence.json",
-        "sha256": "b6eeb8be364fb541817d20c1cd8b0923adf82dbed41079e027cf9f7931a5ca94",
-        "recordId": "imc-c7d704ad8f171b58e07a",
+        "path": "docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-candle-evidence.json",
+        "sha256": "a7962768949c6cef6a807fde4b82b2d2a10b56d72b5394acf4838438239c120e",
+        "recordId": "imc-526e7769b05a9ab7b2c2",
         "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-        "loaderClosureDigest": "1375273fecabd5d5561a2dd8a4bf5bc68d82d2a009d759d39ce2039c4475b098"
+        "loaderClosureDigest": "8e5064f392a7599ccebe01bfcd8e2eefefacf804c2464d1616757c937d6a9622"
       },
       "geometry": {
         "width": 2048,
@@ -8132,16 +8132,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 19260243968,
-        "denoise": 23353884672,
-        "decode": 40233861120
+        "conditioning": 19282264064,
+        "denoise": 19684917248,
+        "decode": 39920336896
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 19260243968,
-        "denoise": 23353884672,
-        "decode": 40233861120
+        "conditioning": 19282264064,
+        "denoise": 19684917248,
+        "decode": 39920336896
       },
-      "overallAllocatorEnvelopeBytes": 40233861120,
+      "overallAllocatorEnvelopeBytes": 39920336896,
       "componentBytes": {
         "conditioning": 11571597845,
         "transformer": 20571729503,
