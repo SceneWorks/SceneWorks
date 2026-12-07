@@ -12,7 +12,7 @@ const libraryAsset = (id, name) => ({
   id, projectId: "project-a", type: "image", displayName: name, status: {}, createdAt: "2026-10-24T00:00:00Z",
   file: { path: `assets/${id}.png`, mimeType: "image/png" },
 });
-const catalog = [libraryAsset("asset-a", "A.png"), libraryAsset("asset-c", "C.png")];
+const baseCatalog = [libraryAsset("asset-a", "A.png"), libraryAsset("asset-c", "C.png")];
 const dataset = {
   id: "dataset-a", name: "Mixed Set", version: 1, modality: "image",
   items: [
@@ -26,8 +26,10 @@ const dataset = {
 describe("dataset viewer navigation", () => {
   let container;
   let root;
+  let catalogReply;
 
   beforeEach(() => {
+    catalogReply = () => ({ cursor: "epoch.1", reset: true, assets: baseCatalog, removedIds: [] });
     global.IS_REACT_ACT_ENVIRONMENT = true;
     window.localStorage.clear();
     window.EventSource = FakeEventSource;
@@ -42,7 +44,7 @@ describe("dataset viewer navigation", () => {
       if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "t" });
       if (path.endsWith("/projects")) return response([{ id: "project-a", name: "Project A" }]);
       if (path.endsWith("/projects/project-a/assets")) {
-        return response({ cursor: "epoch.1", reset: true, assets: catalog, removedIds: [] });
+        return response(catalogReply(new URL(url).searchParams));
       }
       if (path.endsWith("/training/datasets/dataset-a")) return response(dataset);
       if (path.endsWith("/training/datasets")) {
@@ -129,5 +131,53 @@ const nav = (which) => {
     await act(async () => nav("next").click());
     expect(viewerTitle()).toBe("D.png");
     expect(nav("next")).toBeNull();
+  });
+
+  it("drops a library member purged while the viewer is open instead of resurrecting it", async () => {
+    await openDataset();
+    await openCard("dataset-item:dataset-a:owned-b");
+    expect(viewerTitle()).toBe("B.png");
+    expect(nav("next")).not.toBeNull();
+
+    // Another client purges C.png: the next catalog read reports it in removedIds.
+    catalogReply = () => ({ cursor: "epoch.2", reset: false, assets: [], removedIds: ["asset-c"] });
+    const job = { id: "job-1", type: "image_generate", projectId: "project-a", status: "completed", revision: 2,
+      createdAt: "2026-10-24T00:00:03Z", updatedAt: "2026-10-24T00:00:03Z", payload: {},
+      result: { assetIds: ["asset-x"], assets: [] } };
+    await act(async () => FakeEventSource.instances[0].listeners["job.updated"]({ data: JSON.stringify(job) }));
+    await settle();
+    await vi.waitFor(() => {
+      expect(global.fetch.mock.calls.some(([u]) => new URL(u).searchParams.get("since") === "epoch.1")).toBe(true);
+    });
+
+    // Next from B lands on dataset-owned D, not the purged C.
+    await act(async () => nav("next").click());
+    expect(viewerTitle()).toBe("D.png");
+    await act(async () => nav("previous").click());
+    expect(viewerTitle()).toBe("B.png");
+  });
+
+  it("visits a trashed library member the grid still shows, and opens it with arrows", async () => {
+    catalogReply = () => ({
+      cursor: "epoch.1", reset: true, removedIds: [],
+      assets: [baseCatalog[0], { ...baseCatalog[1], status: { trashed: true } }],
+    });
+    await openDataset();
+    expect(document.body.querySelectorAll(".training-caption-card")).toHaveLength(4);
+
+    await openCard("dataset-item:dataset-a:owned-b");
+    await act(async () => nav("next").click());
+    expect(viewerTitle()).toBe("C.png");
+    expect(nav("previous")).not.toBeNull();
+    expect(nav("next")).not.toBeNull();
+    await act(async () => nav("next").click());
+    expect(viewerTitle()).toBe("D.png");
+
+    // Opening the trashed member directly also shows its arrows.
+    await act(async () => document.body.querySelector('[role="dialog"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await openCard("asset-c");
+    expect(viewerTitle()).toBe("C.png");
+    expect(nav("previous")).not.toBeNull();
+    expect(nav("next")).not.toBeNull();
   });
 });
