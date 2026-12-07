@@ -2148,7 +2148,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b_kv:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-d0f4f5d27d14f0ffbffc",
+      "id": "flux2_klein_9b_kv:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-80cf0c08488c031b2328",
       "modelQuantId": "flux2_klein_9b_kv:candle:bf16",
       "modelId": "flux2_klein_9b_kv",
       "modelFamily": "flux2-klein",
@@ -2176,11 +2176,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-kv-bf16-candle-evidence.json",
-        "sha256": "b0154a60b2e6a749c8ab91d2a350b01bf6c7e8a1fce850fcc06f6a9ed9a5276a",
-        "recordId": "imc-d0f4f5d27d14f0ffbffc",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-evidence.json",
+        "sha256": "1d4ab84c770352f8cbf41c94f4d45762ef5161a8f2b7c4cc273d64d45576f5eb",
+        "recordId": "imc-80cf0c08488c031b2328",
         "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
-        "loaderClosureDigest": "a0a7abc22eddf0a4189389e3417461c145398187a219dd37dde15d2e792dff65"
+        "loaderClosureDigest": "87f9c181a9b965c15ebe8f57b875dfb96e560fb49cd2a197ef707a79c69a3f9e"
       },
       "geometry": {
         "width": 1024,
@@ -2189,16 +2189,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24725422080,
-        "denoise": 48012197888,
-        "decode": 57206112256
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24725422080,
-        "denoise": 48012197888,
-        "decode": 57206112256
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
-      "overallAllocatorEnvelopeBytes": 57206112256,
+      "overallAllocatorEnvelopeBytes": 51731496960,
       "componentBytes": {
         "conditioning": 16104294170,
         "transformer": 18160161510,
