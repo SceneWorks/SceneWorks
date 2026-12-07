@@ -12,6 +12,8 @@ import { FileDropzone } from "./FileDropzone.jsx";
 import { Modal } from "./Modal.jsx";
 import { useDatasetPicker } from "../hooks/useDatasetPicker.js";
 import { DatasetPickerControls } from "./DatasetPickerControls.jsx";
+import { useAppStaticOptional } from "../context/AppContext.js";
+import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 
 function indexAssets(assets) {
   const index = new Map();
@@ -264,6 +266,7 @@ export function ImageEditSourcePickerField({
       importAsset={importAsset}
       label={label}
       mediaKind="image"
+      reuseDatasetSources
       multiple={multiple}
       onChange={onChange}
       projectId={projectId}
@@ -323,19 +326,23 @@ export function MediaSourcePickerField({
   multiple = false,
   onChange,
   projectId,
+  reuseDatasetSources = false,
   showCharacters = true,
   value = "",
   values = [],
 }) {
   const [open, setOpen] = useState(false);
+  const app = useAppStaticOptional();
+  const sourceProjectId = projectId ?? app?.activeProject?.id;
+  const selectedIds = multiple ? values : value ? [value] : [];
+  const sourceAssets = useDatasetSourceAssets({ assets, assetIds: selectedIds, projectId: sourceProjectId, token: app?.token });
   const selectableAssets = useMemo(
     () =>
-      assets.filter((asset) =>
-        activeProjectMediaAsset(asset, projectId, mediaKind),
+      sourceAssets.filter((asset) =>
+        activeProjectMediaAsset(asset, sourceProjectId, mediaKind),
       ),
-    [assets, mediaKind, projectId],
+    [sourceAssets, mediaKind, sourceProjectId],
   );
-  const selectedIds = multiple ? values : value ? [value] : [];
   const selectableById = useMemo(() => indexAssets(selectableAssets), [selectableAssets]);
   const assetsById = useMemo(() => indexAssets(assets), [assets]);
   const selectedAssets = selectedIds
@@ -376,7 +383,8 @@ export function MediaSourcePickerField({
           multiple={multiple}
           onCancel={() => setOpen(false)}
           onConfirm={confirm}
-          projectId={projectId}
+          projectId={sourceProjectId}
+          reuseDatasetSources={reuseDatasetSources}
           showCharacters={showCharacters}
           title={label}
         />
@@ -407,6 +415,7 @@ export function MediaSourcePickerModal({
   onCancel,
   onConfirm,
   projectId,
+  reuseDatasetSources = false,
   showCharacters = true,
   title,
 }) {
@@ -466,13 +475,13 @@ export function MediaSourcePickerModal({
     () =>
       assets.filter(
         (asset) =>
-          !showCharacters || !characters.some((character) =>
+          !asset.datasetOwned && (!showCharacters || !characters.some((character) =>
             assetMatchesCharacter(asset, character.id, character, characterReferenceIds.get(character.id)),
-          ),
+          )),
       ),
     [assets, characters, characterReferenceIds, showCharacters],
   );
-  const allCharacterAssetCount = assets.length - nonCharacterAssets.length;
+  const allCharacterAssetCount = assets.filter((asset) => !asset.datasetOwned).length - nonCharacterAssets.length;
   const datasetAssets = useMemo(
     () => datasetPicker.datasetAssets.filter((asset) => assetMatchesMediaKind(asset, mediaKind) && !asset.status?.trashed && !asset.status?.rejected),
     [datasetPicker.datasetAssets, mediaKind],
@@ -544,7 +553,7 @@ export function MediaSourcePickerModal({
     setPreparing(true);
     setUploadError("");
     try {
-      onConfirm(await datasetPicker.resolveSelection(ids));
+      onConfirm(await datasetPicker.resolveSelection(ids, { reuseSources: reuseDatasetSources }));
     } catch (error) {
       if (error.name !== "AbortError") setUploadError(error.message ?? "Could not use the dataset selection.");
     } finally {

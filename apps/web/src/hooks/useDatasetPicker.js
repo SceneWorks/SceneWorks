@@ -14,7 +14,7 @@ export function useDatasetPicker(options) {
     datasetAssets: state?.datasetAssets ?? EMPTY,
     emptyLabel: state?.emptyLabel ?? "Loading dataset assets…",
     readSelection: (ids) => sourceRef.current.readSelection(ids),
-    resolveSelection: (ids) => sourceRef.current.resolveSelection(ids),
+    resolveSelection: (ids, options) => sourceRef.current.resolveSelection(ids, options),
     source: { options, requested, sourceRef, onState: setState },
   };
 }

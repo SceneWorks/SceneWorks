@@ -162,6 +162,7 @@ import { usePidState, useStrictControlState } from "./imageStudio/useImageContro
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
+import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
@@ -783,7 +784,7 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
-  const editImageAssets = useMemo(
+  const catalogEditImageAssets = useMemo(
     () =>
       assets.filter(
         (asset) =>
@@ -794,6 +795,12 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
+  const editImageAssets = useDatasetSourceAssets({
+    assets: catalogEditImageAssets,
+    assetIds: [...referenceAssetIds, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId, referenceAssetId],
+    projectId: activeProject?.id,
+    token,
+  });
   const selectedAssetEditableSourceId = useMemo(
     () =>
       selectedAsset?.id && editImageAssets.some((asset) => asset.id === selectedAsset.id)
@@ -2233,7 +2240,7 @@ export function ImageStudio() {
     enabled: mode === "text_to_image" && supportsImg2img,
     assetId: img2imgReferenceAssetId,
     projectId: activeProject?.id,
-    assets,
+    assets: editImageAssets,
   });
   const flux3LayoutAvailable = isFlux3ImageModel(selectedModel) && !datasetBatchMode;
   const layoutAssetIds = orderedLayoutAssetIds(jobReferences);
