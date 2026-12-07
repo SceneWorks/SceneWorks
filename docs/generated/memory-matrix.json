@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:5adfffdc861e58eb2bf2521a9ea6d5d23052870a985ed45c89b0297193271501",
+    "sceneWorksRevision": "source-tree:2d79b62b99038408ea40a3358482c98bef115f58d3c093e947ae70137d6201bf",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "07ede4669e0e3e67aaa91a8504f90ac9e81b0b5fb264c8f8b10f1003ee0e7887"
+        "sha256": "a14c3cdaf4088c1782be828dc896acb62a1a0a7d41a2f2241ecccd25b3988b73"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
