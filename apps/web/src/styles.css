@@ -13746,6 +13746,30 @@ input.dataset-name-input.boxed:focus {
   background: var(--surface);
 }
 
+/* A large set mounts only the rows in view (like .training-caption-window); the header and the
+   coverage row stay pinned above them. --dataset-extras-head is the measured header height. */
+.dataset-extras-scroll.windowed {
+  overflow: auto;
+  max-height: min(72vh, 900px);
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+
+.dataset-extras-scroll.windowed thead th,
+.dataset-extras-scroll.windowed .dataset-extras-coverage > * {
+  position: sticky;
+  z-index: 1;
+}
+
+.dataset-extras-scroll.windowed thead th {
+  top: 0;
+  z-index: 2;
+}
+
+.dataset-extras-scroll.windowed .dataset-extras-coverage > * {
+  top: var(--dataset-extras-head, 37px);
+}
+
 .dataset-extras-table {
   width: 100%;
   border-collapse: collapse;

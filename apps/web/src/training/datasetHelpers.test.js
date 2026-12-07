@@ -14,6 +14,8 @@ import {
   datasetSaveValidation,
   duplicateFilenameAssetIds,
   editPairDatasetIssues,
+  isDatasetItemExtrasMerge,
+  mergeDatasetItemExtras,
   preserveUneditedDatasetCaptions,
   referenceDraftsDiffer,
   referenceDraftsFromDataset,
@@ -524,5 +526,35 @@ describe("dataset source files", () => {
     expect(first.id).not.toBe(second.id);
     expect(first).toMatchObject({ datasetOwned: true, projectId: "p", displayName: "Cropped", file: { path: "training/datasets/first/images/cropped.png" } });
     expect(datasetPickerAssets({ id: "legacy", items: [{ assetId: "original" }, { assetId: "missing" }] }, "p", [original])).toEqual([original]);
+  });
+});
+
+// SW-7468 review: an immediate per-item extras answer changes only that item's extras and the version.
+describe("mergeDatasetItemExtras", () => {
+  const current = {
+    id: "ds", version: 3, name: "Set",
+    items: [
+      { id: "a", caption: { text: "a" }, ltxPreparedBundlePath: "prepared/a.safetensors", ltxPreparedBundleSize: 9 },
+      { id: "b", caption: { text: "b" } },
+    ],
+  };
+  it("folds in that item's extras fields and the version, leaving everything else", () => {
+    const answered = {
+      id: "ds", version: 5, name: "Renamed on server",
+      items: [{ id: "a", caption: { text: "server" }, irisDepth: { path: "sidecars/a.depth.npy" } }, { id: "b", caption: { text: "server b" } }],
+    };
+    const merged = mergeDatasetItemExtras(current, answered, "a");
+    expect(merged).toEqual({
+      id: "ds", version: 5, name: "Set",
+      items: [{ id: "a", caption: { text: "a" }, irisDepth: { path: "sidecars/a.depth.npy" } }, current.items[1]],
+    });
+    expect(merged.items[1]).toBe(current.items[1]);
+    expect(isDatasetItemExtrasMerge(merged)).toBe(true);
+    expect(isDatasetItemExtrasMerge(current)).toBe(false);
+  });
+  it("ignores an answer for another dataset or an item the editor no longer has", () => {
+    expect(mergeDatasetItemExtras(current, { id: "other", version: 9, items: [{ id: "a" }] }, "a")).toBe(current);
+    expect(mergeDatasetItemExtras(current, { id: "ds", version: 9, items: [{ id: "z" }] }, "z")).toBe(current);
+    expect(mergeDatasetItemExtras(null, { id: "ds", items: [] }, "a")).toBeNull();
   });
 });

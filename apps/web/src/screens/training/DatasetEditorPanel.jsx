@@ -36,6 +36,9 @@ import {
   subjectMaskUrl,
 } from "../../training/subjectMasks.js";
 
+// SW-7468: the results zone's tabs, in order: the image grid, then Training extras.
+const RESULTS_TABS = ["grid", "extras"];
+
 // Character kinds arrive lowercase ("person" / "style" / "object"); the chip shows them capitalized.
 function characterKindLabel(type) {
   return type ? type.charAt(0).toUpperCase() + type.slice(1) : "";
@@ -173,6 +176,7 @@ export function DatasetEditorPanel({
   // running and the turned-on columns stay on while the user looks at the grid.
   const [resultsTab, setResultsTab] = React.useState("grid");
   const [extrasVisitedFor, setExtrasVisitedFor] = React.useState(null);
+  const resultsTabRefs = React.useRef({});
   // Subject masks (sc-2126): the overlay toggle. Replacement uploads live in the Training extras tab.
   const { projectId: maskProjectId, report: maskReport, onGenerateMasks, onUploadMask, onRemoveMask } = maskSession;
   const [showMaskOverlay, setShowMaskOverlay] = React.useState(false);
@@ -272,6 +276,27 @@ export function DatasetEditorPanel({
   const recaptionFlaggedIds = React.useMemo(() => captionAlignmentFlaggedItemIds(readiness), [readiness]);
   const doctorKey = activeDataset?.id ?? "draft";
   const doctorExpanded = doctorExpandedFor === doctorKey;
+  // The results tabs follow the WAI-ARIA tabs pattern, like the Character Studio tablist: one tab
+  // in the Tab order, arrows wrap, Home/End jump to the ends, and selection follows focus. A tab
+  // names its panel only while that panel is mounted.
+  const resultsPanelMounted = { grid: resultsTab === "grid", extras: resultsTab === "extras" || extrasVisitedFor === doctorKey };
+  function selectResultsTab(id) {
+    setResultsTab(id);
+    if (id === "extras") setExtrasVisitedFor(doctorKey);
+  }
+  function onResultsTabKeyDown(event) {
+    const index = RESULTS_TABS.indexOf(resultsTab);
+    const next = {
+      ArrowRight: (index + 1) % RESULTS_TABS.length,
+      ArrowLeft: (index - 1 + RESULTS_TABS.length) % RESULTS_TABS.length,
+      Home: 0,
+      End: RESULTS_TABS.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectResultsTab(RESULTS_TABS[next]);
+    resultsTabRefs.current[RESULTS_TABS[next]]?.focus();
+  }
 
   // SW-7466: the large viewer opens in dataset mode, bound to this dataset's live drafts and actions.
   const previewController = useDatasetPreviewController(activeDataset, savedDraft);
@@ -637,16 +662,16 @@ export function DatasetEditorPanel({
               ["extras", "Training extras"],
             ].map(([id, label]) => (
               <button
-                aria-controls={`dataset-results-${id}`}
+                aria-controls={resultsPanelMounted[id] ? `dataset-results-${id}` : undefined}
                 aria-selected={resultsTab === id}
                 className={resultsTab === id ? "active" : ""}
                 id={`dataset-results-tab-${id}`}
                 key={id}
-                onClick={() => {
-                  setResultsTab(id);
-                  if (id === "extras") setExtrasVisitedFor(doctorKey);
-                }}
+                onClick={() => selectResultsTab(id)}
+                onKeyDown={onResultsTabKeyDown}
+                ref={(node) => { resultsTabRefs.current[id] = node; }}
                 role="tab"
+                tabIndex={resultsTab === id ? 0 : -1}
                 type="button"
               >
                 {label}

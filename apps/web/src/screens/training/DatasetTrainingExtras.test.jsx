@@ -252,6 +252,87 @@ describe("DatasetTrainingExtras (SW-7468)", () => {
     expect(remove("Remove subject mask of two.png")).not.toBeNull();
   });
 
+  it("keeps a column shown when its last extra is removed and focuses that cell's Attach button", async () => {
+    // The parent applies what each API call answers, as TrainingStudio does.
+    function Harness({ initial, ...rest }) {
+      const [saved, setSaved] = React.useState(initial);
+      const [holdoutById, setHoldoutById] = React.useState({});
+      const byId = (asset) => savedItemBySelection.get(asset.id).id;
+      // Stable, like TrainingStudio's: a new Iris handler means a new dataset and ends the batch.
+      const { onIrisSidecar } = rest;
+      const irisSidecar = React.useCallback(async (item, kind, file) => {
+        await onIrisSidecar(item, kind, file);
+        setSaved((current) => current.map((entry) => (entry.id === item.id ? { ...entry, irisDepth: undefined } : entry)));
+      }, [onIrisSidecar]);
+      return (
+        <DatasetTrainingExtras
+          {...rest}
+          holdoutById={holdoutById}
+          onIrisSidecar={irisSidecar}
+          onRemovePreparedBundle={async (asset) => {
+            await rest.onRemovePreparedBundle(asset);
+            setSaved((current) => current.map((entry) => (entry.id === byId(asset) ? { ...entry, ltxPreparedBundlePath: undefined } : entry)));
+          }}
+          onToggleHoldout={(id, on) => setHoldoutById((current) => ({ ...current, [id]: on }))}
+          savedItemBySelection={new Map([["asset-1", saved[0]], ["asset-2", saved[1]]])}
+        />
+      );
+    }
+    const initial = [
+      { ...items[0], split: "holdout" },
+      { ...items[1], ltxPreparedBundlePath: "prepared/i2.safetensors" },
+    ];
+    const value = props({ onRemovePreparedBundle: vi.fn().mockResolvedValue({}) });
+    await act(async () => root.render(<Harness initial={initial} {...value} key="first" />));
+    const all = ["Image", "Holdout", "Depth map", "LTX prepared bundle"];
+    expect(headers()).toEqual(all);
+
+    await act(async () => container.querySelector('button[aria-label="Remove LTX prepared bundle of two.png"]').click());
+    expect(headers()).toEqual(all);
+    expect(document.activeElement).toBe(container.querySelector('button[aria-label="Upload LTX prepared bundle for two.png"]'));
+    expect(document.activeElement.className).toBe("dataset-extras-attach");
+
+    await act(async () => container.querySelector('button[aria-label="Remove depth map of one.png"]').click());
+    expect(headers()).toEqual(all);
+    expect(document.activeElement.textContent).toBe("Attach…");
+    expect(document.activeElement.closest("td").dataset.extrasCell).toBe("asset-1:depth");
+
+    // Clearing the last holdout keeps the column (and its checkbox) where it was.
+    await act(async () => container.querySelector('input[aria-label="Holdout for one.png"]').click());
+    expect(headers()).toEqual(all);
+    // A column with nothing in it can still be turned off by hand.
+    await act(async () => toggle("LTX prepared bundle").click());
+    expect(headers()).toEqual(["Image", "Holdout", "Depth map"]);
+
+    // A fresh mount shows only the columns some item has.
+    await act(async () => root.render(<Harness initial={[items[0], items[1]]} {...value} key="second" />));
+    expect(headers()).toEqual(["Image", "Depth map"]);
+  });
+
+  it("labels a running removal Removing… and an upload Uploading…", async () => {
+    let finish;
+    const value = props({
+      savedItemBySelection: new Map([["asset-1", { ...items[0], ltxPreparedBundlePath: "prepared/i1.safetensors" }], ["asset-2", items[1]]]),
+      onRemovePreparedBundle: vi.fn(() => new Promise((resolve) => { finish = resolve; })),
+      onUploadPreparedBundle: vi.fn(() => new Promise(() => {})),
+    });
+    await render(value);
+    const cell = (name) => container.querySelector(`button[aria-label="Remove LTX prepared bundle of ${name}"], button[aria-label="Upload LTX prepared bundle for ${name}"]`).closest("td");
+    await act(async () => container.querySelector('button[aria-label="Remove LTX prepared bundle of one.png"]').click());
+    expect(cell("one.png").textContent).toContain("Removing…");
+    expect(cell("one.png").textContent).not.toContain("Uploading…");
+    await pick(input("Upload LTX prepared bundle for two.png"), [{ name: "b.safetensors" }]);
+    expect(cell("two.png").textContent).toContain("Uploading…");
+    await act(async () => finish({}));
+    expect(cell("one.png").textContent).not.toContain("Removing…");
+  });
+
+  it("gives coverage cells no label of their own: the column headers name them", async () => {
+    await render(props());
+    const coverage = container.querySelector(".dataset-extras-coverage");
+    expect([...coverage.querySelectorAll("td")].some((cell) => cell.hasAttribute("aria-label"))).toBe(false);
+  });
+
   it("shows a removal's error in its own cell and waits for a save", async () => {
     const saved = [{ ...items[0], ltxPreparedBundlePath: "prepared/i1.safetensors" }, items[1]];
     const draft = { id: "asset-3", type: "image", displayName: "three.png", file: { path: "three.png" } };

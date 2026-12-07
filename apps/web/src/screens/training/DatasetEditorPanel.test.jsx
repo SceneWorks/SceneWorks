@@ -1109,6 +1109,43 @@ describe("DatasetEditorPanel image card and Training extras tab (SW-7468)", () =
     expect(props.captionSession.onToggleHoldout).toHaveBeenCalledWith("asset-b", true);
   });
 
+  it("moves between the results tabs with the arrow keys, Home and End, and names only mounted panels", async () => {
+    await render(populated());
+    const key = (node, name) => act(async () => {
+      node.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    });
+    const grid = tab("Images & captions");
+    const extras = tab("Training extras");
+    expect([grid.tabIndex, extras.tabIndex]).toEqual([0, -1]);
+    // The extras panel is not mounted yet, so its tab names no panel.
+    expect(grid.getAttribute("aria-controls")).toBe("dataset-results-grid");
+    expect(extras.hasAttribute("aria-controls")).toBe(false);
+    expect(document.getElementById(grid.getAttribute("aria-controls"))).not.toBeNull();
+
+    grid.focus();
+    await key(grid, "ArrowRight");
+    expect(extras.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(extras);
+    expect([grid.tabIndex, extras.tabIndex]).toEqual([-1, 0]);
+    // The grid panel unmounts; the extras panel stays mounted once visited.
+    expect(grid.hasAttribute("aria-controls")).toBe(false);
+    expect(document.getElementById(extras.getAttribute("aria-controls"))).not.toBeNull();
+
+    await key(extras, "ArrowRight"); // wraps
+    expect(document.activeElement).toBe(grid);
+    expect(grid.getAttribute("aria-selected")).toBe("true");
+    for (const id of [grid.getAttribute("aria-controls"), extras.getAttribute("aria-controls")]) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+    await key(grid, "ArrowLeft"); // wraps back
+    expect(document.activeElement).toBe(extras);
+    await key(extras, "Home");
+    expect(document.activeElement).toBe(grid);
+    await key(grid, "End");
+    expect(document.activeElement).toBe(extras);
+    expect(extras.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("keeps a bulk attach running and the turned-on columns on while the user looks at the grid", async () => {
     const props = populated();
     const pending = [];

@@ -295,6 +295,44 @@ export function datasetPayload({
   };
 }
 
+// SW-7468: the item fields the immediate per-item extras actions change on the server — the LTX
+// prepared bundle (upload / remove) and the Iris depth and restoration sidecars (attach / remove).
+const ITEM_EXTRA_FIELDS = [
+  "ltxPreparedBundlePath", "ltxPreparedBundleSize", "ltxPreparedBundleSha256", "irisDepth", "irisDegradedImage",
+];
+const itemExtrasMerges = new WeakSet();
+
+// The dataset an immediate per-item extras action answered, folded into the editor's dataset: only
+// that item's extras fields and the dataset version/updatedAt change, so unsaved caption, selection
+// and reference drafts survive, and the next save neither brings a removed extra back nor carries an
+// old version. An answer for another dataset (or an item it no longer has) leaves `current` as is.
+export function mergeDatasetItemExtras(current, answered, itemId) {
+  if (!current || !answered || current.id !== answered.id) return current;
+  const source = (answered.items ?? []).find((item) => item.id === itemId);
+  if (!source || !(current.items ?? []).some((item) => item.id === itemId)) return current;
+  const merged = {
+    ...current,
+    version: answered.version ?? current.version,
+    updatedAt: answered.updatedAt ?? current.updatedAt,
+    items: current.items.map((item) => {
+      if (item.id !== itemId) return item;
+      const next = { ...item };
+      for (const field of ITEM_EXTRA_FIELDS) {
+        if (field in source) next[field] = source[field];
+        else delete next[field];
+      }
+      return next;
+    }),
+  };
+  itemExtrasMerges.add(merged);
+  return merged;
+}
+
+// Whether `dataset` came from `mergeDatasetItemExtras` — the editor keeps its drafts for it.
+export function isDatasetItemExtrasMerge(dataset) {
+  return Boolean(dataset) && itemExtrasMerges.has(dataset);
+}
+
 // Keep background caption results when saving an unrelated edit from a stale editor.
 // Explicit local caption edits (including clearing a caption) still take precedence.
 export function preserveUneditedDatasetCaptions(payload, baseline) {

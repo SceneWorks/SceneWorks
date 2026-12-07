@@ -38,6 +38,8 @@ import {
   datasetReferenceAssets,
   datasetReferenceCap,
   imageAssetName,
+  isDatasetItemExtrasMerge,
+  mergeDatasetItemExtras,
   preserveUneditedDatasetCaptions,
   normalizeDatasetAssetIds,
   referenceDraftsFromDataset,
@@ -1181,6 +1183,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }, [datasetLibraryMode, studioLaunch?.id]);
 
   useEffect(() => {
+    // An immediate per-item extras action (LTX bundle, Iris sidecar) folds only that item's extras
+    // into the dataset: the unsaved drafts stay (SW-7468).
+    if (isDatasetItemExtrasMerge(activeDataset)) return;
     const datasetTriggerPhrase = triggerPhraseFromText(activeDataset?.name);
     // Seed caption drafts from the (re)loaded dataset; switching datasets or
     // saving (which swaps activeDataset) resets edits to the persisted state.
@@ -2097,16 +2102,17 @@ export function TrainingStudio({ mode = "training" } = {}) {
     if (!activeDataset?.id || !itemId || typeof uploadLtxPreparedBundle !== "function") {
       throw new Error("Save this dataset item before uploading its prepared bundle.");
     }
+    const owner = committedSidecarContext.current?.owner;
     setDatasetError("");
     setDatasetMessage("");
     try {
       const dataset = await uploadLtxPreparedBundle(activeDataset.id, itemId, file);
-      setActiveDataset(dataset);
-      setSelectedAssetIds(normalizeDatasetAssetIds(dataset, assets));
-      setDatasetMessage(`Prepared LTX bundle attached to ${member.displayName ?? imageAssetName(member)}.`);
+      if (applyItemExtrasAnswer(owner, dataset, itemId)) {
+        setDatasetMessage(`Prepared LTX bundle attached to ${member.displayName ?? imageAssetName(member)}.`);
+      }
       return dataset;
     } catch (error) {
-      setDatasetError(error.message);
+      if (isActiveDatasetOwner(owner)) setDatasetError(error.message);
       throw error;
     }
   }
@@ -2117,16 +2123,17 @@ export function TrainingStudio({ mode = "training" } = {}) {
     if (!activeDataset?.id || !itemId || typeof removeLtxPreparedBundle !== "function") {
       throw new Error("Save this dataset item before removing its prepared bundle.");
     }
+    const owner = committedSidecarContext.current?.owner;
     setDatasetError("");
     setDatasetMessage("");
     try {
       const dataset = await removeLtxPreparedBundle(activeDataset.id, itemId);
-      setActiveDataset(dataset);
-      setSelectedAssetIds(normalizeDatasetAssetIds(dataset, assets));
-      setDatasetMessage(`Prepared LTX bundle removed from ${member.displayName ?? imageAssetName(member)}.`);
+      if (applyItemExtrasAnswer(owner, dataset, itemId)) {
+        setDatasetMessage(`Prepared LTX bundle removed from ${member.displayName ?? imageAssetName(member)}.`);
+      }
       return dataset;
     } catch (error) {
-      setDatasetError(error.message);
+      if (isActiveDatasetOwner(owner)) setDatasetError(error.message);
       throw error;
     }
   }
@@ -2137,20 +2144,30 @@ export function TrainingStudio({ mode = "training" } = {}) {
     [activeProject?.id, activeDataset?.id, token]);
   const committedSidecarContext = useRef(null);
   useInsertionEffect(() => {
-    committedSidecarContext.current = { owner: sidecarOwner, assets };
+    committedSidecarContext.current = { owner: sidecarOwner };
     return () => { committedSidecarContext.current = null; };
-  }, [sidecarOwner, assets]);
+  }, [sidecarOwner]);
+  // An immediate per-item extras answer (LTX bundle, Iris sidecar) applies only while the dataset it
+  // was sent for is still the one open, and then only that item's extras and the dataset version
+  // change (SW-7468): unsaved captions, added/removed images and references stay as they are.
+  const isActiveDatasetOwner = useCallback((owner) => {
+    const current = committedSidecarContext.current?.owner;
+    return Boolean(owner && current && current.projectId === owner.projectId && current.datasetId === owner.datasetId);
+  }, []);
+  const applyItemExtrasAnswer = useCallback((owner, dataset, itemId) => {
+    if (!isActiveDatasetOwner(owner)) return false;
+    setActiveDataset((current) => mergeDatasetItemExtras(current, dataset, itemId));
+    return true;
+  }, [isActiveDatasetOwner, setActiveDataset]);
   const irisSidecar = useCallback(async (item, kind, file, fields) => {
     if (committedSidecarContext.current?.owner !== sidecarOwner) throw new Error("Dataset changed.");
     const dataset = await irisItemSidecar(
       { projectId: sidecarOwner.projectId, datasetId: sidecarOwner.datasetId, itemId: item.id, kind, file, fields },
       { token: sidecarOwner.token },
     );
-    if (committedSidecarContext.current?.owner !== sidecarOwner) return dataset;
-    setActiveDataset(dataset);
-    setSelectedAssetIds(normalizeDatasetAssetIds(dataset, committedSidecarContext.current.assets));
+    applyItemExtrasAnswer(sidecarOwner, dataset, item.id);
     return dataset;
-  }, [sidecarOwner, setActiveDataset, setSelectedAssetIds]);
+  }, [sidecarOwner, applyItemExtrasAnswer]);
 
   async function importParquetDataset(settings) {
     setDatasetError("");
