@@ -12676,6 +12676,166 @@ input.dataset-name-input.boxed:focus {
   max-height: 100%;
 }
 
+/* Dataset mode (SW-7466): the item panel on the right, the scope's thumbnail strip under the
+   stage, and the file name + "N of M" counter in the top bar. */
+.preview-modal.is-dataset {
+  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "top top"
+    "stage panel"
+    "strip panel"
+    "footer panel";
+  width: min(1480px, calc(100vw - 48px));
+}
+
+.preview-modal.is-dataset > .preview-modal-topbar { grid-area: top; }
+.preview-modal.is-dataset > .preview-modal-stage { grid-area: stage; }
+.preview-modal.is-dataset > .preview-dataset-strip { grid-area: strip; }
+.preview-modal.is-dataset > footer { grid-area: footer; }
+.preview-modal.is-dataset > .preview-dataset-panel { grid-area: panel; }
+
+.preview-modal.is-dataset.is-fullscreen {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  grid-template-areas: "stage";
+}
+
+.preview-modal.is-dataset.is-fullscreen > .preview-dataset-strip,
+.preview-modal.is-dataset.is-fullscreen > .preview-dataset-panel {
+  display: none;
+}
+
+.preview-dataset-meta {
+  flex: 1 1 auto;
+  max-height: none;
+}
+
+.preview-dataset-meta strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.preview-dataset-meta span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.preview-dataset-keys {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.preview-dataset-strip {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px;
+  overflow-x: auto;
+}
+
+.preview-dataset-strip button {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.preview-dataset-strip button.current {
+  border-color: var(--accent);
+}
+
+.preview-modal .preview-dataset-strip img,
+.preview-modal .preview-dataset-strip video {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.preview-dataset-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding-left: 16px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.preview-dataset-caption-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preview-dataset-caption-head .eyebrow {
+  margin: 0;
+}
+
+.preview-dataset-caption {
+  width: 100%;
+  min-height: 120px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.preview-dataset-panel .dataset-doctor-flags li.tone-warn {
+  background: var(--warn-soft);
+}
+
+.preview-dataset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.preview-dataset-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preview-dataset-recaption {
+  border: 1px solid var(--ai);
+  background: var(--ai);
+  color: var(--ai-fg);
+}
+
+.preview-dataset-recaption:hover:not(:disabled) {
+  background: var(--ai-strong);
+}
+
+.preview-dataset-recaption:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.preview-dataset-footnote {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
 /* Auto-fading "Press Esc to exit" hint shown on entering fullscreen. */
 .preview-fullscreen-hint {
   position: absolute;

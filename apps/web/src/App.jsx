@@ -361,18 +361,23 @@ export function App() {
   // Which way the user last scrolled in the fullscreen preview, so discarding an
   // asset advances in that same direction.
   const previewDirectionRef = useRef("next");
+  // SW-7466: the dataset editor's preview controller (training/datasetPreviewController.js) when
+  // the viewer was opened from a dataset, which puts it in dataset mode. Prev/next keep it.
+  const [previewDataset, setPreviewDataset] = useState();
+  const closePreview = useCallback(() => {
+    setPreviewScopeIds(null);
+    setPreviewScopeSnapshot(null);
+    setPreviewDataset();
+    setPreviewAsset(null);
+  }, []);
   // Open the fullscreen preview bound to the collection it was launched from.
   // `scopeAssets` is the exact list the calling gallery rendered (folded or not);
   // we snapshot its ids so navigation tracks the live asset state but never
   // wanders outside that collection. Passing no scope clears it (global nav).
   // sc-4194: useCallback so the context-exposed setPreviewAsset identity is stable.
-  const openPreview = useCallback((asset, scopeAssets) => {
-    if (!asset) {
-      setPreviewScopeIds(null);
-      setPreviewScopeSnapshot(null);
-      setPreviewAsset(null);
-      return;
-    }
+  const openPreview = useCallback((asset, scopeAssets, datasetController) => {
+    if (!asset) return closePreview();
+    setPreviewDataset(datasetController);
     const fallback = new Map();
     if (Array.isArray(scopeAssets)) {
       for (const item of scopeAssets) {
@@ -388,12 +393,7 @@ export function App() {
         : null,
     );
     setPreviewAsset(asset);
-  }, []);
-  const closePreview = useCallback(() => {
-    setPreviewScopeIds(null);
-    setPreviewScopeSnapshot(null);
-    setPreviewAsset(null);
-  }, []);
+  }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
@@ -1028,9 +1028,11 @@ export function App() {
   );
   foldedPreviewAssetsRef.current = foldedPreviewAssets;
   catalogAssetIdsRef.current = useMemo(() => new Set(assets.map((asset) => asset.id)), [assets]);
+  // SW-7466: dataset mode never folds — the viewer shows the exact member asked for, so an original
+  // whose upscale is in the catalog stays the original.
   const previewedAsset = useMemo(
-    () => (previewAsset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : null),
-    [foldedPreviewAssets, previewAsset],
+    () => (previewAsset && !previewDataset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : previewAsset),
+    [foldedPreviewAssets, previewAsset, previewDataset],
   );
   // The catalog holds summary listings; the asset open in the detail panel or the fullscreen
   // viewer is upgraded in place to its full envelope (recipe, generation set, adapter settings).
@@ -2177,6 +2179,7 @@ export function App() {
       {previewedAsset ? (
         <FullscreenPreview
           asset={previewedAsset}
+          dataset={previewDataset}
           deleteAsset={deletePreviewAsset}
           nextAsset={previewNavigation.next}
           onClose={closePreview}

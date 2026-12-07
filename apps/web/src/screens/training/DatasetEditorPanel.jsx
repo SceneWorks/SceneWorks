@@ -25,6 +25,7 @@ import { DatasetMoveDialog, DatasetRenameFilesDialog } from "./DatasetPanelDialo
 import { DatasetCaptionCard } from "./DatasetCaptionCard.jsx";
 import { DatasetCaptionWindow } from "./DatasetCaptionWindow.jsx";
 import { useLatestHandlers } from "../../training/useLatestHandlers.js";
+import { useDatasetPreviewController, usePublishDatasetPreview } from "../../training/datasetPreviewController.js";
 import {
   datasetItemCount, datasetItemSelectionKey, duplicateFilenameAssetIds, imageAssetName,
 } from "../../training/datasetHelpers.js";
@@ -116,7 +117,7 @@ export function DatasetEditorPanel({
     applyOrderedNames, setCaptionDialog, health, canSave, saveValidity, saveDataset,
     savingDataset, unavailableAssetIds, removeUnavailableAsset,
     onImportParquet, onDeleteDataset, deletingDataset,
-    onMoveDataset, movingDataset = false, destinationWorkspaces = [],
+    onMoveDataset, movingDataset = false, destinationWorkspaces = [], savedDraft,
   } = datasetSession;
   const {
     captionDraftById, namedCaptionsById = {}, holdoutById = {}, onToggleHoldout, onPreview, updateCaption, captioning, addDialogOpen,
@@ -292,8 +293,10 @@ export function DatasetEditorPanel({
     }
   }
 
+  // SW-7466: the large viewer opens in dataset mode, bound to this dataset's live drafts and actions.
+  const previewController = useDatasetPreviewController(activeDataset, savedDraft);
   const cardHandlers = useLatestHandlers({
-    preview: (asset) => onPreview(asset, visibleAssets),
+    preview: (asset) => onPreview(asset, visibleAssets, previewController.open(visibleAssets)),
     toggleItemAck: onToggleItemAck,
     pickReferences: setReferencePickerFor,
     setItemReferences,
@@ -304,6 +307,22 @@ export function DatasetEditorPanel({
     removeAsset: removeUnavailableAsset,
     recaption: (asset) => setCaptionDialog({ type: "item", member: asset }),
   });
+  const previewState = React.useMemo(() => ({
+    datasetName: draftName.trim() || activeDataset?.name || "Untitled dataset",
+    filterLabel: healthTiles.find((tile) => tile.id === visibleFilter)?.label ?? "All",
+    video,
+    memberById: new Map(memberAssets.map((asset) => [asset.id, asset])),
+    captionDraftById,
+    readinessByKey,
+    holdoutById,
+    savedItemBySelection,
+    canToggleHoldout,
+    canToggleItemAck: typeof onToggleItemAck === "function",
+    captioning,
+    handlers: cardHandlers,
+  }), [draftName, activeDataset?.name, healthTiles, visibleFilter, video, memberAssets, captionDraftById, readinessByKey,
+    holdoutById, savedItemBySelection, canToggleHoldout, onToggleItemAck, captioning, cardHandlers]);
+  usePublishDatasetPreview(previewController, previewState);
 
   // Save state (sc-11970): unsaved changes pair the "Unsaved changes" pill with a Discard
   // action that reverts the draft to the last saved state. A saved, clean dataset reads
