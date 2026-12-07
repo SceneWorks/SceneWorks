@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:90efd1b58a19a729192669b41b2a5113bd9c65c4b26c042cc9f2285891e34c5b",
+    "sceneWorksRevision": "source-tree:28e4ee819a29b9634723ce8fba8a793f8b18da0a12ad4f0137967f07373a139e",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1899edb7960d4826d2dbee1b7cbde539e4fd79e045c2e5a2859895d0897f78ac"
+        "sha256": "c4c0772609a55468e40dcaabb82a6163bd8d69a8e532c9323e10adf370dfa5ec"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "b148e0821a6e9c408db06df5cb6d7ce1e25ba506ec8ab2fbd008dc7b705c0a0a"
+        "sha256": "d2f9d1b733b2f456b900d5f92d7c9fc470649809e561c7cf564f7b06222adfc4"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 201,
+    "staleAnchors": 200,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5134,7 +5134,7 @@
       "cells": 7
     },
     {
-      "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+      "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
       "modelId": "flux_schnell",
       "backend": "mlx",
       "tier": "q4",
@@ -5146,8 +5146,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux-schnell-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux-schnell-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 7
     },
@@ -30276,10 +30276,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30297,7 +30297,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -30326,10 +30326,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30347,7 +30347,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -30391,10 +30391,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30412,7 +30412,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -30452,10 +30452,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30473,7 +30473,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -30525,10 +30525,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30546,7 +30546,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -30575,10 +30575,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30596,7 +30596,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -30625,10 +30625,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
+        "id": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30646,7 +30646,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549"
           }
         ]
       }
@@ -236569,8 +236569,8 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-8a1006d1b43235a357b1",
-      "residentPeakBytes": 24894680608,
+      "residentAnchorId": "flux_schnell:mlx:q4:base:base:flux1-schnell-q4-mlx-shared-ladder-v1:imc-b374dce1b0f321a7c549",
+      "residentPeakBytes": 24962240090,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,
