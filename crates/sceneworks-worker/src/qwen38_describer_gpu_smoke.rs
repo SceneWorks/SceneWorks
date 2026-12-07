@@ -1172,110 +1172,214 @@ impl CompareRun {
     }
 }
 
-/// Describe every image with `describer` at `tier`, as a dataset job would (see the section note).
-async fn describe_comparison_set(
+/// Parse one describe reply into a [`CompareReply`], consuming the fresh per-reply decode tally.
+fn build_compare_reply(
+    vision: &VisionCaptionerDescriber,
+    reply: Result<String, String>,
+    wall_seconds: f64,
+) -> CompareReply {
+    let decode = vision
+        .decode_record()
+        .expect("a tiered describer records its decode")["describe"]
+        .clone();
+    let (raw, error, fields) = match reply {
+        Ok(raw) => match vision.parse(&raw) {
+            Ok(parsed) => (Some(raw), None, Some(parsed.fields)),
+            Err(error) => (Some(raw), Some(format!("invalid JSON: {error}")), None),
+        },
+        Err(error) => (None, Some(error), None),
+    };
+    CompareReply {
+        raw,
+        error,
+        fields,
+        decode,
+        wall_seconds,
+    }
+}
+
+/// Configuration for one model entry executed by the shared [`describe_comparison_set`] runner.
+struct CompareRunOptions<'a> {
+    run_tag: String,
+    log_prefix: &'static str,
+    log_model: &'a str,
+    label: String,
     describer: &'static TieredDescriber,
+    snapshot: Value,
+    upstream_override: Option<(&'static str, &'static str)>,
+    budget_subset: Option<&'static [u32]>,
+}
+
+/// Output of the shared [`describe_comparison_set`] runner: the main 20-image [`CompareRun`],
+/// per-process memory high-water (macOS), and any optional resident soft-token budget sweep.
+struct ComparisonSetOutcome {
+    run: CompareRun,
+    process_memory: Value,
+    budget_sweep: Vec<(u32, Vec<CompareReply>)>,
+}
+
+/// Resolve a comparison entry's weights directory from either an explicit upstream repo/revision
+/// override (e.g. Google's original Gemma 4 31B BF16 snapshot) or the catalog's pinned tier row.
+fn resolve_compare_weights_dir(
+    settings: &Settings,
+    describer: &'static TieredDescriber,
+    upstream_override: Option<(&'static str, &'static str)>,
+    tier: &str,
+) -> Result<PathBuf, String> {
+    if let Some((repo, revision)) = upstream_override {
+        let snapshot =
+            crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
+                .ok_or_else(|| format!("{repo}@{revision} is not installed under HF_HUB_CACHE"))?;
+        let files: Vec<String> = GOOGLE_GEMMA4_31B_BF16_FILES
+            .iter()
+            .map(|file| (*file).to_owned())
+            .collect();
+        if !sceneworks_core::dataset_batch_describe::tier_snapshot_holds(&snapshot, &files) {
+            return Err(format!(
+                "{repo}@{revision} snapshot is incomplete under {}",
+                snapshot.display()
+            ));
+        }
+        return Ok(snapshot);
+    }
+    tiered_describer_weights_dir(settings, describer, tier).map_err(|e| e.to_string())
+}
+
+/// Describe every image with one comparison model at `tier`, as a dataset job would (see the
+/// section notes). Shared by both the SW-F394 Qwen4/Qwen3.8 comparison and the SW-F397 Gemma 4
+/// comparison so pinned-snapshot checks, draft selection, warm-up, per-image decode tallies,
+/// reply parsing, and optional resident soft-token budget sweeps cannot diverge between suites.
+async fn describe_comparison_set(
+    options: &CompareRunOptions<'_>,
     tier: &str,
     settings: &Settings,
     images: &[(CompareImage, image::DynamicImage)],
-) -> CompareRun {
-    let snapshot = compare_snapshot(describer, tier);
+) -> ComparisonSetOutcome {
+    let snapshot = options.snapshot.clone();
     let weights_dir =
-        tiered_describer_weights_dir(settings, describer, tier).unwrap_or_else(|error| {
-            panic!(
-                "the {tier} tier of the {} resolves: {error}",
-                describer.display_name()
-            )
-        });
+        resolve_compare_weights_dir(settings, options.describer, options.upstream_override, tier)
+            .unwrap_or_else(|error| {
+                panic!("{} ({tier}) resolves: {error}", options.label);
+            });
     let relative = snapshot["relativeDir"]
         .as_str()
         .expect("a relative dir")
         .to_owned();
     assert!(
         weights_dir.ends_with(&relative),
-        "the {tier} tier resolved to {} instead of the pinned snapshot {relative}",
+        "{} ({tier}) resolved to {} instead of pinned snapshot {relative}",
+        options.label,
         weights_dir.display()
     );
     let draft = crate::block_draft::installed_block_draft(
         &settings.data_dir,
-        describer.model_id,
+        options.describer.model_id,
         Some(tier),
     );
     let draft_record = draft_evidence(draft.as_ref());
-    let decisions = crate::block_draft::auto_decision_rows(describer, tier);
+    let decisions = crate::block_draft::auto_decision_rows(options.describer, tier);
     let card = CardPeak::start();
-    let model = DescribeModel::Tiered(describer);
-    let mut vision = VisionCaptionerDescriber::new(
-        model,
-        weights_dir.clone(),
-        format!("sw-f394-compare-{}", describer.model_id),
-    )
-    .with_block_draft(draft);
+    let process = ProcessPeak::start();
+    let model = DescribeModel::Tiered(options.describer);
+    let mut vision =
+        VisionCaptionerDescriber::new(model, weights_dir.clone(), options.run_tag.clone())
+            .with_block_draft(draft);
     let (prompt, _) = DescribePrompt::for_instruction(model, None);
     let started = std::time::Instant::now();
     vision
         .describe(synthetic_scene(512, 384), &prompt, CancelFlag::new())
         .await
-        .unwrap_or_else(|error| panic!("the {} loads: {error}", describer.display_name()))
-        .unwrap_or_else(|error| {
-            panic!(
-                "the {} warm-up generates: {error}",
-                describer.display_name()
-            )
-        });
+        .unwrap_or_else(|error| panic!("{} loads: {error}", options.label))
+        .unwrap_or_else(|error| panic!("{} warm-up generates: {error}", options.label));
     let warmup_seconds = started.elapsed().as_secs_f64();
     eprintln!(
-        "COMPARE warmup model={} tier={tier} wall_s={warmup_seconds:.1} draft={draft_record}",
-        describer.model_id
+        "{} warmup model={} tier={tier} wall_s={warmup_seconds:.1} draft={draft_record}",
+        options.log_prefix, options.log_model
     );
     let mut replies = Vec::with_capacity(images.len());
     for (image, decoded) in images {
         // A fresh tally per image, so the record is this reply's alone.
-        vision.decode = crate::block_draft::DescribeDecode::shared(describer.no_block_draft);
+        vision.decode =
+            crate::block_draft::DescribeDecode::shared(options.describer.no_block_draft);
         let started = std::time::Instant::now();
-        let reply = vision
+        let raw_reply = vision
             .describe(decoded.clone(), &prompt, CancelFlag::new())
             .await
-            .unwrap_or_else(|error| {
-                panic!("the {} stays loaded: {error}", describer.display_name())
-            });
-        let wall_seconds = started.elapsed().as_secs_f64();
-        let decode = vision
-            .decode_record()
-            .expect("a tiered describer records its decode")["describe"]
-            .clone();
-        let (raw, error, fields) = match reply {
-            Ok(raw) => match vision.parse(&raw) {
-                Ok(parsed) => (Some(raw), None, Some(parsed.fields)),
-                Err(error) => (Some(raw), Some(format!("invalid JSON: {error}")), None),
-            },
-            Err(error) => (None, Some(error), None),
-        };
-        let reply = CompareReply {
-            raw,
-            error,
-            fields,
-            decode,
-            wall_seconds,
-        };
+            .unwrap_or_else(|error| panic!("{} stays loaded: {error}", options.label));
+        let reply = build_compare_reply(&vision, raw_reply, started.elapsed().as_secs_f64());
         eprintln!(
-            "COMPARE model={} tier={tier} image={} valid_json={} tok_s={:?} proposer={} wall_s={wall_seconds:.1}",
-            describer.model_id,
+            "{} model={} tier={tier} budget={} image={} valid_json={} tok_s={:?} proposer={} accepted={:?} wall_s={:.1}",
+            options.log_prefix,
+            options.log_model,
+            options.describer.image_soft_token_budget.unwrap_or(0),
             image.id,
             reply.valid(),
             reply.tokens_per_second(),
             reply.decode["proposer"],
+            reply.decode["acceptedTokensPerPass"].as_f64(),
+            reply.wall_seconds,
         );
         replies.push(reply);
     }
-    CompareRun {
-        snapshot,
-        weights_dir,
-        draft: draft_record,
-        decisions,
-        gpu_memory: card.finish(),
-        warmup_seconds,
-        replies,
+    let mut budget_sweep = Vec::new();
+    if let Some(budgets) = options.budget_subset {
+        let subset_len = GEMMA4_BUDGET_SUBSET_IMAGES.min(images.len());
+        for &budget in budgets {
+            if budget == GEMMA4_DEFAULT_BUDGET_TOKENS {
+                budget_sweep.push((budget, replies[..subset_len].to_vec()));
+                continue;
+            }
+            let typed_budget = gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
+                .unwrap_or_else(|error| {
+                    panic!("invalid Gemma 4 soft-token budget {budget}: {error}")
+                });
+            let mut budget_replies = Vec::with_capacity(subset_len);
+            for (image, decoded) in &images[..subset_len] {
+                vision.decode =
+                    crate::block_draft::DescribeDecode::shared(options.describer.no_block_draft);
+                let started = std::time::Instant::now();
+                let raw_reply = vision
+                    .describe_with_soft_token_budget(
+                        decoded.clone(),
+                        &prompt,
+                        typed_budget,
+                        CancelFlag::new(),
+                    )
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "{} stays loaded for budget {budget}: {error}",
+                            options.label
+                        )
+                    });
+                let reply =
+                    build_compare_reply(&vision, raw_reply, started.elapsed().as_secs_f64());
+                eprintln!(
+                    "{}_BUDGET model={} tier={tier} budget={budget} image={} valid_json={} tok_s={:?} wall_s={:.1}",
+                    options.log_prefix,
+                    options.log_model,
+                    image.id,
+                    reply.valid(),
+                    reply.tokens_per_second(),
+                    reply.wall_seconds,
+                );
+                budget_replies.push(reply);
+            }
+            budget_sweep.push((budget, budget_replies));
+        }
+    }
+    ComparisonSetOutcome {
+        run: CompareRun {
+            snapshot,
+            weights_dir,
+            draft: draft_record,
+            decisions,
+            gpu_memory: card.finish(),
+            warmup_seconds,
+            replies,
+        },
+        process_memory: process.finish(),
+        budget_sweep,
     }
 }
 
@@ -1547,7 +1651,21 @@ async fn run_describer_comparison(backend: &str) {
     let settings = Settings::for_test(temp.path().join("data"));
     let mut runs = Vec::with_capacity(COMPARED.len());
     for describer in COMPARED {
-        runs.push(describe_comparison_set(describer, &tier, &settings, &images).await);
+        let options = CompareRunOptions {
+            run_tag: format!("sw-f394-compare-{}", describer.model_id),
+            log_prefix: "COMPARE",
+            log_model: describer.model_id,
+            label: describer.display_name().to_owned(),
+            describer,
+            snapshot: compare_snapshot(describer, &tier),
+            upstream_override: None,
+            budget_subset: None,
+        };
+        runs.push(
+            describe_comparison_set(&options, &tier, &settings, &images)
+                .await
+                .run,
+        );
         // The next describer loads alone, as the refine cache's evict-before-load would do anyway.
         crate::refine_model_cache::evict_resident_refiner()
             .await
@@ -1865,23 +1983,7 @@ fn gemma4_entry_weights_dir(
     entry: &Gemma4CompareEntry,
     tier: &str,
 ) -> Result<PathBuf, String> {
-    if let Some((repo, revision)) = entry.upstream_override {
-        let snapshot =
-            crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
-                .ok_or_else(|| format!("{repo}@{revision} is not installed under HF_HUB_CACHE"))?;
-        let files: Vec<String> = GOOGLE_GEMMA4_31B_BF16_FILES
-            .iter()
-            .map(|file| (*file).to_owned())
-            .collect();
-        if !sceneworks_core::dataset_batch_describe::tier_snapshot_holds(&snapshot, &files) {
-            return Err(format!(
-                "{repo}@{revision} snapshot is incomplete under {}",
-                snapshot.display()
-            ));
-        }
-        return Ok(snapshot);
-    }
-    tiered_describer_weights_dir(settings, entry.describer, tier).map_err(|e| e.to_string())
+    resolve_compare_weights_dir(settings, entry.describer, entry.upstream_override, tier)
 }
 
 /// macOS process RSS sampler for per-model peak visibility alongside the external `tree_guard.py`
@@ -1993,164 +2095,6 @@ impl Gemma4ModelRun {
             summary["budgetSubset"] = Value::Object(budgets);
         }
         summary
-    }
-}
-
-/// Parse one describe reply into a [`CompareReply`], consuming the fresh per-reply decode tally.
-fn build_compare_reply(
-    vision: &VisionCaptionerDescriber,
-    reply: Result<String, String>,
-    wall_seconds: f64,
-) -> CompareReply {
-    let decode = vision
-        .decode_record()
-        .expect("a tiered describer records its decode")["describe"]
-        .clone();
-    let (raw, error, fields) = match reply {
-        Ok(raw) => match vision.parse(&raw) {
-            Ok(parsed) => (Some(raw), None, Some(parsed.fields)),
-            Err(error) => (Some(raw), Some(format!("invalid JSON: {error}")), None),
-        },
-        Err(error) => (None, Some(error), None),
-    };
-    CompareReply {
-        raw,
-        error,
-        fields,
-        decode,
-        wall_seconds,
-    }
-}
-
-/// Describe the 20 images (and for huihui Gemma 4 models, the 5-image soft-token budget subset
-/// while still resident in memory) for one entry of `compare_gemma4`.
-async fn describe_gemma4_entry(
-    entry: &Gemma4CompareEntry,
-    tier: &str,
-    settings: &Settings,
-    images: &[(CompareImage, image::DynamicImage)],
-) -> Gemma4ModelRun {
-    let snapshot = gemma4_compare_snapshot(entry, tier);
-    let weights_dir = gemma4_entry_weights_dir(settings, entry, tier)
-        .unwrap_or_else(|error| panic!("{} ({tier}) resolves: {error}", entry.label));
-    let relative = snapshot["relativeDir"]
-        .as_str()
-        .expect("a relative dir")
-        .to_owned();
-    assert!(
-        weights_dir.ends_with(&relative),
-        "{} ({tier}) resolved to {} instead of pinned snapshot {relative}",
-        entry.label,
-        weights_dir.display()
-    );
-    let draft = crate::block_draft::installed_block_draft(
-        &settings.data_dir,
-        entry.describer.model_id,
-        Some(tier),
-    );
-    let draft_record = draft_evidence(draft.as_ref());
-    let decisions = crate::block_draft::auto_decision_rows(entry.describer, tier);
-    let card = CardPeak::start();
-    let process = ProcessPeak::start();
-    let model = DescribeModel::Tiered(entry.describer);
-    let mut vision = VisionCaptionerDescriber::new(
-        model,
-        weights_dir.clone(),
-        format!("sw-f397-compare-{}", entry.key),
-    )
-    .with_block_draft(draft);
-    let (prompt, _) = DescribePrompt::for_instruction(model, None);
-    let started = std::time::Instant::now();
-    vision
-        .describe(synthetic_scene(512, 384), &prompt, CancelFlag::new())
-        .await
-        .unwrap_or_else(|error| panic!("{} loads: {error}", entry.label))
-        .unwrap_or_else(|error| panic!("{} warm-up generates: {error}", entry.label));
-    let warmup_seconds = started.elapsed().as_secs_f64();
-    eprintln!(
-        "COMPARE_GEMMA4 warmup model={} tier={tier} wall_s={warmup_seconds:.1} draft={draft_record}",
-        entry.key
-    );
-    let mut replies = Vec::with_capacity(images.len());
-    for (image, decoded) in images {
-        vision.decode = crate::block_draft::DescribeDecode::shared(entry.describer.no_block_draft);
-        let started = std::time::Instant::now();
-        let raw_reply = vision
-            .describe(decoded.clone(), &prompt, CancelFlag::new())
-            .await
-            .unwrap_or_else(|error| panic!("{} stays loaded: {error}", entry.label));
-        let reply = build_compare_reply(&vision, raw_reply, started.elapsed().as_secs_f64());
-        eprintln!(
-            "COMPARE_GEMMA4 model={} tier={tier} budget={} image={} valid_json={} tok_s={:?} proposer={} accepted={:?} wall_s={:.1}",
-            entry.key,
-            entry.describer.image_soft_token_budget.unwrap_or(0),
-            image.id,
-            reply.valid(),
-            reply.tokens_per_second(),
-            reply.decode["proposer"],
-            reply.decode["acceptedTokensPerPass"].as_f64(),
-            reply.wall_seconds,
-        );
-        replies.push(reply);
-    }
-    let mut budget_sweep = Vec::new();
-    if entry.run_budget_subset {
-        let subset_len = GEMMA4_BUDGET_SUBSET_IMAGES.min(images.len());
-        for budget in GEMMA4_BUDGET_SUBSET_TOKENS {
-            if budget == GEMMA4_DEFAULT_BUDGET_TOKENS {
-                budget_sweep.push((budget, replies[..subset_len].to_vec()));
-                continue;
-            }
-            let typed_budget = gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
-                .unwrap_or_else(|error| {
-                    panic!("invalid Gemma 4 soft-token budget {budget}: {error}")
-                });
-            let mut budget_replies = Vec::with_capacity(subset_len);
-            for (image, decoded) in &images[..subset_len] {
-                vision.decode =
-                    crate::block_draft::DescribeDecode::shared(entry.describer.no_block_draft);
-                let started = std::time::Instant::now();
-                let raw_reply = vision
-                    .describe_with_soft_token_budget(
-                        decoded.clone(),
-                        &prompt,
-                        typed_budget,
-                        CancelFlag::new(),
-                    )
-                    .await
-                    .unwrap_or_else(|error| {
-                        panic!("{} stays loaded for budget {budget}: {error}", entry.label)
-                    });
-                let reply =
-                    build_compare_reply(&vision, raw_reply, started.elapsed().as_secs_f64());
-                eprintln!(
-                    "COMPARE_GEMMA4_BUDGET model={} tier={tier} budget={budget} image={} valid_json={} tok_s={:?} wall_s={:.1}",
-                    entry.key,
-                    image.id,
-                    reply.valid(),
-                    reply.tokens_per_second(),
-                    reply.wall_seconds,
-                );
-                budget_replies.push(reply);
-            }
-            budget_sweep.push((budget, budget_replies));
-        }
-    }
-    Gemma4ModelRun {
-        key: entry.key,
-        label: entry.label,
-        is_gemma4: entry.is_gemma4,
-        run: CompareRun {
-            snapshot,
-            weights_dir,
-            draft: draft_record,
-            decisions,
-            gpu_memory: card.finish(),
-            warmup_seconds,
-            replies,
-        },
-        process_memory: process.finish(),
-        budget_sweep,
     }
 }
 
@@ -2546,7 +2490,27 @@ async fn run_gemma4_describer_comparison(backend: &str) {
     let entries = gemma4_compare_entries(&tier);
     let mut runs = Vec::with_capacity(entries.len());
     for entry in &entries {
-        runs.push(describe_gemma4_entry(entry, &tier, &settings, &images).await);
+        let options = CompareRunOptions {
+            run_tag: format!("sw-f397-compare-{}", entry.key),
+            log_prefix: "COMPARE_GEMMA4",
+            log_model: entry.key,
+            label: entry.label.to_owned(),
+            describer: entry.describer,
+            snapshot: gemma4_compare_snapshot(entry, &tier),
+            upstream_override: entry.upstream_override,
+            budget_subset: entry
+                .run_budget_subset
+                .then_some(&GEMMA4_BUDGET_SUBSET_TOKENS[..]),
+        };
+        let outcome = describe_comparison_set(&options, &tier, &settings, &images).await;
+        runs.push(Gemma4ModelRun {
+            key: entry.key,
+            label: entry.label,
+            is_gemma4: entry.is_gemma4,
+            run: outcome.run,
+            process_memory: outcome.process_memory,
+            budget_sweep: outcome.budget_sweep,
+        });
         crate::refine_model_cache::evict_resident_refiner()
             .await
             .expect("the describer evicts");

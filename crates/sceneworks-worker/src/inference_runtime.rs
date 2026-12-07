@@ -957,7 +957,15 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             }
         };
 
-        let mut spec = LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
+        let override_rung = row["strategy"]["rung"].as_str();
+        let planned_rung = override_rung.unwrap_or(lane_default_rung);
+        let supports_sequential_offload = registry
+            .generators()
+            .map(|registration| (registration.descriptor)())
+            .find(|descriptor| descriptor.id == provider)
+            .is_some_and(|descriptor| descriptor.capabilities.supports_sequential_offload);
+
+        let mut base_spec = LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
             .with_load_shape(load_shape);
         let quant = match tier {
             "q4" => Some(gen_core::Quant::Q4),
@@ -968,12 +976,12 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             other => panic!("planned {lane} lane {provider}/{mode} names unknown tier {other}"),
         };
         if let Some(quant) = quant {
-            spec = spec.with_quant(quant);
+            base_spec = base_spec.with_quant(quant);
         }
         match overlay {
             "none" => {}
             "control:1" => {
-                spec = spec.with_control(WeightsSource::File(std::path::PathBuf::from(
+                base_spec = base_spec.with_control(WeightsSource::File(std::path::PathBuf::from(
                     "fixture-control",
                 )));
             }
@@ -982,7 +990,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             // ahead of any user adapters (`image_jobs/qwen.rs`), which is exactly the shape
             // the memory adapter's Lightning arm builds.
             "lora" => {
-                spec = spec.with_adapters(vec![gen_core::AdapterSpec::new(
+                base_spec = base_spec.with_adapters(vec![gen_core::AdapterSpec::new(
                     std::path::PathBuf::from("fixture-lora.safetensors"),
                     1.0,
                     gen_core::AdapterKind::Lora,
@@ -994,7 +1002,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             // (`image_jobs/pulid.rs::pulid_identity_weights`). All three slots are required by
             // the loader, so a fixture must fill all three or the contract builder refuses.
             "identity" => {
-                spec.identity = Some(gen_core::IdentityWeights {
+                base_spec.identity = Some(gen_core::IdentityWeights {
                     encoder: Some(WeightsSource::File(std::path::PathBuf::from(
                         "fixture-identity-encoder",
                     ))),
@@ -1042,22 +1050,37 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                      the shipped runtime registry"
                 )
             });
-        // SW-7013 / ENG-13: derive weights-free contracts straight from RouteRecord metadata
-        // (`structure.memory_contract`), keeping a production registration check when absent.
-        let contract = registry
-            .weights_free_memory_contract(provider, &spec)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "planned {lane} lane {provider}/{mode} failed weights-free contract derivation: \
-                     {error}"
-                )
-            })
-            .unwrap_or_else(|| (registration.contract)(&spec).unwrap_or_else(|error| {
-                panic!(
-                    "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
-                     contract: {error}"
-                )
-            }));
+        // Mirror `sceneworks-memory-adapter::registered_route::offload_policy_for_strategy`:
+        // routes declaring `RouteStagedResidencyMode::FromResidencySurface` (e.g. LTX-2.5 / LTX-2.3
+        // Candle after SW-F398) expose staged residency when loaded with `OffloadPolicy::Sequential`.
+        let spec_for_rung = |rung: &str| {
+            let mut spec = base_spec.clone();
+            if rung != "resident" && supports_sequential_offload {
+                spec = spec.with_offload_policy(gen_core::OffloadPolicy::Sequential);
+            }
+            spec
+        };
+        let derive_contract = |spec: &LoadSpec| {
+            // SW-7013 / ENG-13: derive weights-free contracts straight from RouteRecord metadata
+            // (`structure.memory_contract`), keeping a production registration check when absent.
+            registry
+                .weights_free_memory_contract(provider, spec)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "planned {lane} lane {provider}/{mode} failed weights-free contract derivation: \
+                         {error}"
+                    )
+                })
+                .unwrap_or_else(|| {
+                    (registration.contract)(spec).unwrap_or_else(|error| {
+                        panic!(
+                            "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
+                             contract: {error}"
+                        )
+                    })
+                })
+        };
+        let contract = derive_contract(&spec_for_rung(planned_rung));
 
         assert_eq!(
             contract.provider_id, provider,
@@ -1094,8 +1117,6 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         // EXECUTES. `validate_selection` is the production refusal the adapter hits after the load;
         // asking it here, weights-free, is what makes every planned cell non-vacuous rather than
         // three of them unrunnable by construction.
-        let override_rung = row["strategy"]["rung"].as_str();
-        let planned_rung = override_rung.unwrap_or(lane_default_rung);
         let as_strategy = |rung: &str| match rung {
             "resident" => MemoryStrategy::Resident,
             "staged_residency" => MemoryStrategy::StagedResidency,
@@ -1206,7 +1227,8 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         {
             engine_staged += 1;
         } else if planned_rung != lane_default_rung {
-            let default_refused = contract
+            let default_contract = derive_contract(&spec_for_rung(lane_default_rung));
+            let default_refused = default_contract
                 .validate_selection(&selection_for(as_strategy(lane_default_rung)))
                 .is_err();
             assert!(
