@@ -31,7 +31,7 @@ use gen_core::CAPTION_TRIGGER_WORD_CONFORMANCE;
 #[cfg(native_lane)]
 use gen_core::{
     apply_caption_trigger_words, CancelFlag, CaptionOptions, CaptionRequest, CaptionSampling,
-    Captioner, Image, LoadSpec, Progress, WeightsSource,
+    Captioner, Image, LoadSpec, Progress,
 };
 #[cfg(native_lane)]
 use sceneworks_core::training::CaptionMode;
@@ -219,7 +219,7 @@ async fn run_training_caption_job_using(
                 &job.payload,
                 "joycaption_beta_one",
                 "joycaption_load",
-                false,
+                true,
             )
             .await;
             (weights, admitted)
@@ -235,6 +235,8 @@ async fn run_training_caption_job_using(
     }
     let admitted_composition = admitted_memory.composition;
     let loop_kv_compression = admitted_composition.kv_compression;
+    let loop_allow_speculation = admitted_composition.allow_block_draft;
+    let joy_layer_residency = admitted_composition.layer_residency;
     let admitted_plan = Some(admitted_memory.plan);
     let backend = backend_label(&settings.gpu_id);
 
@@ -375,13 +377,19 @@ async fn run_training_caption_job_using(
             spec,
             requirements,
             "SenseNova-Loop-9B caption model load failed",
-            move |refiner| run_captions(CaptionInvocation::Loop(refiner, loop_kv_compression)),
+            move |refiner| {
+                run_captions(CaptionInvocation::Loop(
+                    refiner,
+                    loop_kv_compression,
+                    loop_allow_speculation,
+                ))
+            },
         ))
     } else {
         crate::load_progress::spawn_blocking(move || {
             let captioner = load_captioner(
                 JOY_CAPTION_MODEL,
-                &LoadSpec::new(WeightsSource::Dir(weights_dir)),
+                &crate::batch_describe_jobs::joycaption_load_spec(weights_dir, joy_layer_residency),
             )
             .map_err(|error| {
                 crate::provider_error(error, |error| {
@@ -494,6 +502,7 @@ enum CaptionInvocation<'a> {
     Loop(
         &'a dyn gen_core::core_llm::TextLlm,
         gen_core::core_llm::KvCompressionPolicy,
+        bool,
     ),
 }
 
@@ -517,9 +526,13 @@ impl CaptionInvocation<'_> {
                         ))
                     })
                 }),
-            Self::Loop(refiner, kv_compression) => {
-                loop_caption(*refiner, request, *kv_compression, progress)
-            }
+            Self::Loop(refiner, kv_compression, allow_speculation) => loop_caption(
+                *refiner,
+                request,
+                *kv_compression,
+                *allow_speculation,
+                progress,
+            ),
         }
     }
 }
@@ -529,10 +542,11 @@ fn loop_caption(
     refiner: &dyn gen_core::core_llm::TextLlm,
     caption: &CaptionRequest,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
+    allow_speculation: bool,
     progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<String> {
     use gen_core::core_llm::{
-        Content, Message, Role, Sampling, StreamEvent, TextLlmRequest, ThinkingMode,
+        Content, Message, Role, Sampling, Speculative, StreamEvent, TextLlmRequest, ThinkingMode,
     };
     let rgb = image::RgbImage::from_raw(
         caption.image.width,
@@ -562,6 +576,8 @@ fn loop_caption(
         caption.prompt.clone()
     };
     let sampling = caption.sampling;
+    let (speculative, speculative_verify) =
+        crate::block_draft::request_speculation(Some(Speculative::Auto), None, allow_speculation);
     let request = TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![
@@ -584,7 +600,8 @@ fn loop_caption(
         seed: sampling.seed,
         cancel: caption.cancel.clone(),
         thinking: ThinkingMode::Disabled,
-        speculative: Some(gen_core::core_llm::Speculative::Auto),
+        speculative,
+        speculative_verify,
         kv_compression,
         ..Default::default()
     };
@@ -1522,5 +1539,194 @@ mod tests {
             crate::loop_utility::apply_composition(base, &LlmVlmComposition::optimized(false));
         assert_eq!(optimized.layer_residency, LayerResidency::Sequential);
         assert_eq!(optimized.mtp_head_source, None);
+    }
+
+    /// SW-7428 (OPT-1): JoyCaption selects `OffloadPolicy::Sequential` under optimized
+    /// composition (when budget is between optimized and resident anchors) and
+    /// `OffloadPolicy::Resident` under resident composition.
+    #[test]
+    fn joycaption_load_spec_selects_sequential_offload_policy_in_optimized_composition() {
+        use crate::admission::utility::{
+            select_llm_vlm_admission, LlmVlmAdmissionInputs, LlmVlmComposition,
+        };
+        use crate::admission::{
+            BudgetDomain, ComputedMinimum, EvidenceBasis, MemoryWarningPhase, MinimumJobKind,
+            MinimumReserveRule,
+        };
+        use gen_core::core_llm::{KvCompressionPolicy, LayerResidency};
+        use gen_core::OffloadPolicy;
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let minimum = ComputedMinimum {
+            job_kind: MinimumJobKind::LlmVlm,
+            model_id: "joycaption_beta_one".to_owned(),
+            backend: "mlx".to_owned(),
+            tier: "default".to_owned(),
+            domain: BudgetDomain::UnifiedMemory,
+            minimum_bytes: 6 * GIB,
+            basis: EvidenceBasis::Measured,
+            source_anchor_id: Some("joycaption_beta_one:mlx:default:optimized".to_owned()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+            optimized_strategy: gen_core::MemoryStrategy::StagedResidency,
+            optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+        };
+
+        let tight = select_llm_vlm_admission(LlmVlmAdmissionInputs {
+            route_id: "joycaption_beta_one",
+            stage_id: "joycaption_load",
+            backend: "mlx",
+            tier: "default",
+            minimum: Some(&minimum),
+            resident_peak_bytes: Some(16 * GIB),
+            live_budget_bytes: Some(10 * GIB),
+            implements_optimization: true,
+            default_kv_compression: KvCompressionPolicy::Off,
+            explicit_kv_off: false,
+            legacy_refusal: None,
+            warning_phase: MemoryWarningPhase::Run,
+        })
+        .expect("non-refusing JoyCaption admission");
+        assert!(tight.composition.optimized);
+        assert_eq!(
+            tight.composition.layer_residency,
+            LayerResidency::Sequential
+        );
+        let tight_spec = crate::batch_describe_jobs::joycaption_load_spec(
+            PathBuf::from("/hub/joycaption"),
+            tight.composition.layer_residency,
+        );
+        assert_eq!(tight_spec.offload_policy, OffloadPolicy::Sequential);
+
+        let ample = select_llm_vlm_admission(LlmVlmAdmissionInputs {
+            route_id: "joycaption_beta_one",
+            stage_id: "joycaption_load",
+            backend: "mlx",
+            tier: "default",
+            minimum: Some(&minimum),
+            resident_peak_bytes: Some(16 * GIB),
+            live_budget_bytes: Some(20 * GIB),
+            implements_optimization: true,
+            default_kv_compression: KvCompressionPolicy::Off,
+            explicit_kv_off: false,
+            legacy_refusal: None,
+            warning_phase: MemoryWarningPhase::Run,
+        })
+        .expect("non-refusing JoyCaption resident admission");
+        assert!(!ample.composition.optimized);
+        assert_eq!(ample.composition.layer_residency, LayerResidency::Resident);
+        let ample_spec = crate::batch_describe_jobs::joycaption_load_spec(
+            PathBuf::from("/hub/joycaption"),
+            ample.composition.layer_residency,
+        );
+        assert_eq!(ample_spec.offload_policy, OffloadPolicy::Resident);
+
+        // Direct composition sanity checks matching Loop / StarVector.
+        assert_eq!(
+            crate::batch_describe_jobs::joycaption_load_spec(
+                PathBuf::from("/hub/joycaption"),
+                LlmVlmComposition::optimized(false).layer_residency,
+            )
+            .offload_policy,
+            OffloadPolicy::Sequential
+        );
+        assert_eq!(
+            crate::batch_describe_jobs::joycaption_load_spec(
+                PathBuf::from("/hub/joycaption"),
+                LlmVlmComposition::resident(KvCompressionPolicy::Off).layer_residency,
+            )
+            .offload_policy,
+            OffloadPolicy::Resident
+        );
+    }
+
+    /// SW-7430 (OPT-3 / E11): `loop_caption` threads `allow_block_draft` through
+    /// `block_draft::request_speculation` so optimized composition drops speculation cleanly.
+    #[test]
+    fn loop_caption_drops_speculation_in_optimized_composition() {
+        use gen_core::core_llm::{
+            KvCompressionPolicy, Speculative, SpeculativeVerify, StreamEvent, TextLlm,
+            TextLlmCapabilities, TextLlmDescriptor, TextLlmOutput, TextLlmRequest,
+        };
+        use std::sync::{Mutex, OnceLock};
+
+        struct CapturingLoopLlm {
+            seen: Mutex<Vec<(Option<Speculative>, SpeculativeVerify)>>,
+        }
+
+        impl TextLlm for CapturingLoopLlm {
+            fn descriptor(&self) -> &TextLlmDescriptor {
+                static DESC: OnceLock<TextLlmDescriptor> = OnceLock::new();
+                DESC.get_or_init(|| TextLlmDescriptor {
+                    id: "loop-stub".to_owned(),
+                    family: "loop".to_owned(),
+                    backend: "stub".to_owned(),
+                    capabilities: TextLlmCapabilities::default(),
+                })
+            }
+
+            fn validate(&self, _req: &TextLlmRequest) -> gen_core::core_llm::Result<()> {
+                Ok(())
+            }
+
+            fn generate(
+                &self,
+                req: &TextLlmRequest,
+                _on_event: &mut dyn FnMut(StreamEvent),
+            ) -> gen_core::core_llm::Result<TextLlmOutput> {
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((req.speculative, req.speculative_verify));
+                Ok(TextLlmOutput {
+                    text: "a red jacket".to_owned(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        let llm = CapturingLoopLlm {
+            seen: Mutex::new(Vec::new()),
+        };
+        let caption_req = CaptionRequest {
+            image: Image {
+                width: 2,
+                height: 2,
+                pixels: vec![128; 2 * 2 * 3],
+            },
+            prompt: "Caption this image.".to_owned(),
+            ..Default::default()
+        };
+        let mut noop = |_: Progress| {};
+
+        let resident_out = loop_caption(
+            &llm,
+            &caption_req,
+            KvCompressionPolicy::Off,
+            true,
+            &mut noop,
+        )
+        .expect("resident loop caption");
+        assert_eq!(resident_out, "a red jacket");
+
+        let optimized_out = loop_caption(
+            &llm,
+            &caption_req,
+            KvCompressionPolicy::Qualified,
+            false,
+            &mut noop,
+        )
+        .expect("optimized loop caption");
+        assert_eq!(optimized_out, "a red jacket");
+
+        assert_eq!(
+            *llm.seen.lock().unwrap(),
+            vec![
+                (Some(Speculative::Auto), SpeculativeVerify::Linear),
+                (Some(Speculative::Off), SpeculativeVerify::Linear),
+            ],
+            "resident keeps Speculative::Auto, optimized drops to Speculative::Off + Linear"
+        );
     }
 }

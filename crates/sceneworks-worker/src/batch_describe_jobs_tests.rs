@@ -6359,3 +6359,107 @@ fn opt5_batched_describe_forwards_speculation_aggregates_proposer_counters_and_s
         assert_eq!(req.speculative_verify, SpeculativeVerify::Linear);
     }
 }
+
+/// SW-7428 (OPT-1): `JoyCaptionDescriber` propagates `admitted.composition.layer_residency` onto
+/// `gen_core::LoadSpec::offload_policy` (`Sequential` under optimized composition, `Resident`
+/// under resident composition).
+#[tokio::test]
+async fn joycaption_describer_propagates_layer_residency_to_load_spec_offload_policy() {
+    use crate::admission::utility::LlmVlmComposition;
+    use gen_core::core_llm::KvCompressionPolicy;
+    use gen_core::OffloadPolicy;
+
+    let (prompt, _) = DescribePrompt::for_instruction(DescribeModel::JoyCaption, None);
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8));
+
+    for (composition, expected_policy) in [
+        (
+            LlmVlmComposition::optimized(false),
+            OffloadPolicy::Sequential,
+        ),
+        (
+            LlmVlmComposition::resident(KvCompressionPolicy::Off),
+            OffloadPolicy::Resident,
+        ),
+    ] {
+        let seen_policy = Arc::new(Mutex::new(None));
+        let loader_seen = seen_policy.clone();
+        let describer = JoyCaptionDescriber::spawn_with_layer_residency(
+            PathBuf::from("/models/joycaption"),
+            "describe-joy-opt1".to_owned(),
+            "mlx".to_owned(),
+            composition.layer_residency,
+            Box::new(move |id, spec| {
+                assert_eq!(id, JOYCAPTION_REPO);
+                *loader_seen.lock().unwrap() = Some(spec.offload_policy);
+                Ok(Box::new(StubCaptioner {
+                    descriptor: CaptionerDescriptor {
+                        id: JOYCAPTION_REPO,
+                        family: "joycaption",
+                        backend: "stub",
+                        capabilities: CaptionCapabilities::default(),
+                    },
+                    log: Arc::new(Mutex::new(CaptionLog::default())),
+                    replies: Mutex::new(vec![full_reply("ok")].into()),
+                    trip: None,
+                }) as Box<dyn Captioner>)
+            }),
+        );
+        let reply = describer
+            .describe(image.clone(), &prompt, CancelFlag::new())
+            .await
+            .expect("worker call succeeds")
+            .expect("stub caption succeeds");
+        assert!(reply.contains("ok"));
+        assert_eq!(
+            *seen_policy.lock().unwrap(),
+            Some(expected_policy),
+            "JoyCaption LoadSpec must carry {expected_policy:?} for composition {composition:?}"
+        );
+    }
+}
+
+/// SW-7428 / NB6: `VisionCaptionerDescriber::with_composition` clears `mtp_head_source` when
+/// `!composition.allow_mtp_head`, and `load_key` guards it regardless of builder call order.
+#[test]
+fn vision_captioner_with_composition_clears_and_guards_mtp_head_source() {
+    use crate::admission::utility::LlmVlmComposition;
+    use gen_core::core_llm::KvCompressionPolicy;
+
+    let optimized = LlmVlmComposition::optimized(false);
+    let resident = LlmVlmComposition::resident(KvCompressionPolicy::Off);
+
+    // Chaining `with_mtp_head_source` before `with_composition(&optimized)` clears the MTP head.
+    let cleared = VisionCaptionerDescriber::new(
+        DescribeModel::Loop,
+        PathBuf::from("/hub/loop-q4"),
+        "job-loop-opt-a".to_owned(),
+    )
+    .with_mtp_head_source(Some("/hub/loop-mtp".to_owned()))
+    .with_composition(&optimized);
+    assert_eq!(cleared.load_key().0.mtp_head_source, None);
+
+    // Chaining `with_mtp_head_source` after `with_composition(&optimized)` is still guarded in
+    // `load_key`.
+    let guarded = VisionCaptionerDescriber::new(
+        DescribeModel::Loop,
+        PathBuf::from("/hub/loop-q4"),
+        "job-loop-opt-b".to_owned(),
+    )
+    .with_composition(&optimized)
+    .with_mtp_head_source(Some("/hub/loop-mtp".to_owned()));
+    assert_eq!(guarded.load_key().0.mtp_head_source, None);
+
+    // Resident composition preserves the MTP head.
+    let kept = VisionCaptionerDescriber::new(
+        DescribeModel::Loop,
+        PathBuf::from("/hub/loop-q4"),
+        "job-loop-res".to_owned(),
+    )
+    .with_mtp_head_source(Some("/hub/loop-mtp".to_owned()))
+    .with_composition(&resident);
+    assert_eq!(
+        kept.load_key().0.mtp_head_source.as_deref(),
+        Some("/hub/loop-mtp")
+    );
+}

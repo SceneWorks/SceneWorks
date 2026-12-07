@@ -1605,6 +1605,8 @@ pub(crate) struct VisionCaptionerDescriber {
     layer_residency: gen_core::core_llm::LayerResidency,
     /// Whether block-draft / speculative verification is allowed for this run (`SW-7430` / `E11`).
     allow_block_draft: bool,
+    /// Whether an optional companion MTP head may ride the load (`false` in optimized composition).
+    allow_mtp_head: bool,
     /// Batch chunk size (`1` by default and in optimized composition; `BATCH_SPECULATIVE_CHUNK_SIZE`
     /// for tiered describers in resident composition, `SW-7432` / `OPT-5`).
     batch_chunk_size: usize,
@@ -1627,6 +1629,7 @@ impl VisionCaptionerDescriber {
             kv_compression: None,
             layer_residency: gen_core::core_llm::LayerResidency::Resident,
             allow_block_draft: true,
+            allow_mtp_head: true,
             batch_chunk_size: 1,
             admitted_plan: None,
             decode: match model {
@@ -1675,6 +1678,10 @@ impl VisionCaptionerDescriber {
         self.allow_block_draft = composition.allow_block_draft;
         if !composition.allow_block_draft {
             self.block_draft = None;
+        }
+        self.allow_mtp_head = composition.allow_mtp_head;
+        if !composition.allow_mtp_head {
+            self.mtp_head_source = None;
         }
         self.batch_chunk_size = select_describe_batch_chunk_size(self.model, composition);
         self
@@ -1823,11 +1830,16 @@ impl VisionCaptionerDescriber {
         gen_core::core_llm::ModelRequirements,
     ) {
         let effective_draft = self.block_draft.as_ref().filter(|_| self.allow_block_draft);
+        let effective_mtp_head = self
+            .mtp_head_source
+            .as_ref()
+            .filter(|_| self.allow_mtp_head)
+            .cloned();
         let (spec, requirements) = describer_load(
             self.model,
             &self.weights_dir,
             effective_draft,
-            self.mtp_head_source.clone(),
+            effective_mtp_head,
         );
         let spec = crate::block_draft::with_block_draft_for_composition(
             spec,
@@ -2586,18 +2598,65 @@ pub(crate) struct JoyCaptionDescriber {
     admitted_plan: Option<crate::admission::AdmittedPlan>,
 }
 
+/// Map an admitted LLM/VLM decoder-layer residency (`SW-7428` / `OPT-1`) onto a `gen_core`
+/// [`OffloadPolicy`](gen_core::OffloadPolicy) for JoyCaption (`load_captioner`).
+#[cfg(native_lane)]
+pub(crate) fn joycaption_offload_policy(
+    layer_residency: gen_core::core_llm::LayerResidency,
+) -> gen_core::OffloadPolicy {
+    match layer_residency {
+        gen_core::core_llm::LayerResidency::Sequential => gen_core::OffloadPolicy::Sequential,
+        gen_core::core_llm::LayerResidency::Resident => gen_core::OffloadPolicy::Resident,
+    }
+}
+
+/// Build the JoyCaption `gen_core::LoadSpec` honoring the admitted decoder-layer residency
+/// (`SW-7428` / `OPT-1`).
+#[cfg(native_lane)]
+pub(crate) fn joycaption_load_spec(
+    weights_dir: PathBuf,
+    layer_residency: gen_core::core_llm::LayerResidency,
+) -> gen_core::LoadSpec {
+    gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(weights_dir))
+        .with_offload_policy(joycaption_offload_policy(layer_residency))
+}
+
 #[cfg(native_lane)]
 impl JoyCaptionDescriber {
+    #[cfg(test)]
     pub(crate) fn spawn(
         weights_dir: PathBuf,
         job_id: String,
         backend: String,
         load: CaptionerLoader,
     ) -> Self {
+        Self::spawn_with_layer_residency(
+            weights_dir,
+            job_id,
+            backend,
+            gen_core::core_llm::LayerResidency::Resident,
+            load,
+        )
+    }
+
+    pub(crate) fn spawn_with_layer_residency(
+        weights_dir: PathBuf,
+        job_id: String,
+        backend: String,
+        layer_residency: gen_core::core_llm::LayerResidency,
+        load: CaptionerLoader,
+    ) -> Self {
         let (calls, receiver) = std::sync::mpsc::channel::<JoyCaptionCall>();
         // Detached: the thread ends when `calls` is dropped (the job finished with this describer).
         drop(crate::load_progress::spawn_blocking(move || {
-            joycaption_thread(receiver, weights_dir, job_id, backend, load)
+            joycaption_thread(
+                receiver,
+                weights_dir,
+                job_id,
+                backend,
+                layer_residency,
+                load,
+            )
         }));
         Self {
             calls,
@@ -2620,11 +2679,10 @@ fn joycaption_thread(
     weights_dir: PathBuf,
     job_id: String,
     backend: String,
+    layer_residency: gen_core::core_llm::LayerResidency,
     load: CaptionerLoader,
 ) {
-    use gen_core::{
-        CaptionOptions, CaptionRequest, CaptionSampling, Image, LoadSpec, Progress, WeightsSource,
-    };
+    use gen_core::{CaptionOptions, CaptionRequest, CaptionSampling, Image, Progress};
     let backend = backend.to_uppercase();
     let mut load = Some(load);
     let mut captioner: Option<Box<dyn gen_core::Captioner>> = None;
@@ -2636,7 +2694,7 @@ fn joycaption_thread(
             );
             match loader(
                 JOYCAPTION_REPO,
-                &LoadSpec::new(WeightsSource::Dir(weights_dir.clone())),
+                &joycaption_load_spec(weights_dir.clone(), layer_residency),
             ) {
                 Ok(model) => {
                     emit_event(
@@ -3291,14 +3349,14 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 &job.payload,
                 "joycaption_beta_one",
                 "joycaption_load",
-                false,
+                true,
             )
             .await;
             if let Some(warning) = admitted.warning.as_ref() {
                 crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
             }
             Box::new(
-                JoyCaptionDescriber::spawn(
+                JoyCaptionDescriber::spawn_with_layer_residency(
                     resolve_app_managed_model_dir(
                         settings,
                         JOYCAPTION_REPO,
@@ -3306,6 +3364,7 @@ pub(crate) async fn run_dataset_batch_describe_job(
                     )?,
                     job.id.clone(),
                     backend_label(&settings.gpu_id).to_owned(),
+                    admitted.composition.layer_residency,
                     Box::new(crate::inference_runtime::load_captioner),
                 )
                 .with_admitted_plan(Some(admitted.plan)),

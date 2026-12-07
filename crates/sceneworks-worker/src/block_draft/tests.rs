@@ -363,6 +363,19 @@ fn the_on_check_requires_mtp_and_its_reason_where_auto_does_not_prefer_the_draft
     assert!(SmokeDraftCheck::On
         .check(&kept_mtp, Some(&choice("q8")))
         .is_err());
+    // Even if a non-preferred draft carries a Tree verify layout, `auto` keeps MTP and checks
+    // linearly, so `SmokeDraftCheck::On` must expect `"linear"` and reject `"tree"`.
+    let mut kept_with_tree = kept("q8");
+    kept_with_tree.verify = SpeculativeVerify::Tree { max_rows: 16 };
+    assert_eq!(
+        SmokeDraftCheck::On.check(&kept_mtp, Some(&kept_with_tree)),
+        Ok(())
+    );
+    let mut tree_mtp = kept_mtp;
+    tree_mtp["verify"] = json!("tree");
+    assert!(SmokeDraftCheck::On
+        .check(&tree_mtp, Some(&kept_with_tree))
+        .is_err());
 }
 
 /// When a request's own memory withdraws `auto`'s block draft, the engine resolves `auto` again

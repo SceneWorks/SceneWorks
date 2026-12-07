@@ -349,21 +349,33 @@ async fn refiner_resident_from_on(
 
 /// Ask the cache thread what a load of `spec`/`reqs` would find, evicting nothing:
 /// [`CacheAccess::Warm`] when that exact model is already resident (the job reuses it and needs no
-/// new memory), else [`CacheAccess::Cold`] with the weights source of a different resident
-/// refiner, which the load's own evict-before-load drops first. A memory check credits what that
-/// drop frees; a job it refuses leaves the resident refiner in place.
+/// new memory), else [`CacheAccess::Cold`] with the weights source and [`LayerResidency`] of a
+/// different resident refiner, which the load's own evict-before-load drops first. A memory check
+/// credits what that drop frees; a job it refuses leaves the resident refiner in place.
 #[cfg(native_lane)]
 pub(crate) async fn refiner_admission_access(
     spec: &LoadSpec,
     reqs: &ModelRequirements,
-) -> WorkerResult<(cache_thread::CacheAccess, Option<PathBuf>)> {
+) -> WorkerResult<(cache_thread::CacheAccess, Option<(PathBuf, LayerResidency)>)> {
+    refiner_admission_access_on(refine_worker(), spec, reqs).await
+}
+
+#[cfg(native_lane)]
+async fn refiner_admission_access_on(
+    worker: &mpsc::Sender<RefineJob>,
+    spec: &LoadSpec,
+    reqs: &ModelRequirements,
+) -> WorkerResult<(cache_thread::CacheAccess, Option<(PathBuf, LayerResidency)>)> {
     let key = RefineModelCacheKey::new(spec, reqs);
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     let job: RefineJob = Box::new(move |cache| {
         let (access, resident) = cache.access_for(&key);
-        let _ = reply_tx.send((access, resident.map(|resident| resident.source.clone())));
+        let _ = reply_tx.send((
+            access,
+            resident.map(|resident| (resident.source.clone(), resident.layer_residency)),
+        ));
     });
-    refine_worker()
+    worker
         .send(job)
         .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_stopped.to_owned()))?;
     reply_rx
@@ -471,6 +483,55 @@ fn on_disk_table_bytes(source: &std::path::Path) -> Option<u64> {
     Some(table)
 }
 
+/// Reclaimable VRAM (GB) credited when evicting a different cached refiner (`SW-7428` / `OPT-1`).
+///
+/// Only a [`LayerResidency::Resident`] refiner holds its full N-layer safetensors payload in VRAM.
+/// A [`LayerResidency::Sequential`] refiner streams decoder layers on demand, so crediting its
+/// full N-layer on-disk payload would overstate reclaimable VRAM and allow a tight follow-up job
+/// to flip to `Resident` and OOM on eviction; credit `0.0` conservatively instead.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(any(test, all(not(target_os = "macos"), feature = "backend-candle"))),
+    allow(dead_code)
+)]
+pub(crate) fn cached_refiner_reclaimable_gb(cached: Option<(&Path, LayerResidency)>) -> f64 {
+    match cached {
+        Some((source, LayerResidency::Resident)) => cached_refiner_weights_gb(source),
+        Some((_, LayerResidency::Sequential)) | None => 0.0,
+    }
+}
+
+/// [`candle_refiner_budget`] with worker, evictor, and card probe injected so residency-aware
+/// credit rules are testable without a GPU or global cache mutation.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(any(test, all(not(target_os = "macos"), feature = "backend-candle"))),
+    allow(dead_code)
+)]
+async fn candle_refiner_budget_on<Evict, Probe>(
+    worker: &mpsc::Sender<RefineJob>,
+    spec: &LoadSpec,
+    requirements: &ModelRequirements,
+    needed_gb: Option<f64>,
+    evict_generator: impl FnOnce() -> Evict,
+    probe_budget: impl Fn() -> Probe,
+) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)>
+where
+    Evict: std::future::Future<Output = WorkerResult<bool>>,
+    Probe: std::future::Future<Output = WorkerResult<Option<crate::fit_gate::VramBudget>>>,
+{
+    let (access, cached) = refiner_admission_access_on(worker, spec, requirements).await?;
+    let credit_gb = cached_refiner_reclaimable_gb(
+        cached
+            .as_ref()
+            .map(|(source, residency)| (source.as_path(), *residency)),
+    );
+    let available =
+        refiner_cold_load_free_gb(access, needed_gb, credit_gb, evict_generator, probe_budget)
+            .await?;
+    Ok((access, available))
+}
+
 /// Query the same cache key execution will use. A warm refiner needs no new memory. `needed_gb` is
 /// [`refiner_cold_load_free_gb`]'s: `None` always unloads the cached generator before reading.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -480,17 +541,15 @@ pub(crate) async fn candle_refiner_budget(
     gpu_id: &str,
     needed_gb: Option<f64>,
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
-    let (access, cached) = refiner_admission_access(spec, requirements).await?;
-    let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
-    let available = refiner_cold_load_free_gb(
-        access,
+    candle_refiner_budget_on(
+        refine_worker(),
+        spec,
+        requirements,
         needed_gb,
-        credit_gb,
         crate::generator_cache::evict_cached_generator,
         || fresh_card_budget(gpu_id),
     )
-    .await?;
-    Ok((access, available))
+    .await
 }
 
 /// A fresh reading of the card, off the async runtime.
@@ -1396,5 +1455,119 @@ pub(crate) mod tests {
             loads, 2,
             "switching between Resident and Sequential layer_residency must reload, not collide"
         );
+    }
+
+    /// SW-7428 (OPT-1): a `Cold` lookup against a cached `LayerResidency::Sequential` refiner
+    /// must NOT credit its full N-layer on-disk safetensors size in `candle_refiner_budget`,
+    /// whereas a cached `LayerResidency::Resident` refiner still credits its weights.
+    #[cfg(native_lane)]
+    #[tokio::test]
+    async fn candle_refiner_budget_does_not_credit_sequential_cached_refiner_disk_weights() {
+        const MIB: usize = 1024 * 1024;
+        let cached_dir = tempfile::tempdir().expect("cached model dir");
+        write_safetensors(
+            &cached_dir.path().join("model-00001-of-00001.safetensors"),
+            &[("model.layers.0.self_attn.q_proj.weight", 4 * MIB)],
+        );
+        let disk_weights_gb = cached_refiner_weights_gb(cached_dir.path());
+        assert!(
+            disk_weights_gb > 0.003,
+            "fixture safetensors payload should have positive on-disk weight size, got {disk_weights_gb}"
+        );
+
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let reqs = ModelRequirements::default();
+        let probe = || async {
+            Ok(Some(crate::fit_gate::VramBudget {
+                free_gb: 10.0,
+                total_gb: 24.0,
+            }))
+        };
+
+        // 1. Seed a Sequential entry in the refine cache.
+        let cached_seq_spec = LoadSpec {
+            source: cached_dir.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        }
+        .with_layer_residency(LayerResidency::Sequential);
+        let cached_seq_key = RefineModelCacheKey::new(&cached_seq_spec, &reqs);
+        let (seed_tx, seed_rx) = tokio::sync::oneshot::channel();
+        tx.send(Box::new(move |cache: &mut RefineModelCache| {
+            cache.install(cached_seq_key, Box::new(StubLlm));
+            let _ = seed_tx.send(());
+        }))
+        .expect("seed sequential cache entry");
+        seed_rx.await.expect("sequential seed ack");
+
+        // A Cold lookup (requesting Resident on the same folder, or any other model) observes
+        // `(Cold, Some((cached_dir, Sequential)))` and gets 0.0 credit (just the raw 10.0 GB).
+        let follow_up_resident = LoadSpec {
+            source: cached_dir.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        }
+        .with_layer_residency(LayerResidency::Resident);
+        let (access, cached) = refiner_admission_access_on(&tx, &follow_up_resident, &reqs)
+            .await
+            .expect("admission access");
+        assert_eq!(access, cache_thread::CacheAccess::Cold);
+        assert_eq!(
+            cached,
+            Some((cached_dir.path().to_path_buf(), LayerResidency::Sequential))
+        );
+        let (budget_access, available_gb) = candle_refiner_budget_on(
+            &tx,
+            &follow_up_resident,
+            &reqs,
+            None,
+            || async { Ok(false) },
+            probe,
+        )
+        .await
+        .expect("sequential budget");
+        assert_eq!(budget_access, cache_thread::CacheAccess::Cold);
+        assert_eq!(
+            available_gb,
+            Some(10.0),
+            "a cached Sequential refiner must credit 0.0 GB, never its N-layer disk weights"
+        );
+
+        // 2. Replace with a Resident entry for the exact same weights dir.
+        let cached_res_key = RefineModelCacheKey::new(&follow_up_resident, &reqs);
+        let (seed_tx, seed_rx) = tokio::sync::oneshot::channel();
+        tx.send(Box::new(move |cache: &mut RefineModelCache| {
+            cache.install(cached_res_key, Box::new(StubLlm));
+            let _ = seed_tx.send(());
+        }))
+        .expect("seed resident cache entry");
+        seed_rx.await.expect("resident seed ack");
+
+        let other_model = spec("/models/other-refiner");
+        let (access, cached) = refiner_admission_access_on(&tx, &other_model, &reqs)
+            .await
+            .expect("resident admission access");
+        assert_eq!(access, cache_thread::CacheAccess::Cold);
+        assert_eq!(
+            cached,
+            Some((cached_dir.path().to_path_buf(), LayerResidency::Resident))
+        );
+        let (budget_access, available_gb) = candle_refiner_budget_on(
+            &tx,
+            &other_model,
+            &reqs,
+            None,
+            || async { Ok(false) },
+            probe,
+        )
+        .await
+        .expect("resident budget");
+        assert_eq!(budget_access, cache_thread::CacheAccess::Cold);
+        assert!(
+            (available_gb.expect("budget") - (10.0 + disk_weights_gb)).abs() < 1e-9,
+            "a cached Resident refiner still credits its safetensors weights"
+        );
+
+        drop(tx);
+        worker.join().expect("cache worker exits");
     }
 }

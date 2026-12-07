@@ -638,9 +638,13 @@ impl SmokeDraftCheck {
                 let Some(draft) = draft else {
                     return fail("no block draft is installed");
                 };
-                let expected_verify = match draft.verify {
-                    SpeculativeVerify::Linear => "linear",
-                    SpeculativeVerify::Tree { .. } => "tree",
+                let expected_verify = if draft.auto_runs() {
+                    match draft.verify {
+                        SpeculativeVerify::Linear => "linear",
+                        SpeculativeVerify::Tree { .. } => "tree",
+                    }
+                } else {
+                    "linear"
                 };
                 if record["verify"] != expected_verify {
                     return fail(&format!("the target did not check with {expected_verify}"));
