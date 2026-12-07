@@ -6,6 +6,8 @@
 import { maxReferencesForModel } from "../imageReferenceLimits.js";
 import { issue } from "../validation/issues.js";
 import { itemSplit } from "./irisCurricula.js";
+import { datasetItemProjectPath } from "./datasetPaths.js";
+export { datasetItemProjectPath };
 
 export function imageAssetName(asset) {
   const path = asset?.file?.path ?? asset?.path ?? asset?.displayName ?? asset?.id ?? "asset";
@@ -23,14 +25,6 @@ export function captionText(item) {
 
 export function datasetItemSelectionKey(dataset, item, index = 0) {
   return item?.assetId || `dataset-item:${dataset?.id ?? "draft"}:${item?.id ?? index}`;
-}
-
-export function datasetItemProjectPath(dataset, item) {
-  const path = String(item?.path ?? "").replaceAll("\\", "/");
-  if (!dataset?.id || !path) {
-    return "";
-  }
-  return `training/datasets/${dataset.id}/${path}`;
 }
 
 // Caption edit state keyed by selection id (sc-2025): the single source of

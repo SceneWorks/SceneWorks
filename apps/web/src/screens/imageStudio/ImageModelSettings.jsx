@@ -39,6 +39,7 @@ export function ImageModelSettings({
   nativeResolutionNotice,
   setCount,
   count,
+  datasetBatchMode = false,
   showTierPicker,
   quantTier,
   handleTierChange,
@@ -145,6 +146,7 @@ export function ImageModelSettings({
     },
     {
       id: "image.count",
+      visible: !datasetBatchMode,
       skipPredicate: true,
       binding: {
         className: "settings-field settings-field-count",

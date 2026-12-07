@@ -12,7 +12,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
   });
 
   it.each([
-    ["Image", ["assets", "models", "loras", "presets", "promptBatches", "characters"]],
+    ["Image", ["assets", "models", "loras", "presets", "promptBatches", "characters", "trainingDatasets"]],
     ["Video", ["assets", "models", "loras", "presets", "characters", "personTracks"]],
     ["Audio", ["assets", "models", "savedVoices"]],
     ["Characters", ["assets", "characters", "models", "loras", "presets", "trainingDatasets"]],

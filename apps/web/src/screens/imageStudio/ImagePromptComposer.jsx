@@ -25,6 +25,11 @@ export function ImagePromptComposer({
   handleModeChange,
   macModeTabBlock,
   batchMode,
+  datasetBatchMode = false,
+  datasetBatchState,
+  datasets = [],
+  loadingDatasets = false,
+  refreshDatasets,
   setBatchMode,
   openGuide,
   onOpenPresets,
@@ -241,14 +246,17 @@ export function ImagePromptComposer({
       <button
         className="studio-generate"
         disabled={batchRunDisabled}
-        onClick={() => runBatch(false)}
-        type="button"
+        onClick={datasetBatchMode ? undefined : () => runBatch(false)}
+        type={datasetBatchMode ? "submit" : "button"}
+        aria-keyshortcuts={datasetBatchMode ? SUBMIT_SHORTCUT_ARIA : undefined}
       >
         <Icon.Play size={14} />
         {batchRun?.expanding
           ? H3_IMAGE_EXPAND_COPY.batch.running
           : batchRun?.submitting
-            ? "Queueing…"
+            ? datasetBatchMode ? "Editing…" : "Queueing…"
+            : datasetBatchMode
+              ? `Generate · ${batchTotal}`
             : h3BatchExpandOn
               ? H3_IMAGE_EXPAND_COPY.batch.run(batchTotal)
               : `Run batch · ${batchTotal}`}
@@ -265,6 +273,18 @@ export function ImagePromptComposer({
       {submitting ? (expanding ? "Expanding…" : "Preparing model…") : "Generate"}
       <span className="kbd" aria-hidden="true">{SUBMIT_SHORTCUT_LABEL}</span>
     </button>
+  );
+
+  const promptInput = (
+    <textarea
+      {...promptTextareaProps}
+      aria-label="Prompt"
+      className="prompt-input"
+      onChange={(event) => setPromptFromUser(event.target.value)}
+      onKeyDown={onPromptKeyDown}
+      placeholder={mode === "edit_image" ? "Describe the edit to apply to each image…" : "Describe your shot — subject, lighting, mood, lens…"}
+      value={prompt}
+    />
   );
 
   return (
@@ -288,7 +308,7 @@ export function ImagePromptComposer({
               aria-pressed={batchMode}
               className={batchMode ? "batch-toggle studio-ghost-button active" : "batch-toggle studio-ghost-button"}
               onClick={() => setBatchMode((on) => !on)}
-              title="Run a list of prompts as one batch with the current settings"
+              title={mode === "edit_image" ? "Edit every image in a dataset with one prompt" : "Run a list of prompts as one batch with the current settings"}
               type="button"
             >
               <Icon.Stars size={13} /> Batch
@@ -302,7 +322,42 @@ export function ImagePromptComposer({
           </div>
 
           <div className={`studio-prompt-box${batchMode ? " batch" : structuredPromptModel ? " structured" : ""}`}>
-            {batchMode ? (
+            {datasetBatchMode ? (
+              <div className="dataset-edit-batch">
+                {promptInput}
+                <aside className="dataset-edit-batch-picker" aria-label="Batch dataset">
+                  <label className="batch-field">
+                    <span className="batch-field-label">Dataset</span>
+                    <select
+                      aria-label="Batch dataset"
+                      value={datasetBatchState.datasetId}
+                      onChange={(event) => datasetBatchState.setDatasetId(event.target.value)}
+                      disabled={loadingDatasets || Boolean(batchRun?.submitting)}
+                    >
+                      <option value="">Select a dataset</option>
+                      {datasets.filter((dataset) => !dataset.modality || dataset.modality === "image").map((dataset) => (
+                        <option key={dataset.id} value={dataset.id}>{dataset.name || dataset.id}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="batch-hint">
+                    {loadingDatasets || datasetBatchState.loading ? "Loading dataset images…"
+                      : `${batchTotal} images · one edit at a time, using the same prompt.`}
+                  </p>
+                  {!loadingDatasets && !datasets.some((dataset) => !dataset.modality || dataset.modality === "image") ? (
+                    <p className="batch-hint">Create an image dataset in Datasets to get started.</p>
+                  ) : null}
+                  <button className="batch-btn ghost" type="button" disabled={Boolean(batchRun?.submitting) || loadingDatasets}
+                    onClick={() => { datasetBatchState.retry(); refreshDatasets?.(); }}>
+                    Refresh datasets
+                  </button>
+                  <label className="batch-field">
+                    <span className="batch-field-label">Tags for generated images</span>
+                    <input aria-label="Batch image tags" value={batchTagsText} onChange={(event) => setBatchTagsText(event.target.value)} />
+                  </label>
+                </aside>
+              </div>
+            ) : batchMode ? (
               <GeneratedOptionControl
                 binding={{
                   batchProps: {
@@ -378,17 +433,7 @@ export function ImagePromptComposer({
                 customRenderers={IMAGE_CUSTOM_RENDERERS}
                 spec={IMAGE_OPTION_REGISTRY.require("advanced.structuredPrompt")}
               />
-            ) : (
-              <textarea
-                {...promptTextareaProps}
-                aria-label="Prompt"
-                className="prompt-input"
-                onChange={(event) => setPromptFromUser(event.target.value)}
-                onKeyDown={onPromptKeyDown}
-                placeholder="Describe your shot — subject, lighting, mood, lens…"
-                value={prompt}
-              />
-            )}
+            ) : promptInput}
             <div className="studio-prompt-box-foot">
               {tools.map((tool) => (
                 <button
@@ -446,6 +491,7 @@ export function ImagePromptComposer({
 
             {batchMode ? (
               <div className="batch-run">
+                {datasetBatchMode && batchError ? <p className="batch-warning" role="alert">{batchError}</p> : null}
                 {/* The batch's blocking problems, still one at a time in priority order —
                     but now the winning message and the disabled button read from the same
                     summary, so they cannot disagree (sc-10649). The empty-batch hint is a
@@ -455,7 +501,7 @@ export function ImagePromptComposer({
                 ) : portableBatchRefusal ? (
                   <p className="batch-warning" role="alert">Batch item {portableBatchRefusalIndex}: {portableBatchRefusal.detail}</p>
                 ) : batchTotal === 0 ? (
-                  <p className="batch-hint">Add at least one prompt to run a batch.</p>
+                  <p className="batch-hint">{datasetBatchMode ? "Select a dataset containing images to run a batch." : "Add at least one prompt to run a batch."}</p>
                 ) : portableBatchCheckedCount ? (
                   <p className="batch-hint" role="status">Options checked for {portableBatchCheckedCount} requests. Live availability is checked when you run.</p>
                 ) : null}
@@ -635,7 +681,7 @@ export function ImagePromptComposer({
                   rewritePrompt={qwenRewritePrompt}
                 />
               ) : null}
-              {activeTool.id === "h3Expand" && batchMode ? (
+              {activeTool.id === "h3Expand" && batchMode && !datasetBatchMode ? (
                 <>
                   {/* Batch mode: expansion is part of Run batch (useImageBatchRun), so there
                       is nothing to start or apply here — only what it will do, and the size

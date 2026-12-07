@@ -209,3 +209,12 @@ function imageReferenceIssues(error, pending) {
   if (pending) return [issue.requirement("imageReference", "Checking the reference image…")];
   return [];
 }
+
+export function imageDatasetBatchValidation({ generateDraft, datasetId, total, loading, error, tensorConditioning }) {
+  const issues = imageGenerateValidation(generateDraft);
+  if (!datasetId || !total) issues.push(issue.requirement("dataset", "Select a dataset containing images."));
+  if (loading) issues.push(issue.requirement("dataset", "Loading dataset images…"));
+  if (error) issues.push(issue.error("dataset", error));
+  if (tensorConditioning) issues.push(issue.error("dataset", "Turn off Batch and clear tensor conditioning to edit dataset images with a prompt."));
+  return issues;
+}

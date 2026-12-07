@@ -4,8 +4,22 @@ import { issue, summarize } from "./validation/issues.js";
 import {
   imageBatchValidation,
   imageGenerateValidation,
+  imageDatasetBatchValidation,
 } from "./imageStudioValidation.js";
 import { composeStyledPrompt, PROMPT_MAX_CHARS } from "./styleComposer.js";
+
+it("dataset edits require one prompt, loaded images and the normal edit dependencies", () => {
+  const draft = {
+    generateDraft: { activeProject: { id: "p" }, mode: "edit_image", prompt: "Make it blue" },
+    datasetId: "photos", total: 3, loading: false, error: "",
+  };
+  expect(summarize(imageDatasetBatchValidation(draft)).ready).toBe(true);
+  for (const patch of [
+    { generateDraft: { ...draft.generateDraft, prompt: "  " } },
+    { generateDraft: { ...draft.generateDraft, editLoraMissing: true } },
+    { datasetId: "" }, { total: 0 }, { loading: true }, { error: "Missing dataset" },
+  ]) expect(summarize(imageDatasetBatchValidation({ ...draft, ...patch })).ready).toBe(false);
+});
 
 // The two Image Studio CTA gates in the app-wide vocabulary (epic 10649). The kinds are the
 // contract: a requirement blocks in silence (the empty field shows it), an error blocks and
