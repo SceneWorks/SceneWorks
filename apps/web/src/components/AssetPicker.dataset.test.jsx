@@ -65,6 +65,23 @@ afterEach(async () => {
 });
 
 describe("Dataset sources across the shared picker family", () => {
+  it.each([false, true])("keeps pending restored dataset references when confirming a mixed selection (lookup resolved=%s)", async (resolveBeforeConfirm) => {
+    let finish;
+    const source = { id: "dataset-item:d1:one", projectId: "p1", type: "image", datasetOwned: true, origin: "dataset_source", displayName: "Saved dataset source" };
+    assetsApi.item.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const onChange = vi.fn();
+    await render(<ImageEditSourcePickerField assets={[library]} projectId="p1" values={[source.id]} multiple reuseDatasetSources onChange={onChange} />);
+    await click(container.querySelector('button[aria-haspopup="dialog"]'));
+    await click(cards()[0]);
+    if (resolveBeforeConfirm) await act(async () => finish(source));
+    expect(document.querySelector(".asset-picker-footer").textContent).toContain("2 selected");
+    await click(button("Use Selection"));
+    expect(onChange).toHaveBeenCalledWith([source.id, library.id]);
+    expect(trainingApi.datasets).not.toHaveBeenCalled();
+    expect(projectFileBlob).not.toHaveBeenCalled();
+    if (!resolveBeforeConfirm) await act(async () => finish(source));
+  });
+
   it.each(["unchanged", "library", "upload"])("confirms an existing dataset source from %s without visiting Dataset", async (selection) => {
     const source = { id: "dataset-item:d1:one", projectId: "p1", type: "image", datasetOwned: true, origin: "dataset_source", displayName: "Saved dataset source" };
     const onChange = vi.fn();

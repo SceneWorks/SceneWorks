@@ -5,7 +5,7 @@ import { assetsApi } from "../api/assetsResources.js";
 // into the catalog. Saved studio selections and recipes can reopen the same IDs.
 export function useDatasetSourceAssets({ assets, assetIds, projectId, token }) {
   const missing = JSON.stringify([...new Set(assetIds.filter((id) =>
-    id?.startsWith("dataset-item:") && !assets.some((asset) => asset.id === id),
+    typeof id === "string" && id.startsWith("dataset-item:") && !assets.some((asset) => asset.id === id),
   ))]);
   const scope = JSON.stringify([projectId, token]);
   const [resolved, setResolved] = useState(null);

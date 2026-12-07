@@ -142,9 +142,11 @@ function assetSearchIndex(assets) {
   return new Map(assets.map((asset) => [asset.id, searchableText(asset)]));
 }
 
-function normalizeSelection(ids, assets, multiple) {
+function normalizeSelection(ids, assets, multiple, preserveDatasetSources = false) {
   const available = new Set(assets.map((asset) => asset.id));
-  const kept = ids.filter((id) => available.has(id));
+  // Read-only dataset sources arrive through a separate lookup. Preserve the
+  // user's IDs while that lookup is pending, including when the modal opens first.
+  const kept = ids.filter((id) => available.has(id) || (preserveDatasetSources && typeof id === "string" && id.startsWith("dataset-item:")));
   return multiple ? kept : kept.slice(0, 1);
 }
 
@@ -429,9 +431,9 @@ export function MediaSourcePickerModal({
     () => datasetPicker.allAssets.filter((asset) => assetMatchesMediaKind(asset, mediaKind) && !asset.status?.trashed && !asset.status?.rejected),
     [datasetPicker.allAssets, mediaKind],
   );
-  const [selectedIds, setSelectedIds] = useState(() => normalizeSelection(initialSelectedIds, assets, multiple));
+  const [selectedIds, setSelectedIds] = useState(() => normalizeSelection(initialSelectedIds, assets, multiple, reuseDatasetSources));
   const selectedSet = new Set(selectedIds);
-  const selectedIdsRef = useRef(normalizeSelection(initialSelectedIds, assets, multiple));
+  const selectedIdsRef = useRef(normalizeSelection(initialSelectedIds, assets, multiple, reuseDatasetSources));
   const selectionVersionRef = useRef(0);
   const [characterId, setCharacterId] = useState(characters[0]?.id ?? "");
   const [dragActive, setDragActive] = useState(false);
@@ -441,11 +443,11 @@ export function MediaSourcePickerModal({
 
   useEffect(() => {
     setSelectedIds((ids) => {
-      const nextIds = normalizeSelection(ids, selectableAssets, multiple);
+      const nextIds = normalizeSelection(ids, selectableAssets, multiple, reuseDatasetSources);
       selectedIdsRef.current = nextIds;
       return nextIds;
     });
-  }, [selectableAssets, multiple]);
+  }, [selectableAssets, multiple, reuseDatasetSources]);
 
   function updateSelectedIds(updater) {
     const nextIds = updater(selectedIdsRef.current);
