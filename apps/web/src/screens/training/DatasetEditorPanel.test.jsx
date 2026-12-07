@@ -854,20 +854,30 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
 
   it("shows a failed move's error inside the Move dialog and hides it once the destination changes", async () => {
     const props = populated({ datasetError: "Dataset is in use", destinationWorkspaces: [{ id: "ws-b", name: "B" }, { id: "ws-c", name: "C" }] });
+    props.datasetSession.onMoveDataset = vi.fn().mockResolvedValue("Dataset is in use");
     await render(props);
     await chooseMenuItem(container, "Dataset options", "Move to workspace…");
     const dialog = document.body.querySelector('[role="dialog"][aria-labelledby="dataset-move-title"]');
     expect(dialog.querySelector('[role="alert"]'), "stale error present at open stays hidden").toBeNull();
-    // Starting a move re-arms the error: the owner clears it, then reports the failure.
     await act(async () => setSelect(dialog.querySelector('select[aria-label="Destination workspace"]'), "ws-b"));
     await click([...dialog.querySelectorAll("button")].find((node) => node.textContent === "Move dataset"));
-    props.datasetSession.datasetError = "";
-    await render(props);
-    props.datasetSession.datasetError = "Dataset is in use";
-    await render(props);
+    expect(props.datasetSession.onMoveDataset).toHaveBeenCalledWith("ws-b");
     expect(dialog.querySelector('[role="alert"]').textContent).toBe("Dataset is in use");
     await act(async () => setSelect(dialog.querySelector('select[aria-label="Destination workspace"]'), "ws-c"));
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("shows no error in the Move dialog after a declined confirm, even when the panel held one at open", async () => {
+    const props = populated({ datasetError: "An older failure", destinationWorkspaces: [{ id: "ws-b", name: "B" }] });
+    // A declined confirm (or a guarded no-op) resolves with no failure; the panel's error is untouched.
+    props.datasetSession.onMoveDataset = vi.fn().mockResolvedValue(undefined);
+    await render(props);
+    await chooseMenuItem(container, "Dataset options", "Move to workspace…");
+    const dialog = document.body.querySelector('[role="dialog"][aria-labelledby="dataset-move-title"]');
+    await act(async () => setSelect(dialog.querySelector('select[aria-label="Destination workspace"]'), "ws-b"));
+    await click([...dialog.querySelectorAll("button")].find((node) => node.textContent === "Move dataset"));
+    expect(props.datasetSession.onMoveDataset).toHaveBeenCalledWith("ws-b");
+    expect(dialog.querySelector('[role="alert"]'), "the panel's older error is not this dialog's").toBeNull();
   });
 
   it("shows Holdout only while the holdout toggle is available", async () => {

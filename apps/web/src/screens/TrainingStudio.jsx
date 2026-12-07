@@ -1468,6 +1468,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
       setDatasetMessage(`Dataset moved to ${destination.name}`);
     } catch (error) {
       if (generation === datasetLoadGenerationRef.current) setDatasetError(error.message);
+      // The Move dialog shows the failure of the move it started (see DatasetMoveDialog).
+      return error.message;
     } finally {
       moveDatasetGuardRef.current = false;
       setMovingDataset(false);
