@@ -35,10 +35,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gen_core::core_llm::{
-    auto_block_draft_decision, BlockDraftFamily, BlockDraftFormat, DecodeBackend, DecodeReport,
-    LoadReport, LoadSpec, Quantize, Speculative, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
+    auto_block_draft_decision, gemma4_31b_draft_preference, BlockDraftFamily, BlockDraftFormat,
+    DecodeBackend, DecodeReport, LoadReport, LoadSpec, Quantize, Speculative, SpeculativeProposer,
+    SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED, AUTO_DRAFT_MODEL_NOT_ADMITTED,
 };
-use sceneworks_core::dataset_batch_describe::TieredDescriber;
+use sceneworks_core::dataset_batch_describe::{TieredDescriber, GEMMA4_31B_DESCRIBER_MODEL_ID};
 use serde_json::{json, Value};
 
 /// The `draftFallback` reason when no Qwen3.8-27B block draft is installed.
@@ -72,11 +73,13 @@ pub(crate) struct BlockDraftChoice {
 }
 
 impl BlockDraftChoice {
-    fn quantize(&self) -> Quantize {
-        if self.precision == "q4" {
-            Quantize::Q4
-        } else {
-            Quantize::Q8
+    /// Load-time draft quantization: `q4` or `q8` for block drafts; `None` for unquantized
+    /// assistant draft models (`bf16`, e.g. `google/gemma-4-31B-it-assistant`).
+    fn quantize(&self) -> Option<Quantize> {
+        match self.precision {
+            "q4" => Some(Quantize::Q4),
+            "q8" => Some(Quantize::Q8),
+            _ => None,
         }
     }
 
@@ -86,10 +89,70 @@ impl BlockDraftChoice {
     }
 }
 
-/// Why `auto` keeps MTP instead of a resident `format` draft beside `describer`'s `tier` on
-/// `backend`, or `None` when the engine's measured decision (`core_llm::auto_block_draft_decision`,
-/// SW-7200) prefers the draft. The decision is looked up for the describer's [`BlockDraftFamily`],
-/// and only for a describer it was measured on
+/// Whether `describer` is a Gemma 4 model (which has no native MTP head, so fallback reasons
+/// describe plain decoding or assistant preference rather than keeping MTP).
+fn is_gemma4(describer: &TieredDescriber) -> bool {
+    describer.family == "Gemma 4"
+}
+
+/// Whether `dir`'s `config.json` declares a KV-shared Gemma 4 assistant draft model
+/// (`Gemma4AssistantForCausalLM` / `model_type == "gemma4_assistant"`).
+pub(crate) fn is_assistant_draft_dir(dir: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(dir.join("config.json")) else {
+        return false;
+    };
+    let Ok(config) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    if config.get("model_type").and_then(Value::as_str) == Some("gemma4_assistant") {
+        return true;
+    }
+    config
+        .get("architectures")
+        .and_then(Value::as_array)
+        .is_some_and(|archs| {
+            archs
+                .iter()
+                .any(|arch| arch.as_str() == Some("Gemma4AssistantForCausalLM"))
+        })
+}
+
+/// Why `auto` skips a KV-shared assistant draft model beside `describer`'s `tier` on `backend`,
+/// or `None` when `gemma4_31b_draft_preference` prefers `DraftModel`.
+pub(crate) fn auto_skips_assistant_draft(
+    describer: &TieredDescriber,
+    backend: DecodeBackend,
+    tier: Option<&str>,
+) -> Option<String> {
+    let Some(tier) = tier else {
+        return Some(format!(
+            "draft model: auto runs plain decoding on {backend:?} (no target tier named)"
+        ));
+    };
+    if describer.model_id == GEMMA4_31B_DESCRIBER_MODEL_ID {
+        return match gemma4_31b_draft_preference(backend, tier) {
+            Some(pref) if pref.preferred == SpeculativeProposer::DraftModel => None,
+            Some(pref) => Some(format!(
+                "draft model: auto prefers {} on {backend:?} {tier} ({})",
+                pref.preferred.label(),
+                pref.reason
+            )),
+            None => Some(format!(
+                "draft model: auto runs plain decoding on {backend:?} {tier} (no measured preference)"
+            )),
+        };
+    }
+    Some(format!(
+        "draft model: auto runs plain decoding on {backend:?} {tier} (not preferred on {} {})",
+        describer.family, describer.size
+    ))
+}
+
+/// Why `auto` keeps MTP (or plain decoding / assistant draft on Gemma 4, which has no MTP head)
+/// instead of a resident `format` block draft beside `describer`'s `tier` on `backend`, or `None`
+/// when the engine's measured decision (`core_llm::auto_block_draft_decision`, SW-7200) prefers
+/// the block draft. The decision is looked up for the describer's [`BlockDraftFamily`], and only
+/// for a describer it was measured on
 /// ([`block_draft_measured`](TieredDescriber::block_draft_measured)).
 pub(crate) fn auto_keeps_mtp(
     describer: &TieredDescriber,
@@ -97,28 +160,59 @@ pub(crate) fn auto_keeps_mtp(
     format: Option<BlockDraftFormat>,
     tier: Option<&str>,
 ) -> Option<String> {
+    let gemma4 = is_gemma4(describer);
     let Some(format) = format else {
-        return Some(
-            "block draft: its config.json names no block-draft format; auto keeps MTP".to_owned(),
-        );
+        return Some(if gemma4 {
+            "draft: its config.json names neither a block-draft nor assistant format; auto runs plain decoding".to_owned()
+        } else {
+            "block draft: its config.json names no block-draft format; auto keeps MTP".to_owned()
+        });
     };
     let Some(tier) = tier else {
-        return Some(format!(
-            "block draft: auto keeps MTP on {backend:?} (no target tier named)"
-        ));
+        return Some(if gemma4 {
+            format!("block draft: auto runs plain decoding on {backend:?} (no target tier named)")
+        } else {
+            format!("block draft: auto keeps MTP on {backend:?} (no target tier named)")
+        });
     };
     let family = draft_family(describer).filter(|_| describer.block_draft_measured);
     let Some(family) = family else {
-        return Some(format!(
-            "block draft: auto keeps MTP on {backend:?} {tier} (not measured on {} {})",
-            describer.family, describer.size
-        ));
+        return Some(if gemma4 {
+            format!(
+                "block draft: auto runs plain decoding on {backend:?} {tier} (not measured on {} {})",
+                describer.family, describer.size
+            )
+        } else {
+            format!(
+                "block draft: auto keeps MTP on {backend:?} {tier} (not measured on {} {})",
+                describer.family, describer.size
+            )
+        });
     };
     match auto_block_draft_decision(backend, family, format, tier) {
         Some(decision) if decision.prefer => None,
+        Some(decision) if gemma4 => {
+            let prefers_assistant = describer.model_id == GEMMA4_31B_DESCRIBER_MODEL_ID
+                && gemma4_31b_draft_preference(backend, tier)
+                    .is_some_and(|pref| pref.preferred == SpeculativeProposer::DraftModel);
+            if prefers_assistant {
+                Some(format!(
+                    "block draft: auto prefers assistant draft on {backend:?} {tier} ({})",
+                    decision.reason
+                ))
+            } else {
+                Some(format!(
+                    "block draft: auto runs plain decoding on {backend:?} {tier} ({})",
+                    decision.reason
+                ))
+            }
+        }
         Some(decision) => Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} ({})",
             decision.reason
+        )),
+        None if gemma4 => Some(format!(
+            "block draft: auto runs plain decoding on {backend:?} {tier} (no measured decision)"
         )),
         None => Some(format!(
             "block draft: auto keeps MTP on {backend:?} {tier} (no measured decision)"
@@ -149,19 +243,62 @@ pub(crate) fn auto_decision_rows(describer: &TieredDescriber, tier: &str) -> Vec
 }
 
 /// The engine's block-draft family of `describer`, or `None` for a family the engine has no rows
-/// for (`auto` then keeps MTP rather than borrow another model's decision).
+/// for (`auto` then keeps MTP / plain decoding rather than borrow another model's decision).
 fn draft_family(describer: &TieredDescriber) -> Option<BlockDraftFamily> {
     match describer.family {
         "Qwen3.8" => Some(BlockDraftFamily::Qwen35),
         "Qwen4" => Some(BlockDraftFamily::Qwen4),
+        "Gemma 4" => Some(BlockDraftFamily::Gemma4),
         _ => None,
     }
 }
 
-/// The first of `model_id`'s catalog block drafts (preference order:
+/// Evaluate one installed draft snapshot directory for `describer` on `backend` at `tier`.
+/// Detects both block drafts (`DFlash2` / `DSpine`, loaded with `q4`/`q8` quantization) and
+/// KV-shared assistant draft models (`Gemma4AssistantForCausalLM`, loaded unquantized at `bf16`).
+pub(crate) fn evaluate_installed_draft(
+    describer: &TieredDescriber,
+    backend: DecodeBackend,
+    tier: Option<&str>,
+    repo: String,
+    revision: String,
+    dir: PathBuf,
+) -> BlockDraftChoice {
+    let decided_for = format!("{backend:?} {}", tier.unwrap_or("(no tier)"));
+    if let Some(format) = BlockDraftFormat::of_dir(&dir) {
+        return BlockDraftChoice {
+            auto_keeps_mtp: auto_keeps_mtp(describer, backend, Some(format), tier),
+            decided_for,
+            repo,
+            revision,
+            dir,
+            precision: describer.block_draft_precision(tier),
+        };
+    }
+    if is_assistant_draft_dir(&dir) {
+        return BlockDraftChoice {
+            auto_keeps_mtp: auto_skips_assistant_draft(describer, backend, tier),
+            decided_for,
+            repo,
+            revision,
+            dir,
+            precision: "bf16",
+        };
+    }
+    BlockDraftChoice {
+        auto_keeps_mtp: auto_keeps_mtp(describer, backend, None, tier),
+        decided_for,
+        repo,
+        revision,
+        dir,
+        precision: describer.block_draft_precision(tier),
+    }
+}
+
+/// The preferred installed speculative draft of `model_id` (preference order:
 /// [`sceneworks_core::dataset_batch_describe::block_draft_rows`]) whose pinned snapshot
-/// holds every file its row names, at the precision `tier` runs it at, with `auto`'s decision for
-/// it on this build's backend. `None` when none is installed.
+/// holds every file its row names, with `auto`'s decision for it on this build's backend.
+/// `None` when none is installed.
 pub(crate) fn installed_block_draft(
     data_dir: &Path,
     model_id: &str,
@@ -170,7 +307,9 @@ pub(crate) fn installed_block_draft(
     installed_block_draft_on(DRAFT_BACKEND, data_dir, model_id, tier)
 }
 
-/// [`installed_block_draft`] with `auto`'s decision taken for `backend`.
+/// [`installed_block_draft`] with `auto`'s decision taken for `backend`. When multiple catalog
+/// drafts are installed, prefers the first one that `auto` runs on `(backend, tier)`; otherwise
+/// returns the first installed draft so `draftFallback` explains why `auto` skipped it.
 pub(crate) fn installed_block_draft_on(
     backend: DecodeBackend,
     data_dir: &Path,
@@ -179,34 +318,35 @@ pub(crate) fn installed_block_draft_on(
 ) -> Option<BlockDraftChoice> {
     use sceneworks_core::dataset_batch_describe::{block_draft_describer, block_draft_rows};
     let describer = block_draft_describer(model_id)?;
-    block_draft_rows(model_id).into_iter().find_map(|row| {
-        let dir =
-            crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, &row.repo, &row.revision)?;
-        row.files
-            .iter()
-            .all(|file| dir.join(file).is_file())
-            .then(|| BlockDraftChoice {
-                auto_keeps_mtp: auto_keeps_mtp(
-                    describer,
-                    backend,
-                    BlockDraftFormat::of_dir(&dir),
-                    tier,
-                ),
-                decided_for: format!("{backend:?} {}", tier.unwrap_or("(no tier)")),
-                repo: row.repo,
-                revision: row.revision,
-                dir,
-                precision: describer.block_draft_precision(tier),
-            })
-    })
+    let mut first_installed: Option<BlockDraftChoice> = None;
+    for row in block_draft_rows(model_id) {
+        let Some(dir) =
+            crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, &row.repo, &row.revision)
+        else {
+            continue;
+        };
+        if !row.files.iter().all(|file| dir.join(file).is_file()) {
+            continue;
+        }
+        let choice =
+            evaluate_installed_draft(describer, backend, tier, row.repo, row.revision, dir);
+        if choice.auto_runs() {
+            return Some(choice);
+        }
+        if first_installed.is_none() {
+            first_installed = Some(choice);
+        }
+    }
+    first_installed
 }
 
 /// `spec` naming `draft` at its precision when there is one and `auto` runs it; a draft `auto`
-/// keeps MTP over is left out of the load, so it is neither loaded nor priced.
+/// skips is left out of the load, so it is neither loaded nor priced. Assistant draft models
+/// (`bf16`) leave `draft_quantize` unset so they stay unquantized.
 pub(crate) fn with_block_draft(mut spec: LoadSpec, draft: Option<&BlockDraftChoice>) -> LoadSpec {
     if let Some(draft) = draft.filter(|draft| draft.auto_runs()) {
         spec.draft_source = Some(draft.dir.to_string_lossy().into_owned());
-        spec.draft_quantize = Some(draft.quantize());
+        spec.draft_quantize = draft.quantize();
     }
     spec
 }
@@ -247,7 +387,10 @@ pub(crate) fn draft_fallback(
             decode?
                 .fallbacks
                 .iter()
-                .find(|reason| reason.contains(AUTO_BLOCK_DRAFT_NOT_ADMITTED))
+                .find(|reason| {
+                    reason.contains(AUTO_BLOCK_DRAFT_NOT_ADMITTED)
+                        || reason.contains(AUTO_DRAFT_MODEL_NOT_ADMITTED)
+                })
                 .cloned()
         }),
         None => Some("block draft: the engine reported no draft for this load".to_owned()),

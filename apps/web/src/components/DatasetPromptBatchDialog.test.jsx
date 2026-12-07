@@ -27,13 +27,23 @@ const { abortableDelay } = await import("../pollJob.js");
 const { saveExportFile } = await import("../saveExportFile.js");
 const { appConfirm } = await import("../appConfirm.jsx");
 const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted } = await import("./DatasetPromptBatchDialog.jsx");
-const { QWEN38_DESCRIBER: { repo: VISION_DESCRIBE_MODEL_REPO }, QWEN4_DESCRIBER } = await import("../tieredDescribers.js");
+const {
+  QWEN38_DESCRIBER: { repo: VISION_DESCRIBE_MODEL_REPO },
+  QWEN4_DESCRIBER,
+  GEMMA4_31B_DESCRIBER,
+  GEMMA4_26B_A4B_DESCRIBER,
+} = await import("../tieredDescribers.js");
 const { default: candidateCatalog } = await import("../testUtils/catalogBaseline/candidate-catalog.json");
 
 // The dialog's tier radios must match what the catalog offers (tieredDescribers.test.js compares the
 // tier keys with core's table); sizes come from the catalog at render time, never from a label.
 describe("tier choices", () => {
-  it.each(["vision_describe_qwen3_8_27b", "vision_describe_qwen4_35b_a3b"])("of %s each have a catalog row", (id) => {
+  it.each([
+    "vision_describe_qwen3_8_27b",
+    "vision_describe_qwen4_35b_a3b",
+    "vision_describe_gemma4_31b",
+    "vision_describe_gemma4_26b_a4b",
+  ])("of %s each have a catalog row", (id) => {
     const entry = candidateCatalog.models.find((model) => model.id === id);
     const tiers = DESCRIBE_MODELS.find((model) => model.id === id).tiers;
     for (const [key, label] of tiers) {
@@ -54,6 +64,8 @@ const DEFAULTS = {
   [JOY_REPO]: { prompt: JOY_DEFAULT_PROMPT, maxChars: 3000 },
   [VISION_DESCRIBE_MODEL_REPO]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
   [QWEN4_DESCRIBER.repo]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
+  [GEMMA4_31B_DESCRIBER.repo]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
+  [GEMMA4_26B_A4B_DESCRIBER.repo]: { prompt: DEFAULT_PROMPT, maxChars: 32000 },
 };
 const dataset = {
   id: "ds_1",

@@ -165,6 +165,21 @@ impl DescribeModel {
         }
     }
 
+    /// The per-image soft-token budget this describer's vision requests carry (SW-F397 D2: `560`
+    /// for Gemma 4 31B and 26B-A4B), or `None` for describers without a configurable budget. Never
+    /// applied to text-only condense calls.
+    pub(crate) fn image_soft_token_budget(
+        self,
+    ) -> Option<gen_core::core_llm::gemma4::ImageSoftTokenBudget> {
+        match self {
+            Self::Tiered(describer) => describer.image_soft_token_budget.map(|budget| {
+                gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
+                    .expect("TIERED_DESCRIBERS.image_soft_token_budget is a valid Gemma 4 budget")
+            }),
+            Self::VisionCaptioner | Self::JoyCaption | Self::Loop => None,
+        }
+    }
+
     /// The name a failure message gives this model.
     pub(crate) fn display_name(self) -> String {
         match self {
@@ -1612,6 +1627,34 @@ pub(crate) fn describe_request(
     }
 }
 
+/// [`describe_request`] with `model`'s own speculative option and per-image soft-token budget
+/// (`Some(560)` for Gemma 4 31B and 26B-A4B; `None` for every other describer).
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn describe_request_for_model(
+    model: DescribeModel,
+    system: String,
+    user: String,
+    image: gen_core::core_llm::ImageRef,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+    review_mode: DescribeReviewMode,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    let mut request = describe_request(
+        model.speculative(),
+        system,
+        user,
+        image,
+        capabilities,
+        review_mode,
+        cancel,
+        kv_compression,
+    );
+    request.image_soft_token_budget = model.image_soft_token_budget();
+    request
+}
+
 /// One text-only condense request: plain text, thinking off, the describer's speculative option
 /// checked linearly (SW-7204).
 #[cfg(native_lane)]
@@ -1966,7 +2009,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let job_id = self.job_id.clone();
         let kv_compression = crate::llm_kv_cache::worker_default_policy();
         let name = self.model.display_name();
-        let product_speculative = self.model.speculative();
+        let describe_model = self.model;
         let block_draft = self.block_draft.clone();
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
@@ -1980,8 +2023,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
                         return Ok(Err(format!("The image could not be prepared: {error}")))
                     }
                 };
-                let mut request = describe_request(
-                    product_speculative,
+                let mut request = describe_request_for_model(
+                    describe_model,
                     system,
                     user,
                     image,
@@ -2023,7 +2066,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let job_id = self.job_id.clone();
         let kv_compression = crate::llm_kv_cache::worker_default_policy();
         let name = self.model.display_name();
-        let product_speculative = self.model.speculative();
+        let describe_model = self.model;
         let block_draft = self.block_draft.clone();
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
@@ -2039,8 +2082,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     match crate::prompt_refine_jobs::vision_image_ref(image) {
                         Ok(image_ref) => {
                             request_slots.push(slot);
-                            requests.push(describe_request(
-                                product_speculative,
+                            requests.push(describe_request_for_model(
+                                describe_model,
                                 system.clone(),
                                 user.clone(),
                                 image_ref,

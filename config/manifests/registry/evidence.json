@@ -39015,6 +39015,168 @@
       }
     ]
   },
+  "vision_describe_gemma4_31b": {
+    "model": {
+      "minMemoryGb": 24
+    },
+    "mlx": {
+      "minMemoryGb": 96,
+      "minMemoryGbByTier": {
+        "bf16": 96,
+        "q8": 48,
+        "q4": 32
+      }
+    },
+    "candle": {
+      "minMemoryGb": 80,
+      "minMemoryGbByTier": {
+        "bf16": 80,
+        "q8": 40,
+        "q4": 24
+      },
+      "measured": true
+    },
+    "downloads": [
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+        "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+        "variant": "q4",
+        "files": [
+          "q4/config.json",
+          "q4/chat_template.jinja",
+          "q4/generation_config.json",
+          "q4/processor_config.json",
+          "q4/tokenizer.json",
+          "q4/tokenizer_config.json",
+          "q4/model.safetensors.index.json",
+          "q4/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 19160000000
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+        "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+        "variant": "q8",
+        "files": [
+          "q8/config.json",
+          "q8/chat_template.jinja",
+          "q8/generation_config.json",
+          "q8/processor_config.json",
+          "q8/tokenizer.json",
+          "q8/tokenizer_config.json",
+          "q8/model.safetensors.index.json",
+          "q8/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 33800000000
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+        "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+        "variant": "bf16",
+        "files": [
+          "bf16/config.json",
+          "bf16/chat_template.jinja",
+          "bf16/generation_config.json",
+          "bf16/processor_config.json",
+          "bf16/tokenizer.json",
+          "bf16/tokenizer_config.json",
+          "bf16/model.safetensors.index.json",
+          "bf16/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 62580000000
+        }
+      }
+    ]
+  },
+  "vision_describe_gemma4_26b_a4b": {
+    "model": {
+      "minMemoryGb": 20
+    },
+    "mlx": {
+      "minMemoryGb": 64,
+      "minMemoryGbByTier": {
+        "bf16": 64,
+        "q8": 48,
+        "q4": 24
+      }
+    },
+    "candle": {
+      "minMemoryGb": 64,
+      "minMemoryGbByTier": {
+        "bf16": 64,
+        "q8": 32,
+        "q4": 20
+      },
+      "measured": true
+    },
+    "downloads": [
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+        "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+        "variant": "q4",
+        "files": [
+          "q4/config.json",
+          "q4/chat_template.jinja",
+          "q4/generation_config.json",
+          "q4/processor_config.json",
+          "q4/tokenizer.json",
+          "q4/tokenizer_config.json",
+          "q4/model.safetensors.index.json",
+          "q4/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 15760000000
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+        "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+        "variant": "q8",
+        "files": [
+          "q8/config.json",
+          "q8/chat_template.jinja",
+          "q8/generation_config.json",
+          "q8/processor_config.json",
+          "q8/tokenizer.json",
+          "q8/tokenizer_config.json",
+          "q8/model.safetensors.index.json",
+          "q8/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 28000000000
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+        "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+        "variant": "bf16",
+        "files": [
+          "bf16/config.json",
+          "bf16/chat_template.jinja",
+          "bf16/generation_config.json",
+          "bf16/processor_config.json",
+          "bf16/tokenizer.json",
+          "bf16/tokenizer_config.json",
+          "bf16/model.safetensors.index.json",
+          "bf16/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 51650000000
+        }
+      }
+    ]
+  },
   "kokoro_82m": {
     "candle": {
       "minMemoryGb": 2,

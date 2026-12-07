@@ -695,3 +695,225 @@ fn the_no_fit_probe_reads_the_targets_load_estimate() {
     assert_eq!(refused_load_estimate(error), Some(31_234_567_890));
     assert_eq!(refused_load_estimate("out of memory"), None);
 }
+
+/// Write Google's Gemma 4 31B assistant draft snapshot at its catalog-pinned revision.
+fn install_gemma4_assistant(data: &Path, skip: Option<&str>) -> PathBuf {
+    use sceneworks_core::dataset_batch_describe::GEMMA4_31B_DESCRIBER_MODEL_ID;
+    let row = block_draft_rows(GEMMA4_31B_DESCRIBER_MODEL_ID)
+        .into_iter()
+        .next()
+        .expect("Gemma 4 31B ships its assistant draft");
+    let dir = crate::huggingface_hub_cache_dir(data)
+        .join(format!("models--{}", row.repo.replace('/', "--")))
+        .join("snapshots")
+        .join(&row.revision);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in row.files.iter().filter(|file| Some(file.as_str()) != skip) {
+        let body = if file == "config.json" {
+            r#"{"architectures": ["Gemma4AssistantForCausalLM"], "model_type": "gemma4_assistant"}"#
+                .to_owned()
+        } else {
+            "x".to_owned()
+        };
+        std::fs::write(dir.join(file), body).unwrap();
+    }
+    dir
+}
+
+/// SW-7415: Gemma 4 31B loads Google's assistant draft unquantized (`draft_quantize: None`) where
+/// `gemma4_31b_draft_preference` prefers `DraftModel` (CUDA q4/q8/bf16 and MLX q4/q8), and skips
+/// it cleanly without falsely mentioning MTP on MLX bf16 where `BlockDraft` is preferred.
+#[test]
+fn gemma4_31b_assistant_draft_loads_unquantized_when_preferred() {
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_31B_ASSISTANT_DRAFT_REPO, GEMMA4_31B_DESCRIBER_MODEL_ID,
+    };
+    let (data, _guard) = isolated();
+    // Missing or partial assistant snapshot is not considered installed.
+    assert_eq!(
+        installed_block_draft_on(
+            DecodeBackend::CandleCuda,
+            data.path(),
+            GEMMA4_31B_DESCRIBER_MODEL_ID,
+            Some("q4"),
+        ),
+        None
+    );
+    install_gemma4_assistant(data.path(), Some("model.safetensors"));
+    assert_eq!(
+        installed_block_draft_on(
+            DecodeBackend::CandleCuda,
+            data.path(),
+            GEMMA4_31B_DESCRIBER_MODEL_ID,
+            Some("q4"),
+        ),
+        None
+    );
+
+    let dir = install_gemma4_assistant(data.path(), None);
+    for (backend, tier) in [
+        (DecodeBackend::CandleCuda, "q4"),
+        (DecodeBackend::CandleCuda, "q8"),
+        (DecodeBackend::CandleCuda, "bf16"),
+        (DecodeBackend::Mlx, "q4"),
+        (DecodeBackend::Mlx, "q8"),
+    ] {
+        let draft = installed_block_draft_on(
+            backend,
+            data.path(),
+            GEMMA4_31B_DESCRIBER_MODEL_ID,
+            Some(tier),
+        )
+        .expect("assistant draft is installed");
+        assert_eq!(draft.repo, GEMMA4_31B_ASSISTANT_DRAFT_REPO);
+        assert_eq!(draft.dir, dir);
+        assert_eq!(draft.precision, "bf16");
+        assert!(
+            draft.auto_runs(),
+            "{backend:?} {tier}: {:?}",
+            draft.auto_keeps_mtp
+        );
+        let spec = with_block_draft(LoadSpec::default(), Some(&draft));
+        assert_eq!(spec.draft_source.as_deref(), dir.to_str());
+        assert_eq!(
+            spec.draft_quantize, None,
+            "assistant draft must remain BF16 unquantized on {backend:?} {tier}"
+        );
+    }
+
+    // MLX bf16 currently prefers BlockDraft (DFlash2); when only the assistant is installed,
+    // `auto` leaves it out of the load and records why without mentioning MTP.
+    let mlx_bf16 = installed_block_draft_on(
+        DecodeBackend::Mlx,
+        data.path(),
+        GEMMA4_31B_DESCRIBER_MODEL_ID,
+        Some("bf16"),
+    )
+    .expect("assistant draft is installed");
+    assert!(!mlx_bf16.auto_runs());
+    let reason = mlx_bf16.auto_keeps_mtp.as_deref().unwrap();
+    assert!(reason.contains("auto prefers block_draft"), "{reason}");
+    assert!(!reason.contains("MTP"), "{reason}");
+    let spec = with_block_draft(LoadSpec::default(), Some(&mlx_bf16));
+    assert_eq!(spec.draft_source, None);
+    assert_eq!(spec.draft_quantize, None);
+}
+
+/// SW-7415: RedHat's DFlash2 block draft for Gemma 4 31B loads at q8 where `auto_block_draft_decision`
+/// prefers it (MLX bf16) and falls back cleanly (naming assistant preference, never MTP) on CUDA.
+#[test]
+fn gemma4_31b_dflash2_block_draft_respects_engine_decisions_and_never_mentions_mtp() {
+    use sceneworks_core::dataset_batch_describe::{GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("config.json"),
+        format!(
+            r#"{{"architectures": ["{}"]}}"#,
+            BlockDraftFormat::DFlash2.architecture()
+        ),
+    )
+    .unwrap();
+
+    let mlx_bf16 = evaluate_installed_draft(
+        &GEMMA4_31B_DESCRIBER,
+        DecodeBackend::Mlx,
+        Some("bf16"),
+        "RedHatAI/gemma-4-31B-it-speculator.dflash2".to_owned(),
+        "b0cd01b4918aae6b6388272950c4f9851734674b".to_owned(),
+        dir.path().to_path_buf(),
+    );
+    assert!(mlx_bf16.auto_runs(), "{:?}", mlx_bf16.auto_keeps_mtp);
+    assert_eq!(mlx_bf16.precision, "q8");
+    let spec = with_block_draft(LoadSpec::default(), Some(&mlx_bf16));
+    assert_eq!(spec.draft_source.as_deref(), dir.path().to_str());
+    assert_eq!(spec.draft_quantize, Some(Quantize::Q8));
+
+    for tier in ["q4", "q8", "bf16"] {
+        let cuda = evaluate_installed_draft(
+            &GEMMA4_31B_DESCRIBER,
+            DecodeBackend::CandleCuda,
+            Some(tier),
+            "RedHatAI/gemma-4-31B-it-speculator.dflash2".to_owned(),
+            "b0cd01b4918aae6b6388272950c4f9851734674b".to_owned(),
+            dir.path().to_path_buf(),
+        );
+        assert!(!cuda.auto_runs(), "CUDA {tier}");
+        let reason = cuda.auto_keeps_mtp.as_deref().unwrap();
+        assert!(reason.contains("auto prefers assistant draft"), "{reason}");
+        assert!(!reason.contains("MTP"), "{reason}");
+    }
+
+    // Gemma 4 26B-A4B ships no draft and runs plain decoding.
+    let (data, _guard) = isolated();
+    assert_eq!(
+        installed_block_draft_on(
+            DecodeBackend::CandleCuda,
+            data.path(),
+            GEMMA4_26B_A4B_DESCRIBER.model_id,
+            Some("q4"),
+        ),
+        None
+    );
+    let moe_skip = auto_keeps_mtp(
+        &GEMMA4_26B_A4B_DESCRIBER,
+        DecodeBackend::CandleCuda,
+        Some(BlockDraftFormat::DFlash2),
+        Some("q4"),
+    )
+    .unwrap();
+    assert!(moe_skip.contains("auto runs plain decoding"), "{moe_skip}");
+    assert!(!moe_skip.contains("MTP"), "{moe_skip}");
+}
+
+/// SW-7415: `DecodeTally` and `draft_fallback` record `proposer: "draft_model"` and handle
+/// `AUTO_DRAFT_MODEL_NOT_ADMITTED` cleanly when the assistant draft is withheld by request memory.
+#[test]
+fn decode_tally_and_fallback_handle_draft_model_proposer() {
+    use gen_core::core_llm::AUTO_DRAFT_MODEL_NOT_ADMITTED;
+    use sceneworks_core::dataset_batch_describe::GEMMA4_31B_ASSISTANT_DRAFT_REPO;
+
+    let draft = BlockDraftChoice {
+        repo: GEMMA4_31B_ASSISTANT_DRAFT_REPO.to_owned(),
+        revision: "627c5ec1458b9086b841a91e0512fd31fd2fbbf1".to_owned(),
+        dir: PathBuf::from("/hub/gemma4-assistant"),
+        precision: "bf16",
+        decided_for: "CandleCuda q4".to_owned(),
+        auto_keeps_mtp: None,
+    };
+    let load = LoadReport {
+        draft: Some(DraftReport::resident("/hub/gemma4-assistant")),
+        ..Default::default()
+    };
+    let decode = DecodeReport {
+        proposer: ProposerKind::DraftModel,
+        draft: Some(DecodeDraft {
+            source: "/hub/gemma4-assistant".to_owned(),
+            format: "gemma4_assistant".to_owned(),
+            precision: "bf16".to_owned(),
+        }),
+        verify_steps: 10,
+        proposed_tokens: 40,
+        accepted_tokens: 25,
+        ..Default::default()
+    };
+    let record = decode_record(Some(&decode), Some(&load), Some(&draft));
+    assert_eq!(record["proposer"], "draft_model");
+    assert_eq!(record["draft"]["repo"], GEMMA4_31B_ASSISTANT_DRAFT_REPO);
+    assert_eq!(record["draft"]["precision"], "bf16");
+    assert_eq!(record["acceptedTokensPerPass"], 2.5);
+    assert_eq!(record["draftFallback"], Value::Null);
+
+    let withdrawn = DecodeReport {
+        proposer: ProposerKind::None,
+        verify_steps: 10,
+        accepted_tokens: 10,
+        fallbacks: vec![AUTO_DRAFT_MODEL_NOT_ADMITTED.to_owned()],
+        ..Default::default()
+    };
+    let fallback_record = decode_record(Some(&withdrawn), Some(&load), Some(&draft));
+    assert_eq!(fallback_record["proposer"], "none");
+    assert_eq!(
+        fallback_record["draftFallback"],
+        AUTO_DRAFT_MODEL_NOT_ADMITTED
+    );
+}

@@ -1489,6 +1489,55 @@
       ]
     },
     {
+      "id": "gemma4-31b-describer",
+      "models": [
+        "vision_describe_gemma4_31b"
+      ],
+      "name": "Gemma 4 31B (vision describer)",
+      "publisher": "Google; huihui-ai (abliterated build)",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2",
+      "usage": "Vision-language describer for dataset prompt batches and prompts from images (utility model). Abliterated build with reduced refusals. Optional download: each tier is fetched only when you download it in the Model Manager. SceneWorks hosts every tier, made from huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2 (revision 7db456ef), an abliterated build of google/gemma-4-31B-it (revision 842da379).",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "gemma4-31b-describer-apache"
+        }
+      ]
+    },
+    {
+      "id": "gemma4-26b-a4b-describer",
+      "models": [
+        "vision_describe_gemma4_26b_a4b"
+      ],
+      "name": "Gemma 4 26B-A4B (vision describer)",
+      "publisher": "Google; huihui-ai (abliterated build)",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated",
+      "usage": "Mixture-of-experts vision-language describer for dataset prompt batches and prompts from images (utility model). Abliterated build with reduced refusals. Optional download: each tier is fetched only when you download it in the Model Manager. SceneWorks hosts every tier, made from huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated (revision bfa65800), an abliterated build of google/gemma-4-26B-A4B-it (revision 4d7ae498).",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "gemma4-26b-a4b-describer-apache"
+        }
+      ]
+    },
+    {
+      "id": "gemma4-31b-assistant-draft",
+      "models": [],
+      "name": "Gemma 4 31B Assistant Draft",
+      "publisher": "Google",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/google/gemma-4-31B-it-assistant",
+      "usage": "Optional KV-shared assistant draft model for Gemma 4 31B speculative decoding. Downloaded as a soft co-requisite with each tier of the Gemma 4 31B describer from Google's repository at revision 627c5ec1458b9086b841a91e0512fd31fd2fbbf1.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "gemma4-31b-assistant-draft-apache"
+        }
+      ]
+    },
+    {
       "id": "cephes",
       "models": [],
       "name": "Cephes Math Library",

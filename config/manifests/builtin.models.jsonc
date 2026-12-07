@@ -16061,6 +16061,356 @@
       }
     },
     {
+      // Vision Describer (Gemma 4 31B), SW-F397 (E10–E14).
+      // Three tiers (q4, q8, bf16), all hosted by SceneWorks from
+      // huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2 (rev 7db456ef, Apache-2.0), an abliterated
+      // build of google/gemma-4-31B-it (rev 842da379, Apache-2.0), with DIFFERENCES_FROM_OFFICIAL.json
+      // verifying the vision encoder, projector and token embeddings are untouched.
+      // Memory floors live in config/manifests/registry/evidence.json:
+      //   candle (measured AT4 CUDA runs 47735264374, 47735627159, 47731483884): q4 24, q8 40, bf16 80 GB
+      //   mlx (provisional until MLX AT4 in SW-7416): q4 32, q8 48, bf16 96 GB
+      "id": "vision_describe_gemma4_31b",
+      "autoDownload": false,
+      "macOnly": false,
+      "name": "Vision Describer (Gemma 4 31B)",
+      "family": "vision-caption",
+      "type": "utility",
+      "adapter": "prompt-refine",
+      "capabilities": [],
+      "downloads": [
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+          "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 19157948708,
+          "footprint": { "diskSizeBytes": 19157948708 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+          "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 33801312398,
+          "footprint": { "diskSizeBytes": 33801312398 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+          "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 62578661096,
+          "footprint": { "diskSizeBytes": 62578661096 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+          "revision": "74a7f2ad2a92be3c4167e0329a0a90befdc15fa8",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19157780418,
+          "footprint": { "diskSizeBytes": 19157780418 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+          "revision": "74a7f2ad2a92be3c4167e0329a0a90befdc15fa8",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 33801144380,
+          "footprint": { "diskSizeBytes": 33801144380 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+          "revision": "74a7f2ad2a92be3c4167e0329a0a90befdc15fa8",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 62578661297,
+          "footprint": { "diskSizeBytes": 62578661297 }
+        },
+        // Google's KV-shared assistant draft model (0.97 GB BF16, Apache-2.0, D3). Soft: the model
+        // runs without it when absent or when it does not fit beside the target.
+        {
+          "provider": "huggingface",
+          "repo": "google/gemma-4-31B-it-assistant",
+          "revision": "627c5ec1458b9086b841a91e0512fd31fd2fbbf1",
+          "coRequisite": true,
+          "required": "soft",
+          "license": "Apache-2.0",
+          "files": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "estimatedSizeBytes": 971215445,
+          "footprint": { "diskSizeBytes": 971215445 }
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/SceneWorks/gemma-4-31b-it-abliterated-v2-mlx"
+      },
+      "defaults": {},
+      "limits": {},
+      "mlx": {},
+      "candle": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "ui": {
+        "label": "Vision Describer (Gemma 4 31B)",
+        "description": "Dense 31B vision-language model for Create Prompt Batch from Dataset and Prompt from image. Abliterated build with reduced refusals. Optional download; each tier downloads independently. Runs in-process on the native worker.",
+        "recommendedFor": ["dataset_batch_describe"],
+        "promptGuide": {
+          "title": "Vision Captioner Guide",
+          "path": "/prompt-guides/vision-caption.md",
+          "sources": [
+            { "label": "Huihui-gemma-4-31B-it-abliterated-v2 model card", "url": "https://huggingface.co/huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2" },
+            { "label": "Gemma 4 31B (base) model card", "url": "https://huggingface.co/google/gemma-4-31B-it" }
+          ]
+        }
+      }
+    },
+    {
+      // Vision Describer (Gemma 4 26B-A4B), SW-F397 (E10–E14).
+      // Three tiers (q4, q8, bf16), all hosted by SceneWorks from
+      // huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated (rev bfa65800, Apache-2.0), an abliterated
+      // build of google/gemma-4-26B-A4B-it (rev 4d7ae498, Apache-2.0).
+      // Memory floors live in config/manifests/registry/evidence.json:
+      //   candle (measured AT4 CUDA runs 47731463135, 47731477431, 47731490511): q4 20, q8 32, bf16 64 GB
+      //   mlx (provisional until MLX AT4 in SW-7416): q4 24, q8 48, bf16 64 GB
+      "id": "vision_describe_gemma4_26b_a4b",
+      "autoDownload": false,
+      "macOnly": false,
+      "name": "Vision Describer (Gemma 4 26B-A4B)",
+      "family": "vision-caption",
+      "type": "utility",
+      "adapter": "prompt-refine",
+      "capabilities": [],
+      "downloads": [
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+          "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 15757428850,
+          "footprint": { "diskSizeBytes": 15757428850 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+          "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 27999143991,
+          "footprint": { "diskSizeBytes": 27999143991 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+          "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 51644314910,
+          "footprint": { "diskSizeBytes": 51644314910 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+          "revision": "06916164011b273b632fba214acb576d59f24161",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 15757320160,
+          "footprint": { "diskSizeBytes": 15757320160 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+          "revision": "06916164011b273b632fba214acb576d59f24161",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 27999035250,
+          "footprint": { "diskSizeBytes": 27999035250 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+          "revision": "06916164011b273b632fba214acb576d59f24161",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 51644315111,
+          "footprint": { "diskSizeBytes": 51644315111 }
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx"
+      },
+      "defaults": {},
+      "limits": {},
+      "mlx": {},
+      "candle": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "ui": {
+        "label": "Vision Describer (Gemma 4 26B-A4B)",
+        "description": "Mixture-of-experts 26B vision-language model (~4B active parameters per token) for Create Prompt Batch from Dataset and Prompt from image. Abliterated build with reduced refusals. Optional download; each tier downloads independently. Runs in-process on the native worker.",
+        "recommendedFor": ["dataset_batch_describe"],
+        "promptGuide": {
+          "title": "Vision Captioner Guide",
+          "path": "/prompt-guides/vision-caption.md",
+          "sources": [
+            { "label": "Huihui-gemma-4-26B-A4B-it-abliterated model card", "url": "https://huggingface.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated" },
+            { "label": "Gemma 4 26B-A4B (base) model card", "url": "https://huggingface.co/google/gemma-4-26B-A4B-it" }
+          ]
+        }
+      }
+    },
+    {
       "id": "kokoro_82m",
       "name": "Kokoro 82M (Speech)",
       "family": "kokoro",

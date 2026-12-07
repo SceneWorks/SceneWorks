@@ -28,7 +28,32 @@ export const QWEN4_DESCRIBER = {
   tierHint: "Sizes are downloads. Part of each is a lookup table that stays on disk and is read while the model runs, so a slow external drive slows every image.",
 };
 
-export const TIERED_DESCRIBERS = [QWEN38_DESCRIBER, QWEN4_DESCRIBER];
+export const GEMMA4_31B_DESCRIBER = {
+  id: "vision_describe_gemma4_31b",
+  repo: "huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2",
+  tiers: [["q4", "q4"], ["q8", "q8"], ["bf16", "Full precision"]],
+  label: "Vision Describer (Gemma 4 31B)",
+  name: "Gemma 4 31B",
+  choiceKey: "gemma4-31b",
+  tierHint: "q4 is the fastest tier. Full precision needs 80+ GB of GPU or unified memory.",
+};
+
+export const GEMMA4_26B_A4B_DESCRIBER = {
+  id: "vision_describe_gemma4_26b_a4b",
+  repo: "huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated",
+  tiers: [["q4", "q4"], ["q8", "q8"], ["bf16", "Full precision"]],
+  label: "Vision Describer (Gemma 4 26B-A4B)",
+  name: "Gemma 4 26B-A4B",
+  choiceKey: "gemma4-26b-a4b",
+  tierHint: "Mixture-of-experts model (~4B active per token); faster than 31B at every tier.",
+};
+
+export const TIERED_DESCRIBERS = [
+  QWEN38_DESCRIBER,
+  QWEN4_DESCRIBER,
+  GEMMA4_31B_DESCRIBER,
+  GEMMA4_26B_A4B_DESCRIBER,
+];
 
 // The describer's tiers installed on this host; `model` is its catalog entry.
 export function installedDescriberTiers(describer, model) {

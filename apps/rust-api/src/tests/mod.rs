@@ -24,6 +24,7 @@ mod film_harness_fixes;
 mod film_harness_references;
 mod film_harness_review;
 mod films;
+mod gemma4_describer_acceptance;
 mod image_restoration;
 mod jobs;
 #[cfg(all(

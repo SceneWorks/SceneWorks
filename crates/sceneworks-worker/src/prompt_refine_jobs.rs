@@ -1383,7 +1383,7 @@ pub(crate) async fn run_prompt_refine_job(
                         &refiner.descriptor().capabilities,
                         thinking_mode,
                     );
-                    let request = refine_text_request(
+                    let mut request = refine_text_request(
                         messages,
                         sampling,
                         max_new_tokens,
@@ -1392,6 +1392,8 @@ pub(crate) async fn run_prompt_refine_job(
                         thinking_mode,
                         kv_compression,
                     );
+                    request.image_soft_token_budget =
+                        refine_image_soft_token_budget(&engine_label, carries_image);
                     // The resolution requirements (WITHOUT the auto-vision `from_request` derives from an image
                     // block) were built by the caller and folded into the cache key: only the request's output
                     // constraint — the JSON grammar for a caption task; NONE for the prose `image_describe` task
@@ -1685,6 +1687,25 @@ fn refine_speculation(model: &str) -> Option<gen_core::core_llm::Speculative> {
     crate::batch_describe_jobs::DescribeModel::from_payload(Some(model))
         .ok()
         .and_then(|model| model.speculative())
+}
+
+/// The per-image soft-token budget a vision prompt-refine request on `model` carries (SW-F397 D2:
+/// `Some(560)` for Gemma 4 31B and 26B-A4B when `carries_image` is true; `None` for text-only
+/// requests and every other model).
+#[cfg(any(test, native_lane))]
+pub(crate) fn refine_image_soft_token_budget(
+    model: &str,
+    carries_image: bool,
+) -> Option<gen_core::core_llm::gemma4::ImageSoftTokenBudget> {
+    if !carries_image {
+        return None;
+    }
+    sceneworks_core::dataset_batch_describe::tiered_describer(Some(model))
+        .and_then(|describer| describer.image_soft_token_budget)
+        .map(|budget| {
+            gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
+                .expect("TIERED_DESCRIBERS.image_soft_token_budget is a valid Gemma 4 budget")
+        })
 }
 
 /// An engine-built request (SW-7102, the MiniMax-H3-Image expansion) as this job runs it: it gains

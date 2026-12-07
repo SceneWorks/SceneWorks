@@ -2624,6 +2624,8 @@
                     "taew2_1",
                     "taew2_2",
                     "vision_caption_qwen3vl_8b",
+                    "vision_describe_gemma4_26b_a4b",
+                    "vision_describe_gemma4_31b",
                     "vision_describe_qwen3_8_27b",
                     "vision_describe_qwen4_35b_a3b",
                     "vision_sensenova_loop_9b",

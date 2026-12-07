@@ -3103,7 +3103,10 @@ fn sw7054_ap9_mig2_dead_full_finetune_deleted_and_api_uses_unified_admission() {
 /// refusal never carries Qwen3.8's labels, and Qwen3.8 keeps the ones it had.
 #[test]
 fn tiered_describer_admissions_record_their_own_route_labels() {
-    use sceneworks_core::dataset_batch_describe::{QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER};
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER,
+        QWEN4_35B_A3B_DESCRIBER,
+    };
     for (describer, route_id, stage_id) in [
         (
             &QWEN38_27B_DESCRIBER,
@@ -3114,6 +3117,16 @@ fn tiered_describer_admissions_record_their_own_route_labels() {
             &QWEN4_35B_A3B_DESCRIBER,
             "qwen4_35b_a3b_describer",
             "qwen4_describer_load",
+        ),
+        (
+            &GEMMA4_31B_DESCRIBER,
+            "gemma4_31b_describer",
+            "gemma4_31b_describer_load",
+        ),
+        (
+            &GEMMA4_26B_A4B_DESCRIBER,
+            "gemma4_26b_a4b_describer",
+            "gemma4_26b_a4b_describer_load",
         ),
     ] {
         let refused =

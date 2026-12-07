@@ -1098,6 +1098,7 @@ pub(crate) fn generate_checked_with_initial(
     let original_len = request.messages.len();
     let original_thinking = request.thinking;
     let original_constraint = request.constraint.clone();
+    let original_image_soft_token_budget = request.image_soft_token_budget;
     let mut visual_messages = None;
     let result = (|| {
         for attempt in 0..=4 {
@@ -1212,6 +1213,7 @@ pub(crate) fn generate_checked_with_initial(
                         )),
                     ],
                 ));
+                request.image_soft_token_budget = None;
                 continue;
             }
             if leaks.is_empty() && !pose_review {
@@ -1259,6 +1261,7 @@ pub(crate) fn generate_checked_with_initial(
     request.messages.truncate(original_len);
     request.thinking = original_thinking;
     request.constraint = original_constraint;
+    request.image_soft_token_budget = original_image_soft_token_budget;
     result
 }
 
