@@ -2423,6 +2423,7 @@ impl TranscriptionDeviceTarget {
 
 /// Admitted execution plan and pool reservation for a SheetSage2 transcription (`OPT-21`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) struct TranscriptionExecutionPlan {
     pub target: TranscriptionDeviceTarget,
     pub host_backend: Yue2Backend,
@@ -2794,6 +2795,43 @@ pub(crate) async fn check_transcription_with_policy(
     })
 }
 
+fn transcription_decode_cap_from_budget(
+    budget: &Yue2Budget,
+    live_device: u64,
+    live_host: u64,
+) -> Result<u64, WorkerError> {
+    let available = match *budget {
+        Yue2Budget::Unified {
+            capacity_bytes,
+            resident_bytes,
+            ..
+        } => capacity_bytes
+            .saturating_sub(resident_bytes)
+            .saturating_sub(live_device)
+            .saturating_sub(live_host),
+        Yue2Budget::Dedicated {
+            host_available_bytes,
+            ..
+        } => host_available_bytes
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "yue2: host MemAvailable is unavailable for compressed recording admission"
+                        .into(),
+                )
+            })?
+            // Dedicated VRAM leases live in the discrete GPU pool and must never be subtracted
+            // from host RAM headroom.
+            .saturating_sub(live_host),
+    };
+    let cap = available / 2;
+    if cap < (2 << 20) {
+        return Err(WorkerError::InvalidPayload(
+            "yue2: host memory budget cannot admit decoded recording buffers".into(),
+        ));
+    }
+    Ok(cap)
+}
+
 /// A compressed source has no trustworthy frame count until ffmpeg decodes it. Reserve the model
 /// first, then cap the temporary output using the remaining measured host pool. The file itself
 /// must fit within half the remaining pool because the WAV reader briefly holds raw bytes and F32
@@ -2805,35 +2843,7 @@ pub(crate) async fn transcription_unknown_decode_cap(gpu_id: &str) -> Result<u64
         )
     })?;
     let (device, host) = live_residency_bytes();
-    let available = match budget {
-        Yue2Budget::Unified {
-            capacity_bytes,
-            resident_bytes,
-            ..
-        } => capacity_bytes
-            .saturating_sub(resident_bytes)
-            .saturating_sub(device)
-            .saturating_sub(host),
-        Yue2Budget::Dedicated {
-            host_available_bytes,
-            ..
-        } => host_available_bytes
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "yue2: host MemAvailable is unavailable for compressed recording admission"
-                        .into(),
-                )
-            })?
-            .saturating_sub(device)
-            .saturating_sub(host),
-    };
-    let cap = available / 2;
-    if cap < (2 << 20) {
-        return Err(WorkerError::InvalidPayload(
-            "yue2: host memory budget cannot admit decoded recording buffers".into(),
-        ));
-    }
-    Ok(cap)
+    transcription_decode_cap_from_budget(&budget, device, host)
 }
 
 /// `ReviewArtifact::open` replays persisted F32 model input. It reads raw bytes and constructs an
@@ -2852,7 +2862,11 @@ pub(crate) async fn check_transcription_replay(
         )
     })?;
     let (other_device, other_host) = live_residency_bytes();
-    if !transcription_host_fit(needed, &budget, other_device + other_host) {
+    let other_host_pool = match budget {
+        Yue2Budget::Unified { .. } => other_device.saturating_add(other_host),
+        Yue2Budget::Dedicated { .. } => other_host,
+    };
+    if !transcription_host_fit(needed, &budget, other_host_pool) {
         return Err(WorkerError::InvalidPayload(format!(
             "yue2: transcription replay needs {:.2} GiB of host memory; the host pool cannot admit it",
             gb(needed)

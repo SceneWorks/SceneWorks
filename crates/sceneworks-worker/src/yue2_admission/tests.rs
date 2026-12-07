@@ -3147,3 +3147,44 @@ fn opt21_droppable_gpu_rung_engages_when_ample_and_drops_to_cpu_when_tight_or_op
     assert_eq!(metal_tight.leased_device_bytes, 0);
     assert_eq!(metal_tight.leased_host_bytes, cpu_needed);
 }
+
+#[test]
+fn compressed_audio_decode_cap_never_mixes_dedicated_vram_into_host_ram_or_starves_metal() {
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    let (w, peak) = pinned_transcription_window_bytes(weights, 300);
+    let window_total = w + peak;
+
+    // CUDA host with ample VRAM (24 GiB) and modest host RAM (6 GiB): even if another lease holds
+    // ~4.23 GiB of discrete VRAM + ~3.2 GiB of host RAM, `transcription_decode_cap_from_budget`
+    // must subtract ONLY `live_host` from `host_available_bytes` (never discrete `live_device`).
+    let cuda_modest_host = Yue2Budget::Dedicated {
+        free_bytes: 24 << 30,
+        total_bytes: 24 << 30,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(6 << 30),
+        gpu_id: "0".into(),
+        compute_cap: Some(8.9),
+    };
+    let cap = transcription_decode_cap_from_budget(&cuda_modest_host, window_total, w)
+        .expect("Dedicated VRAM lease must not starve host compressed decode cap");
+    assert_eq!(cap, ((6u64 << 30) - w) / 2);
+
+    // Metal unified host with 6.50 GiB free (just above window_total + METAL_PROCESS_RESERVE):
+    // compressed preflight reserves only the CPU baseline (`optimized_composition = true`), leaving
+    // ample decode headroom instead of starving ffmpeg decode under a premature GPU lease.
+    let metal_6_5g = metal(6_979_321_856); // 6.50 GiB
+    let preflight = plan_transcription_admission(weights, 300, 0, &metal_6_5g, 0, 0, None, true)
+        .expect("compressed preflight admits on CPU baseline");
+    assert_eq!(preflight.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(preflight.leased_device_bytes, 0);
+    let metal_cap = transcription_decode_cap_from_budget(
+        &metal_6_5g,
+        preflight.leased_device_bytes,
+        preflight.leased_host_bytes,
+    )
+    .expect("Metal compressed decode cap remains generous under CPU preflight lease");
+    assert!(
+        metal_cap >= 1 << 30,
+        "expected >= 1 GiB compressed decode cap on 6.5 GiB free Metal, got {metal_cap}"
+    );
+}

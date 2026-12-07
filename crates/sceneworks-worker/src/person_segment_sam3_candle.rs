@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use gen_core::CancelFlag;
-use runtime_cuda::media::candle_core::{DType, Device, Tensor};
+use runtime_cuda::media::candle_core::{DType, Device, DeviceLocation, Tensor};
 use runtime_cuda::media::default_device;
 use runtime_cuda::media::gen_core::Quant;
 use runtime_cuda::utilities::sam3::{
@@ -86,13 +86,10 @@ fn resolve_precision_config(
     device: &Device,
 ) -> (Sam3Precision, Option<Quant>) {
     if let Some(precision) = precision_env.and_then(Sam3Precision::parse_name) {
-        let effective = precision.effective_for_device(device);
-        let explicit_quant = if effective.heads_quant().is_some() {
-            None
-        } else {
-            quant_env.and_then(parse_quant)
-        };
-        return (effective, explicit_quant);
+        // Explicit `SCENEWORKS_SAM3_PRECISION` takes strict precedence over any stale
+        // `SCENEWORKS_SAM3_QUANT` so setting `bf16` / `f32` / `dense` / `off` never falls through
+        // into full-model PE ViT backbone quantization (`sc-6361`).
+        return (precision.effective_for_device(device), None);
     }
 
     if let Some(raw_quant) = quant_env {
@@ -135,15 +132,19 @@ pub(crate) fn estimate_sam3_memory_for_precision(
 struct CachedSam3Weights {
     model_path: PathBuf,
     compute_dtype: DType,
+    device_location: DeviceLocation,
     weights: Weights,
 }
 
-/// The parsed SAM3 checkpoint is cached process-wide keyed by `(model_path, compute_dtype, device)`
-/// (the multi-GB safetensors parse is the expensive part). A fresh `Sam3VideoModel` or
-/// `Sam3ImageSegmenter` is assembled from it per call. The engine resets its per-session tracking
-/// state at every `propagate` (F-093), which is what lets [`segment_persons_per_image`] reuse ONE
-/// built model across a whole dataset of stills. Mirrors the MLX module's cache + poison-recovery
-/// idiom.
+/// The parsed SAM3 checkpoint is cached process-wide keyed by `(model_path, compute_dtype,
+/// device_location)` (the multi-GB safetensors parse is the expensive part). Keying on
+/// [`DeviceLocation`] (not `Device::same_device`, which compares monotonic `DeviceId`s allocated
+/// fresh on each `Device::new_cuda(0)` call) keeps the cache hit rate at 100% on CUDA. On a
+/// genuine miss, the previous entry is dropped before loading so two multi-GB checkpoints never
+/// coexist in GPU VRAM. A fresh `Sam3VideoModel` or `Sam3ImageSegmenter` is assembled from it per
+/// call. The engine resets its per-session tracking state at every `propagate` (F-093), which is
+/// what lets [`segment_persons_per_image`] reuse ONE built model across a whole dataset of stills.
+/// Mirrors the MLX module's cache + poison-recovery idiom.
 static WEIGHTS: OnceLock<Mutex<Option<CachedSam3Weights>>> = OnceLock::new();
 
 /// Run `f` with the process-wide cached SAM3 checkpoint loaded for `(model_path, device, precision)`,
@@ -157,24 +158,29 @@ fn with_sam3_weights<R>(
 ) -> WorkerResult<R> {
     let effective = precision.effective_for_device(device);
     let target_dtype = effective.compute_dtype();
+    let target_location = device.location();
     let cell = WEIGHTS.get_or_init(|| Mutex::new(None));
     let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    let matches = guard.as_ref().is_some_and(|entry| {
+        entry.model_path == model_path
+            && entry.compute_dtype == target_dtype
+            && entry.device_location == target_location
+    });
+    if !matches {
+        // Release any prior checkpoint BEFORE loading the replacement so two multi-GB SAM3 copies
+        // never coexist in VRAM on a precision/path/device switch.
+        *guard = None;
+    }
     let cached = crate::cache_thread::get_or_load(
         &mut guard,
-        |entry| {
-            entry.model_path == model_path
-                && entry.compute_dtype == target_dtype
-                && entry
-                    .weights
-                    .device()
-                    .is_some_and(|cached_dev| cached_dev.same_device(device))
-        },
+        |_| true,
         || {
             let weights = Weights::from_file_with_precision(model_path, device, effective)
                 .map_err(|e| crate::generation_error("sam3 weights load", e))?;
             Ok(CachedSam3Weights {
                 model_path: model_path.to_path_buf(),
                 compute_dtype: target_dtype,
+                device_location: target_location,
                 weights,
             })
         },
@@ -673,6 +679,16 @@ mod tests {
         assert_eq!(
             resolve_precision_config(Some("selective_q8"), Some("q8"), &cpu),
             (Sam3Precision::F32SelectiveQ8, None)
+        );
+        // Explicit SCENEWORKS_SAM3_PRECISION always overrides stale SCENEWORKS_SAM3_QUANT so
+        // operators never fall through into full-model sc-6361 PE ViT backbone quantization.
+        assert_eq!(
+            resolve_precision_config(Some("f32"), Some("q8"), &cpu),
+            (Sam3Precision::F32, None)
+        );
+        assert_eq!(
+            resolve_precision_config(Some("bf16"), Some("q8"), &cpu),
+            (Sam3Precision::F32, None)
         );
         // Explicit F32 override via SCENEWORKS_SAM3_PRECISION or SCENEWORKS_SAM3_QUANT.
         assert_eq!(

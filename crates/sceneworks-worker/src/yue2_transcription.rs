@@ -585,13 +585,16 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         )
     });
     // Reserve the model and, for WAV, all source buffers before ffmpeg writes or RAM is allocated.
-    // Compressed inputs use a budget-derived disk cap; the decoded layout is re-priced below.
+    // Compressed inputs (`source_layout.is_none()`) reserve only the CPU baseline during ffmpeg
+    // decode so the droppable GPU rung never shrinks `transcription_unknown_decode_cap` on tight
+    // unified/host pools; the post-decode admission re-prices with exact `source_bytes` and
+    // engages CUDA/Metal when headroom covers it.
     let preflight = crate::yue2_admission::check_transcription_with_policy(
         entry,
         preflight_seconds,
         &settings.gpu_id,
         source_cost,
-        optimized_composition,
+        optimized_composition || source_layout.is_none(),
     )
     .await?;
     let output_cap = if let Some(info) = source_layout {
