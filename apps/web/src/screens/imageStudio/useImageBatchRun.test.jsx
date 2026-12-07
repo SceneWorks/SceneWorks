@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
 import { useImageBatchController, useImageBatchRun } from "./useImageBatchRun.js";
-import { createImageBatchRuntime } from "./imageBatchRuntime.js";
+import { createImageBatchRuntime, promptBatchSize } from "./imageBatchRuntime.js";
 import { validatePortableBatch } from "../../portableValidation.js";
 import { emptyCaption, serializeCaption } from "../../ideogramCaption.js";
 import { importDatasetBatchImage } from "./datasetBatch.js";
@@ -680,4 +680,12 @@ it("does not rewrite later structured prompts after a validation refusal", async
   expect(plan.onMagicExpand).toHaveBeenCalledTimes(1);
   expect(plan.createImageJob).not.toHaveBeenCalled();
   expect(state()).toMatchObject({ submitted: 1, failed: 1, firstError: refusal.detail, submitting: false });
+});
+
+it("packs floor(cap / count) prompts per native job, 1 without a cap", () => {
+  const iris = { image: { maxPromptBatchImages: 8 } };
+  expect(promptBatchSize(iris, 1)).toBe(8);
+  expect(promptBatchSize(iris, 4)).toBe(2);
+  expect(promptBatchSize(iris, 8)).toBe(1);
+  expect(promptBatchSize({}, 1)).toBe(1);
 });

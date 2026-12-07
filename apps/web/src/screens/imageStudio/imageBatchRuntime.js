@@ -2,10 +2,15 @@ import { iterateBatch, parsePromptResolution, largestResolutionForRatio } from "
 import { BATCH_SUBMISSION_CONCURRENCY, batchItemStatus, recordBatchEnqueueFailure, settlePromptBatchRun, summarizeBatchRun } from "../../batchOps.js";
 import { createJobSubmissionGroup } from "../../createJob.js";
 import { serializeCaption, validateCaption } from "../../ideogramCaption.js";
-import { promptBatchSize } from "./samplingControls.js";
 import { PROMPT_REFINE_MODEL_ID, terminalStatuses } from "../../constants.js";
 import { MAX_VALIDATION_BATCH, validatePortableBatch } from "../../portableValidation.js";
 import { importDatasetBatchImage } from "./datasetBatch.js";
+
+// Keep batching rules with the background runtime. Importing screen-only sampling
+// controls here makes the lazy runtime fetch the entire Image Studio route.
+// Prompts per native prompt-batch job (sc-25681, `image.maxPromptBatchImages`): 1 = one job each.
+export const promptBatchSize = (model, count) =>
+  Math.max(1, Math.floor((model?.image?.maxPromptBatchImages || 1) / Math.max(1, count)));
 
 // This factory receives only the publisher, so an asynchronous run cannot pin
 // a retired React render's jobs, catalogs, previews, or component callbacks.
