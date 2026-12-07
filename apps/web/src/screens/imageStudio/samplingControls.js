@@ -21,10 +21,6 @@ export function resolveCfgInterval({ model, text, guidanceOverride }) {
   return { interval: guidanceIsOff(model, guidanceOverride) || hi - lo === 1 ? null : [lo, hi], error: null };
 }
 
-// Prompts per native prompt-batch job (sc-25681, `image.maxPromptBatchImages`): 1 = one job each.
-export const promptBatchSize = (model, count) =>
-  Math.max(1, Math.floor((model?.image?.maxPromptBatchImages || 1) / Math.max(1, count)));
-
 // SW-7106: MiniMax-H3-Image's sampler (`image.supportsH3ImageSampler`). LCM is the default (decided
 // 2026-11-12): ComfyUI's stochastic re-noise step, whose noise scale ramps from `sNoise` (step 0)
 // to `sNoiseEnd` (last step), with optional noise clipping. Euler is the released deterministic
