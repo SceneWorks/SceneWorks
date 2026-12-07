@@ -20643,6 +20643,74 @@
         "vaeSpatialScale": 8,
         "activationDtypeWidth": 2
       }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-ed1192db7a514c638d9c",
+      "modelQuantId": "z_image_turbo:candle:q4",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-q4-candle-optimized-evidence.json",
+        "sha256": "0830229b6eb48a60d9107dc6ba056ed553feeafd70eeb1005c6d395888097435",
+        "recordId": "imc-ed1192db7a514c638d9c",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3075473408,
+        "denoise": 2907701248,
+        "decode": 1198522368
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3075473408,
+        "denoise": 2907701248,
+        "decode": 1198522368
+      },
+      "overallAllocatorEnvelopeBytes": 3075473408,
+      "componentBytes": {
+        "conditioning": 2242268530,
+        "transformer": 3507137957,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
     }
   ]
 }
