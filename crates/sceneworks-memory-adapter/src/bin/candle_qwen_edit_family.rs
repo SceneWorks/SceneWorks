@@ -209,13 +209,8 @@ pub(super) fn run_qwen_edit(request: &Value) -> Result<Value, String> {
         .pointer("/hardware/memoryBytes")
         .and_then(Value::as_u64)
         .ok_or_else(|| "run request.hardware.memoryBytes must be an integer".to_owned())?;
-    let stage_residency = matches!(
-        selection.strategy,
-        MemoryStrategy::StagedResidency
-            | MemoryStrategy::BoundedDecode
-            | MemoryStrategy::BoundedAttention
-            | MemoryStrategy::BoundedTransformerResidency
-    );
+    let expected_memory = contract.generation_memory(&selection);
+    let stage_residency = expected_memory.unwrap_or_default().stage_residency;
     let context = MemoryRunContext {
         selection,
         optimization_authority: MemoryOptimizationAuthority::Calibrated,
@@ -271,17 +266,7 @@ pub(super) fn run_qwen_edit(request: &Value) -> Result<Value, String> {
         height,
         seed,
         stage_residency,
-        memory: Some(GenerationMemory {
-            stage_residency,
-            tile_vae_decode: selection.parameters.decode_tile_edge.is_some(),
-            chunk_attention: selection.parameters.attention_chunk_size.is_some(),
-            stream_transformer_blocks: selection.parameters.transformer_window_size.is_some(),
-            decode_tile_edge: selection.parameters.decode_tile_edge,
-            decode_overlap: selection.parameters.decode_overlap,
-            attention_chunk_size: selection.parameters.attention_chunk_size,
-            transformer_window_size: selection.parameters.transformer_window_size,
-            ..Default::default()
-        }),
+        memory: expected_memory,
         ..qwen_edit_generation_recipe(arm)
     };
     let references = [qwen_edit_reference(width, height)];

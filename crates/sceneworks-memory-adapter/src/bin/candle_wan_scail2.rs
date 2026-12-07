@@ -513,6 +513,7 @@ struct CaptureEvidence {
 fn evidence_revision(
     arm: Arm,
     spec: &LoadSpec,
+    generator: &dyn runtime_cuda::gen_core::Generator,
     request: &mut GenerationRequest,
     selection: MemorySelection,
 ) -> Result<CaptureEvidence, String> {
@@ -550,13 +551,19 @@ fn evidence_revision(
         }
         Some(_) => Err(format!("{} has no capture receipt arm", arm.provider)),
         None => {
-            let evidence =
-                runtime_cuda::calibration::scail2::memory_strategy::structural_resident_evidence(
-                    spec,
-                )
-                .map_err(|error| format!("seal the {} receipt: {error}", arm.provider))?;
+            let owned_evidence;
+            let evidence = if let Some(loaded) = generator.structural_resident_evidence() {
+                loaded
+            } else {
+                owned_evidence =
+                    runtime_cuda::calibration::scail2::memory_strategy::structural_resident_evidence(
+                        spec,
+                    )
+                    .map_err(|error| format!("seal the {} receipt: {error}", arm.provider))?;
+                &owned_evidence
+            };
             runtime_cuda::calibration::scail2::memory_strategy::request_evidence_revision(
-                &evidence, request, selection,
+                evidence, request, selection,
             )
             .map(|revision| CaptureEvidence {
                 revision,
@@ -729,7 +736,13 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .ok_or_else(|| "run request.hardware.memoryBytes must be an integer".to_owned())?;
     let mut generation = generation_request(arm, geometry);
-    let receipt = evidence_revision(arm, &resolved.spec, &mut generation, selection)?;
+    let receipt = evidence_revision(
+        arm,
+        &resolved.spec,
+        generator.as_ref(),
+        &mut generation,
+        selection,
+    )?;
     let probe = |fingerprint: &str, total_bytes: u64, predicted: u64| {
         generator.memory_strategy_safety_check(&context(
             arm,

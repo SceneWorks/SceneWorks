@@ -404,11 +404,10 @@ pub fn supra2_fixture(lane: &str) -> String {
     )
 }
 
-/// The identity a lane's Supra2 plan row names. The pinned engines publish NO calibration identity
-/// (`compatibility_default`: "the terminal campaign measures"), so this adapter-owned string is the
-/// record's label; should a later pin publish one, the arm requires it to equal this.
+/// The identity a lane's Supra2 plan row names, matching `STATIC_CALIBRATION_FINGERPRINT` in
+/// `candle-gen-supra2` and `mlx-gen-supra2`.
 pub fn supra2_calibration_fingerprint(lane: &str) -> String {
-    format!("supra2-img-{lane}-resident-v1")
+    format!("supra2-{lane}-v1")
 }
 
 /// What a Supra2 capture must agree with BEFORE any environment variable or weight is read: the
@@ -785,10 +784,7 @@ mod supra2_tests {
             supra2_fixture("mlx"),
             "supra2-img-mlx-bf16-256-seed0-step50"
         );
-        assert_eq!(
-            supra2_calibration_fingerprint("candle"),
-            "supra2-img-candle-resident-v1"
-        );
+        assert_eq!(supra2_calibration_fingerprint("candle"), "supra2-candle-v1");
         const { assert!(SUPRA2_IMG_PRODUCT_MAX_COUNT <= gen_core_checkpoint::supra2::MAX_IMAGES) };
     }
 

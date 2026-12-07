@@ -5323,7 +5323,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "supra2-img-candle-resident-v1",
+      "calibrationFingerprint": "supra2-candle-v1",
       "fixture": "supra2-img-candle-bf16-256-seed0-step50",
       "strategy": {
         "rung": "resident",
@@ -5344,7 +5344,7 @@
       },
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "supra2-img-mlx-resident-v1",
+      "calibrationFingerprint": "supra2-mlx-v1",
       "fixture": "supra2-img-mlx-bf16-256-seed0-step50"
     },
     "flux2_dev:bf16:candle:resident": {
@@ -10996,27 +10996,6 @@
         }
       }
     },
-    "flux3_klein:bf16:candle:resident": {
-      "provider": "flux3_klein",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1",
-      "fixture": "flux3-klein-candle-bf16-1024-seed26243-step16-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
     "flux3_klein:q8:candle:resident": {
       "provider": "flux3_klein",
       "mode": "text_to_image",
@@ -11125,69 +11104,6 @@
         ]
       }
     },
-    "flux3_klein:fp8r:candle:resident": {
-      "provider": "flux3_klein",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-fp8r",
-      "fixture": "flux3-klein-candle-fp8r-1024-seed26243-step16-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "flux3_klein:nvfp4:candle:resident": {
-      "provider": "flux3_klein",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-candle-derived-2026-10-15-v1-nvfp4",
-      "fixture": "flux3-klein-candle-nvfp4-1024-seed26243-step16-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "flux3_klein_base:bf16:candle:resident": {
-      "provider": "flux3_klein_base",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1",
-      "fixture": "flux3-klein-base-candle-bf16-1024-seed26243-step50-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
     "flux3_klein_base:q8:candle:resident": {
       "provider": "flux3_klein_base",
       "mode": "text_to_image",
@@ -11293,48 +11209,6 @@
         "engagedRungs": [
           "resident",
           "staged_residency"
-        ]
-      }
-    },
-    "flux3_klein_base:fp8r:candle:resident": {
-      "provider": "flux3_klein_base",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-fp8r",
-      "fixture": "flux3-klein-base-candle-fp8r-1024-seed26243-step50-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "flux3_klein_base:nvfp4:candle:resident": {
-      "provider": "flux3_klein_base",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1-nvfp4",
-      "fixture": "flux3-klein-base-candle-nvfp4-1024-seed26243-step50-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
         ]
       }
     },
