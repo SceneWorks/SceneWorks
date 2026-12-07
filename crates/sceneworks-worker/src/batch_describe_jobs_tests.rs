@@ -5906,7 +5906,17 @@ async fn vision_captioner_describer_retries_an_all_empty_json_reply() {
     )
     .await
     .expect("completes after retry");
-    assert_eq!(describer.inner.calls.lock().unwrap().len(), 2, "one retry");
+    let calls = describer.inner.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2, "one retry");
+    assert!(
+        !calls[0].1.contains(EMPTY_REPLY_RETRY_NOTE),
+        "attempt 0 keeps the unmodified user prompt"
+    );
+    assert!(
+        calls[1].1.contains(EMPTY_REPLY_RETRY_NOTE),
+        "retry after an all-empty reply appends the non-empty guidance"
+    );
+    drop(calls);
     let completed = terminal(&api, "completed");
     assert_eq!(completed["message"], "Described 1 image(s).");
     let item = &stored_items(&api)[0];

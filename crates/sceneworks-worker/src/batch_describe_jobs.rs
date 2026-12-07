@@ -94,6 +94,18 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
+/// Error returned by [`parse_described_fields`] when every field in the parsed JSON object is
+/// empty. Matched by [`describe_with_retries_from`] so a retry can explicitly ask the model to
+/// populate the visible non-empty fields rather than repeating an all-empty template.
+#[cfg(native_lane)]
+const EMPTY_DESCRIBER_FIELDS_ERROR: &str =
+    "The describer reply has none of the description fields.";
+
+/// Clarifying note appended to the user turn only when retrying after
+/// [`EMPTY_DESCRIBER_FIELDS_ERROR`].
+#[cfg(native_lane)]
+const EMPTY_REPLY_RETRY_NOTE: &str = "Your previous reply left every field empty. Describe the visible scene and its framing or composition in the permitted non-empty JSON fields; do not leave every field empty.";
+
 /// How many more times a Vision Captioner-class image is described when its reply fails
 /// [`parse_described_fields`] (for example, an all-empty JSON object permitted by the schema for
 /// excluded/inapplicable fields, or a malformed reply in unconstrained Thorough mode). The path
@@ -635,6 +647,17 @@ impl DescribePrompt {
         self
     }
 
+    fn with_empty_reply_retry_note(&self) -> Self {
+        let mut retry = self.clone();
+        if !retry.user.contains(EMPTY_REPLY_RETRY_NOTE) {
+            if !retry.user.is_empty() {
+                retry.user.push_str("\n\n");
+            }
+            retry.user.push_str(EMPTY_REPLY_RETRY_NOTE);
+        }
+        retry
+    }
+
     /// Build `model`'s prompt for a job's optional instruction. Returns the prompt and whether the
     /// model's default instruction was used.
     pub(crate) fn for_instruction(model: DescribeModel, instruction: Option<&str>) -> (Self, bool) {
@@ -865,7 +888,7 @@ fn described_fields_from<'a>(
         };
     }
     if fields.iter().all(String::is_empty) {
-        return Err("The describer reply has none of the description fields.".to_owned());
+        return Err(EMPTY_DESCRIBER_FIELDS_ERROR.to_owned());
     }
     Ok(DescribedFields {
         fields,
@@ -3595,6 +3618,7 @@ async fn describe_with_retries_from(
 ) -> WorkerResult<Option<Result<DescribedFields, String>>> {
     let retries = describer.parse_retries();
     let mut attempt = 0;
+    let mut last_error_was_empty = false;
     loop {
         let raw = if attempt == 0 && initial_raw.is_some() {
             initial_raw.take().expect("checked is_some")
@@ -3607,7 +3631,14 @@ async fn describe_with_retries_from(
             }
             .expect("the image is kept until the last attempt");
             let cancel = CancelFlag::new();
-            let generation = describer.describe(input, prompt, cancel.clone());
+            let retry_prompt;
+            let attempt_prompt = if last_error_was_empty {
+                retry_prompt = prompt.with_empty_reply_retry_note();
+                &retry_prompt
+            } else {
+                prompt
+            };
+            let generation = describer.describe(input, attempt_prompt, cancel.clone());
             let (was_canceled, reply) =
                 StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
                     .wait(api, settings, &job.id)
@@ -3637,7 +3668,9 @@ async fn describe_with_retries_from(
                     format!("{error} (after {} attempts)", attempt + 1)
                 })));
             }
-            Err(_) => {}
+            Err(error) => {
+                last_error_was_empty = error == EMPTY_DESCRIBER_FIELDS_ERROR;
+            }
         }
         attempt += 1;
         // Honour a cancel before spending another attempt on this image.
