@@ -3,6 +3,15 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
 import { withTrainingStudioContext, withTrainingDataSetsLibraryContext, FakeEventSource, response, settle, field, buttonInside, openAdvancedSection, zImageTrainingTarget, zImageTrainingPresets, changeField } from "./main.testSupport.jsx";
+import { chooseMenuItem, click, openMenu } from "./testUtils/dom.js";
+
+// The Data Sets toolbar groups its actions into menus (SW-7467): Add images ▾ opens the add dialog
+// on a source, Caption ▾ and Tools ▾ hold the rest, and the Dataset Doctor sits behind Review findings.
+const openAddImages = (item = "From files (images + .txt/.json captions)…") => chooseMenuItem(document.body, "Add images", item);
+const reviewDoctorFindings = async () => {
+  const toggle = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Review findings");
+  if (toggle.getAttribute("aria-expanded") !== "true") await click(toggle);
+};
 
 describe("SceneWorks app shell", () => {
   let container;
@@ -197,13 +206,10 @@ describe("SceneWorks app shell", () => {
     });
 
     await changeField(field(container, "Dataset name"), "Mira Set");
-    // Add the image via the Asset Library tab of the add dialog.
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
-    await act(async () => {
-      [...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library").click();
-    });
+    // Add the image via Add images ▾ → From the library…, which opens on the Asset Library tab.
+    await openAddImages("From the library…");
+    expect([...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library")
+      .getAttribute("aria-selected")).toBe("true");
     await act(async () => {
       document.body.querySelector(".dataset-add-card").click();
     });
@@ -247,11 +253,9 @@ describe("SceneWorks app shell", () => {
     });
 
     await changeField(field(container, "Dataset name"), "LAION Control Set");
-    const importButton = [...document.body.querySelectorAll("button")].find(
-      (button) => button.textContent === "Import Parquet",
-    );
+    const importButton = (await openMenu(document.body, "Add images")).get("Import Parquet shards…");
     expect(importButton.disabled).toBe(false);
-    await act(async () => importButton.click());
+    await click(importButton);
     await changeField(field(document.body, "Parquet file or folder"), "D:\\laion2B-en-aesthetic-metadata");
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Start import").click();
@@ -362,9 +366,7 @@ describe("SceneWorks app shell", () => {
     const imageFile = new File([new Uint8Array([1, 2, 3])], "mira.png", { type: "image/png" });
     const captionFile = new File(["a portrait of mira"], "mira.txt", { type: "text/plain" });
     // Import via the File tab of the add dialog (default tab).
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     const fileInput = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(fileInput, "files", { configurable: true, value: [imageFile, captionFile] });
@@ -406,7 +408,7 @@ describe("SceneWorks app shell", () => {
     await act(async () => root.render(withTrainingDataSetsLibraryContext({
       activeProject: { id: "project-a", name: "Project A" }, assets: [], datasets: [], uploadDatasetItem,
     })));
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click());
+    await openAddImages();
     const input = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "good.png", { type: "image/png" }), new File(["b"], "bad.png", { type: "image/png" })] });
@@ -428,7 +430,7 @@ describe("SceneWorks app shell", () => {
     await act(async () => root.render(withTrainingDataSetsLibraryContext({
       activeProject: { id: "project-a", name: "Project A" }, assets: [], datasets: [], uploadDatasetItem,
     })));
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click());
+    await openAddImages();
     const input = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "one.png", { type: "image/png" })] });
@@ -454,7 +456,7 @@ describe("SceneWorks app shell", () => {
     });
     root = createRoot(container);
     await act(async () => root.render(renderProject("project-a")));
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click());
+    await openAddImages();
     const input = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "old.png", { type: "image/png" })] });
@@ -493,9 +495,7 @@ describe("SceneWorks app shell", () => {
     });
 
     const imageFile = new File([new Uint8Array([1, 2, 3])], "mira.png", { type: "image/png" });
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     const fileInput = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(fileInput, "files", { configurable: true, value: [imageFile] });
@@ -553,9 +553,7 @@ describe("SceneWorks app shell", () => {
     expect(document.body.querySelector(".training-caption-grid").textContent).toContain("Mira.png");
 
     // Add the second asset through the Asset Library tab (current members excluded).
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     await act(async () => {
       [...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library").click();
     });
@@ -616,9 +614,7 @@ describe("SceneWorks app shell", () => {
     });
 
     await changeField(field(container, "Dataset name"), "Kelsie Set");
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
 
     // Asset Library tab is scoped: the Character Studio output is hidden.
     await act(async () => {
@@ -876,8 +872,9 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
     await settle();
 
-    // The Doctor readout (and its always-available "Analyze photos" action) is present.
+    // The Doctor readout (and its always-available "Analyze photos" action) is behind Review findings.
     expect(loadReadiness).toHaveBeenCalled();
+    await reviewDoctorFindings();
     const analyzeButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Analyze photos"));
     expect(analyzeButton).toBeTruthy();
 
@@ -935,6 +932,7 @@ describe("SceneWorks app shell", () => {
       loadDataset: vi.fn(async () => dataset), updateDataset, loadReadiness,
     })));
     await openPortraitSet();
+    await reviewDoctorFindings();
     const row = container.querySelector(".dataset-doctor-nearup");
     expect(row.querySelectorAll("img")).toHaveLength(2);
     expect([...row.querySelectorAll("img")].every((img) => img.src.includes("/training/datasets/dataset-a/images/"))).toBe(true);
@@ -955,6 +953,7 @@ describe("SceneWorks app shell", () => {
     }));
     expect(container.textContent).toContain("Deleted 1 image from the dataset");
     expect(container.textContent).not.toContain("keeping the sharpest");
+    expect(container.querySelector(".dataset-doctor"), "findings stay expanded").not.toBeNull();
     expect(container.querySelector(".dataset-doctor-nearup")).toBeNull();
     expect(container.querySelectorAll(".training-caption-card-text")).toHaveLength(1);
   });
@@ -982,7 +981,7 @@ describe("SceneWorks app shell", () => {
       loadDataset: vi.fn(async () => dataset), trainingTargets: [editTarget], uploadDatasetItem,
     })));
     await openPortraitSet();
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Edit pairs").click());
+    await chooseMenuItem(document.body, "Tools", "Edit pairs");
     await act(async () => container.querySelector('[aria-label="Add references to item_0001.png"]').click());
     let dialog = document.body.querySelector(".dataset-add-modal");
     const input = dialog.querySelector('input[type="file"]');
@@ -1031,7 +1030,7 @@ describe("SceneWorks app shell", () => {
       trainingTargets: [editTarget], uploadDatasetItem,
     })));
     await openPortraitSet();
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Edit pairs").click());
+    await chooseMenuItem(document.body, "Tools", "Edit pairs");
     await act(async () => document.body.querySelector('[aria-label="Add references to item_0001.png"]').click());
     const input = document.body.querySelector('.dataset-add-dropzone input[type="file"]');
     await act(async () => {
@@ -1149,9 +1148,7 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
     await settle();
 
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     const targetInput = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(targetInput, "files", {
@@ -1163,8 +1160,8 @@ describe("SceneWorks app shell", () => {
     await settle();
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Close").click();
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Edit pairs").click();
     });
+    await chooseMenuItem(document.body, "Tools", "Edit pairs");
 
     await act(async () => {
       document.body.querySelector('[aria-label="Add references to target.png"]').click();
@@ -1182,6 +1179,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
+    await reviewDoctorFindings();
     await act(async () => {
       [...document.body.querySelectorAll("button")]
         .find((button) => button.textContent.includes("Remove 1 duplicate"))
@@ -1292,9 +1290,7 @@ describe("SceneWorks app shell", () => {
     });
     await openPortraitSet();
 
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Caption all").click();
-    });
+    await chooseMenuItem(document.body, "Caption", "Caption all images…");
     // The dialog prefills the character name from the dataset.
     expect(field(document.body, "Character name").value).toBe("Portrait Set");
     await act(async () => {
@@ -1332,9 +1328,7 @@ describe("SceneWorks app shell", () => {
     });
     await openPortraitSet();
 
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Caption all").click();
-    });
+    await chooseMenuItem(document.body, "Caption", "Caption all images…");
     await changeField(field(document.body, "Mode"), mode);
     // The dialog seeds the trigger words from the dataset name; the user's edit is what is sent.
     expect(field(document.body, "Trigger words").value).toBe("Portrait Set");
@@ -1391,7 +1385,7 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).toContain("No subject in mask");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate subject masks").click();
+      [...document.body.querySelectorAll(".dataset-toolbar button")].find((button) => button.textContent === "Subject masks").click();
     });
     await settle();
     expect(createSubjectMaskJob).toHaveBeenCalledWith("dataset-a", {});
@@ -1452,7 +1446,7 @@ describe("SceneWorks app shell", () => {
     );
   });
 
-  it("applies ordered names to the dataset from the toolbar (sc-2025)", async () => {
+  it("applies ordered names to the dataset from Tools → Rename files in order (sc-2025)", async () => {
     const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 4, items: singleItemDataset().items }));
     const batchRenameDataset = vi.fn(async (datasetId) => ({ ...singleItemDataset(), id: datasetId, version: 5 }));
     root = createRoot(container);
@@ -1470,11 +1464,15 @@ describe("SceneWorks app shell", () => {
     });
     await openPortraitSet();
 
+    await chooseMenuItem(document.body, "Tools", "Rename files in order…");
+    // The prefix field moved into this dialog, still seeded from the dataset name.
+    expect(field(document.body, "Name prefix").value).toBe("portrait_set");
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Apply ordered names")).click();
     });
     await settle();
 
+    expect(document.body.querySelector('[aria-labelledby="dataset-rename-files-title"]')).toBeNull();
     expect(batchRenameDataset).toHaveBeenCalledWith(
       "dataset-a",
       expect.objectContaining({

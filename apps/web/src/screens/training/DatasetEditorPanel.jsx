@@ -11,18 +11,24 @@ import { DatasetParquetImportDialog } from "../../components/DatasetParquetImpor
 import { DatasetPromptBatchDialog } from "../../components/DatasetPromptBatchDialog.jsx";
 import { errorMessage } from "../../errorMessage.js";
 import { Icon } from "../../components/Icons.jsx";
+import { OverflowMenu } from "../../components/OverflowMenu.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { ValidationSummary } from "../../validation/Validation.jsx";
 import { IrisSidecarPanel } from "./IrisSidecarPanel.jsx";
 import {
   DatasetDoctorDistributions,
   DatasetDoctorReadout,
+  DatasetDoctorSummary,
   NearDuplicateClusters,
 } from "./DatasetDoctor.jsx";
+import { DatasetMoveDialog, DatasetRenameFilesDialog } from "./DatasetPanelDialogs.jsx";
 import { DatasetCaptionCard } from "./DatasetCaptionCard.jsx";
 import { DatasetCaptionWindow } from "./DatasetCaptionWindow.jsx";
 import { useLatestHandlers } from "../../training/useLatestHandlers.js";
-import { datasetItemCount, datasetItemSelectionKey, imageAssetName } from "../../training/datasetHelpers.js";
+import {
+  datasetItemCount, datasetItemSelectionKey, duplicateFilenameAssetIds, imageAssetName,
+} from "../../training/datasetHelpers.js";
+import { captionAlignmentFlaggedItemIds } from "../../training/datasetReadiness.js";
 import { joyCaptionExtraOptions, joyCaptionLengths, joyCaptionTypes } from "../../training/joyCaptionPrompts.js";
 import {
   subjectMaskStatusByItemId,
@@ -43,30 +49,35 @@ function hasActiveFlags(entry) {
   );
 }
 
-// Health rail (sc-10481): the three counts the design calls out, plus a wide tile carrying
-// the readiness dot + sentence that used to live in a separate `.training-validity` row.
-function DatasetHealth({ health, video }) {
+// Health tiles (SW-7467): each tile is a grid filter showing how many cards it leaves, so the
+// count on a tile always matches the cards shown when it is pressed. The readiness dot + sentence
+// that closed the old health rail trails the tiles.
+function DatasetHealthTiles({ tiles, active, onSelect, valid, video }) {
   return (
-    <div className="training-health-grid" aria-label="Dataset health">
-      <div>
-        <strong>{health.itemCount}</strong>
-        <span>Items</span>
+    <div className="dataset-health-tiles">
+      <div className="dataset-health-tile-row" role="group" aria-label={video ? "Filter clips" : "Filter images"}>
+        {tiles.map((tile) => (
+          <button
+            aria-pressed={active === tile.id}
+            className={[
+              "dataset-health-tile",
+              active === tile.id ? "active" : "",
+              tile.attention && tile.count ? "needs-attention" : "",
+            ].filter(Boolean).join(" ")}
+            key={tile.id}
+            onClick={() => onSelect(tile.id)}
+            type="button"
+          >
+            <span className="dataset-health-tile-count">{tile.count}</span>{" "}
+            <span className="dataset-health-tile-label">{tile.label}</span>
+          </button>
+        ))}
       </div>
-      <div className={health.missingCaptions ? "needs-attention" : ""}>
-        <strong>{health.missingCaptions}</strong>
-        <span>Missing captions</span>
-      </div>
-      <div className={health.duplicateFilenames ? "needs-attention" : ""}>
-        <strong>{health.duplicateFilenames}</strong>
-        <span>Duplicate filenames</span>
-      </div>
-      <div className="training-health-status">
-        <span className={health.valid ? "training-valid-dot valid" : "training-valid-dot"} />
-        <span className="training-health-status-text">
-          {health.valid ? "Dataset is ready for downstream steps"
-            : video ? "Keep clips in Dataset Catalogs to build a video dataset" : "Add image assets to build this dataset"}
-        </span>
-      </div>
+      <span className="dataset-health-status">
+        <span className={valid ? "training-valid-dot valid" : "training-valid-dot"} aria-hidden="true" />
+        {valid ? "Ready for downstream steps"
+          : video ? "Keep clips in Dataset Catalogs to build a video dataset" : "Add image assets to build this dataset"}
+      </span>
     </div>
   );
 }
@@ -77,9 +88,15 @@ function DatasetHealth({ health, video }) {
 // TrainingStudio screen and passed in as props.
 //
 // sc-10481 re-cuts it onto the page-frame standard: one WorkPanel is the Purpose
-// zone (identity + tools + health + Dataset Doctor, separated by hairlines), and the
-// caption grid becomes a bare Results zone beneath it. The topbar names the page, so
-// the panel carries no title of its own.
+// zone, and the caption grid becomes a bare Results zone beneath it.
+//
+// SW-7467 regroups the Purpose zone: a breadcrumb row carrying the dataset switcher (the
+// app topbar is a shared title + blurb with no per-page slot, and this panel owns the
+// switcher's state, so the breadcrumb lives at the top of the panel); one identity row
+// (thumb, name, character chip, meta line | save state, Save, ⋯ Dataset options); a
+// hairline; a toolbar of four entry points (Add images ▾, Caption ▾, Subject masks,
+// Tools ▾); health tiles that double as the grid filters; and the Dataset Doctor
+// collapsed to one summary line that expands to the full readout.
 export function DatasetEditorPanel({
   datasetSession,
   captionSession,
@@ -123,7 +140,12 @@ export function DatasetEditorPanel({
   // The rails show once the user turns edit pairs on, or whenever the dataset already has some.
   const showEditPairs = referenceCap > 0 && (editPairsMode || hasEditPairs);
   const [referencePickerFor, setReferencePickerFor] = React.useState(null);
-  const [moveDestination, setMoveDestination] = React.useState("");
+  // The header/toolbar dialogs, each keyed to the dataset it was opened for so switching or
+  // clearing the dataset (a finished move) closes it.
+  const [moveDialogFor, setMoveDialogFor] = React.useState(null);
+  const [renameFilesDialogFor, setRenameFilesDialogFor] = React.useState(null);
+  const [addDialogTab, setAddDialogTab] = React.useState("file");
+  const [doctorExpandedFor, setDoctorExpandedFor] = React.useState(null);
   const assetsById = React.useMemo(
     () => new Map((imageAssets ?? []).map((asset) => [asset.id, asset])),
     [imageAssets],
@@ -196,30 +218,52 @@ export function DatasetEditorPanel({
     ? (characters ?? []).find((character) => character.id === associatedCharacterId)
     : null;
 
-  const captionedCount = Math.max(0, health.itemCount - health.missingCaptions);
-  const visibleFilter = video && captionFilter === "flagged" ? "all" : captionFilter;
+  const savedItemBySelection = React.useMemo(
+    () => new Map((activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), item])),
+    [activeDataset],
+  );
+  // Holdout is an Iris split, so its tile (like the per-card toggle) exists only while Iris is
+  // selected; Flagged reads the Doctor, which only assesses image datasets.
+  const canToggleHoldout = !video && typeof onToggleHoldout === "function";
+  const duplicateNameIds = React.useMemo(() => duplicateFilenameAssetIds(memberAssets), [memberAssets]);
+  // One predicate per tile: the tile's count and the grid it filters both come from it.
+  const filterPredicates = React.useMemo(() => ({
+    missing: (asset) => !String(captionDraftById[asset.id]?.text ?? "").trim(),
+    flagged: (asset) => hasActiveFlags(readinessByKey?.get(asset.id)),
+    duplicates: (asset) => duplicateNameIds.has(asset.id),
+    holdout: (asset) => itemSplit(holdoutById, asset.id, savedItemBySelection.get(asset.id)) === "holdout",
+  }), [captionDraftById, readinessByKey, duplicateNameIds, holdoutById, savedItemBySelection]);
+  const healthTiles = React.useMemo(() => {
+    const count = (id) => memberAssets.filter(filterPredicates[id]).length;
+    return [
+      { id: "all", label: "All", count: memberAssets.length },
+      { id: "missing", label: "Missing caption", count: count("missing"), attention: true },
+      !video && { id: "flagged", label: "Flagged", count: count("flagged"), attention: true },
+      { id: "duplicates", label: "Duplicate names", count: count("duplicates"), attention: true },
+      canToggleHoldout && { id: "holdout", label: "Holdout", count: count("holdout") },
+    ].filter(Boolean);
+  }, [memberAssets, filterPredicates, video, canToggleHoldout]);
+  // Header count reads the Missing tile (always second) itself, so the two always agree.
+  const captionedCount = memberAssets.length - healthTiles[1].count;
+  // A tile that went away (Flagged on a clip set, Holdout once Iris is deselected) falls back to All.
+  const visibleFilter = healthTiles.some((tile) => tile.id === captionFilter) ? captionFilter : "all";
   const visibleAssets = React.useMemo(() => visibleFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
     // Keep the active editor mounted until focus leaves, even when its first
     // keystroke resolves the Missing filter. Draft state remains owner-scoped.
     if (asset.id === focusedCaptionId) return true;
-    if (visibleFilter === "missing") {
-      return !String(captionDraftById[asset.id]?.text ?? "").trim();
-    }
-    if (visibleFilter === "flagged") {
-      return hasActiveFlags(readinessByKey?.get(asset.id));
-    }
-    return true;
-  }), [memberAssets, focusedCaptionId, visibleFilter, captionDraftById, readinessByKey]);
+    return filterPredicates[visibleFilter](asset);
+  }), [memberAssets, focusedCaptionId, visibleFilter, filterPredicates]);
   // Only derivable once the report exists — an item with no entry is "not assessed yet",
   // never silently ready (sc-6534).
   const readyCount = React.useMemo(
     () => readiness ? memberAssets.filter((asset) => !hasActiveFlags(readinessByKey?.get(asset.id))).length : 0,
     [readiness, memberAssets, readinessByKey],
   );
-  const savedItemBySelection = React.useMemo(
-    () => new Map((activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), item])),
-    [activeDataset],
-  );
+  // Caption flagged images… targets the same caption-mismatch findings as the Doctor readout's own
+  // Re-caption button.
+  const recaptionFlaggedIds = React.useMemo(() => captionAlignmentFlaggedItemIds(readiness), [readiness]);
+  const doctorKey = activeDataset?.id ?? "draft";
+  const doctorExpanded = doctorExpandedFor === doctorKey;
 
   async function uploadMask(asset, file) {
     if (!file || typeof onUploadMask !== "function") return;
@@ -261,10 +305,9 @@ export function DatasetEditorPanel({
     recaption: (asset) => setCaptionDialog({ type: "item", member: asset }),
   });
 
-  // The unsaved-state chip is now a real affordance (sc-11970): when there are unsaved
-  // changes it pairs the "Unsaved changes" pill with a Discard action that reverts the
-  // draft to the last saved state (Save lives in the actions row above). A saved, clean
-  // dataset shows its version; an unstarted draft shows "Draft".
+  // Save state (sc-11970): unsaved changes pair the "Unsaved changes" pill with a Discard
+  // action that reverts the draft to the last saved state. A saved, clean dataset reads
+  // "Saved" (its version sits in the meta line); an unstarted draft shows "Draft".
   const statusPill = dirty ? (
     <span className="dataset-status-row">
       <span className="dataset-status-pill unsaved">
@@ -273,7 +316,7 @@ export function DatasetEditorPanel({
       </span>
       {typeof discardDraft === "function" ? (
         <button
-          className="link-button dataset-discard-button"
+          className="secondary-action"
           onClick={discardDraft}
           type="button"
         >
@@ -282,10 +325,100 @@ export function DatasetEditorPanel({
       ) : null}
     </span>
   ) : activeDataset ? (
-    <span className="dataset-status-pill">Version {activeDataset.version}</span>
+    <span className="dataset-status-pill saved">Saved</span>
   ) : (
     <span className="dataset-status-pill">Draft</span>
   );
+  const unit = video ? "clip" : "image";
+  const thumbAsset = (activeDataset ? datasetThumbAsset?.(activeDataset) : null) ?? memberAssets[0] ?? null;
+  const openAddDialog = (tab) => {
+    setAddDialogTab(tab);
+    setAddDialogOpen(true);
+  };
+  const moveBlocked = dirty || movingDataset || savingDataset || deletingDataset;
+  const renameFilesDisabled = !activeDataset?.id || renaming || !memberAssets.length;
+
+  // ⋯ Dataset options: the dataset-level actions that used to sit beside the switcher.
+  const datasetOptions = [
+    { id: "rename", label: "Rename", onSelect: () => nameInputRef.current?.focus() },
+    activeDataset && onMoveDataset && {
+      id: "move",
+      label: "Move to workspace…",
+      disabled: moveBlocked,
+      title: dirty ? "Save or discard changes before moving" : "Move this dataset to another workspace",
+      onSelect: () => setMoveDialogFor(activeDataset.id),
+    },
+    {
+      id: "refresh",
+      label: loadingDatasets ? "Refreshing…" : "Refresh from disk",
+      disabled: loadingDatasets,
+      onSelect: onRefreshDatasets,
+    },
+    activeDataset && {
+      id: "delete",
+      label: deletingDataset ? "Deleting…" : "Delete dataset…",
+      danger: true,
+      disabled: deletingDataset || movingDataset,
+      title: video ? "Permanently delete this dataset and all its clips and captions" : "Permanently delete this dataset and all its images and captions",
+      onSelect: onDeleteDataset,
+    },
+  ];
+  const addImagesItems = [
+    { id: "library", label: "From the library…", onSelect: () => openAddDialog("library") },
+    { id: "files", label: "From files (images + .txt/.json captions)…", onSelect: () => openAddDialog("file") },
+    {
+      id: "parquet",
+      label: "Import Parquet shards…",
+      disabled: parquetImportDisabled,
+      title: !draftName.trim()
+        ? "Name the dataset before importing"
+        : memberAssets.length
+          ? "Parquet import currently requires an empty dataset"
+          : activeDataset?.id
+            ? "Import URL/caption rows from local Parquet shards"
+            : "Create this empty dataset and import URL/caption rows",
+      onSelect: () => {
+        setParquetError("");
+        setParquetDialogOpen(true);
+      },
+    },
+  ];
+  const captionItems = [
+    { id: "all", label: "Caption all images…", disabled: !memberAssets.length, onSelect: () => setCaptionDialog({ type: "all" }) },
+    {
+      id: "flagged",
+      label: "Caption flagged images…",
+      disabled: !recaptionFlaggedIds.length,
+      title: recaptionFlaggedIds.length
+        ? "Re-caption the images whose caption doesn't match the picture"
+        : "No images are flagged for a caption mismatch",
+      onSelect: () => setCaptionDialog({ type: "flagged", itemIds: recaptionFlaggedIds }),
+    },
+  ];
+  const toolItems = video ? [
+    { id: "download", label: "Download MP4 and TXT", href: videoDatasetExportUrl(activeDataset.projectId, activeDataset.id), download: true },
+  ] : [
+    {
+      id: "prompt-batch",
+      label: "Create prompt batch from dataset…",
+      disabled: !activeDataset?.id || !memberAssets.length,
+      title: activeDataset?.id ? "Describe each image with a vision model and save the results as an Image Studio prompt batch" : "Save the dataset first",
+      onSelect: () => setPromptBatchDialogOpen(true),
+    },
+    {
+      id: "rename-files",
+      label: renaming ? "Renaming…" : "Rename files in order…",
+      disabled: renameFilesDisabled,
+      onSelect: () => setRenameFilesDialogFor(activeDataset.id),
+    },
+    referenceCap > 0 && {
+      id: "edit-pairs",
+      label: "Edit pairs",
+      checked: showEditPairs,
+      disabled: hasEditPairs,
+      onSelect: () => setEditPairsMode?.(!editPairsMode),
+    },
+  ];
 
   return (
     <fieldset disabled={movingDataset} style={{ display: "contents" }}>
@@ -294,247 +427,184 @@ export function DatasetEditorPanel({
       {datasetMessage ? <p className="inline-success">{datasetMessage}</p> : null}
 
       <WorkPanel className="dataset-work-panel">
+        <nav aria-label="Breadcrumb" className="dataset-breadcrumb">
+          <span className="dataset-breadcrumb-root">Data sets</span>
+          <span aria-hidden="true" className="dataset-breadcrumb-sep">/</span>
+          <CompactSelector
+            busyId={busyDatasetId}
+            createLabel="New dataset"
+            getSubtitle={(dataset) => {
+              const count = datasetItemCount(dataset);
+              return `${count} item${count === 1 ? "" : "s"}`;
+            }}
+            getThumbAsset={datasetThumbAsset}
+            items={datasets}
+            label="Select dataset"
+            onCreate={startNewDataset}
+            onSelect={(dataset) => openDataset(dataset.id)}
+            placeholder={activeDataset ? activeDataset.name : "New dataset"}
+            selectedId={selectedDatasetId}
+          />
+        </nav>
         <div className="dataset-identity-row">
           <div className="dataset-identity">
-            <p className="eyebrow work-panel-eyebrow">Build &amp; caption</p>
-            <div className="dataset-name-row">
-              {activeDataset ? (
-                <span className="dataset-name-inline">
+            <span className="dataset-identity-thumb" aria-hidden="true">
+              {thumbAsset ? <AssetThumbnail asset={thumbAsset} /> : video ? <Icon.Video size={20} /> : <Icon.Image size={20} />}
+            </span>
+            <div className="dataset-identity-text">
+              <div className="dataset-name-row">
+                {activeDataset ? (
+                  <span className="dataset-name-inline">
+                    <input
+                      aria-label="Dataset name"
+                      className="dataset-name-input"
+                      onChange={(event) => setDraftName(event.target.value)}
+                      placeholder="Character portrait set"
+                      ref={nameInputRef}
+                      value={draftName}
+                    />
+                    <button
+                      className="dataset-rename-button"
+                      onClick={() => nameInputRef.current?.focus()}
+                      title="Rename dataset"
+                      type="button"
+                    >
+                      <Icon.Pencil size={14} />
+                    </button>
+                  </span>
+                ) : (
                   <input
                     aria-label="Dataset name"
-                    className="dataset-name-input"
+                    className="dataset-name-input boxed"
                     onChange={(event) => setDraftName(event.target.value)}
-                    placeholder="Character portrait set"
+                    placeholder="Name this dataset…"
                     ref={nameInputRef}
                     value={draftName}
                   />
-                  <button
-                    className="dataset-rename-button"
-                    onClick={() => nameInputRef.current?.focus()}
-                    title="Rename dataset"
-                    type="button"
-                  >
-                    <Icon.Pencil size={14} />
-                  </button>
-                </span>
-              ) : (
-                <input
-                  aria-label="Dataset name"
-                  className="dataset-name-input boxed"
-                  onChange={(event) => setDraftName(event.target.value)}
-                  placeholder="Name this dataset…"
-                  value={draftName}
-                />
-              )}
-              {associatedCharacter ? (
-                <span className="dataset-character-chip">
-                  {associatedCharacter.type ? `${characterKindLabel(associatedCharacter.type)} · ` : ""}
-                  {associatedCharacter.name}
-                </span>
-              ) : null}
+                )}
+                {associatedCharacter ? (
+                  <span className="dataset-character-chip">
+                    {associatedCharacter.type ? `${characterKindLabel(associatedCharacter.type)} · ` : ""}
+                    {associatedCharacter.name}
+                  </span>
+                ) : null}
+              </div>
+              <p className="dataset-meta">
+                {video ? "Video dataset" : "Image dataset"} · <span className="dataset-num">{health.itemCount}</span>{" "}
+                {unit}{health.itemCount === 1 ? "" : "s"}
+                {activeDataset ? <> · Version <span className="dataset-num">{activeDataset.version}</span></> : null}
+                {" · "}Train it in the{" "}
+                <button className="link-button" onClick={() => setActiveView?.("Train")} type="button">
+                  Training Studio
+                </button>
+              </p>
             </div>
-            <p className="dataset-identity-copy">
-              {video ? "Review the clips and captions, then train from the" : "Curate the images and captions that teach this LoRA. Fix flags below, then train from the"}{" "}
-              <button className="link-button" onClick={() => setActiveView?.("Train")} type="button">
-                Training Studio
-              </button>
-              .
-            </p>
           </div>
           <div className="dataset-identity-actions">
-            <div className="dataset-identity-controls">
-              <CompactSelector
-                busyId={busyDatasetId}
-                createLabel="New dataset"
-                getSubtitle={(dataset) => {
-                  const count = datasetItemCount(dataset);
-                  return `${count} item${count === 1 ? "" : "s"}`;
-                }}
-                getThumbAsset={datasetThumbAsset}
-                items={datasets}
-                label="Select dataset"
-                onCreate={startNewDataset}
-                onSelect={(dataset) => openDataset(dataset.id)}
-                placeholder={activeDataset ? activeDataset.name : "New dataset"}
-                selectedId={selectedDatasetId}
-              />
-              <button className="secondary-action" disabled={loadingDatasets} onClick={onRefreshDatasets} type="button">
-                <Icon.Refresh size={14} />
-                {loadingDatasets ? "Refreshing" : "Refresh"}
-              </button>
-              {activeDataset && onMoveDataset ? (
-                <>
-                  <select aria-label="Destination workspace" value={moveDestination}
-                    disabled={movingDataset || savingDataset || deletingDataset || dirty}
-                    onChange={(event) => setMoveDestination(event.target.value)}>
-                    <option value="">Move to workspace…</option>
-                    {destinationWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-                  </select>
-                  <button type="button" className="secondary-action"
-                    title={dirty ? "Save or discard changes before moving" : "Move this dataset to another workspace"}
-                    disabled={!destinationWorkspaces.some((workspace) => workspace.id === moveDestination) || dirty || movingDataset || savingDataset || deletingDataset}
-                    onClick={() => onMoveDataset(moveDestination)}>
-                    {movingDataset ? "Moving…" : "Move dataset"}
-                  </button>
-                </>
-              ) : null}
-              {activeDataset ? (
-                <button
-                  aria-label={`Delete dataset ${activeDataset.name}`}
-                  className="secondary-action danger"
-                  disabled={deletingDataset || movingDataset}
-                  onClick={onDeleteDataset}
-                  title={video ? "Permanently delete this dataset and all its clips and captions" : "Permanently delete this dataset and all its images and captions"}
-                  type="button"
-                >
-                  <Icon.Trash size={14} />
-                  {deletingDataset ? "Deleting" : "Delete"}
-                </button>
-              ) : null}
-            </div>
+            {statusPill}
             <button className="primary-action dataset-save" disabled={!canSave} onClick={saveDataset} type="button">
               {savingDataset ? "Saving" : activeDataset ? "Save dataset" : "Create dataset"}
             </button>
-            {statusPill}
+            <OverflowMenu
+              chevron={false}
+              className="dataset-options-button"
+              items={datasetOptions}
+              label={<Icon.More size={16} />}
+              name="Dataset options"
+              title="Dataset options"
+            />
             {/* The one broken-value case: assets that went rejected/trashed/deleted after
                 selection. Missing name / empty selection are requirements — silent, the
                 empty field speaks for itself — and the caption/duplicate counts have their
-                own home in the health grid, so this row is usually absent (sc-10648). */}
+                own home in the health tiles, so this row is usually absent (sc-10648). */}
             <ValidationSummary issues={saveValidity?.surfaced} label="Dataset errors" />
           </div>
         </div>
 
         <div className="work-panel-divider" />
 
-        {video ? (
-          <a className="secondary-action strong" href={videoDatasetExportUrl(activeDataset.projectId, activeDataset.id)} download>
-            Download MP4 and TXT
-          </a>
-        ) : <div className="dataset-tools-row">
-          <label className="dataset-field dataset-prefix-field">
-            <span>Name prefix</span>
-            <input onChange={(event) => setRenamePrefix(event.target.value)} placeholder="item" value={renamePrefix} />
-          </label>
-          <span className="dataset-tools-actions">
-            <button className="secondary-action strong" onClick={() => setAddDialogOpen(true)} type="button">
-              <Icon.Plus size={14} />
-              Add images
-            </button>
-            <button
-              className="secondary-action"
-              disabled={parquetImportDisabled}
-              onClick={() => {
-                setParquetError("");
-                setParquetDialogOpen(true);
-              }}
-              title={
-                !draftName.trim()
-                  ? "Name the dataset before importing"
-                  : memberAssets.length
-                    ? "Parquet import currently requires an empty dataset"
-                    : activeDataset?.id
-                      ? "Import URL/caption rows from local Parquet shards"
-                      : "Create this empty dataset and import URL/caption rows"
-              }
-              type="button"
-            >
-              <Icon.Folder size={14} />
-              Import Parquet
-            </button>
-            {referenceCap > 0 ? (
-              <button
-                aria-pressed={showEditPairs}
-                className={showEditPairs ? "secondary-action strong" : "secondary-action"}
-                disabled={hasEditPairs}
-                onClick={() => setEditPairsMode?.(!editPairsMode)}
-                type="button"
-              >
-                <Icon.Sliders size={14} />
-                Edit pairs
-              </button>
-            ) : null}
-            <button
-              className="secondary-action"
-              disabled={!memberAssets.length}
-              onClick={() => setCaptionDialog({ type: "all" })}
-              type="button"
-            >
-              <Icon.Sliders size={14} />
-              Caption all
-            </button>
-            <button
-              className="secondary-action"
-              disabled={!activeDataset?.id || !memberAssets.length}
-              onClick={() => setPromptBatchDialogOpen(true)}
-              title={activeDataset?.id ? "Describe each image with a vision model and save the results as an Image Studio prompt batch" : "Save the dataset first"}
-              type="button"
-            >
-              <Icon.Stars size={14} />
-              Create Prompt Batch from Dataset
-            </button>
-            <button
-              className="secondary-action"
-              disabled={!activeDataset?.id || renaming || !memberAssets.length}
-              onClick={applyOrderedNames}
-              type="button"
-            >
-              <Icon.Sliders size={14} />
-              {renaming ? "Renaming…" : "Apply ordered names"}
-            </button>
-            {typeof onGenerateMasks === "function" ? (
-              <button
-                className="secondary-action"
-                disabled={!activeDataset?.id || !memberAssets.length || savingDataset}
-                onClick={onGenerateMasks}
-                title="Segment the person in every image (SAM3) to build per-image subject masks"
-                type="button"
-              >
-                <Icon.Sliders size={14} />
-                Generate subject masks
-              </button>
-            ) : null}
-          </span>
-        </div>}
+        <div className="dataset-toolbar" role="group" aria-label="Dataset tools">
+          {!video ? (
+            <>
+              <OverflowMenu
+                align="start"
+                className="strong"
+                items={addImagesItems}
+                label={<><Icon.Plus size={14} />Add images</>}
+                name="Add images"
+              />
+              <OverflowMenu
+                align="start"
+                className="ai-action"
+                items={captionItems}
+                label={<><Icon.Sparkle size={14} />Caption</>}
+                name="Caption"
+              />
+              {typeof onGenerateMasks === "function" ? (
+                <button
+                  className="secondary-action ai-action"
+                  disabled={!activeDataset?.id || !memberAssets.length || savingDataset}
+                  onClick={onGenerateMasks}
+                  title="Generate subject masks: segment the person in every image (SAM3) to build per-image subject masks"
+                  type="button"
+                >
+                  <Icon.Wand size={14} />
+                  Subject masks
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          <OverflowMenu
+            align="start"
+            items={toolItems}
+            label={<><Icon.Sliders size={14} />Tools</>}
+            name="Tools"
+          />
+        </div>
 
-        <div className="work-panel-divider" />
-
-        <DatasetHealth health={health} video={video} />
+        <DatasetHealthTiles
+          active={visibleFilter}
+          onSelect={setCaptionFilter}
+          tiles={healthTiles}
+          valid={health.valid}
+          video={video}
+        />
 
         {!video && (readiness || readinessLoading) ? (
           <>
-            <div className="work-panel-divider" />
-            <div className="dataset-doctor-band">
-              <div className="dataset-doctor-band-head">
-                <span className="dataset-doctor-band-icon" aria-hidden="true">
-                  <Icon.Stethoscope size={18} />
-                </span>
-                <strong>Dataset Doctor</strong>
-                {readiness ? (
-                  <span className="dataset-doctor-band-count">
-                    {readyCount} of {health.itemCount} items ready
-                  </span>
+            <DatasetDoctorSummary
+              controlsId="dataset-doctor-findings"
+              expanded={doctorExpanded && Boolean(readiness)}
+              itemCount={health.itemCount}
+              loading={readinessLoading}
+              onToggle={() => setDoctorExpandedFor(doctorExpanded ? null : doctorKey)}
+              progress={datasetDoctor?.progress}
+              readyCount={readyCount}
+              report={readiness}
+            />
+            {doctorExpanded && readiness ? (
+              <div className="dataset-doctor-band" id="dataset-doctor-findings">
+                <DatasetDoctorReadout
+                  {...datasetDoctor}
+                  onRecaptionFlagged={(itemIds) => setCaptionDialog({ type: "flagged", itemIds })}
+                />
+                <NearDuplicateClusters
+                  key={activeDataset?.id ?? "draft"}
+                  report={readiness}
+                  renderThumbnail={renderClusterThumbnail}
+                  itemLabel={(itemId) => assetByItemId.has(itemId) ? imageAssetName(assetByItemId.get(itemId)) : itemId}
+                  onRemoveDuplicates={datasetDoctor?.onRemoveDuplicates}
+                  onDeleteSelected={datasetDoctor?.onDeleteSelected}
+                  busy={savingDataset || deletingDataset}
+                />
+                {readiness?.distributions ? (
+                  <details className="dataset-doctor-advanced">
+                    <summary>Metric distributions (advanced)</summary>
+                    <DatasetDoctorDistributions report={readiness} />
+                  </details>
                 ) : null}
               </div>
-              <DatasetDoctorReadout
-                {...datasetDoctor}
-                onRecaptionFlagged={(itemIds) => setCaptionDialog({ type: "flagged", itemIds })}
-              />
-              <NearDuplicateClusters
-                key={activeDataset?.id ?? "draft"}
-                report={readiness}
-                renderThumbnail={renderClusterThumbnail}
-                itemLabel={(itemId) => assetByItemId.has(itemId) ? imageAssetName(assetByItemId.get(itemId)) : itemId}
-                onRemoveDuplicates={datasetDoctor?.onRemoveDuplicates}
-                onDeleteSelected={datasetDoctor?.onDeleteSelected}
-                busy={savingDataset || deletingDataset}
-              />
-              {readiness?.distributions ? (
-                <details className="dataset-doctor-advanced">
-                  <summary>Metric distributions (advanced)</summary>
-                  <DatasetDoctorDistributions report={readiness} />
-                </details>
-              ) : null}
-            </div>
+            ) : null}
           </>
         ) : null}
       </WorkPanel>
@@ -573,6 +643,7 @@ export function DatasetEditorPanel({
             <h2>{video ? "Clips & captions" : "Images & captions"}</h2>
           </div>
           <span className="dataset-count">
+            {visibleFilter !== "all" ? `${visibleAssets.length} shown · ` : ""}
             {health.itemCount} {video ? "clip" : "image"}{health.itemCount === 1 ? "" : "s"} · {captionedCount} captioned
             {activeMaskReport ? (
               <>
@@ -596,29 +667,6 @@ export function DatasetEditorPanel({
               {showMaskOverlay ? "Hide masks" : "Show masks"}
             </button>
           ) : null}
-          <div className="segmented-control" role="group" aria-label={video ? "Filter clips" : "Filter images"}>
-            <button
-              className={visibleFilter === "all" ? "active" : ""}
-              onClick={() => setCaptionFilter("all")}
-              type="button"
-            >
-              All
-            </button>
-            <button
-              className={captionFilter === "missing" ? "active" : ""}
-              onClick={() => setCaptionFilter("missing")}
-              type="button"
-            >
-              Missing
-            </button>
-            {!video ? <button
-              className={captionFilter === "flagged" ? "active" : ""}
-              onClick={() => setCaptionFilter("flagged")}
-              type="button"
-            >
-              Flagged
-            </button> : null}
-          </div>
         </div>
 
         <div
@@ -632,13 +680,16 @@ export function DatasetEditorPanel({
         >
           {!memberAssets.length ? (
             <div className="empty-panel compact-panel">
-              {video ? "No clips in this dataset." : "No images yet — use “Add images” or “Import Parquet” to build this dataset."}
+              {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}
             </div>
           ) : !visibleAssets.length ? (
             <div className="empty-panel compact-panel">
-              {captionFilter === "missing"
-                ? video ? "Every clip has a caption." : "Every image has a caption."
-                : "No images carry an unresolved quality finding."}
+              {{
+                missing: `Every ${unit} has a caption.`,
+                flagged: "No images carry an unresolved quality finding.",
+                duplicates: `No two ${unit}s share a filename.`,
+                holdout: `No ${unit}s are held out.`,
+              }[visibleFilter]}
             </div>
           ) : (
             <DatasetCaptionWindow key={activeDataset?.id ?? "draft"} assets={visibleAssets} renderItem={(asset) => {
@@ -687,6 +738,29 @@ export function DatasetEditorPanel({
           onImport={handleImport}
           fileAccept="image/*,.txt,text/plain,.json,application/json"
           fileHint="Drag images with caption .txt or .json sidecars here, or"
+          initialTab={addDialogTab}
+        />
+      ) : null}
+      {moveDialogFor && moveDialogFor === activeDataset?.id && onMoveDataset ? (
+        <DatasetMoveDialog
+          busy={savingDataset || deletingDataset}
+          dataset={activeDataset}
+          destinationWorkspaces={destinationWorkspaces}
+          dirty={dirty}
+          error={datasetError}
+          moving={movingDataset}
+          onClose={() => setMoveDialogFor(null)}
+          onMove={onMoveDataset}
+        />
+      ) : null}
+      {renameFilesDialogFor && renameFilesDialogFor === activeDataset?.id ? (
+        <DatasetRenameFilesDialog
+          disabled={renameFilesDisabled}
+          onApply={applyOrderedNames}
+          onClose={() => setRenameFilesDialogFor(null)}
+          onPrefixChange={setRenamePrefix}
+          prefix={renamePrefix}
+          renaming={renaming}
         />
       ) : null}
       {referencePickerFor ? (
