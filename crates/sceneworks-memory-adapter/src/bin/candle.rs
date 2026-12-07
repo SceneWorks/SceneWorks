@@ -1,8 +1,9 @@
-//! Candle CUDA memory adapter binary (`SW-7068`).
+//! Candle CUDA memory adapter binary (`SW-7068`, `SW-7069`).
 //!
-//! Drives `"probe"`, `"run"`, `"run_batch"`, and `"assess_batch"` generically through the
-//! `runtime_cuda::catalog()` registry (`RouteRecord` / `ProviderRegistry`) and
-//! `sceneworks_core::registry` with zero per-family dispatch arms.
+//! Drives `"probe"`, `"run"`, `"run_batch"`, `"assess_batch"`, generic endpoint capture/probe/
+//! output inspection, and `"native_boundary_self_test"` generically through
+//! `runtime_cuda::catalog()` and `sceneworks_core::registry` with zero per-family dispatch arms
+//! or auxiliary family modules.
 
 #[cfg(test)]
 #[allow(dead_code)]
@@ -15,14 +16,6 @@ compile_error!("memory-candle-adapter is supported only on CUDA hosts");
 mod candle_runtime_family;
 use candle_runtime_family::*;
 
-#[path = "candle_sdxl_family.rs"]
-mod candle_sdxl_family;
-use candle_sdxl_family::*;
-
-#[allow(dead_code)]
-#[path = "flux3_common.rs"]
-mod flux3_common;
-
 use runtime_cuda::gen_core::{Image, MemoryPhase, Progress};
 use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
@@ -31,6 +24,7 @@ use sceneworks_memory_adapter::generic_runner::{
     run_registered_route, BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory,
     PhaseMemorySample,
 };
+use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -170,9 +164,13 @@ struct CandleTelemetrySession {
 }
 
 impl CandleTelemetrySession {
-    fn open() -> Result<Self, String> {
+    fn open(request: &Value) -> Result<Self, String> {
         let smi = NvidiaSmi::resolve()?;
-        let vram = certifying_vram_probe();
+        let vram = if request.get("endpoint").is_some() || request.get("sdxlEndpoint").is_some() {
+            endpoint_vram_probe()?
+        } else {
+            certifying_vram_probe()
+        };
         Ok(Self {
             vram,
             smi,
@@ -275,9 +273,17 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
 
     fn open_telemetry_session(
         &self,
-        _request: &Value,
+        request: &Value,
     ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
-        Ok(Box::new(CandleTelemetrySession::open()?))
+        Ok(Box::new(CandleTelemetrySession::open(request)?))
+    }
+
+    fn on_measured_image(&self, request: &Value, image: &Image) -> Result<Option<Value>, String> {
+        if request.get("outputPath").and_then(Value::as_str).is_some() {
+            Ok(Some(retain_endpoint_output(request, image)?))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -349,23 +355,17 @@ fn main() {
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),
-        // Auxiliary special actions retained for SW-7069 retirement:
-        "sdxl_endpoint" => run_sdxl_endpoint(&request),
-        "sdxl_endpoint_probe" => probe_sdxl_endpoint(),
-        "sdxl_inspect_output" => inspect_sdxl_output(&request),
-        flux3_common::boundary_self_test::SELF_TEST_ACTION => {
-            flux3_common::boundary_self_test::native_boundary_self_test(&request, "candle")
+        "endpoint_capture" | "sdxl_endpoint" => run_endpoint_capture(&request),
+        "endpoint_probe" | "sdxl_endpoint_probe" => probe_endpoint(),
+        "inspect_output" | "sdxl_inspect_output" => inspect_output(&request),
+        native_boundary::SELF_TEST_ACTION | native_boundary::LEGACY_FLUX3_SELF_TEST_ACTION => {
+            native_boundary::native_boundary_self_test(&request, "candle")
         }
-        protocol::SUPRA2_IMG_CONVERT_ACTION => protocol::supra2_convert(&request),
         other => Err(format!("unsupported action {other:?}")),
     }
     .unwrap_or_else(|error| protocol::fail(error));
     protocol::write_response(&response).unwrap_or_else(|error| protocol::fail(error));
 }
-
-#[cfg(test)]
-#[path = "candle_sdxl_family_tests.rs"]
-mod sdxl_family_tests;
 
 #[cfg(test)]
 #[path = "candle_registered_route_tests.rs"]

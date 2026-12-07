@@ -77,10 +77,10 @@ async function cleanFixtureRepo(t, files = {}) {
     await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
     await writeFile(path.join(root, relative), bytes);
   }
-  await mkdir(path.join(root, "docs/generated"), { recursive: true });
+  await mkdir(path.join(root, "config/manifests/registry"), { recursive: true });
   await writeFile(
-    path.join(root, "docs/generated/memory-matrix.json"),
-    JSON.stringify({ generatedFrom: { sceneWorksRevision: `source-tree:${"1".repeat(64)}` } }),
+    path.join(root, "config/manifests/registry/specs.json"),
+    JSON.stringify({ fixture_model: { id: "fixture_model" } }),
   );
   await execFileAsync("git", ["init", root]);
   await execFileAsync("git", ["-C", root, "config", "user.email", "fixture@example.invalid"]);
@@ -619,15 +619,7 @@ test("complete final-output quality may attest identical inputs without claiming
   assert.throws(() => validateRecord(record), /identical latents or identical inputs/);
 });
 
-test("the Krea adapter's complete fragment shape passes the real harness with singleton axes", async () => {
-  const { source: kreaArm } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url)),
-    "run_krea_base",
-  );
-  assert.match(kreaArm, /"status": "complete"/);
-  assert.match(kreaArm, /"sweep": krea_base_complete_sweep\(request\)\?/);
-  assert.match(kreaArm, /"negativeMutation": \{/);
-
+test("the Krea complete fragment shape passes the real harness with singleton axes", () => {
   const record = qwenPositiveComplete();
   record.target = {
     modelId: "krea_2_turbo", provider: "krea_2_turbo", tier: "q4",
@@ -671,20 +663,7 @@ test("the Krea adapter's complete fragment shape passes the real harness with si
   );
 });
 
-test("the SDXL adapter's runtime-complete fragment passes the real harness without inventing lifecycle coverage", async () => {
-  const { source: sdxlArm } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url)),
-    "run_sdxl",
-  );
-  assert.match(sdxlArm, /"status": "runtime_complete"/);
-  assert.match(sdxlArm, /"sweep": sdxl_runtime_complete_sweep\(request\)\?/);
-  assert.match(sdxlArm, /"warm_repeat", "result": "not_run"/);
-  assert.match(sdxlArm, /"cancel", "result": "not_run"/);
-  assert.match(sdxlArm, /"error", "result": "not_run"/);
-  assert.match(sdxlArm, /"negativeMutation": null/);
-  assert.match(sdxlArm, /"rootMeanSquareError": rms_error/);
-  assert.match(sdxlArm, /negativeMutationRootMeanSquareErrorPer255/);
-
+test("the SDXL runtime-complete fragment passes the real harness without inventing lifecycle coverage", () => {
   const record = runtimeComplete();
   record.backend = "mlx";
   record.loadShape = "deferred_materialization";
@@ -1254,38 +1233,24 @@ test("the anchor plan schema cannot express a duplicate cell or any sweep", asyn
     assert.throws(() => validatePlan(duplicate), /anchor plan is invalid/, key);
   }
 
-  // 2b. The key PATTERN only constrains the SHAPE of a model id, so a well-shaped INVENTED id was
-  //     the remaining escape hatch: `krea_2_turbo_b:q4:mlx`, a byte-for-byte copy of
-  //     `krea_2_turbo:q4:mlx`, is schema-valid and is a second measurement of one physical cell
-  //     wearing a new name. validatePlan closes it by requiring the model id to be a
-  //     docs/generated/memory-matrix.json `models[].id` or one of that file's own
-  //     `summary.outOfMatrixEntries` — a coherence check between two artifacts that are both
-  //     PRESENT in the tree, which never asks whether a cell has been measured.
+  // 2b. The key PATTERN only constrains the SHAPE of a model id, so validatePlan requires every
+  //     non-fixture model id to exist in the typed catalog registry (`specs.json` / `evidence.json`).
   for (const invented of ["krea_2_turbo_b:q4:mlx", "krea_2_turbo_2:q4:mlx", "not_a_model:q4:candle"]) {
     const renamed = structuredClone(plan);
     renamed.anchors[invented] = structuredClone(plan.anchors["krea_2_turbo:q4:mlx"]);
     assert.throws(
       () => validatePlan(renamed),
-      /is not a docs\/generated\/memory-matrix\.json model/,
+      /is not a typed catalog model in config\/manifests\/registry\/\{specs,evidence\}\.json/,
       invented,
     );
   }
-  // The allowlist half: an out-of-matrix model the matrix itself names is accepted, and today that
-  // is exactly the MiniMax-H3 pair — which is why the shipped plan's three `minimax_h3` anchors
-  // validate above even though `minimax_h3` is in no `models[]` row.
-  const matrix = JSON.parse(
-    await readFile(new URL("../docs/generated/memory-matrix.json", import.meta.url)),
+  const specs = JSON.parse(
+    await readFile(new URL("../config/manifests/registry/specs.json", import.meta.url)),
   );
-  const outOfMatrix = matrix.summary.outOfMatrixEntries.map((entry) => entry.id);
-  assert.ok(outOfMatrix.includes("minimax_h3"), "minimax_h3 is the out-of-matrix allowlist entry");
+  assert.ok(Object.hasOwn(specs, "minimax_h3"), "minimax_h3 is declared in typed registry specs.json");
   assert.ok(
     Object.keys(plan.anchors).some((key) => key.startsWith("minimax_h3:")),
-    "the shipped plan exercises the out-of-matrix allowlist",
-  );
-  assert.equal(
-    matrix.models.some((model) => model.id === "minimax_h3"),
-    false,
-    "…and does so because minimax_h3 is genuinely absent from models[]",
+    "the shipped plan includes minimax_h3 anchors",
   );
 
   // 3. Every sweep axis the grid plan used to carry is now unwritable.
@@ -2436,10 +2401,10 @@ test("actual selected repository mutations trigger the source stability guard", 
                 await execFileAsync("git", ["-C", root, "commit", "--allow-empty", "-m", "moved HEAD"]);
               } else {
                 const relative = mutation === "tracked"
-                  ? "docs/generated/memory-matrix.json"
+                  ? "config/manifests/registry/specs.json"
                   : "untracked-source.txt";
                 await writeFile(path.join(root, relative), mutation === "tracked"
-                  ? JSON.stringify({ generatedFrom: { sceneWorksRevision: `source-tree:${"1".repeat(64)}` }, changed: true })
+                  ? JSON.stringify({ fixture_model: { id: "fixture_model" }, changed: true })
                   : "actual untracked source mutation");
               }
             },
@@ -2452,7 +2417,7 @@ test("actual selected repository mutations trigger the source stability guard", 
             assert.equal(status, "", "HEAD movement is tested independently of dirty state");
           } else {
             assert.equal(after, before, "dirty movement is tested independently of HEAD");
-            assert.match(status, mutation === "tracked" ? / M docs\/generated\/memory-matrix.json/ : /\?\? untracked-source.txt/);
+            assert.match(status, mutation === "tracked" ? / M config\/manifests\/registry\/specs.json/ : /\?\? untracked-source.txt/);
           }
         });
       }
@@ -3168,85 +3133,28 @@ test("the real validator refuses a record that carries an output descriptor", ()
  * the idiom excludes them. The signature filter below is the belt to that suspenders: a fragment
  * is only judged against the record schema if it carries the four keys every capture record has.
  */
-async function adapterRecordFragments() {
-  const bins = ["mlx.rs", "mlx_ltx25.rs", "mlx_wan_scail2.rs", "candle.rs", "candle_wan_scail2.rs"];
-  const fragments = new Map();
-  for (const bin of bins) {
-    const owners = await rustFacadeSources(
-      fileURLToPath(new URL(`../crates/sceneworks-memory-adapter/src/bin/${bin}`, import.meta.url)),
-    );
-    for (const owner of owners) {
-      const actualBin = path.basename(owner.path);
-      const lines = owner.source.split("\n");
-    let fn = null;
-    for (let i = 0; i < lines.length; i += 1) {
-      const declaration = /^(?:pub(?:\([a-z]+\))? )?fn ([a-z0-9_]+)/.exec(lines[i]);
-      if (declaration) fn = declaration[1];
-      if (!/^ {4}let (?:mut )?fragment = json!\(\{$/.test(lines[i])) continue;
-      const keys = [];
-      for (let j = i + 1; j < lines.length; j += 1) {
-        if (/^ {4}\}\);$/.test(lines[j])) break;
-        const key = /^ {8}"([A-Za-z_]+)":/.exec(lines[j]);
-        if (key) keys.push(key[1]);
-      }
-      fragments.set(`${actualBin}:${fn}`, keys);
-    }
-  }
-    }
-  return fragments;
-}
-
-// The second claim: no shipped arm emits such a property today, MiniMax-H3 and the four other video
-// arms included. Universally quantified over the arms the sources actually contain — a new arm is
-// covered with no edit here — with the five video arms named so the check cannot go quietly vacuous.
-test("every adapter calibration record fragment carries only properties the record schema allows", async () => {
+// SW-7069: the generic registered-route adapter (`generic_runner.rs` + `lib.rs`) is the sole
+// producer of calibration record fragments; verify its fragment builder emits only properties
+// permitted by `packages/schemas/memory-calibration.schema.json`.
+test("generic adapter calibration record fragments carry only properties the record schema allows", async () => {
   const schema = JSON.parse(await readFile(
     fileURLToPath(new URL("../packages/schemas/memory-calibration.schema.json", import.meta.url)),
     "utf8",
   ));
   const record = schema.$defs.record;
   assert.equal(record.additionalProperties, false, "an open record would make this test prove nothing");
-  // `sourceCapture` is the one fragment key that is NOT a record property by design: the harness
-  // lifts it into `sourceSessions` and deletes it before the record is assembled.
   const allowed = new Set([...Object.keys(record.properties), "sourceCapture"]);
-  // The keys every capture record carries. A `fragment` without all four is a different payload
-  // (the InstantID arms' legacy `memory` shape), and judging it against this schema would be wrong.
-  const signature = ["status", "artifact", "observedMemory", "scenarios"];
-
-  const fragments = await adapterRecordFragments();
-  const judged = [];
-  for (const [arm, keys] of fragments) {
-    if (!signature.every((key) => keys.includes(key))) continue;
-    judged.push(arm);
-    const forbidden = keys.filter((key) => !allowed.has(key));
-    assert.deepEqual(forbidden, [], `${arm} emits record properties the schema rejects: ${forbidden}`);
-    assert.equal(new Set(keys).size, keys.length, `${arm} repeats a record property`);
-  }
-
-  for (const arm of [
-    "mlx_minimax_family.rs:run_minimax_h3",
-    "mlx_bernini_family.rs:run_bernini",
-    "mlx_krea_realtime_family.rs:run_krea_realtime",
-    "mlx_ltx_family.rs:run_ltx_with_admission",
-    "mlx_wan_scail2.rs:run",
-    "mlx_ltx25.rs:run",
-  ]) {
-    assert.ok(judged.includes(arm), `${arm} is a video record arm this check must cover`);
-  }
-  assert.ok(judged.length >= 18, `too few record arms recognized (${judged.length}) — the idiom moved`);
-
-  // The other half of the same decision: the LTX CAMPAIGN carriers keep their `output` descriptor,
-  // because `validate_ltx_campaign_entry_fragment` cross-checks `/output/*` against the diagnostics
-  // of the same run. It is published for the campaign admissions and for nothing else.
-  const { source: mlx } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url)),
-    "run_ltx_with_admission",
+  const genericRunner = await readFile(
+    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/generic_runner.rs", import.meta.url)),
+    "utf8",
   );
-  assert.match(
-    mlx,
-    /if !matches!\(admission, LtxRunAdmission::Ordinary\) \{\n\s+fragment\["output"\] = json!\(\{/,
-    "the LTX campaign carrier must still publish the output descriptor its own validator reads",
-  );
+  const blockMatch = /fn assemble_runtime_complete_fragment\b[\s\S]*?let mut fragment = json!\(\{([\s\S]*?)\n    \}\);/.exec(genericRunner);
+  assert.ok(blockMatch, "generic_runner.rs must define assemble_runtime_complete_fragment");
+  const keys = [...blockMatch[1].matchAll(/^ {8}"([A-Za-z_]+)":/gm)].map((match) => match[1]);
+  assert.ok(keys.length >= 8, `expected full record fragment keys, found ${keys.length}`);
+  const forbidden = keys.filter((key) => !allowed.has(key));
+  assert.deepEqual(forbidden, [], `generic_runner emits record properties the schema rejects: ${forbidden}`);
+  assert.equal(new Set(keys).size, keys.length, "generic_runner repeats a record property");
 });
 
 // ---------------------------------------------------------------------------------------------

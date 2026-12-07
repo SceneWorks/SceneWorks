@@ -1022,9 +1022,9 @@ jobs:
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           cargo build --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter
           if errorlevel 1 exit /b 1
-          rem CI_IMPACT: manual SDXL profiles only; three pure binding/clock contracts, no GPU or model calls.
+          rem CI_IMPACT: manual endpoint profiles only; three pure binding/clock contracts, no GPU or model calls.
           if "%MEMORY_CAMPAIGN_PROFILE:~0,10%"=="sdxl-cuda-" (
-            cargo test --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter sdxl_endpoint_ -- --nocapture
+            cargo test --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter endpoint_ -- --nocapture
             if errorlevel 1 exit /b 1
           )
           rem Workspace target belongs to this runner service, which schedules one job at a time.

@@ -26,8 +26,6 @@ export const OUTPUTS = [
   "config/engine-capabilities/sga/macos-mlx.json",
   "config/manifests/builtin.preview-support.jsonc",
   "apps/web/src/data/previewSupport.json",
-  "docs/generated/memory-matrix.json",
-  "docs/generated/memory-matrix.md",
   TARGET_REGISTRY,
 ];
 export const UNIT_SANDBOX = "scripts/unit-hf-sandbox.mjs";
@@ -469,12 +467,11 @@ async function executeRemoteWithinLease(root, output, env = process.env) {
   const runEnv = { ...remoteBuildEnv(env, request.profile), ...createUnitHfSandbox(root, env).env };
   if (request.profile === "facts-and-projections") {
     // Hardware-free `sga.capabilities/2` exports are validated directly before regenerating
-    // derived preview-support, memory-matrix, and training target-registry projections.
+    // derived preview-support and training target-registry projections.
     validateFacts(file => readFileSync(path.join(root, file), "utf8"));
     const log = path.join(output, "facts.log");
     await runLogged(root, [process.execPath, "scripts/check-generation-route-profiles.mjs"], log, runEnv);
     await runLogged(root, ["npm", "--prefix", "apps/web", "run", "gen:preview-support"], log, runEnv, true);
-    await runLogged(root, ["npm", "run", "generate:memory-matrix"], log, runEnv, true);
     // GENERATION ONLY: the existing ignored writer is not a validation test or mutation proof.
     // Its flag is confined to this one child; all later commands keep the declared profile env.
     const writerLogStart = readFileSync(log).length;

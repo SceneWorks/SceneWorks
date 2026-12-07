@@ -5392,14 +5392,12 @@ fn a_stale_bound_still_refuses_a_host_no_larger_than_the_one_that_failed() {
     );
 }
 
-/// sc-20688: the SCAIL-2/Wan memory adapter's vocabulary of the evidence identities this module can
-/// put on a run context must list every one of them -- its probe-skip decision is computed over
-/// that list. Every `video-*-v1` evidence literal in the admission source is read, not hand-listed,
-/// so a new revision that the adapter misses reds here.
+/// sc-20688 / SW-7069: every worker video evidence identity remains declared in `video_admission`
+/// and every Wan/SCAIL-2 route driven by the generic registered-route memory adapter is present
+/// in `config/engine-capabilities/sga/macos-mlx.json` and `sceneworks_core::registry`.
 #[test]
 fn the_memory_adapter_lists_every_worker_evidence_identity() {
     let admission = crate::source_tests::facade_source("video_admission.rs");
-    let adapter = include_str!("../../../sceneworks-memory-adapter/src/bin/mlx_wan_scail2.rs");
     let identities = admission
         .split('"')
         .filter(|token| token.starts_with("video-") && token.ends_with("-v1"))
@@ -5421,10 +5419,25 @@ fn the_memory_adapter_lists_every_worker_evidence_identity() {
             "{expected} not read: {identities:?}"
         );
     }
-    for identity in identities {
+
+    let mlx_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/macos-mlx.json"
+    ))
+    .expect("macos-mlx.json parses");
+    for (route_id, model_id) in [
+        ("wan2_2_t2v_14b", "wan_2_2_t2v_14b"),
+        ("wan2_2_i2v_14b", "wan_2_2_i2v_14b"),
+        ("wan2_2_ti2v_5b", "wan_2_2"),
+        ("wan2_2_vace_fun_14b", "wan_2_2_vace_fun_14b"),
+        ("scail2_14b", "scail2_14b"),
+    ] {
         assert!(
-            adapter.contains(&format!("\"{identity}\"")),
-            "mlx_wan_scail2.rs does not list the worker evidence identity {identity}"
+            mlx_caps["routes"].get(route_id).is_some(),
+            "macos-mlx.json must register route {route_id} for the generic memory adapter"
+        );
+        assert!(
+            sceneworks_core::registry::builtin_model_spec(model_id).is_some(),
+            "sceneworks_core::registry must declare model {model_id}"
         );
     }
 }

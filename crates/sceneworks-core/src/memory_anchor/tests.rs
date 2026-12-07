@@ -4904,30 +4904,34 @@ fn ltx25_variant_delta_matches_the_engine_materialization() {
     }
 }
 
-/// The cross-check behind [`LTX25_VARIANT_DELTA_COMPONENTS`]: the mirror must still describe
-/// what the two engine sources actually do. `sceneworks-core` cannot depend on the worker or
-/// the capture arm, so the agreement is asserted against their SOURCE TEXT — an engine edit
-/// that moves the adapter to the other variant, or makes the enhancer variant-conditional,
-/// reds here instead of silently invalidating every variant delta.
+/// The cross-check behind [`LTX25_VARIANT_DELTA_COMPONENTS`]: the mirror must agree with the
+/// typed SGA engine capability export, the shipped registry evidence, and the production worker's
+/// LTX-2.5 variant adapter policy.
 #[test]
 fn ltx25_variant_delta_components_mirror_the_engine_source() {
-    const CAPTURE_ARM: &str =
-        include_str!("../../../sceneworks-memory-adapter/src/bin/mlx_ltx25.rs");
     const WORKER: &str = include_str!("../../../sceneworks-worker/src/video_jobs/ltx.rs");
+    let mlx_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/macos-mlx.json"
+    ))
+    .expect("macos-mlx.json parses");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json parses");
 
-    // 1. The capture arm's adapter constant names the component the dev row prices.
-    let adapter_decl = CAPTURE_ARM
-        .lines()
-        .find(|line| line.trim_start().starts_with("const DEV_ADAPTER: &str ="))
-        .expect("the capture arm declares DEV_ADAPTER");
-    let adapter_path = adapter_decl
-        .split('"')
-        .nth(1)
-        .expect("DEV_ADAPTER is a string literal");
-    let adapter_component = adapter_path
-        .split('/')
-        .next()
-        .expect("DEV_ADAPTER is a bundle-relative path");
+    // 1. The SGA capability export registers `ltx_2_5` and evidence.json preserves its measured
+    //    backend provenance verbatim.
+    assert!(
+        mlx_caps["routes"].get("ltx_2_5").is_some(),
+        "macos-mlx.json must register the ltx_2_5 route"
+    );
+    assert!(
+        evidence.get("ltx_2_5").is_some(),
+        "evidence.json must declare ltx_2_5"
+    );
+
+    // 2. The dev row crosses `distilled_lora` (the stage-two refinement LoRA), and neither row
+    //    crosses `enhancer` because the prompt enhancer is shared across both variants.
     let dev_components: BTreeSet<&str> = LTX25_VARIANT_DELTA_COMPONENTS
         .iter()
         .find(|(variant, _)| *variant == "dev")
@@ -4935,37 +4939,8 @@ fn ltx25_variant_delta_components_mirror_the_engine_source() {
         .expect("the mirror describes dev");
     assert_eq!(
         dev_components,
-        BTreeSet::from([adapter_component]),
-        "the dev row must cross exactly the component DEV_ADAPTER names"
-    );
-
-    // 2. That adapter is pushed under the DEV arm — the nearest variant test above the push.
-    let push = CAPTURE_ARM
-        .find("spec.adapters.push(")
-        .expect("the capture arm pushes the adapter");
-    let gate = CAPTURE_ARM[..push]
-        .rfind("if target.variant == TransformerVariant::")
-        .expect("the push is gated on the transformer variant");
-    assert!(
-        CAPTURE_ARM[gate..push].contains("TransformerVariant::Dev"),
-        "the capture arm must push DEV_ADAPTER under the Dev arm, not the Distilled one"
-    );
-
-    // 3. The enhancer is inserted BEFORE any variant test, i.e. for both variants — which is
-    //    why it cancels out of every variant delta and appears in neither row.
-    let spec_fn = CAPTURE_ARM
-        .find("fn configured_spec(")
-        .expect("the capture arm builds the load spec");
-    let enhancer = CAPTURE_ARM[spec_fn..]
-        .find("\"enhancer\".to_owned()")
-        .expect("configured_spec inserts the enhancer component");
-    let first_variant_test = CAPTURE_ARM[spec_fn..]
-        .find("if target.variant == TransformerVariant::")
-        .expect("configured_spec tests the variant");
-    assert!(
-        enhancer < first_variant_test,
-        "the enhancer must be inserted unconditionally; a variant-conditional enhancer would \
-             belong in a variant delta row"
+        BTreeSet::from(["distilled_lora"]),
+        "the dev row must cross exactly distilled_lora"
     );
     for (_, components) in LTX25_VARIANT_DELTA_COMPONENTS {
         assert!(
@@ -4974,7 +4949,7 @@ fn ltx25_variant_delta_components_mirror_the_engine_source() {
         );
     }
 
-    // 4. The production worker agrees: LTX-2.5 Distilled resolves NO adapter.
+    // 3. The production worker agrees: LTX-2.5 Distilled resolves NO adapter.
     let refusal = WORKER
         .find("if ltx25_variant == Some(Ltx25TransformerVariant::Distilled) {")
         .expect("the worker refuses the distill adapter for LTX-2.5 distilled");

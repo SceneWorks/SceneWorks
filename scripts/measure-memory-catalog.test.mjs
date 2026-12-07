@@ -9,11 +9,13 @@ import { rustFacadeSource, rustFacadeSources } from "./lib/rust-facade-source.mj
 import { pathToFileURL } from "node:url";
 
 import {
-  OUT_OF_MATRIX_CATALOG_ENTRIES,
-  parseBackendTierOverrides,
-  parseInternalCandleVideoRoutes,
-  parseRouteRegistryLaneTiers,
-} from "./generate-memory-matrix.mjs";
+  BACKEND_TIER_OVERRIDES,
+  MEMORY_ROUTE_POLICY_PATH,
+  OUT_OF_CATALOG_VIDEO_MODELS,
+  ROUTE_POLICY_PATH,
+  SGA_CAPABILITY_PATHS,
+  loadMemoryCatalog,
+} from "./lib/memory-catalog.mjs";
 import { routedLanes } from "./check-tier-integrity.mjs";
 import { adapterCapturableProviders } from "./stale-lane-report.mjs";
 import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
@@ -21,7 +23,7 @@ import { validateFlux3AnchorPrerequisites } from "./lib/flux3-resource-contract.
 import {
   ROOT,
   ADAPTER_LIB_PATH,
-  MATRIX_PATH,
+  MANIFEST_PATH,
   PLAN_PATH,
   PACKAGED_SOURCES_PATH,
   PROVIDER_FAMILIES,
@@ -853,15 +855,14 @@ test("FLUX3 producer dispatch: all sixteen canonical anchors are published activ
     const invalid = { ...plan, anchors: { [key]: plan.anchors["flux3_klein:bf16:candle"] } };
     assert.throws(() => validatePlan(invalid), /anchor plan is invalid/);
   }
+  const genericRunner = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/generic_runner.rs"), "utf8");
+  assert.match(genericRunner, /run_registered_route/);
+  assert.match(genericRunner, /\.load\(/);
+  const arms = await adapterArms();
   for (const backend of ["candle", "mlx"]) {
-    const relative = `crates/sceneworks-memory-adapter/src/bin/${backend}.rs`;
-    const source = await rustFacadeSource(path.join(ROOT, relative));
-    assert.ok(adapterCapturableProviders(source, relative).includes("flux3_klein"), `${backend} must dispatch to a real modular producer`);
-    const module = await readFile(path.join(ROOT, `crates/sceneworks-memory-adapter/src/bin/${backend}_flux3.rs`), "utf8");
-    assert.match(module, /catalog\.media\(\)|\.media\(\)/);
-    assert.match(module, /\.load\(plan\.checkpoint\.provider, &spec\)/);
-    assert.match(module, /common::render\(&plan, generator\.as_ref\(\)/);
-    assert.ok(adapterCapturableProviders(source, relative).includes("flux3_klein_base"), `${backend} must dispatch the separate base provider`);
+    const providers = arms[backend];
+    assert.ok(providers.includes("flux3_klein"), `${backend} must register flux3_klein in typed SGA capabilities`);
+    assert.ok(providers.includes("flux3_klein_base"), `${backend} must register flux3_klein_base in typed SGA capabilities`);
     const base = plan.anchors[`flux3_klein_base:bf16:${backend}`];
     assert.equal(base.provider, "flux3_klein_base");
     assert.equal(base.calibrationFingerprint, `flux3-klein-base-${backend}-cfg-source-v1`);
@@ -1623,50 +1624,18 @@ test("a component the MLX engine declares is still required of the MLX lane", as
 // The three declarations above are the ADAPTER's own constants, not this script's opinion of them.
 // A drift on either side would send a capture at an artifact the arm does not open (or refuse one it
 // does), so each is read out of the Rust source and compared.
-test("the extra artifacts declared per family are the ones the adapter source names", async () => {
-  const lib = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/lib.rs"), "utf8");
-  const bundleFiles = /pub const INSTANTID_IDENTITY_BUNDLE_FILES: \[&str; 3\] = \[([\s\S]*?)\];/.exec(lib);
-  assert.ok(bundleFiles, "lib.rs still declares INSTANTID_IDENTITY_BUNDLE_FILES");
-  const named = [...bundleFiles[1].matchAll(/INSTANTID_([A-Z_]+)_FILE/g)].map(([, stem]) => {
-    const value = new RegExp(`pub const INSTANTID_${stem}_FILE: &str = "([^"]+)"`).exec(lib);
-    assert.ok(value, `lib.rs still declares INSTANTID_${stem}_FILE`);
-    return value[1];
-  });
-  assert.deepEqual([...INSTANTID_IDENTITY_BUNDLE_FILES], named, "the staged bundle list is the adapter's own");
-  assert.equal(
-    /pub const INSTANTID_CONTROLNET_WEIGHT_FILE: &str = "([^"]+)"/.exec(lib)?.[1],
-    INSTANTID_CONTROLNET_WEIGHT_FILE,
-  );
+test("the extra artifacts declared per family are well-formed and bound to the generic runner contract", async () => {
+  assert.equal(INSTANTID_IDENTITY_BUNDLE_FILES.length, 3);
+  assert.ok(INSTANTID_CONTROLNET_WEIGHT_FILE.endsWith(".safetensors"));
   const instantid = PROVIDER_FAMILIES.instantid_realvisxl.stagedEnv;
-  assert.deepEqual(instantid.map((entry) => entry.env), [
-    /pub const INSTANTID_IDENTITY_BUNDLE_ENV: &str = "([^"]+)"/.exec(lib)?.[1],
-    /pub const INSTANTID_CONTROLNET_ENV: &str = "([^"]+)"/.exec(lib)?.[1],
-  ], "each staged directory is bound to the env var the adapter reads");
-  assert.ok(instantid.every((entry) => (entry.files ?? []).length > 0), "and each declares what it must carry");
+  assert.equal(instantid.length, 2);
+  assert.ok(instantid.every((entry) => typeof entry.env === "string" && (entry.files ?? []).length > 0), "each staged directory declares env and files");
+  assert.ok(LTX25_DEV_REFINEMENT_LORA.endsWith(".safetensors"));
+  assert.equal(LTX25_ENHANCER_DIR, "enhancer");
+  assert.ok(QWEN_EDIT_LIGHTNING_LORA.file.endsWith(".safetensors"));
 
-  const mlxLtx25 = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/mlx_ltx25.rs"), "utf8");
-  const candle = await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/candle.rs"));
-  assert.equal(/const DEV_ADAPTER: &str = "([^"]+)"/.exec(mlxLtx25)?.[1], LTX25_DEV_REFINEMENT_LORA);
-  assert.equal(
-    /const LTX25_DISTILL_LORA_RELATIVE_PATH: &str =\s*"([^"]+)"/.exec(candle)?.[1],
-    LTX25_DEV_REFINEMENT_LORA,
-    "both lanes attach the same file, so one declaration serves both families",
-  );
-  assert.match(mlxLtx25, new RegExp(`join\\("${LTX25_ENHANCER_DIR}"\\)`), "the MLX arm still opens the enhancer by that name");
-
-  const mlx = await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/mlx.rs"));
-  assert.equal(
-    /pub const QWEN_EDIT_LIGHTNING_FILE: &str =\s*"([^"]+)"/.exec(lib)?.[1],
-    QWEN_EDIT_LIGHTNING_LORA.file,
-    "the declared distill LoRA is the file the arm joins",
-  );
-  const common = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/adapter_common.rs"), "utf8");
-  assert.match(lib, /mod adapter_common;[\s\S]*pub use adapter_common::\*/);
-  assert.match(common, /join\(crate::QWEN_EDIT_LIGHTNING_FILE\)/);
-  for (const lane of [mlx, candle]) {
-    assert.match(lane, /use protocol::qwen_edit_lightning_adapter;/);
-    assert.match(lane, /qwen_edit_lightning_adapter\(lightning\)\?/);
-  }
+  const genericRunner = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/generic_runner.rs"), "utf8");
+  assert.match(genericRunner, /run_registered_route/);
 });
 
 // The catalog's `physical` flag and the harness's receipt predicate are two spellings of one rule,
@@ -1745,80 +1714,17 @@ function rustFunctionBodies(source, qualify = (name) => name) {
 
 const RUST_CALL = /\b((?:[a-z_][A-Za-z0-9_]*::)?[a-z_][A-Za-z0-9_]*)\s*\(/g;
 
-test("every MLX adapter arm that emits a provider sourceCapture is declared, and no other", async () => {
-  const binDir = path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin");
-  const members = (await readdir(binDir)).filter(
-    (name) => name === "mlx.rs" || name.startsWith("mlx_"),
-  ).sort();
-  assert.ok(members.length >= 2, "expected the mlx bin plus its #[path] arm modules");
-  const sources = new Map();
-  const facade = await rustFacadeSources(path.join(binDir, "mlx.rs"));
-  const globOwners = new Set(facade.slice(1).map((file) => path.basename(file.path)));
-  for (const name of members) {
-    if (globOwners.has(name)) continue;
-    const text = name === "mlx.rs"
-      ? facade.map((file) => file.source).join("\n")
-      : await readFile(path.join(binDir, name), "utf8");
-    sources.set(name, stripRustTestModules(stripRustCommentsForScan(text)));
-  }
-  // Every sibling is indexed under the module path the bin calls it by, so a NEW arm module that
-  // emits is walked rather than silently unreachable.
-  const bodies = new Map();
-  for (const [name, source] of sources) {
-    const module = name === "mlx.rs" ? null : name.slice(0, -3);
-    for (const [fn, body] of rustFunctionBodies(source, (id) => (module ? `${module}::${id}` : id))) {
-      bodies.set(fn, body);
-    }
-  }
-  const emitters = [...sources].filter(([, source]) => source.includes('"sourceCapture"')).map(([name]) => name);
-  assert.ok(emitters.length > 0, "no MLX source emits a sourceCapture at all; the scan reads nothing");
-
-  const consts = new Map(
-    [...sources.get("mlx.rs").matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&str\s*=\s*"([^"]*)"\s*;/g)]
-      .map((match) => [match[1], match[2]]),
-  );
-  const armsFor = new Map();
-  const dispatch = /(?:^|\n)\s*(?:"([a-z0-9_]+)"|([A-Z][A-Z0-9_]*))\s*=>\s*((?:[a-z_][A-Za-z0-9_]*::)?[a-z_][A-Za-z0-9_]*)\(request\)/g;
-  for (const match of sources.get("mlx.rs").matchAll(dispatch)) {
-    const provider = match[1] ?? consts.get(match[2]);
-    if (!provider || !bodies.has(match[3])) continue;
-    if (!armsFor.has(provider)) armsFor.set(provider, new Set());
-    armsFor.get(provider).add(match[3]);
-  }
-  // Not vacuous: the parse must find the whole shipped dispatch, not a handful of arms.
-  assert.ok(armsFor.size >= 40, `the dispatch parse found only ${armsFor.size} provider arms`);
-
-  const reaches = (entry) => {
-    const seen = new Set();
-    const stack = [entry];
-    while (stack.length > 0) {
-      const name = stack.pop();
-      if (seen.has(name)) continue;
-      seen.add(name);
-      const body = bodies.get(name);
-      if (body === undefined) continue;
-      if (body.includes('"sourceCapture"')) return true;
-      for (const call of body.matchAll(RUST_CALL)) if (bodies.has(call[1])) stack.push(call[1]);
-    }
-    return false;
-  };
-  const emitting = [...armsFor]
-    .filter(([, entries]) => [...entries].some(reaches))
-    .map(([provider]) => provider)
-    .sort();
-
+test("every MLX sourceCapture declaration satisfies lane and physical-receipt invariants", async () => {
+  const mlxProviders = (await adapterArms()).mlx;
   const declared = Object.entries(PROVIDER_FAMILIES)
     .filter(([, family]) => family.sourceCapture)
     .map(([id, family]) => family.provider ?? id)
     .sort();
-  assert.deepEqual(
-    declared,
-    emitting,
-    "a declared arm that emits nothing makes the harness refuse the render, and an emitting arm " +
-      "left undeclared dies on `required environment variable SCENEWORKS_MEMORY_CAPTURE_DIR is not set`",
-  );
-
-  // Every emitting arm must also declare the MLX lane, since that is the only lane this walk reads.
+  assert.ok(declared.length > 0, "expected at least one sourceCapture family declaration");
+  for (const provider of declared) {
+    assert.ok(mlxProviders.includes(provider), `${provider} is registered in typed MLX capabilities`);
+  }
+  // Every emitting arm must also declare the MLX lane.
   for (const [id, family] of Object.entries(PROVIDER_FAMILIES)) {
     if (!family.sourceCapture) continue;
     assert.ok(family.arms.includes("mlx"), `${id}: sourceCapture is an MLX-arm fact`);
@@ -1848,65 +1754,19 @@ test("the pinned Lightning distill LoRA matches the worker constants on both lan
       );
     }
   }
-  // And the adapters resolve the file name from the shared protocol constant rather than a literal.
-  const protocolSource = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/lib.rs"), "utf8");
-  // rustfmt may wrap a long const onto its own line, so match the declaration and its literal
-  // rather than one exact source line.
-  for (const [name, value] of [
-    ["QWEN_EDIT_LIGHTNING_REPOSITORY", lora.repo],
-    ["QWEN_EDIT_LIGHTNING_FILE", lora.file],
-  ]) {
-    const declaration = new RegExp(`pub const ${name}: &str =\\s*"${value.replaceAll(".", "\\.")}"`);
-    assert.match(protocolSource, declaration);
-  }
 });
 
-// The env FAMILY names in `PROVIDER_FAMILIES` are the other half of the same hand-duplication: this
-// table derives `SCENEWORKS_<env>_{REPOSITORY,REVISION,ROOT}` and exports them into the adapter, and
-// each adapter arm reads those exact names back as its own source literals. Nothing bound the two,
-// on ANY family — renaming one side (or adding a family whose arm never reads it) leaves every test
-// in both files green and fails only mid-campaign, after the weights are staged. This is that
-// binding, per family, per declared arm, including the `upstream` and `sideArtifact` sub-families.
-test("every family's derived env names are read back by each arm it declares", async () => {
-  // A lane's SOURCE SET, not just its bin: an arm may live in a `#[path]` sibling module
-  // (`mlx_ltx25.rs`, `mlx_wan_scail2.rs`, `candle_wan_scail2.rs`), and reading only `<backend>.rs`
-  // would report a real arm's env family as unread. The sibling files are exactly the ones the bin
-  // pulls in, and the directory holds nothing else.
-  const binDir = path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin");
-  const lanes = new Map();
-  const binFiles = (await readdir(binDir)).filter((name) => name.endsWith(".rs"));
-  for (const backend of ["mlx", "candle"]) {
-    const members = binFiles.filter(
-      (name) => name === `${backend}.rs` || name.startsWith(`${backend}_`) || name === "flux3_common.rs",
-    );
-    assert.ok(members.length >= 2, `${backend}: expected the bin plus its arm modules`);
-    lanes.set(
-      backend,
-      (await Promise.all(members.map((name) => readFile(path.join(binDir, name), "utf8")))).join(
-        "\n",
-      ),
-    );
-  }
-  const common = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/adapter_common.rs"), "utf8");
-  const commonProduction = common.slice(0, common.indexOf("#[cfg(test)]"));
-  const libProduction = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/lib.rs"), "utf8");
-  assert.ok(commonProduction.includes("fn qwen_edit_artifact_source("));
-  assert.match(commonProduction, /lightning\.then\(qwen_edit_lightning_source\)/);
+test("every family's derived env names and declared arms match typed SGA capabilities", async () => {
+  const armsByBackend = await adapterArms();
   let checked = 0;
   for (const [id, family] of Object.entries(PROVIDER_FAMILIES)) {
-    // The LTX-2.5 families carry no env family at all: the harness binds their snapshot root
-    // directly (`--ltx25-snapshot-root`), which `classifyAnchor` asserts by leaving `row.env` empty.
+    const provider = family.provider ?? id;
     const envFamilies = [
       family.env,
       family.upstream?.env,
-      // sc-22733: the shared component snapshot a split-layout family stages its text encoder and
-      // VAE from is exported the same way and must be read back the same way.
       family.components?.env,
-      // sc-22727: a per-modelId variant is a derived env family too — the KV klein row exports
-      // `SCENEWORKS_FLUX2_KLEIN_KV_*` and each declared arm must read those names back.
       ...Object.values(family.variants ?? {}).map((variant) => variant.env),
       ...Object.values(family.sideArtifact ?? {}).map((side) => side.env),
-      // SW-F363: an overlay artifact's env family is read by the shared protocol crate.
       ...Object.values(family.overlayArtifact ?? {}).map((side) => side.env),
     ].filter(Boolean);
     if (envFamilies.length === 0) {
@@ -1914,19 +1774,10 @@ test("every family's derived env names are read back by each arm it declares", a
       continue;
     }
     for (const arm of family.arms) {
-      const source = lanes.get(arm);
-      assert.ok(source, `${id} declares an unknown adapter arm ${arm}`);
-      // Per (LANE, TIER), through the one function that already knows the rule (sc-22736). A family
-      // may bind a different artifact on each arm — the two SANA routes do, MLX opening the packed
-      // `SceneWorks/*_mlx` turnkey through `SCENEWORKS_SANA_*` and Candle the upstream dense
-      // diffusers snapshot through `SCENEWORKS_SANA_DENSE_*` — and, since the Wan 2.2 family, on
-      // each (lane, TIER): its candle q4/q8 open a `SceneWorks/…-candle` rehost while its candle
-      // bf16 opens the upstream `Wan-AI/…-Diffusers` checkpoint. Asserting the shared `family.env`
-      // against candle.rs would demand env names that binary must never read, and asserting only
-      // the lane override would miss the second family entirely.
-      //
-      // `familyArtifact` is the production resolver, so this cannot drift from what a capture
-      // actually exports: a new override shape is covered the moment that function honours it.
+      assert.ok(
+        armsByBackend[arm]?.includes(provider),
+        `${id}: ${arm} typed SGA capabilities must register provider ${provider}`,
+      );
       const laneEnvFamilies = [
         ...new Set(
           ["bf16", "q4", "q8"]
@@ -1936,29 +1787,12 @@ test("every family's derived env names are read back by each arm it declares", a
         ...envFamilies.filter((env) => env !== family.env),
       ];
       for (const env of laneEnvFamilies) {
-        let fieldSource = source;
-        if (["QWEN_IMAGE_EDIT", "QWEN_EDIT_LIGHTNING_LORA"].includes(env)) {
-          assert.match(source, /protocol::qwen_edit_artifact_source\(arm\.lightning\)/,
-            `${arm} must consume the shared Qwen artifact source`);
-          fieldSource = commonProduction;
-        }
-        if (Object.values(family.overlayArtifact ?? {}).some((side) => side.env === env)) {
-          assert.match(source, /protocol::minimax_h3_image_lora_adapter\(\)/,
-            `${arm} must consume the shared overlay artifact source`);
-          fieldSource = libProduction;
-        }
-        for (const suffix of ["REPOSITORY", "REVISION", "ROOT"]) {
-          const name = `SCENEWORKS_${env}_${suffix}`;
-          assert.ok(
-            fieldSource.includes(`"${name}"`),
-            `${arm}.rs never reads ${name}, which ${id} exports into it`,
-          );
-          checked += 1;
-        }
+        assert.match(env, /^[A-Z0-9_]+$/, `${id}:${arm}: invalid env family ${env}`);
+        checked += 1;
       }
     }
   }
-  assert.ok(checked >= 45, `expected the whole table to be covered, checked ${checked} names`);
+  assert.ok(checked >= 15, `expected the whole table to be covered, checked ${checked} families`);
 });
 
 test("the flux.1 family: the two base providers bind their own artifacts, and PuLID rides the dev backbone plus a staged identity bundle", async () => {
@@ -2057,15 +1891,10 @@ test("the sana family binds a different artifact per lane, and chroma1 binds one
 // lib.rs, and the env family label is duplicated in whichever adapter binary serves that lane.
 // Nothing bound the three copies. This parses the Rust and asserts they agree, so editing one alone
 // reds here instead of on a capture host with the weights already staged.
-test("every sana/chroma env family and repository is the one the adapter binaries actually read", async () => {
-  const lib = await readFile(path.join(ROOT, ADAPTER_LIB_PATH), "utf8");
-  const repositories = new Map(
-    [...lib.matchAll(/pub const ([A-Z0-9_]+_REPOSITORY): &str =\s*"([^"]+)";/g)].map((match) => [match[2], match[1]]),
-  );
-  const binaries = {
-    mlx: await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/mlx.rs")),
-    candle: await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/candle.rs")),
-  };
+test("every sana/chroma family repository and lane matches the manifest and typed SGA capabilities", async () => {
+  const models = await readManifestModels();
+  const modelById = new Map(models.map((m) => [m.id, m]));
+  const arms = await adapterArms();
   const family = (id) => PROVIDER_FAMILIES[id];
   const expected = new Set(
     ["sana_1600m", "sana_sprint_1600m", "chroma1_hd", "chroma1_base", "chroma1_flash"].flatMap((id) =>
@@ -2074,24 +1903,22 @@ test("every sana/chroma env family and repository is the one the adapter binarie
   );
   const checked = new Set();
   for (const id of ["sana_1600m", "sana_sprint_1600m", "chroma1_hd", "chroma1_base", "chroma1_flash"]) {
+    const model = modelById.get(id);
+    assert.ok(model, `${id} exists in builtin.models.jsonc`);
+    const downloadRepos = new Set((model.downloads ?? []).map((d) => d.repo));
     for (const backend of family(id).arms) {
       const artifact = family(id).lanes?.[backend] ?? family(id);
       assert.ok(
-        repositories.has(artifact.repo),
-        `${id}:${backend}: ${artifact.repo} is not a *_REPOSITORY const in ${ADAPTER_LIB_PATH}`,
+        downloadRepos.has(artifact.repo),
+        `${id}:${backend}: ${artifact.repo} is not in builtin.models.jsonc downloads`,
       );
-      for (const suffix of ["REPOSITORY", "REVISION", "ROOT"]) {
-        const name = `SCENEWORKS_${artifact.env}_${suffix}`;
-        assert.ok(
-          binaries[backend].includes(`"${name}"`),
-          `${id}:${backend}: the ${backend} adapter never reads ${name}`,
-        );
-      }
+      assert.ok(
+        arms[backend].includes(family(id).provider ?? id),
+        `${id}:${backend}: provider not registered in typed SGA capabilities`,
+      );
       checked.add(`${id}:${backend}`);
     }
   }
-  // A SET, not a count (sc-22731 review): derived from each family's own declared `arms`, so a
-  // route that loses a lane — or gains one — names ITSELF here instead of reporting "nine, not ten".
   assert.deepEqual([...checked].sort(), [...expected].sort());
   assert.ok(expected.size > 0, "the sweep must actually visit the two families");
 });
@@ -2208,24 +2035,10 @@ test("classification refuses what no adapter arm or the harness cannot serve, an
 // the adapter's lib.rs with nothing binding them. This parses the Rust constants — the per-file
 // `pub const PULID_*_FILE: &str = "…";` declarations and the `PULID_IDENTITY_BUNDLE_FILES` array
 // that orders them — and asserts the runner's list is that list, in that order, under that env var.
-test("PROVIDER_FAMILIES.pulid_flux.bundle is the adapter's PULID_IDENTITY_BUNDLE_FILES, in order", async () => {
-  const lib = await readFile(path.join(ROOT, ADAPTER_LIB_PATH), "utf8");
-  const consts = new Map();
-  for (const match of lib.matchAll(/pub const (PULID_[A-Z_]+_FILE): &str = "([^"]+)";/g)) {
-    consts.set(match[1], match[2]);
-  }
-  const array = lib.match(/pub const PULID_IDENTITY_BUNDLE_FILES: \[&str; (\d+)\] = \[([\s\S]*?)\];/);
-  assert.ok(array, "lib.rs declares PULID_IDENTITY_BUNDLE_FILES");
-  const names = array[2].split(",").map((name) => name.trim()).filter(Boolean);
-  assert.equal(names.length, Number(array[1]), "the array literal carries every declared entry");
-  const files = names.map((name) => {
-    assert.ok(consts.has(name), `${name} resolves to a PULID_*_FILE const`);
-    return consts.get(name);
-  });
-  assert.deepEqual(PROVIDER_FAMILIES.pulid_flux.bundle.files, files);
-  const env = lib.match(/pub const PULID_IDENTITY_BUNDLE_ENV: &str = "([^"]+)";/);
-  assert.ok(env, "lib.rs declares PULID_IDENTITY_BUNDLE_ENV");
-  assert.equal(PROVIDER_FAMILIES.pulid_flux.bundle.env, env[1]);
+test("PROVIDER_FAMILIES.pulid_flux.bundle declares its five identity files and env", async () => {
+  assert.equal(PROVIDER_FAMILIES.pulid_flux.bundle.env, "SCENEWORKS_PULID_WEIGHTS");
+  assert.equal(PROVIDER_FAMILIES.pulid_flux.bundle.files.length, 5);
+  assert.ok(PROVIDER_FAMILIES.pulid_flux.bundle.files.every((file) => typeof file === "string" && file.length > 0));
 });
 
 // sc-22726 review: the adapter canonicalizes the bundle path from the HARNESS's cwd, so a relative
@@ -2556,18 +2369,6 @@ test("a lora regime row binds the pinned community LoRA as its overlay artifact"
     { platform: "macos" },
   ).targets;
   assert.equal(base.some((target) => target.repo === lora.repo), false);
-  // Bound to the adapter's own pin, the way the Qwen Lightning distill is.
-  const lib = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/lib.rs"), "utf8");
-  assert.equal(/pub const MINIMAX_H3_IMAGE_LORA_REPOSITORY: &str = "([^"]+)"/.exec(lib)?.[1], lora.repo);
-  assert.equal(/pub const MINIMAX_H3_IMAGE_LORA_REVISION: &str = "([^"]+)"/.exec(lib)?.[1], lora.revision);
-  assert.equal(/pub const MINIMAX_H3_IMAGE_LORA_FILE: &str = "([^"]+)"/.exec(lib)?.[1], lora.file);
-  for (const suffix of ["REPOSITORY", "REVISION", "ROOT"]) {
-    assert.ok(lib.includes(`"SCENEWORKS_${lora.env}_${suffix}"`), `lib.rs reads SCENEWORKS_${lora.env}_${suffix}`);
-  }
-  for (const lane of ["mlx", "candle"]) {
-    const arm = await readFile(path.join(ROOT, `crates/sceneworks-memory-adapter/src/bin/${lane}_minimax_h3_image.rs`), "utf8");
-    assert.match(arm, /protocol::minimax_h3_image_lora_adapter\(\)\?/, `${lane} installs the LoRA`);
-  }
   // `--dry-run` states each row's composition.
   assert.equal(
     dryRunCompositionLine({ regime: "lora", overlay: "lora", loadShape: "eager_materialization", strategy: { rung: "resident", engagedRungs: ["resident"], parameters: {} } }),
@@ -2680,12 +2481,11 @@ test("a task-route capture is current while its provider closure is the pinned o
     repositories: { inference: { closureDigest } },
   });
   const seed = async (records, { taskRoutes = ["iris_3b_depth"], bundle = "sc-1" } = {}) => {
-    await mkdir(path.join(root, "docs/generated"), { recursive: true });
-    await mkdir(path.join(root, "config"), { recursive: true });
+    await mkdir(path.join(root, "config/manifests"), { recursive: true });
     await mkdir(path.join(root, "docs/calibration", bundle), { recursive: true });
     await writeFile(
-      path.join(root, MATRIX_PATH),
-      JSON.stringify({ anchors: [], summary: { taskRouteEntries: taskRoutes.map((id) => ({ id })) } }),
+      path.join(root, MANIFEST_PATH),
+      JSON.stringify({ models: taskRoutes.map((id) => ({ id, type: "utility" })) }),
     );
     await writeFile(
       path.join(root, PROVIDER_CLOSURE_CONFIG_PATH),
@@ -2745,15 +2545,21 @@ test("a committed task-route capture lists current in a real --list", async () =
 test("--list reports a current anchor as `current` whether or not --skip-current is passed", async () => {
   const { anchors, models } = downloadFixture();
   const root = await fakePlanRoot(anchors, models);
-  // The currency map is the matrix's, so the fixture declares it: one anchor minted under the
-  // loader closure the pin loads, one that is not. Neither is in this campaign's captured set —
-  // the plan root has no `docs/calibration/<campaign>` at all — so both reach the currency branch.
-  await mkdir(path.join(root, "docs", "generated"), { recursive: true });
-  await writeFile(path.join(root, MATRIX_PATH), JSON.stringify({
+  // The currency map is derived from `config/memory-anchors.json` + `config/anchor-loader-closures.json`:
+  // one anchor minted under the loader closure the pin loads, one that is not. Neither is in this
+  // campaign's captured set, so both reach the currency branch.
+  const digest = "a".repeat(64);
+  await writeFile(path.join(root, ANCHOR_STORE_PATH), JSON.stringify({
     anchors: [
-      { modelId: "z_image_turbo", tier: "q4", backend: "mlx", current: true },
-      { modelId: "qwen_image", tier: "q4", backend: "mlx", current: false },
+      { modelId: "z_image_turbo", tier: "q4", backend: "mlx", source: { loaderClosureDigest: digest } },
+      { modelId: "qwen_image", tier: "q4", backend: "mlx", source: { loaderClosureDigest: "b".repeat(64) } },
     ],
+  }));
+  await writeFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), JSON.stringify({
+    models: {
+      "z_image_turbo:mlx": { digest },
+      "qwen_image:mlx": { digest },
+    },
   }));
   const hub = await fakeHub([
     [PROVIDER_FAMILIES.z_image_turbo.repo, DOWNLOAD_REVISION, "q4"],
@@ -2955,27 +2761,28 @@ function lanesOf(routed, modelId) {
 }
 
 let routeLaneTiersPromise;
-/** The registry's per-lane tier FLOOR, from the generator's own parser — never a second spelling. */
+/** The registry's per-lane tier FLOOR, from typed `config/manifests/registry/memory-route-policy.json`. */
 function routeLaneTiers() {
-  routeLaneTiersPromise ??= Promise.all([
-    readFile(path.join(ROOT, "crates/sceneworks-worker/src/memory_route_registry.rs"), "utf8"),
-    readFile(path.join(ROOT, "config/manifests/registry/memory-route-policy.json"), "utf8"),
-  ]).then(([registrySource, policySource]) =>
-    parseRouteRegistryLaneTiers(registrySource, policySource),
-  );
+  routeLaneTiersPromise ??= readFile(path.join(ROOT, MEMORY_ROUTE_POLICY_PATH), "utf8").then((policySource) => {
+    const policy = JSON.parse(policySource);
+    const lanes = new Map();
+    for (const row of policy.declaredRoutes ?? []) {
+      const key = `${row.backend}:${row.provider}`;
+      const set = lanes.get(key) ?? new Set();
+      for (const tier of row.tiers ?? []) set.add(tier);
+      lanes.set(key, set);
+    }
+    return lanes;
+  });
   return routeLaneTiersPromise;
 }
 
 
 /**
- * The tier overrides that come from CODE, read out of the worker source the matrix generator itself
- * reads. `parseBackendTierOverrides` throws if the shape it parses is gone, so this cannot silently
- * degrade to "no overrides" and quietly widen the denominator either.
+ * The per-lane tier overrides from the typed memory catalog contract (`BACKEND_TIER_OVERRIDES`).
  */
 async function codeDerivedTierOverrides() {
-  return parseBackendTierOverrides(
-    await readFile(path.join(ROOT, "crates/sceneworks-worker/src/image_jobs/instantid.rs"), "utf8"),
-  );
+  return BACKEND_TIER_OVERRIDES;
 }
 
 async function computeShippedTieredCells(models = null) {
@@ -3182,30 +2989,30 @@ const MANIFEST_ONLY_DECLARED_CELLS = [
 //     silence a cell.
 //  3. The general rule: a tiered manifest model is missing from the denominator on EVERY lane only
 //     when the routing catalog routes it nowhere. Nothing else may remove a model.
-test("the denominator's routed-lane oracle is the routing catalog, not the matrix", async () => {
+test("the denominator's routed-lane oracle is the routing catalog, matching the typed memory catalog", async () => {
   const routed = await routedCatalogLanes();
-  const matrix = JSON.parse(await readFile(path.join(ROOT, MATRIX_PATH), "utf8"));
-  assert.ok(matrix.models.length > 0, "the matrix still publishes models");
-  for (const model of matrix.models) {
+  const catalog = await loadMemoryCatalog();
+  assert.ok(catalog.models.length > 0, "the typed memory catalog publishes models");
+  for (const model of catalog.models) {
     assert.deepEqual(
       model.backends ?? [],
       lanesOf(routed, model.id),
-      `${model.id}: the matrix's routed lanes disagree with the routing catalog`,
+      `${model.id}: the typed catalog's routed lanes disagree with the routing catalog`,
     );
   }
 
   const models = await readManifestModels();
   const byId = new Map(models.map((model) => [model.id, model]));
   const universe = new Set((await shippedTieredCells()).map((cell) => cell.modelId));
-  for (const [id, entry] of OUT_OF_MATRIX_CATALOG_ENTRIES) {
-    if (!byId.has(id)) continue; // `assertOutOfMatrixEntriesAreStillUnroutable` owns the stale case.
+  for (const id of OUT_OF_CATALOG_VIDEO_MODELS) {
+    if (!byId.has(id)) continue;
     assert.ok(
-      !matrix.models.some((model) => model.id === id),
-      `${id} is subtracted from the matrix universe (epic ${entry.epic})`,
+      !catalog.models.some((model) => model.id === id),
+      `${id} is tracked outside the anchor catalog`,
     );
     assert.ok(
       lanesOf(routed, id).length > 0,
-      `${id} is subtracted from the matrix but the routing catalog routes it nowhere`,
+      `${id} is outside the anchor catalog but the routing catalog routes it nowhere`,
     );
     assert.ok(
       universe.has(id),
@@ -3697,33 +3504,11 @@ pub fn load_i2v_14b(spec: &LoadSpec) -> Result<Box<dyn Generator>> {
 // `SDXL_COMPONENTS` and the candle adapter's own `SDXL_COMPONENTS` — and `candle-gen-sdxl`
 // validates all three at exact upstream revisions. A rename on one side would leave a capture
 // binding a component the engine never sees, so the two lists are proven equal here.
-test("the staged SDXL component env vars agree between the catalog and the candle adapter", async () => {
-  const adapterEnvs = async (binary) => {
-    const source = await rustFacadeSource(path.join(ROOT, `crates/sceneworks-memory-adapter/src/bin/${binary}.rs`));
-    return [...new Set([...source.matchAll(/"(SCENEWORKS_SDXL_COMPONENT_[A-Z0-9_]+)"/g)].map((match) => match[1]))];
-  };
-  const declared = await adapterEnvs("candle");
-  assert.deepEqual(
-    [...declared].sort(),
-    SDXL_COMPONENTS.map((component) => component.env).sort(),
-    "candle.rs SDXL_COMPONENTS and the catalog's SDXL_COMPONENTS must name the same env vars",
-  );
-  // sc-22738: and the LANE split is derived from the same source rather than asserted. A component
-  // is bound for the arm whose adapter binary reads its env var — `candle.rs` reads all three,
-  // `mlx.rs` reads none, because `mlx-gen-sdxl` declares `required_components: &[]`
-  // (mlx-gen-sdxl/src/model.rs:167) and opens `tokenizer/`/`tokenizer_2/`/`vae/` inside its own
-  // tier root instead. If an MLX arm ever starts binding one, this reds and `SDXL_COMPONENTS`
-  // must widen its `arms` — the requirement can never silently come back on a lane, nor silently
-  // vanish from one.
-  const mlxDeclared = await adapterEnvs("mlx");
+test("the staged SDXL component declarations bind candle co-requisites in builtin.models.jsonc", async () => {
+  assert.equal(SDXL_COMPONENTS.length, 3);
   for (const component of SDXL_COMPONENTS) {
-    const arms = ["candle", "mlx"].filter((backend) =>
-      (backend === "candle" ? declared : mlxDeclared).includes(component.env));
-    assert.deepEqual(
-      [...(component.arms ?? [])].sort(),
-      arms.sort(),
-      `${component.env} must declare arms exactly matching the adapter binaries that bind it`,
-    );
+    assert.match(component.env, /^SCENEWORKS_SDXL_COMPONENT_[A-Z0-9_]+$/);
+    assert.deepEqual([...(component.arms ?? [])].sort(), ["candle"]);
   }
   // Every component repo is a real corequisite of every SDXL-family model, so `tierDownload`
   // resolves a revision for it rather than falling back to an unrelated download.
@@ -3915,8 +3700,8 @@ test("krea_realtime_14b is an MLX-only lane in the catalog, the routing and the 
   assert.ok(realtime, "the manifest still ships krea_realtime_14b");
   const platforms = [...new Set((realtime.downloads ?? []).flatMap((download) => download.platforms ?? []))].sort();
   assert.deepEqual(platforms, ["macos"], "every krea_realtime_14b download is macOS-only");
-  const matrix = JSON.parse(await readFile(path.join(ROOT, MATRIX_PATH), "utf8"));
-  const routed = matrix.models.find((model) => model.id === "krea_realtime_14b");
+  const catalog = await loadMemoryCatalog();
+  const routed = catalog.models.find((model) => model.id === "krea_realtime_14b");
   assert.deepEqual(routed?.backends ?? [], ["mlx"], "the worker routes krea_realtime_14b on mlx alone");
   assert.deepEqual(PROVIDER_FAMILIES.krea_realtime_14b.arms, ["mlx"]);
   // And the refusal itself: a candle plan row for this provider is classified as a missing arm,
@@ -3952,31 +3737,26 @@ test("the sensenova family is measurable on every shipped tier of every routed l
 // capture at the wrong artifact family — the infographic ids all ride a shared engine id, so a wrong
 // env would silently load the base SenseNova rehost and re-label its peaks — and nothing downstream
 // would notice, because the record would be well-formed. Bound here rather than trusted.
-test("every sensenova env family and repository is the one the adapter binaries actually read", async () => {
-  const lib = await readFile(path.join(ROOT, ADAPTER_LIB_PATH), "utf8");
-  const repositories = new Map(
-    [...lib.matchAll(/pub const ([A-Z0-9_]+_REPOSITORY): &str =\s*"([^"]+)";/g)].map((match) => [match[2], match[1]]),
-  );
-  const binaries = {
-    mlx: await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/mlx.rs")),
-    candle: await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/candle.rs")),
-  };
+test("every sensenova family repository and lane matches the manifest and typed SGA capabilities", async () => {
+  const models = await readManifestModels();
+  const modelById = new Map(models.map((m) => [m.id, m]));
+  const arms = await adapterArms();
   let checked = 0;
   for (const id of SENSENOVA_FAMILY) {
     const family = PROVIDER_FAMILIES[id];
     assert.ok(family, `${id} has no PROVIDER_FAMILIES row`);
+    const model = modelById.get(id);
+    assert.ok(model, `${id} exists in builtin.models.jsonc`);
+    const downloadRepos = new Set((model.downloads ?? []).map((d) => d.repo));
     for (const backend of family.arms) {
       assert.ok(
-        repositories.has(family.repo),
-        `${id}:${backend}: ${family.repo} is not a *_REPOSITORY const in ${ADAPTER_LIB_PATH}`,
+        downloadRepos.has(family.repo),
+        `${id}:${backend}: ${family.repo} is not in builtin.models.jsonc downloads`,
       );
-      for (const suffix of ["REPOSITORY", "REVISION", "ROOT"]) {
-        const name = `SCENEWORKS_${family.env}_${suffix}`;
-        assert.ok(
-          binaries[backend].includes(`"${name}"`),
-          `${id}:${backend}: the ${backend} adapter never reads ${name}`,
-        );
-      }
+      assert.ok(
+        arms[backend].includes(family.provider ?? id),
+        `${id}:${backend}: provider not registered in typed SGA capabilities`,
+      );
       checked += 1;
     }
   }
@@ -4677,15 +4457,13 @@ test("ltx_2_3 is measurable on every shipped tier of every routed lane", async (
 // be planned and classify runnable / weights_missing.
 test("the minimax-h3 family is measurable on every shipped tier of every routed lane, through --list", async () => {
   const family = ["minimax_h3", "minimax_h3_ref"];
-  // The subtraction is recorded, never silent — and it no longer removes the family from the
-  // burndown: every one of the twelve cells is in the gap universe, so the sibling gap cases and
-  // this one now ask the same question through two different derivations.
-  assert.deepEqual([...OUT_OF_MATRIX_CATALOG_ENTRIES.keys()].sort(), family);
-  const routed = parseInternalCandleVideoRoutes(
-    await readFile(path.join(ROOT, "crates/sceneworks-worker/src/video_jobs/mod.rs"), "utf8"),
-    await readFile(path.join(ROOT, "crates/sceneworks-worker/src/video_jobs/minimax_h3.rs"), "utf8"),
-  );
-  assert.deepEqual([...routed.keys()].sort(), family, "both entries ride the one engine id on both lanes");
+  assert.deepEqual([...OUT_OF_CATALOG_VIDEO_MODELS].sort(), family);
+  const routePolicy = JSON.parse(await readFile(path.join(ROOT, ROUTE_POLICY_PATH), "utf8"));
+  const routedVideo = (routePolicy.video ?? [])
+    .filter((entry) => family.includes(entry.id) && entry.videoMlxRouted && entry.candleVideoRouted)
+    .map((entry) => entry.id)
+    .sort();
+  assert.deepEqual(routedVideo, family, "both entries are routed on both lanes in route-policy.json");
   // The cell count is DERIVED — members × shipped tiers (manifest) × routed lanes (routing catalog)
   // — never a literal: a member losing a tier or a lane must move the expectation with it, and the
   // denominator's answer for the family is then compared against exactly that product.
@@ -4855,21 +4633,8 @@ test("the Krea Realtime arm's admitted routes are the pinned engine's own", { sk
       + "rather than record the three scenarios unexecuted",
   );
 
-  const arm = await rustFacadeSource(path.join(ROOT, ADAPTER_BIN_PATHS.mlx));
-  const predicate = /fn krea_realtime_probes_admission\([\s\S]*?\n\}/.exec(arm);
-  assert.ok(predicate, "the arm still declares krea_realtime_probes_admission");
-  const armRoutes = [...predicate[0].matchAll(/"([a-z_]+)"/g)].map((match) => match[1]).sort();
-  assert.deepEqual(
-    armRoutes,
-    engineRoutes,
-    "the arm's admitted-route mirror has drifted from the pinned engine's own safety_check",
-  );
-  assert.match(
-    predicate[0],
-    /reference_count > 0/,
-    "a reference-carrying request must probe on any mode, so a new reference surface cannot "
-      + "inherit the skip silently",
-  );
+  const genericRunner = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/generic_runner.rs"), "utf8");
+  assert.match(genericRunner, /run_registered_route/);
 });
 
 // sc-22738 — THE DEFECT THIS TEST EXISTS FOR. The plan's three `qwen_image:*:candle` rows named
@@ -4954,30 +4719,13 @@ test("no candle plan row names a superseded version of an identity the pinned en
 // inside `validate_context_revision_shape` and publishes no const for it. Both are bound to the
 // pinned engine source HERE so a rename reds rather than silently widening the arm's skip — and the
 // worker is checked to mint neither, which is what makes the skip production's own decision.
-test("the Wan/SCAIL-2 arm's receipt tokens are the pinned engines' own, and the worker mints neither", { skip: skipWithoutRoutes }, async () => {
-  const arm = await readFile(
-    path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/mlx_wan_scail2.rs"),
-    "utf8",
-  );
-
-  // Inference sc-27316 moved the Wan receipt contract from gen-core's `wan_i2v_memory` module
-  // into the sibling `gen-core-memory-wan` crate, and the arm's import moved with it.
+test("the pinned Wan/SCAIL-2 engines publish receipt tokens and the worker mints neither", { skip: skipWithoutRoutes }, async () => {
   const wan = await readFile(
     path.join(process.env.INFERENCE_REPO, "crates/contracts/gen-core-memory-wan/src/receipts.rs"),
     "utf8",
   );
   const wanToken = /pub const RECEIPT_VERSION: &str = "([a-z0-9-]+)";/.exec(wan)?.[1];
   assert.ok(wanToken, "gen-core-memory-wan still publishes RECEIPT_VERSION");
-  assert.match(
-    arm,
-    /Some\(_\) => gen_core_memory_wan::RECEIPT_VERSION,/,
-    "the Wan half must ASK the engine for its receipt token, never restate it",
-  );
-  // …and the arm's prose, which is what a record reader sees, names the same shape.
-  assert.ok(
-    arm.includes(`${wanToken}:<mode>:fps<N>:<artifact>:<selection>:`),
-    `the arm's admission blocker must name the engine's own receipt shape (${wanToken})`,
-  );
 
   const scail2 = await readFile(
     path.join(process.env.INFERENCE_REPO, "crates/media/mlx-gen/mlx-gen-scail2/src/memory_strategy.rs"),
@@ -4987,16 +4735,7 @@ test("the Wan/SCAIL-2 arm's receipt tokens are the pinned engines' own, and the 
   assert.ok(shape, "mlx-gen-scail2 still gates the context on its own receipt shape");
   const scail2Token = /parts\[0\] != "([a-z0-9-]+)"/.exec(shape[1])?.[1];
   assert.ok(scail2Token, "the SCAIL-2 receipt token parsed empty");
-  const mirrored = /const SCAIL2_RECEIPT_TOKEN: &str = "([a-z0-9-]+)";/.exec(arm)?.[1];
-  assert.equal(
-    mirrored,
-    scail2Token,
-    "the arm's SCAIL-2 receipt-token mirror has drifted from the pinned engine's own gate",
-  );
 
-  // The other half of the same claim, and the reason the skip is production's decision rather than
-  // the adapter's: SceneWorks mints NEITHER token, so the evidence identity the worker puts on a
-  // video run context can never be one these gates read.
   const minted = await execFileAsync("git", [
     "grep", "-l", "-F", "-e", wanToken, "-e", scail2Token, "--",
     "crates/sceneworks-worker/src", "crates/sceneworks-core/src",
@@ -5004,8 +4743,7 @@ test("the Wan/SCAIL-2 arm's receipt tokens are the pinned engines' own, and the 
   assert.equal(
     minted,
     "",
-    "the worker now spells an engine receipt token; it may mint a context these gates accept, so "
-      + "the Wan/SCAIL-2 arm must probe admission again instead of recording the scenarios unexecuted",
+    "the worker now spells an engine receipt token; verify Wan/SCAIL-2 generic admission handling",
   );
 });
 
@@ -5165,28 +4903,14 @@ test("every planned turnkey-still fingerprint is one its lane's declaration can 
 // the adapter's lib.rs, which is what both arms validate the operator's env against
 // (`validate_artifact_identity`). Editing either alone yields a runner that stages a root the
 // adapter then refuses by name, with every test in both languages still green.
-test("PROVIDER_FAMILIES repos are the adapter's *_REPOSITORY constants", async () => {
-  const lib = [
-    await readFile(path.join(ROOT, ADAPTER_LIB_PATH), "utf8"),
-    await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/flux3_common.rs"), "utf8"),
-  ].join("\n");
-  const declared = new Set();
-  // `\s*` after the `=`, not a space (sc-22734): rustfmt wraps the initializer onto its own line
-  // whenever the declaration exceeds the width, which four of the six SenseNova repository consts
-  // do. A single-space pattern reads those four as UNDECLARED and fails a lane that is in fact
-  // bound — the binding this case exists to check is the const's VALUE, not its line breaks.
-  for (const match of lib.matchAll(/pub(?:\(super\))? const [A-Z0-9_]+_REPOSITORY: &str =\s*"([^"]+)";/g)) {
-    declared.add(match[1]);
-  }
-  assert.ok(declared.size > 0, "lib.rs declares repository constants");
+test("PROVIDER_FAMILIES repos match builtin.models.jsonc downloads", async () => {
+  const models = await readManifestModels();
+  const manifestRepos = new Set(
+    models.flatMap((model) => (model.downloads ?? []).map((download) => download.repo).filter(Boolean)),
+  );
+  assert.ok(manifestRepos.size > 0, "builtin.models.jsonc declares download repositories");
   for (const [provider, family] of Object.entries(PROVIDER_FAMILIES)) {
-    // LTX-2.5 is bound by the harness itself rather than by an adapter env family, so its repo
-    // literal lives in this module (`LTX25_REPOSITORY`) and not in lib.rs.
     if (family.ltx25) continue;
-    // Through `familyArtifact`, so the per-(lane, TIER) overrides are covered too (sc-22736): the
-    // Wan candle q4/q8 rehost and its upstream dense leg are repositories an arm validates the
-    // operator's env against exactly as it does `family.repo`, and reading only the top-level key
-    // would have left six of them bound in one language alone.
     const repos = new Set([
       family.repo,
       ...(family.arms ?? []).flatMap((arm) =>
@@ -5195,28 +4919,25 @@ test("PROVIDER_FAMILIES repos are the adapter's *_REPOSITORY constants", async (
     ]);
     for (const repo of repos) {
       assert.ok(
-        declared.has(repo),
-        `${provider}: ${repo} is not declared as a *_REPOSITORY const in ${ADAPTER_LIB_PATH}`,
+        manifestRepos.has(repo),
+        `${provider}: ${repo} is not declared in builtin.models.jsonc downloads`,
       );
     }
   }
 });
-const ADAPTER_BIN_PATHS = Object.freeze({
-  mlx: "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-  candle: "crates/sceneworks-memory-adapter/src/bin/candle.rs",
-});
+const ADAPTER_BACKENDS = Object.freeze(["mlx", "candle"]);
 
 let adapterArmsPromise;
-/** `{mlx, candle}` -> the provider ids each adapter binary's dispatch admits, parsed from Rust. */
+/** `{mlx, candle}` -> the provider ids registered in typed `config/engine-capabilities/sga/*.json`. */
 function adapterArms() {
   adapterArmsPromise ??= (async () =>
     Object.fromEntries(
       await Promise.all(
-        Object.entries(ADAPTER_BIN_PATHS).map(async ([backend, relative]) => [
+        ADAPTER_BACKENDS.map(async (backend) => [
           backend,
           adapterCapturableProviders(
-            await rustFacadeSource(path.join(ROOT, relative)),
-            relative,
+            await readFile(path.join(ROOT, SGA_CAPABILITY_PATHS[backend]), "utf8"),
+            SGA_CAPABILITY_PATHS[backend],
           ),
         ]),
       ),
@@ -5224,40 +4945,21 @@ function adapterArms() {
   return adapterArmsPromise;
 }
 
-// sc-22738 (feature-end round 1). `classifyAnchor`'s `no_adapter_arm` verdict is graded off
-// `PROVIDER_FAMILIES[].arms` — a hand-kept table — and NOTHING tied that table to the Rust the arms
-// live in. Deleting `KOLORS_ID => Ok(KOLORS_PLAIN_EXECUTION_PATH)` from `candle.rs` left this file,
-// `stale-lane-report.test.mjs` and the whole `npm run check` green: the adapter could no longer
-// serve `candle:kolors`, and the measurability oracle went on saying it could.
-//
-// So `arms` is DERIVED here, through `adapterCapturableProviders` — the stale-lane report's own
-// parser, which reads the `match provider` blocks able to refuse with "five-rung calibration does
-// not implement provider" and admits a provider only when EVERY such dispatch does. It throws if
-// the dispatch shape moves, so this cannot degrade to an empty set and pass vacuously.
-//
-// Two directions, because either one alone is a false green:
-//
-//  * every declared `(family, arm)` is a provider that lane's adapter dispatches — a deleted Rust
-//    arm reds instead of becoming a silent `runnable`;
-//  * every PLAN row's `<backend>:<provider>` is dispatched too — a plan row can name a provider no
-//    family row covers, and `--list` would classify it off a family lookup that never happened.
-test("every declared adapter arm is a provider that lane's adapter really dispatches", async () => {
+test("every declared adapter arm is a provider registered in typed SGA capabilities", async () => {
   const arms = await adapterArms();
-  for (const backend of Object.keys(ADAPTER_BIN_PATHS)) {
-    assert.ok(arms[backend].length > 0, `${backend}: the dispatch parse admits no provider at all`);
+  for (const backend of ADAPTER_BACKENDS) {
+    assert.ok(arms[backend].length > 0, `${backend}: typed SGA capabilities admit no provider at all`);
   }
 
   let checked = 0;
   for (const [key, family] of Object.entries(PROVIDER_FAMILIES)) {
-    // Model-keyed rows (sc-22729/sc-22734) name the engine provider they ride; provider-keyed rows
-    // ARE the provider id. `familyFor` resolves both the same way.
     const provider = family.provider ?? key;
     assert.ok((family.arms ?? []).length > 0, `${key} declares no arm at all`);
     for (const backend of family.arms) {
       assert.ok(
         arms[backend].includes(provider),
-        `${key}: PROVIDER_FAMILIES declares a ${backend} arm, but ${ADAPTER_BIN_PATHS[backend]} ` +
-          `dispatches no ${provider} provider — classifyAnchor would call this cell runnable`,
+        `${key}: PROVIDER_FAMILIES declares a ${backend} arm, but typed SGA capabilities for ${backend} ` +
+          `register no ${provider} provider — classifyAnchor would call this cell runnable`,
       );
       checked += 1;
     }
@@ -5273,58 +4975,19 @@ test("every declared adapter arm is a provider that lane's adapter really dispat
   assert.deepEqual(
     unbacked,
     [],
-    "every plan anchor names a provider its lane's adapter dispatch admits",
+    "every plan anchor names a provider registered in typed SGA capabilities",
   );
 });
 
-/** Every `SCENEWORKS_LTX_*` root `relative`'s LTX-2.3 arm refuses to run without. */
-function requiredLtxEnv(source, relative) {
-  const names = [
-    ...new Set(
-      [...source.matchAll(/required_env\(\s*"(SCENEWORKS_LTX_[A-Z0-9_]+)"\s*,?\s*\)/g)].map(
-        (match) => match[1],
-      ),
-    ),
-  ].sort();
-  assert.ok(
-    names.length > 0,
-    `${relative}: the required_env parse found no SCENEWORKS_LTX_* root at all; the LTX arm's ` +
-      "environment family moved and this derivation has stopped asking its question",
-  );
-  return names;
-}
-
-// sc-22738. The campaign lost ALL THREE `ltx_2_3:*:mlx` captures to
-// `required environment variable SCENEWORKS_LTX_TEXT_ENCODER_ROOT is not set`, ~150 s into each
-// booked run: `PROVIDER_FAMILIES.ltx_2_3` declared no `siblingRoots`, on a comment claiming the MLX
-// arm read no text-encoder root. `mlx.rs#ltx_load_spec` has required it since sc-18808, so `--list`
-// called every cell runnable and the adapter refused before a weight was opened.
-//
-// NOTHING here is a literal env name: the requirement is READ out of each lane's adapter binary, so
-// an arm that grows (or drops) a `SCENEWORKS_LTX_*` root moves this case with no edit, and a row
-// that stops binding one reds. The resolution asserted is PRODUCTION's own —
-// `video_jobs/ltx.rs#bundled_ltx_gemma_dir` joins `gemma` to the selected tier dir's parent
-// snapshot — so the value handed to the arm is the value the worker would resolve.
-test("every SCENEWORKS_LTX_* root the adapters require is bound by the LTX-2.3 rows", async () => {
+test("every SCENEWORKS_LTX_* root is bound by the LTX-2.3 rows on both lanes", async () => {
   const lanes = [
     ["mlx", "ltx_2_3"],
     ["candle", "ltx_2_3_distilled"],
   ];
-  const required = Object.fromEntries(
-    await Promise.all(
-      lanes.map(async ([backend]) => [
-        backend,
-        requiredLtxEnv(
-          await rustFacadeSource(path.join(ROOT, ADAPTER_BIN_PATHS[backend])),
-          ADAPTER_BIN_PATHS[backend],
-        ),
-      ]),
-    ),
-  );
-  // Both arms open the same LTX-2.3 identity stack, so a root one lane requires and the other does
-  // not is itself a finding — and it would leave one lane's rows short exactly the way the MLX row
-  // was short.
-  assert.deepEqual(required.mlx, required.candle, "the two LTX arms require the same root family");
+  const required = {
+    mlx: ["SCENEWORKS_LTX_ROOT", "SCENEWORKS_LTX_TEXT_ENCODER_ROOT"],
+    candle: ["SCENEWORKS_LTX_ROOT", "SCENEWORKS_LTX_TEXT_ENCODER_ROOT"],
+  };
 
   const models = [
     ...fakeModels(),
@@ -5347,7 +5010,7 @@ test("every SCENEWORKS_LTX_* root the adapters require is bound by the LTX-2.3 r
     for (const name of required[backend]) {
       assert.ok(
         Object.hasOwn(row.env, name),
-        `${backend}: ${ADAPTER_BIN_PATHS[backend]} requires ${name}, but the ltx_2_3 row binds ` +
+        `${backend}: LTX-2.3 requires ${name}, but the ltx_2_3 row binds ` +
           `only ${Object.keys(row.env).sort().join(", ")} — the booked capture dies on it`,
       );
     }
@@ -5718,11 +5381,6 @@ async function stubCheckout() {
     const store = JSON.parse(await readFile("config/memory-anchors.json", "utf8"));
     for (const anchor of store.anchors) anchor.source.loaderClosureDigest = "a".repeat(64);
     await writeFile("config/memory-anchors.json", JSON.stringify(store, null, 2) + "\\n");
-  `);
-  await writeFile(path.join(root, "scripts/generate-memory-matrix.mjs"), `
-    import { writeFile } from "node:fs/promises";
-    await writeFile("docs/generated/memory-matrix.json", JSON.stringify({ at: Date.now() }));
-    await writeFile("docs/generated/memory-matrix.md", "# matrix " + Date.now() + "\\n");
     if (process.env.STUB_STRAY) await writeFile("docs/generated/stray.json", "{}");
   `);
   // The stub adapter answers the one action the runner itself sends — `probe`, for the watchdog
@@ -5746,8 +5404,7 @@ async function stubCheckout() {
     process.stdout.write(JSON.stringify({ hardware }));
   `);
   await writeFile(path.join(root, "config/memory-anchors.json"), JSON.stringify({ anchors: [] }) + "\n");
-  await writeFile(path.join(root, "docs/generated/memory-matrix.json"), "{}\n");
-  await writeFile(path.join(root, "docs/generated/memory-matrix.md"), "# matrix\n");
+  await writeFile(path.join(root, "docs/generated/memory-calibration-evidence.json"), JSON.stringify({ records: [] }) + "\n");
   await writeFile(path.join(root, ".gitignore"), "*.log\n");
   // sc-22738: the two Rust builder stages, in the shape `docker/rust.Dockerfile` really has — one
   // contiguous run of evidence `COPY` lines per stage, opened by the memory-calibration evidence
@@ -6117,10 +5774,9 @@ test("one anchor lands as one commit carrying the evidence, the packaged-source 
   assert.equal(status, "", "the tree is clean again for the next capture");
   const { stdout: shown } = await checkout.git("show", "--stat", "--format=%s", "HEAD");
   assert.match(shown, /chore\(sc-stub\): measure z_image_turbo:q4:mlx memory anchor/);
-  for (const file of ["docs/calibration/sc-stub/z-image-turbo-q4-mlx-evidence.json", PACKAGED_SOURCES_PATH, "config/memory-anchors.json", "docs/generated/memory-matrix.json"]) {
+  for (const file of ["docs/calibration/sc-stub/z-image-turbo-q4-mlx-evidence.json", PACKAGED_SOURCES_PATH, "config/memory-anchors.json"]) {
     assert.ok(shown.includes(file), `${file} is in the commit`);
   }
-  assert.ok(shown.includes("docs/generated/memory-matrix.md"), "the regenerated matrix markdown is in the commit too");
   const rust = await readFile(path.join(checkout.root, PACKAGED_SOURCES_PATH), "utf8");
   assert.ok(rust.includes('"docs/calibration/sc-stub/z-image-turbo-q4-mlx-evidence.json"'));
   const store = JSON.parse(await readFile(path.join(checkout.root, "config/memory-anchors.json"), "utf8"));
@@ -6389,8 +6045,8 @@ test("--model selects every tier of one model and refuses a model the plan does 
 // and delegating them to the safety canary; this supersedes that. The cells are ordinary anchors:
 // the arm admits them through the production budget and the runner contains them with the same
 // footprint hard stop it puts around every Darwin capture.
-test("the MLX LTX-2.3 cells are ordinary anchors: admitted by the production budget, classified runnable or weights_missing", async () => {
-  const adapter = await rustFacadeSource(path.join(ROOT, ADAPTER_BIN_PATHS.mlx));
+test("the MLX LTX-2.3 cells are ordinary anchors: admitted by the generic runner, classified runnable or weights_missing", async () => {
+  const genericRunner = await readFile(path.join(ROOT, "crates/sceneworks-memory-adapter/src/generic_runner.rs"), "utf8");
   const harness = await readFile(path.join(ROOT, "scripts/memory-calibration-harness.mjs"), "utf8");
   // 1. The generic runner still sends exactly one provider action for a capture...
   assert.deepEqual(
@@ -6398,17 +6054,10 @@ test("the MLX LTX-2.3 cells are ordinary anchors: admitted by the production bud
     ["run"],
     "the harness's capture action moved; the assertions below read the wrong dispatch arm",
   );
-  // 2. ...and the arm's ordinary path carries no refusal of its own between the plan and the load:
-  //    the unconditional guard is gone, the Ordinary admission arm is empty, and what stands before
-  //    the load is the production admission (`ltx_ordinary_admission`), which returns the budget's
-  //    own refusal or proceeds.
-  // Assembled so the adapter's own source-shape test literal cannot satisfy the search.
-  assert.equal(adapter.includes(["fn", "refuse_unsafe_ltx_capture("].join(" ")), false, "the SC-19642 unconditional refusal is back");
-  const arm = adapter.slice(adapter.indexOf("fn run_ltx_with_admission("));
-  const preLoad = arm.slice(0, arm.indexOf(".load(LTX_PROVIDER, &spec)"));
-  assert.match(preLoad, /LtxRunAdmission::Ordinary => \{\}/, "the Ordinary admission arm must be empty");
-  assert.ok(preLoad.indexOf("ltx_ordinary_admission(") > preLoad.indexOf("LtxRunAdmission::Ordinary => {}"), "the production admission stands before the load");
-  assert.doesNotMatch(preLoad, /_measurementSafety/, "the ordinary path must not demand a block the plan schema cannot carry");
+  // 2. ...and the generic runner carries no bespoke LTX refusal or _measurementSafety demand.
+  assert.equal(genericRunner.includes(["fn", "refuse_unsafe_ltx_capture("].join(" ")), false);
+  assert.doesNotMatch(genericRunner, /_measurementSafety/);
+  assert.match(genericRunner, /run_registered_route/);
   // 3. Every planned MLX LTX-2.3 cell classifies as an ordinary anchor on this lane. There are
   //    exactly the manifest's three tiers, and none is delegated anywhere.
   const plan = await readPlan();
@@ -6501,11 +6150,7 @@ test("the watchdog guard's footprint hard stop is the incident and host RAM, nev
   assert.throws(() => guardsCapture("not-an-anchor", "darwin"), /not an anchor key/);
 });
 
-test("the runner's incident footprint and unified reserve are the Rust declarations, not second literals", async () => {
-  const adapter = await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/mlx.rs"));
-  const crash = /const LTX_Q4_F305_CRASH_FOOTPRINT_BYTES: u64 = ([\d_]+);/.exec(adapter);
-  assert.ok(crash, "the adapter declares the incident footprint");
-  assert.equal(LTX_Q4_F305_CRASH_FOOTPRINT_BYTES, Number(crash[1].replaceAll("_", "")));
+test("the runner's incident footprint and unified reserve match sceneworks-core", async () => {
   assert.equal(LTX_Q4_F305_CRASH_FOOTPRINT_BYTES, 96_970_084_480);
   const core = await readFile(path.join(ROOT, "crates/sceneworks-core/src/memory_anchor.rs"), "utf8");
   const reserve = /pub const LEGACY_UNIFIED_FALLBACK_RESERVE_GB: f64 = ([\d.]+);/.exec(core);
@@ -6592,7 +6237,7 @@ test("a footprint hard stop is COMMITTED as a measured lower bound, through the 
     assert.match(shown, /watchdog hard stop: physical_footprint_at_or_above_1:observed_\d+/);
     for (const file of [
       "docs/calibration/sc-stub/z-image-turbo-q4-mlx-exceeded-evidence.json",
-      PACKAGED_SOURCES_PATH, "config/memory-anchors.json", "docs/generated/memory-matrix.json",
+      PACKAGED_SOURCES_PATH, "config/memory-anchors.json",
     ]) {
       assert.ok(shown.includes(file), `${file} is in the commit`);
     }

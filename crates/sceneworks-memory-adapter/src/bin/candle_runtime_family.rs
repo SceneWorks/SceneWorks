@@ -1,5 +1,9 @@
-//! Candle CUDA hardware probe, VRAM sampling, and exceeded-bound helpers.
+//! Candle CUDA hardware probe, VRAM sampling, generic endpoint helpers, and exceeded-bound
+//! checks (`SW-7069`).
 use super::*;
+
+pub(super) const ENDPOINT_ADMISSION_WAIT: Duration = Duration::from_secs(600);
+pub(super) const ENDPOINT_MAX_UTILIZATION_PERCENT: u64 = 30;
 
 pub(super) fn certifying_wddm_idle_config() -> StableIdleConfig {
     StableIdleConfig::new(2.0, 5, 64, 200)
@@ -62,6 +66,280 @@ pub(super) fn probe_hardware() -> Result<Value, String> {
             "runtimeVersion": nvcc_runtime()?,
         }
     }))
+}
+
+pub(super) fn valid_gpu_uuid(value: &str) -> bool {
+    let Some(uuid) = value.strip_prefix("GPU-") else {
+        return false;
+    };
+    uuid.len() == 36
+        && uuid.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+            }
+        })
+}
+
+pub(super) fn validate_endpoint_device_binding(
+    visible: &str,
+    physical: &str,
+    uuid: &str,
+) -> Result<(), String> {
+    if !matches!(visible, "0" | "1") || visible != physical || !valid_gpu_uuid(uuid) {
+        return Err("endpoint capture requires identical physical index 0/1 in CUDA_VISIBLE_DEVICES and SCENEWORKS_GPU_ID, plus a canonical expected GPU UUID".into());
+    }
+    Ok(())
+}
+
+pub(super) fn endpoint_expected_uuid() -> Result<String, String> {
+    let visible = protocol::required_env("CUDA_VISIBLE_DEVICES")?;
+    let physical = protocol::required_env("SCENEWORKS_GPU_ID")?;
+    let expected = protocol::required_env("SCENEWORKS_ENDPOINT_EXPECTED_GPU_UUID")
+        .or_else(|_| protocol::required_env("SCENEWORKS_SDXL_EXPECTED_GPU_UUID"))?;
+    validate_endpoint_device_binding(&visible, &physical, &expected)?;
+    Ok(expected)
+}
+
+pub(super) fn endpoint_context_uuid() -> Result<String, String> {
+    let device = runtime_cuda::media::default_device()
+        .map_err(|error| format!("endpoint CUDA context: {error}"))?;
+    let cuda = device.as_cuda_device().map_err(|error| error.to_string())?;
+    let uuid = cuda
+        .cuda_stream()
+        .context()
+        .uuid()
+        .map_err(|error| error.to_string())?;
+    let bytes = uuid.bytes.map(|byte| byte as u8);
+    let hex = sceneworks_core::hashing::hex(&bytes);
+    Ok(format!(
+        "GPU-{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
+}
+
+pub(super) fn wait_for_endpoint_idle(
+    mut query: impl FnMut(Duration) -> Result<String, String>,
+    elapsed: impl Fn() -> Duration,
+    mut sleep: impl FnMut(Duration),
+) -> Result<Vec<u64>, String> {
+    let timeout = ENDPOINT_ADMISSION_WAIT;
+    let mut samples = std::collections::VecDeque::new();
+    let mut used = Vec::new();
+    let mut last_log: Option<Duration> = None;
+    while elapsed() < timeout {
+        let fields = query(
+            timeout
+                .saturating_sub(elapsed())
+                .min(Duration::from_secs(5)),
+        )
+        .map_err(|error| format!("endpoint activity telemetry: {error}; samples={samples:?}"))?;
+        if samples.len() == 20 {
+            samples.pop_front();
+        }
+        samples.push_back(format!("{}ms:{fields}", elapsed().as_millis()));
+        if last_log.is_none_or(|at| elapsed().saturating_sub(at) >= Duration::from_secs(60)) {
+            last_log = Some(elapsed());
+            eprintln!(
+                "endpoint selected-device admission sample (memory.used,memory.free,utilization.gpu,utilization.memory): {}",
+                samples.back().unwrap()
+            );
+        }
+        let values = fields
+            .split(',')
+            .map(|value| value.trim().parse::<u64>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| {
+                format!("endpoint invalid activity telemetry: {error}; samples={samples:?}")
+            })?;
+        if values.len() != 4
+            || values[2] > 100
+            || values[3] > 100
+            || values[0].checked_mul(MIB).is_none()
+            || values[1].checked_mul(MIB).is_none()
+        {
+            return Err(format!(
+                "endpoint invalid activity telemetry; samples={samples:?}"
+            ));
+        }
+        if values[1] < 16 * 1024 || values[2] > ENDPOINT_MAX_UTILIZATION_PERCENT {
+            used.clear();
+        } else {
+            used.push(values[0]);
+            if used.iter().max().unwrap() - used.iter().min().unwrap() > 64 {
+                used.clear();
+                used.push(values[0]);
+            }
+            if used.len() == 5 && elapsed() <= timeout {
+                return Ok(used);
+            }
+        }
+        sleep(Duration::from_millis(200).min(timeout.saturating_sub(elapsed())));
+    }
+    Err(format!("endpoint did not settle within {}s to five consecutive samples with at least 16 GiB free, utilization <= {ENDPOINT_MAX_UTILIZATION_PERCENT}% and <=64 MiB drift; samples={samples:?}", timeout.as_secs()))
+}
+
+pub(super) fn endpoint_vram_probe() -> Result<VramProbe, String> {
+    let expected = endpoint_expected_uuid()?;
+    let smi = NvidiaSmi::resolve()?;
+    let physical_uuid = smi.query_bounded("uuid", Duration::from_secs(5))?;
+    if physical_uuid != expected {
+        return Err(format!(
+            "endpoint physical UUID mismatch: expected {expected}, observed {physical_uuid}"
+        ));
+    }
+    let started = Instant::now();
+    let _samples = wait_for_endpoint_idle(
+        |timeout| {
+            smi.query_bounded(
+                "memory.used,memory.free,utilization.gpu,utilization.memory",
+                timeout,
+            )
+        },
+        || started.elapsed(),
+        std::thread::sleep,
+    )?;
+    let uuid = endpoint_context_uuid()?;
+    if uuid != expected {
+        return Err(format!(
+            "endpoint CUDA context UUID mismatch: expected {expected}, observed {uuid}"
+        ));
+    }
+    Ok(VramProbe::start_rendered())
+}
+
+pub(super) fn retain_endpoint_output(request: &Value, output: &Image) -> Result<Value, String> {
+    let path = request
+        .get("outputPath")
+        .and_then(Value::as_str)
+        .ok_or("endpoint output retention requires outputPath")?;
+    let (width, height) = protocol::target_geometry(request)?;
+    if output.width != width
+        || output.height != height
+        || output.pixels.len() != output.width as usize * output.height as usize * 3
+        || output.pixels.len() < 3
+    {
+        return Err("endpoint output is not the requested RGB8 geometry".into());
+    }
+    if !output
+        .pixels
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|pixel| pixel.as_slice() != &output.pixels[..3])
+    {
+        return Err("endpoint output is spatially flat".into());
+    }
+    image::save_buffer_with_format(
+        path,
+        &output.pixels,
+        output.width,
+        output.height,
+        image::ColorType::Rgb8,
+        image::ImageFormat::Png,
+    )
+    .map_err(|error| format!("retain endpoint PNG: {error}"))?;
+    let rgb_path = PathBuf::from(path).with_extension("rgb");
+    std::fs::write(&rgb_path, &output.pixels)
+        .map_err(|error| format!("retain endpoint RGB: {error}"))?;
+    let minimum = output.pixels.iter().min().copied().unwrap_or(0);
+    let maximum = output.pixels.iter().max().copied().unwrap_or(0);
+    Ok(json!({
+        "path": path,
+        "rgbPath": rgb_path,
+        "width": output.width,
+        "height": output.height,
+        "channels": 3,
+        "rgbBytes": output.pixels.len(),
+        "spatiallyNonFlat": true,
+        "minimumChannel": minimum,
+        "maximumChannel": maximum,
+        "rgbSha256": format!("{:x}", Sha256::digest(&output.pixels)),
+    }))
+}
+
+pub(super) fn inspect_output(request: &Value) -> Result<Value, String> {
+    let input = request
+        .get("inputPath")
+        .and_then(Value::as_str)
+        .ok_or("PNG inputPath is required")?;
+    let rgb = image::open(input)
+        .map_err(|error| format!("decode served PNG: {error}"))?
+        .into_rgb8();
+    let output = Image {
+        width: rgb.width(),
+        height: rgb.height(),
+        pixels: rgb.into_raw(),
+    };
+    Ok(json!({ "output": retain_endpoint_output(request, &output)? }))
+}
+
+pub(super) fn probe_endpoint() -> Result<Value, String> {
+    let expected = endpoint_expected_uuid()?;
+    let uuid = NvidiaSmi::resolve()?.query_bounded("uuid", Duration::from_secs(5))?;
+    if uuid != expected {
+        return Err(format!(
+            "endpoint probe physical UUID mismatch: expected {expected}, observed {uuid}"
+        ));
+    }
+    let mut response = probe()?;
+    response["hardware"]["deviceId"] = json!(uuid);
+    Ok(response)
+}
+
+pub(super) fn run_endpoint_capture(request: &Value) -> Result<Value, String> {
+    let endpoint = request
+        .get("endpoint")
+        .or_else(|| request.get("sdxlEndpoint"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("endpoint name is required")?;
+    let expected = endpoint_expected_uuid()?;
+    let smi = NvidiaSmi::resolve()?;
+    let uuid = smi.query_bounded("uuid", Duration::from_secs(5))?;
+    if uuid != expected {
+        return Err(format!(
+            "endpoint physical UUID mismatch: expected {expected}, observed {uuid}"
+        ));
+    }
+    let used_bytes = || -> Result<u64, String> {
+        let mib = smi
+            .query_bounded("memory.used", Duration::from_secs(5))?
+            .parse::<u64>()
+            .map_err(|error| format!("endpoint memory.used: {error}"))?;
+        mib.checked_mul(MIB)
+            .ok_or_else(|| "endpoint memory.used overflow".into())
+    };
+    let before = used_bytes()?;
+    let mut run_request = request.clone();
+    run_request["action"] = json!("run");
+    let fragment = run(&run_request)?;
+    let after = used_bytes()?;
+    let context_uuid = endpoint_context_uuid()?;
+    if context_uuid != expected {
+        return Err(format!(
+            "endpoint logical CUDA0 context UUID mismatch: expected {expected}, observed {context_uuid}"
+        ));
+    }
+    let inventory_sha256 = std::env::var("SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256").ok();
+    sceneworks_memory_adapter::generic_runner::assemble_endpoint_measurement(
+        request,
+        fragment,
+        &sceneworks_memory_adapter::generic_runner::EndpointMeasurementContext {
+            endpoint,
+            device_uuid: &uuid,
+            cuda_context_uuid: &context_uuid,
+            baseline_bytes: before,
+            after_bytes: after,
+            adapter_candle_feature: cfg!(feature = "candle"),
+            inventory_sha256: inventory_sha256.as_deref(),
+        },
+    )
 }
 
 pub(super) fn packaged_anchor_loader_closures(

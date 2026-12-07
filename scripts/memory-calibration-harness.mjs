@@ -1748,42 +1748,33 @@ function validateRegimeRow(plan, key, regime, backend) {
 }
 
 /**
- * Model ids the anchor plan may name, read from the two checked-in artifacts that between them
- * enumerate every model SceneWorks knows about:
- *
- * - `models[].id` in `docs/generated/memory-matrix.json` — the routed catalog, and
- * - `summary.outOfMatrixEntries[].id` — the models deliberately absent from that catalog (today
- *   exactly the MiniMax-H3 pair, which has no familyGroup arm and no video-route resolver row), and
- * - `summary.taskRouteEntries[].id` — catalog entries outside the matrix MODALITIES that carry a
- *   memory anchor anyway (sc-25690: the Iris-3B depth and restoration task routes).
+ * Model ids the anchor plan may name, derived from the typed catalog registry
+ * (`config/manifests/registry/specs.json` and `config/manifests/registry/evidence.json`).
  *
  * The schema's key pattern only constrains the SHAPE of a model id, so without this a plan could
  * name an INVENTED model — `krea_2_turbo_b:q4:mlx`, a byte-for-byte copy of `krea_2_turbo:q4:mlx` —
- * and buy itself a schema-valid second measurement of one physical cell, which is precisely the
- * thing the object-keyed plan exists to make inexpressible.
- *
- * This is a COHERENCE check between two artifacts that are both present in the tree; it never asks
- * whether a cell has been measured, so it cannot red on a missing measurement.
+ * and buy itself a schema-valid second measurement of one physical cell.
  */
-let matrixModelIdsCache;
-function matrixModelIds() {
-  if (matrixModelIdsCache) return matrixModelIdsCache;
-  let matrix;
-  try {
-    matrix = JSON.parse(readFileSync(path.join(ROOT, "docs/generated/memory-matrix.json"), "utf8"));
-  } catch {
-    // The matrix is the OTHER half of the coherence check. If it is not readable there is no
-    // second artifact to be coherent with, so the check abstains rather than inventing a verdict.
-    return (matrixModelIdsCache = null);
+let catalogModelIdsCache;
+function catalogModelIds() {
+  if (catalogModelIdsCache !== undefined) return catalogModelIdsCache;
+  const ids = new Set();
+  for (const relative of [
+    "config/manifests/registry/specs.json",
+    "config/manifests/registry/evidence.json",
+  ]) {
+    try {
+      const parsed = JSON.parse(readFileSync(path.join(ROOT, relative), "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const id of Object.keys(parsed)) {
+          if (typeof id === "string" && id) ids.add(id);
+        }
+      }
+    } catch {
+      // Fall through to check the other source.
+    }
   }
-  const ids = new Set([
-    ...(matrix.models ?? []).map((model) => model.id),
-    ...(matrix.summary?.outOfMatrixEntries ?? []).map((entry) => entry.id),
-    // sc-25690: catalog entries outside the matrix modalities that carry a memory anchor (the
-    // Iris-3B depth and restoration task routes) — real entries, enumerated by the matrix by name.
-    ...(matrix.summary?.taskRouteEntries ?? []).map((entry) => entry.id),
-  ].filter((id) => typeof id === "string" && id));
-  return (matrixModelIdsCache = ids.size ? ids : null);
+  return (catalogModelIdsCache = ids.size ? ids : null);
 }
 
 /**
@@ -1793,13 +1784,13 @@ function matrixModelIds() {
  * schema is the enforcement, and this is the seam that runs it.
  *
  * The one thing the schema CANNOT see is whether a well-shaped model id names a real model, so
- * that is checked here against `matrixModelIds()`.
+ * that is checked here against `catalogModelIds()`.
  */
 export function validatePlan(plan) {
   object(plan, "anchor plan");
   const errors = schemaErrors(plan, ANCHOR_PLAN_SCHEMA);
   if (errors.length) fail(`anchor plan is invalid: ${errors.slice(0, 8).join("; ")}`);
-  const knownModelIds = matrixModelIds();
+  const knownModelIds = catalogModelIds();
   for (const [key, anchor] of Object.entries(plan.anchors)) {
     const { modelId } = parseAnchorKey(key);
     // Synthetic plans used by the test suites are exempt, and can only be exempt while they are
@@ -1808,8 +1799,8 @@ export function validatePlan(plan) {
     const syntheticFixture = modelId.startsWith("fixture_") && anchor.evidenceScope === "fixture";
     if (knownModelIds && !syntheticFixture && !knownModelIds.has(modelId)) {
       fail(
-        `${key}: model id ${JSON.stringify(modelId)} is not a docs/generated/memory-matrix.json ` +
-          "model and is not one of its summary.outOfMatrixEntries or summary.taskRouteEntries; an invented model id is a " +
+        `${key}: model id ${JSON.stringify(modelId)} is not a typed catalog model in ` +
+          "config/manifests/registry/{specs,evidence}.json; an invented model id is a " +
           "second measurement of an existing cell wearing a new name",
       );
     }
@@ -2284,9 +2275,9 @@ async function probeRepositoryState({ sceneWorksRepo, inferenceRepo }) {
     dirty: Boolean((await execute("git", ["-C", repo, "status", "--porcelain"])).trim()),
     ...(sceneWorks
       ? {
-          matrixSourceRevision: JSON.parse(
-            await readFile(path.join(repo, "docs/generated/memory-matrix.json"), "utf8"),
-          ).generatedFrom.sceneWorksRevision,
+          matrixSourceRevision: `source-tree:${(
+            await execute("git", ["-C", repo, "rev-parse", "HEAD^{tree}"])
+          ).trim()}`,
         }
       : {}),
   });

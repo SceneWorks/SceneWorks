@@ -120,15 +120,15 @@ test('guard failures never serialize raw captions, tokens, process records, argu
   await tick();const output=JSON.stringify(records);assert(!output.includes(sentinel));assert.equal(records.at(-1).errorClass,'Error');assert.equal(records.at(-1).failureCode,'FLUX3_OWNED_MEMORY_CAPTURE_REFUSED');
   assert(!JSON.stringify(ownedMemoryFailure(error,sentinel)).includes(sentinel));
 });
-test('Windows native integration establishes context before READY/load and never aliases accounting to old metrics',async()=>{
-  const native=await readFile(new URL('../crates/sceneworks-memory-adapter/src/bin/candle_flux3.rs',import.meta.url),'utf8');
-  const owned=native.slice(native.indexOf('fn run_owned_process'));
-  assert(owned.indexOf('default_device()')<owned.indexOf('OwnedProcessMemory::start()'));
-  assert(owned.indexOf('OwnedProcessMemory::start()')<owned.indexOf('.load(plan.checkpoint.provider'));
-  assert(owned.includes('render_monitored'));assert(owned.includes('check_health'));
-  assert(!/cuda_phase_metrics|DevicePeakDelta|certifying_vram_probe/.test(owned.split('#[cfg(test)]')[0]));
-  const common=await readFile(new URL('../crates/sceneworks-memory-adapter/src/bin/flux3_common.rs',import.meta.url),'utf8');
-  assert(common.includes('observedOperatingConditions'));assert(common.includes('measuredStrategySha256'));assert(common.includes('object.remove("observedMemory")'));
+test('Windows native owned-process collector lives in generic native_boundary and never aliases accounting to old metrics',async()=>{
+  const nativeBoundary=await readFile(new URL('../crates/sceneworks-memory-adapter/src/native_boundary.rs',import.meta.url),'utf8');
+  const production=nativeBoundary.split('#[cfg(test)]')[0];
+  assert(production.includes('pub struct OwnedProcessMemory'));
+  assert(production.includes('pub fn start('));
+  assert(production.includes('pub fn check_health('));
+  assert(production.includes('pub fn finish('));
+  assert(production.includes('pub fn native_boundary_self_test('));
+  assert(!/cuda_phase_metrics|DevicePeakDelta|certifying_vram_probe/.test(production));
 });
 test('collector script has one persistent process with complete independent metadata and process identity bracketing',()=>{
   const script=ownedProcessCounterScript(identity);for(const expected of ["'Dedicated Usage'","'Shared Usage'","'Total Committed'",'GetInstanceNames','ConcurrentQueue<string>','StartTime','MainModule.FileName','PdhGetRawCounterValue','CStatus','Get-Nodes','Read-Sample'])assert(script.includes(expected));

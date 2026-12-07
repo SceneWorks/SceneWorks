@@ -1,8 +1,8 @@
-//! MLX memory adapter binary (`SW-7068`).
+//! MLX memory adapter binary (`SW-7068`, `SW-7069`).
 //!
-//! Drives `"probe"`, `"run"`, `"run_batch"`, and `"assess_batch"` generically through the
-//! `runtime_macos::catalog()` registry (`RouteRecord` / `ProviderRegistry`) and
-//! `sceneworks_core::registry` with zero per-family match arms.
+//! Drives `"probe"`, `"run"`, `"run_batch"`, `"assess_batch"`, watched canary/campaign routes,
+//! and `"native_boundary_self_test"` generically through `runtime_macos::catalog()` and
+//! `sceneworks_core::registry` with zero per-family match arms or auxiliary family modules.
 
 #[cfg(test)]
 #[allow(dead_code)]
@@ -15,44 +15,24 @@ compile_error!("memory-mlx-adapter is supported only on macOS");
 mod mlx_runtime_family;
 use mlx_runtime_family::*;
 
-#[path = "mlx_ltx_family.rs"]
-mod mlx_ltx_family;
-
-#[allow(dead_code)]
-#[path = "flux3_common.rs"]
-mod flux3_common;
-
 use mlx_rs::memory::{
     clear_cache, get_active_memory, get_cache_memory, get_memory_limit, get_peak_memory,
     reset_peak_memory,
 };
-use runtime_macos::gen_core::{
-    GenerationMemory, GenerationOutput, GenerationRequest, Generator, Image, LoadShape, LoadSpec,
-    MemoryBudget, MemoryCacheState, MemoryCalibrationIdentity, MemoryGeometry, MemoryMode,
-    MemoryNumericTier, MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext,
-    MemoryRunOutcome, MemorySafetyDecision, MemorySelection, MemoryStrategy,
-    MemoryStrategyParameters, OffloadPolicy, Precision, Progress, Quant, TransformerComponent,
-    VideoMode, WeightsSource,
-};
+use runtime_macos::gen_core::{AudioTrack, Image, MemoryPhase, Progress};
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
     run_registered_route, BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory,
     PhaseMemorySample,
 };
+use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
 use serde_json::{json, Value};
-use std::cell::Cell;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
 use std::process::Command;
-
-const MIB: u64 = 1024 * 1024;
-#[allow(dead_code)]
-const MAX_THRESHOLD: f64 = 3e-2;
-#[allow(dead_code)]
-const MEAN_THRESHOLD: f64 = 3e-3;
+use std::time::Duration;
 
 #[derive(Debug, PartialEq, Eq)]
 struct WiredLimit {
@@ -61,101 +41,9 @@ struct WiredLimit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-enum ScopedGenerationFailureKind {
-    Canceled,
-    Error,
-    Finish,
-}
-
-#[allow(dead_code)]
-type AfterConfigurationHook = fn(&mut GenerationRequest) -> Result<(), String>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PhaseMemory {
     active: u64,
     cache: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-enum PredictedPeakBasis {
-    HistoricalImageAllocatorBound,
-    ResidentActive,
-}
-
-#[allow(dead_code)]
-const VIDEO_PREDICTED_PEAK_BASIS: PredictedPeakBasis = PredictedPeakBasis::ResidentActive;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PredictedPhasePeaks {
-    conditioning: u64,
-    denoise: u64,
-    decode: u64,
-    overall: u64,
-}
-
-impl PredictedPhasePeaks {
-    #[allow(dead_code)]
-    fn json(self) -> Value {
-        json!({
-            "conditioning": self.conditioning,
-            "denoise": self.denoise,
-            "decode": self.decode,
-            "overall": self.overall,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct AllocatorState {
-    active: u64,
-    cache: u64,
-}
-
-impl AllocatorState {
-    #[allow(dead_code)]
-    fn capture_current() -> Self {
-        Self {
-            active: get_active_memory() as u64,
-            cache: get_cache_memory() as u64,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LifecycleMemoryBounds {
-    clean_warm_peak: u64,
-    clean_post_cleanup: AllocatorState,
-    tolerance_bytes: u64,
-}
-
-#[allow(dead_code)]
-impl LifecycleMemoryBounds {
-    fn from_clean_warm(clean_warm_peak: u64, clean_post_cleanup: AllocatorState) -> Self {
-        Self {
-            clean_warm_peak,
-            clean_post_cleanup,
-            tolerance_bytes: clean_warm_peak / 50,
-        }
-    }
-
-    fn allows_warm_peak(self, peak: u64) -> bool {
-        peak <= self.clean_warm_peak.saturating_add(self.tolerance_bytes)
-    }
-
-    fn allows_retained(self, retained: AllocatorState) -> bool {
-        retained.active
-            <= self
-                .clean_post_cleanup
-                .active
-                .saturating_add(self.tolerance_bytes)
-            && retained.cache
-                <= self
-                    .clean_post_cleanup
-                    .cache
-                    .saturating_add(self.tolerance_bytes)
-    }
 }
 
 impl PhaseMemory {
@@ -183,15 +71,6 @@ impl PhaseMemory {
             allocator_bytes: self.allocator_bytes(),
             reclaimable_bytes: self.cache,
         }
-    }
-
-    #[allow(dead_code)]
-    fn json(self) -> Value {
-        json!({
-            "activeBytes": self.active,
-            "allocatorBytes": self.allocator_bytes(),
-            "reclaimableBytes": self.cache,
-        })
     }
 }
 
@@ -315,6 +194,19 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
     ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
         Ok(Box::new(MlxTelemetrySession::new()))
     }
+
+    fn on_measured_video(
+        &self,
+        request: &Value,
+        frames: &[Image],
+        fps: u32,
+        audio: Option<&AudioTrack>,
+    ) -> Result<Option<Value>, String> {
+        if request.pointer("/planned/_watchdog").is_none() {
+            return Ok(None);
+        }
+        Ok(Some(summarize_watched_video_output(frames, fps, audio)))
+    }
 }
 
 fn build_catalog() -> Result<runtime_macos::RuntimeCatalog, String> {
@@ -388,22 +280,14 @@ fn main() {
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),
-        // Auxiliary special actions retained for SW-7069 retirement:
-        "canary" => mlx_ltx_family::run_ltx_canary(&request),
-        "product_envelope_canary" => mlx_ltx_family::run_ltx_product_envelope_canary(&request),
-        mlx_ltx_family::LTX_CAMPAIGN_ENTRY_ACTION => {
-            mlx_ltx_family::run_ltx_campaign_entry(&request)
+        action @ ("canary"
+        | "product_envelope_canary"
+        | "campaign_entry"
+        | "bounded_carrier_proof"
+        | "bounded_campaign_entry") => run_watched_registered_route(action, &request),
+        native_boundary::SELF_TEST_ACTION | native_boundary::LEGACY_FLUX3_SELF_TEST_ACTION => {
+            native_boundary::native_boundary_self_test(&request, "mlx")
         }
-        mlx_ltx_family::LTX_BOUNDED_CARRIER_ACTION => {
-            mlx_ltx_family::run_ltx_bounded_carrier_proof(&request)
-        }
-        mlx_ltx_family::LTX_BOUNDED_CAMPAIGN_ACTION => {
-            mlx_ltx_family::run_ltx_bounded_campaign_entry(&request)
-        }
-        flux3_common::boundary_self_test::SELF_TEST_ACTION => {
-            flux3_common::boundary_self_test::native_boundary_self_test(&request, "mlx")
-        }
-        protocol::SUPRA2_IMG_CONVERT_ACTION => protocol::supra2_convert(&request),
         other => Err(format!("unsupported action {other:?}")),
     }
     .unwrap_or_else(|error| protocol::fail(error));

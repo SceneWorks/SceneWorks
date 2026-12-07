@@ -437,3 +437,158 @@ fn candle_assess_batch_evaluates_registered_route_load_shapes_generically() {
     ));
     assert!(assessment["calibrationIdentities"].is_array());
 }
+
+#[test]
+fn endpoint_device_binding_requires_one_physical_index_and_canonical_uuid() {
+    let uuid = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
+    for index in ["0", "1"] {
+        assert!(validate_endpoint_device_binding(index, index, uuid).is_ok());
+    }
+    for (visible, physical, expected) in [
+        ("0", "1", uuid),
+        ("1", "0", uuid),
+        ("0,1", "0", uuid),
+        ("2", "2", uuid),
+        ("1", "1", "GPU-other"),
+        ("1", "1", "1"),
+        ("1", "1", "GPU-e4b799317be6-f216-460a-f5405cfafffe"),
+    ] {
+        assert!(validate_endpoint_device_binding(visible, physical, expected).is_err());
+    }
+}
+
+fn fake_endpoint_idle(rows: &[&str]) -> (Result<Vec<u64>, String>, usize) {
+    let clock = std::cell::Cell::new(Duration::ZERO);
+    let calls = std::cell::Cell::new(0usize);
+    let result = wait_for_endpoint_idle(
+        |remaining| {
+            assert!(remaining > Duration::ZERO && remaining <= Duration::from_secs(5));
+            let index = calls.get();
+            calls.set(index + 1);
+            Ok(rows[index.min(rows.len() - 1)].to_owned())
+        },
+        || clock.get(),
+        |duration| clock.set(clock.get() + duration),
+    );
+    (result, calls.get())
+}
+
+#[test]
+fn endpoint_idle_wait_accepts_counter_decay_and_resets_memory_stability() {
+    let (idle, calls) = fake_endpoint_idle(&["2048,96000,0,0"]);
+    assert_eq!(idle.unwrap(), vec![2048; 5]);
+    assert_eq!(calls, 5);
+    let (shared, calls) = fake_endpoint_idle(&["31000,60000,12,9"]);
+    assert_eq!(shared.unwrap(), vec![31000; 5]);
+    assert_eq!(calls, 5);
+    let (decay, calls) =
+        fake_endpoint_idle(&["2048,96000,95,1", "2048,96000,31,1", "2048,96000,30,0"]);
+    assert_eq!(decay.unwrap(), vec![2048; 5]);
+    assert_eq!(calls, 7);
+    let (drift, calls) = fake_endpoint_idle(&["2048,96000,0,0", "2176,96000,0,0"]);
+    assert_eq!(drift.unwrap(), vec![2176; 5]);
+    assert_eq!(calls, 6);
+}
+
+#[test]
+fn endpoint_idle_wait_rejects_invalid_telemetry_and_times_out_with_samples() {
+    for invalid in [
+        "2048,96000,0",
+        "2048,96000,NaN,0",
+        "2048,96000,101,0",
+        "2048,96000,0,101",
+        "-1,96000,0,0",
+    ] {
+        let (result, calls) = fake_endpoint_idle(&[invalid]);
+        let error = result.unwrap_err();
+        assert!(error.contains("invalid activity telemetry") && error.contains(invalid));
+        assert_eq!(calls, 1);
+    }
+    let polls = (ENDPOINT_ADMISSION_WAIT.as_millis() / 200) as usize;
+    let unstable: Vec<_> = (0..polls)
+        .map(|index| {
+            if index % 2 == 0 {
+                "2048,96000,0,0"
+            } else {
+                "2176,96000,0,0"
+            }
+        })
+        .collect();
+    for rows in [vec!["2048,96000,31,1"], vec!["2048,15000,0,0"], unstable] {
+        let (result, calls) = fake_endpoint_idle(&rows);
+        let error = result.unwrap_err();
+        assert!(error.contains("within 600s") && error.contains(rows[rows.len() - 1]));
+        assert_eq!(calls, polls);
+    }
+    let clock = std::cell::Cell::new(Duration::ZERO);
+    let calls = std::cell::Cell::new(0usize);
+    let late = wait_for_endpoint_idle(
+        |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 5 {
+                clock.set(ENDPOINT_ADMISSION_WAIT + Duration::from_secs(1));
+            }
+            Ok("2048,96000,0,0".to_owned())
+        },
+        || clock.get(),
+        |duration| clock.set(clock.get() + duration),
+    );
+    assert!(late.unwrap_err().contains("within 600s"));
+}
+
+#[test]
+fn endpoint_measurement_assembly_enforces_runtime_complete_and_emits_settings_and_engine_build() {
+    use sceneworks_memory_adapter::generic_runner::{
+        assemble_endpoint_measurement, EndpointMeasurementContext,
+    };
+    let uuid = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
+    let request = json!({
+        "action": "sdxl_endpoint",
+        "sdxlEndpoint": "resident",
+        "outputPath": "/tmp/resident.png",
+        "planned": {
+            "target": { "geometry": { "width": 1024, "height": 1024, "batch": 1, "frames": 1 } },
+            "strategy": { "rung": "resident", "engagedRungs": ["resident"], "parameters": {} },
+        },
+    });
+    let ctx = EndpointMeasurementContext {
+        endpoint: "resident",
+        device_uuid: uuid,
+        cuda_context_uuid: uuid,
+        baseline_bytes: 512 * MIB,
+        after_bytes: 512 * MIB,
+        adapter_candle_feature: cfg!(feature = "candle"),
+        inventory_sha256: None,
+    };
+    let gated =
+        json!({ "status": "gated", "diagnostics": { "execution": "gated_before_execution" } });
+    assert!(assemble_endpoint_measurement(&request, gated, &ctx).is_err());
+
+    let completed = json!({
+        "status": "runtime_complete",
+        "observedMemory": {
+            "conditioning": { "activeBytes": 1024 * MIB },
+            "overall": { "activeBytes": 2048 * MIB },
+        },
+        "retainedOutput": {
+            "width": 1024,
+            "height": 1024,
+            "channels": 3,
+            "rgbBytes": 1024 * 1024 * 3,
+            "spatiallyNonFlat": true,
+            "rgbSha256": "a".repeat(64),
+        },
+    });
+    let assembled = assemble_endpoint_measurement(&request, completed, &ctx).unwrap();
+    let m = &assembled["endpointMeasurement"];
+    assert_eq!(m["settings"]["flashAttn"], true);
+    assert_eq!(m["settings"]["count"], 1);
+    assert_eq!(m["settings"]["cfgInterval"], Value::Null);
+    assert_eq!(m["settings"]["guidanceMethod"], Value::Null);
+    assert_eq!(m["settings"]["schedulerShift"], Value::Null);
+    assert_eq!(
+        m["engineBuild"]["adapterCandleFeature"],
+        cfg!(feature = "candle")
+    );
+    assert_eq!(m["engineBuild"]["sdxlFlashAttentionKernelCompiled"], false);
+}
