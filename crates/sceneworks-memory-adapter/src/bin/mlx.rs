@@ -36,8 +36,9 @@ use runtime_macos::gen_core::{
 };
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
-    assess_registered_batch, run_probe, run_registered_batch, run_registered_route,
-    BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory, PhaseMemorySample,
+    assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
+    run_registered_route, BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory,
+    PhaseMemorySample,
 };
 use sceneworks_memory_adapter::registered_route::CatalogRef;
 use serde_json::{json, Value};
@@ -252,16 +253,9 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
     }
 
     fn on_progress(&mut self, progress: Progress) {
-        let next = match progress {
-            Progress::Step { current: 1, .. } => Some(MemoryPhase::Denoise),
-            Progress::Decoding => Some(MemoryPhase::Decode),
-            _ => None,
-        };
-        if let Some(next) = next {
-            if self.current_phase != next {
-                self.record_current_phase();
-                self.current_phase = next;
-            }
+        if let Some(next) = next_telemetry_phase(self.current_phase, progress) {
+            self.record_current_phase();
+            self.current_phase = next;
         }
     }
 

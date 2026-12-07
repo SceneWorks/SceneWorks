@@ -161,7 +161,8 @@ pub(super) fn exceeded_bound_capture_refusal_in(
         return Ok(None);
     };
     let headroom = 2 * GIB;
-    if !bound.refuses_host(total_bytes, headroom) {
+    let effective_bytes = total_bytes.saturating_sub(headroom);
+    if !bound.refuses_host(total_bytes, effective_bytes, headroom) {
         return Ok(None);
     }
     Ok(Some(format!(

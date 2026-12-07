@@ -27,8 +27,9 @@ use runtime_cuda::gen_core::{Image, MemoryPhase, Progress};
 use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
-    assess_registered_batch, run_probe, run_registered_batch, run_registered_route,
-    BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory, PhaseMemorySample,
+    assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
+    run_registered_route, BackendAdapterHooks, CaptureTelemetrySession, ObservedPhaseMemory,
+    PhaseMemorySample,
 };
 use sceneworks_memory_adapter::registered_route::CatalogRef;
 use serde_json::{json, Value};
@@ -214,17 +215,10 @@ impl CaptureTelemetrySession for CandleTelemetrySession {
     }
 
     fn on_progress(&mut self, progress: Progress) {
-        let next = match progress {
-            Progress::Step { current: 1, .. } => Some(MemoryPhase::Denoise),
-            Progress::Decoding => Some(MemoryPhase::Decode),
-            _ => None,
-        };
-        if let Some(next) = next {
-            if self.current_phase != next {
-                self.close_current_phase();
-                self.current_phase = next;
-                self.phase_closer = Some(start_vram_phase(&self.vram));
-            }
+        if let Some(next) = next_telemetry_phase(self.current_phase, progress) {
+            self.close_current_phase();
+            self.current_phase = next;
+            self.phase_closer = Some(start_vram_phase(&self.vram));
         }
     }
 

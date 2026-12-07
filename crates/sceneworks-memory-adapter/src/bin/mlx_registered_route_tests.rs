@@ -210,6 +210,11 @@ fn resolved_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
         plan.memory_evidence, expected_evidence,
         "evidence.json keys and payload must be preserved verbatim"
     );
+    assert_eq!(
+        plan.load_spec.resolved_route.as_deref(),
+        Some("krea_2_turbo"),
+        "resolved_route must always be populated even when model_id == route_id"
+    );
     assert_eq!(plan.load_spec.quantize, Some(Quant::Q4));
     assert_eq!(
         plan.load_spec.load_shape,
@@ -219,6 +224,31 @@ fn resolved_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
         plan.memory_contract.is_some(),
         "krea_2_turbo must resolve its weights-free memory contract through ProviderRegistry"
     );
+
+    // Resident-only routes (e.g. svd_xt) must never be forced to OffloadPolicy::Sequential
+    // and must always carry resolved_route.
+    if view.route_record("svd_xt").is_some() {
+        let svd_req = synthetic_plan_request(
+            "svd_xt",
+            "svd_xt",
+            "bf16",
+            "image_to_video",
+            "none",
+            576,
+            576,
+            14,
+            "staged_residency",
+            "eager_materialization",
+            "unit-test-fingerprint-v1",
+        );
+        let svd_plan = resolve_planned_route_with_env(&view, &svd_req, &empty_env).unwrap();
+        assert_eq!(svd_plan.load_spec.resolved_route.as_deref(), Some("svd_xt"));
+        assert_eq!(
+            svd_plan.load_spec.offload_policy,
+            OffloadPolicy::Resident,
+            "resident-only svd_xt must remain OffloadPolicy::Resident"
+        );
+    }
 }
 
 #[test]

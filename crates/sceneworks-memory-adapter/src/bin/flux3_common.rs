@@ -166,7 +166,7 @@ pub(super) fn plan(request: &Value, lane: &str) -> Result<Plan, String> {
         return Err("FLUX3 anchor producer accepts no unmeasured strategy parameters".to_owned());
     }
     let selection = MemorySelection {
-        strategy: planned_memory_strategy(request)?,
+        strategy: protocol::planned_memory_strategy(request, lane)?,
         parameters: MemoryStrategyParameters::default(),
         tier: MemoryNumericTier {
             precision: Precision::Bf16,

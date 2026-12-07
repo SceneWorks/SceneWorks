@@ -6,16 +6,16 @@
 
 use gen_core::generator::CompletedGeneration;
 use gen_core::{
-    AudioTrack, AudioTransform, GenerationOutput, GenerationRequest, Generator, Image, LoadShape,
-    MemoryCacheState, MemoryProviderContract, MemoryRunContext, MemoryRunOutcome,
-    MemorySafetyDecision, MemorySelection, MemoryStrategy, Modality, Progress, RenderPlan,
-    Transform, VideoRenderPlan,
+    AudioTrack, AudioTransform, GenerationOutput, GenerationRequest, Generator, Image, LoadPhase,
+    LoadShape, LoadSpec, MemoryBudget, MemoryCacheState, MemoryPhase, MemoryProviderContract,
+    MemoryRunContext, MemoryRunOutcome, MemorySafetyDecision, MemorySelection, MemoryStrategy,
+    Modality, OffloadPolicy, Progress, RenderPlan, Transform, VideoRenderPlan,
 };
 use serde_json::{json, Map, Value};
 
 use crate::registered_route::{
-    resolve_planned_route, resolve_planned_route_with_env, CatalogRef, ResolvedDispatch,
-    ResolvedRoutePlan, SynthesizedRequest,
+    resolve_planned_route, resolve_planned_route_with_env, route_supports_sequential_offload,
+    CatalogRef, ResolvedDispatch, ResolvedRoutePlan, SynthesizedRequest,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -51,6 +51,49 @@ impl PhaseMemorySample {
     }
 }
 
+/// Basis used to derive `predictedPeakBytes` from observed phase memory samples.
+///
+/// MLX video routes derive predicted ceilings from `active_bytes` (resident live-array peak,
+/// sc-18864), while historical image and Candle routes use `allocator_bytes.max(active_bytes)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PredictedPeakBasis {
+    AllocatorBound,
+    ResidentActive,
+}
+
+impl PredictedPeakBasis {
+    pub fn for_route(backend: &str, modality: Option<Modality>, frames: u32) -> Self {
+        let is_video = matches!(modality, Some(Modality::Video))
+            || (matches!(modality, Some(Modality::Both)) && frames > 1)
+            || frames > 1;
+        if backend == "mlx" && is_video {
+            Self::ResidentActive
+        } else {
+            Self::AllocatorBound
+        }
+    }
+}
+
+/// Advance the telemetry phase on provider progress events.
+///
+/// Prefers explicit pre-denoise boundaries (`Progress::ConditioningComplete` and
+/// `Progress::Loading(LoadPhase::Renderer)`) to transition `Conditioning -> Denoise`, keeping
+/// `Progress::Step { current: 1, .. }` strictly as a fallback when still in `Conditioning`.
+pub fn next_telemetry_phase(current: MemoryPhase, progress: Progress) -> Option<MemoryPhase> {
+    match progress {
+        Progress::ConditioningComplete | Progress::Loading(LoadPhase::Renderer)
+            if current == MemoryPhase::Conditioning =>
+        {
+            Some(MemoryPhase::Denoise)
+        }
+        Progress::Step { current: 1, .. } if current == MemoryPhase::Conditioning => {
+            Some(MemoryPhase::Denoise)
+        }
+        Progress::Decoding if current != MemoryPhase::Decode => Some(MemoryPhase::Decode),
+        _ => None,
+    }
+}
+
 /// Observed per-phase memory peaks collected by a backend telemetry session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObservedPhaseMemory {
@@ -70,9 +113,14 @@ impl ObservedPhaseMemory {
         })
     }
 
-    pub fn predicted_ceiling_json(self) -> Value {
+    pub fn predicted_ceiling_json(self, basis: PredictedPeakBasis) -> Value {
         let ceil = |sample: PhaseMemorySample| -> u64 {
-            let base = sample.allocator_bytes.max(sample.active_bytes).max(MIB);
+            let base = match basis {
+                PredictedPeakBasis::ResidentActive => sample.active_bytes.max(MIB),
+                PredictedPeakBasis::AllocatorBound => {
+                    sample.allocator_bytes.max(sample.active_bytes).max(MIB)
+                }
+            };
             let with_margin = base.saturating_add(base / 20);
             with_margin
                 .saturating_add(64 * MIB - 1)
@@ -216,6 +264,25 @@ pub fn run_registered_route_with_env(
     execute_loaded_plan(hooks, catalog, request, &plan, telemetry.as_mut())
 }
 
+/// Choose the single `LoadSpec` used to load a generator across a multi-rung batch (`SW-7068`).
+///
+/// Chooses `OffloadPolicy::Sequential` when the batch includes any staged/sequential rung and the
+/// route supports sequential offload (rather than always loading rung 0's `Resident`).
+pub fn batch_load_spec_for_plans(plans: &[ResolvedRoutePlan<'_>]) -> LoadSpec {
+    let first = &plans[0];
+    let mut spec = first.load_spec.clone();
+    let batch_needs_sequential = plans
+        .iter()
+        .any(|plan| plan.load_spec.offload_policy == OffloadPolicy::Sequential);
+    if batch_needs_sequential
+        && first.target.offload_policy_override != Some(OffloadPolicy::Resident)
+        && route_supports_sequential_offload(first.route_record)
+    {
+        spec.offload_policy = OffloadPolicy::Sequential;
+    }
+    spec
+}
+
 /// Execute `"run_batch"`: one load of a registered generator across the canonical five-rung ladder.
 pub fn run_registered_batch(
     hooks: &dyn BackendAdapterHooks,
@@ -256,14 +323,21 @@ pub fn run_registered_batch(
         return Err("run_batch cannot mix calibration targets in one model load".to_owned());
     }
 
-    let mut first_request = request.clone();
-    first_request["action"] = json!("run");
-    first_request["planned"] = planned_items[0].clone();
-    if let Some(refusal) = hooks.check_exceeded_bound(&first_request)? {
-        return Err(refusal);
+    let mut per_rung_requests = Vec::with_capacity(planned_items.len());
+    let mut rung_plans = Vec::with_capacity(planned_items.len());
+    for item in planned_items {
+        let mut per_rung_request = request.clone();
+        per_rung_request["action"] = json!("run");
+        per_rung_request["planned"] = item.clone();
+        if let Some(refusal) = hooks.check_exceeded_bound(&per_rung_request)? {
+            return Err(refusal);
+        }
+        let rung_plan = resolve_planned_route(catalog, &per_rung_request)?;
+        per_rung_requests.push(per_rung_request);
+        rung_plans.push(rung_plan);
     }
 
-    let first_plan = resolve_planned_route(catalog, &first_request)?;
+    let first_plan = &rung_plans[0];
     let (lane, load_id, plan_id) = match &first_plan.dispatch {
         ResolvedDispatch::Generator { lane, route_id, .. } => (*lane, *route_id, *route_id),
         ResolvedDispatch::FeatureRoute {
@@ -286,31 +360,26 @@ pub fn run_registered_batch(
         ));
     }
 
+    let batch_load_spec = batch_load_spec_for_plans(&rung_plans);
     let registry = catalog
         .registry(lane)
         .ok_or_else(|| format!("catalog missing {:?} lane", lane))?;
-    let mut telemetry = hooks.open_telemetry_session(&first_request)?;
+    let mut telemetry = hooks.open_telemetry_session(&per_rung_requests[0])?;
     let generator = registry
-        .load(load_id, &first_plan.load_spec)
+        .load(load_id, &batch_load_spec)
         .map_err(|error| format!("load registered generator {load_id:?}: {error}"))?;
 
     let mut fragments = Vec::with_capacity(planned_items.len());
     let mut settled_baseline: Option<u64> = None;
-    for item in planned_items {
-        let mut per_rung_request = request.clone();
-        per_rung_request["action"] = json!("run");
-        per_rung_request["planned"] = item.clone();
-        if let Some(refusal) = hooks.check_exceeded_bound(&per_rung_request)? {
-            return Err(refusal);
-        }
-        let rung_plan = resolve_planned_route(catalog, &per_rung_request)?;
+    for (per_rung_request, rung_plan) in per_rung_requests.iter().zip(&rung_plans) {
         let fragment = execute_loaded_generator(
             hooks,
             registry,
             plan_id,
             generator.as_ref(),
-            &per_rung_request,
-            &rung_plan,
+            &batch_load_spec,
+            per_rung_request,
+            rung_plan,
             telemetry.as_mut(),
         )?;
         fragments.push(fragment);
@@ -447,6 +516,7 @@ fn execute_loaded_plan(
                 registry,
                 route_id,
                 generator.as_ref(),
+                &plan.load_spec,
                 request,
                 plan,
                 telemetry,
@@ -469,6 +539,7 @@ fn execute_loaded_plan(
                 registry,
                 route_id,
                 generator.as_ref(),
+                &plan.load_spec,
                 request,
                 plan,
                 telemetry,
@@ -492,11 +563,112 @@ fn execute_loaded_plan(
     }
 }
 
+/// Metadata-only admission probe outcomes (`exact_fit`, `unknown_budget`, `stale_evidence`).
+struct AdmissionProbeResults {
+    exact_fit: Value,
+    unknown_budget: Value,
+    stale_evidence: Value,
+}
+
+impl AdmissionProbeResults {
+    fn all_passed(&self) -> bool {
+        [&self.exact_fit, &self.unknown_budget, &self.stale_evidence]
+            .iter()
+            .all(|scenario| scenario.get("result").and_then(Value::as_str) == Some("passed"))
+    }
+
+    fn not_run(reason: &str) -> Self {
+        Self {
+            exact_fit: json!({ "name": "exact_fit", "result": "not_run", "reason": reason }),
+            unknown_budget: json!({ "name": "unknown_budget", "result": "not_run", "reason": reason }),
+            stale_evidence: json!({ "name": "stale_evidence", "result": "not_run", "reason": reason }),
+        }
+    }
+}
+
+fn run_generator_admission_probes(
+    generator: &dyn Generator,
+    cold_context: &MemoryRunContext,
+    predicted_overall: u64,
+) -> AdmissionProbeResults {
+    let predicted = predicted_overall.max(1);
+
+    let mut exact_ctx = cold_context.clone();
+    exact_ctx.budget = MemoryBudget {
+        total_bytes: predicted,
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 0,
+    };
+    exact_ctx.predicted_peak_bytes = predicted;
+    let effective = exact_ctx.budget.effective_bytes();
+    let exact_fit = match generator.memory_strategy_safety_check(&exact_ctx) {
+        MemorySafetyDecision::Accept => json!({
+            "name": "exact_fit",
+            "result": "passed",
+            "predictedBytes": predicted,
+            "effectiveBudgetBytes": effective,
+            "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+        }),
+        MemorySafetyDecision::Reject { reason } => json!({
+            "name": "exact_fit",
+            "result": "failed",
+            "predictedBytes": predicted,
+            "effectiveBudgetBytes": effective,
+            "reason": reason,
+        }),
+    };
+
+    let mut unknown_ctx = cold_context.clone();
+    unknown_ctx.budget = MemoryBudget {
+        total_bytes: 0,
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 0,
+    };
+    unknown_ctx.predicted_peak_bytes = predicted;
+    let unknown_budget = match generator.memory_strategy_safety_check(&unknown_ctx) {
+        MemorySafetyDecision::Reject { .. } => json!({
+            "name": "unknown_budget",
+            "result": "passed",
+            "reason": "the loaded provider rejected a zero/unknown budget",
+        }),
+        MemorySafetyDecision::Accept => json!({
+            "name": "unknown_budget",
+            "result": "failed",
+            "reason": "the loaded provider accepted a zero/unknown budget",
+        }),
+    };
+
+    let mut stale_ctx = exact_ctx;
+    stale_ctx.calibration_fingerprint = format!("{}-stale", cold_context.calibration_fingerprint);
+    let stale_evidence = match generator.memory_strategy_safety_check(&stale_ctx) {
+        MemorySafetyDecision::Reject { .. } => json!({
+            "name": "stale_evidence",
+            "result": "passed",
+            "reason": "the loaded provider rejected a mutated calibration fingerprint",
+        }),
+        MemorySafetyDecision::Accept => json!({
+            "name": "stale_evidence",
+            "result": "failed",
+            "reason": "the loaded provider accepted a mutated calibration fingerprint",
+        }),
+    };
+
+    AdmissionProbeResults {
+        exact_fit,
+        unknown_budget,
+        stale_evidence,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn execute_loaded_generator(
     hooks: &dyn BackendAdapterHooks,
     registry: &gen_core::ProviderRegistry,
     plan_route_id: &str,
     generator: &dyn Generator,
+    loaded_spec: &LoadSpec,
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
@@ -506,7 +678,7 @@ fn execute_loaded_generator(
         .cloned()
         .or_else(|| {
             registry
-                .memory_contract_for_route(plan_route_id, &plan.load_spec)
+                .memory_contract_for_route(plan_route_id, loaded_spec)
                 .ok()
                 .flatten()
         })
@@ -530,7 +702,7 @@ fn execute_loaded_generator(
 
     let video_plan = if registry.has_video_plan(plan_route_id) {
         registry
-            .compile_video_plan(plan_route_id, &plan.load_spec, &base_request)
+            .compile_video_plan(plan_route_id, loaded_spec, &base_request)
             .map_err(|error| format!("compile video plan for {plan_route_id:?}: {error}"))?
     } else {
         None
@@ -538,7 +710,7 @@ fn execute_loaded_generator(
     let render_plan =
         if video_plan.is_none() && registry.render_plan_registration(plan_route_id).is_some() {
             registry
-                .compile_render_plan(plan_route_id, &plan.load_spec, &base_request)
+                .compile_render_plan(plan_route_id, loaded_spec, &base_request)
                 .map_err(|error| format!("compile render plan for {plan_route_id:?}: {error}"))?
         } else {
             None
@@ -558,11 +730,13 @@ fn execute_loaded_generator(
         ));
     }
 
-    let policy = capture_policy_for_modality(request, generator.descriptor().modality)?;
+    let modality = generator.descriptor().modality;
+    let policy = capture_policy_for_modality(request, modality)?;
 
     telemetry.begin_phase_window()?;
     let measured = run_one_generator_pass(
         generator,
+        loaded_spec,
         base_request.clone(),
         &cold_context,
         video_plan.as_ref(),
@@ -582,6 +756,7 @@ fn execute_loaded_generator(
         for _ in 0..policy.warm_passes {
             let warm = run_one_generator_pass(
                 generator,
+                loaded_spec,
                 base_request.clone(),
                 &warm_context,
                 video_plan.as_ref(),
@@ -593,8 +768,17 @@ fn execute_loaded_generator(
         }
     }
 
-    let (quality, negative_mutation, warm_repeat_scenario) =
-        evaluate_generator_quality(request, policy, &measured, warm_outputs.first())?;
+    let basis = PredictedPeakBasis::for_route(
+        hooks.backend_name(),
+        Some(modality),
+        plan.target.geometry.frames,
+    );
+    let predicted_peaks = observed.predicted_ceiling_json(basis);
+    let predicted_overall = predicted_peaks["overall"].as_u64().unwrap_or(MIB);
+    let admission = run_generator_admission_probes(generator, &cold_context, predicted_overall);
+
+    let (quality, warm_repeat_scenario) =
+        evaluate_generator_quality(policy, &measured, warm_outputs.first())?;
 
     assemble_runtime_complete_fragment(
         hooks,
@@ -603,14 +787,17 @@ fn execute_loaded_generator(
         strategy_json,
         effective_load_shape,
         observed,
+        predicted_peaks,
+        admission,
         quality,
-        negative_mutation,
         warm_repeat_scenario,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_one_generator_pass(
     generator: &dyn Generator,
+    load_spec: &LoadSpec,
     mut req: GenerationRequest,
     context: &MemoryRunContext,
     video_plan: Option<&VideoRenderPlan>,
@@ -622,25 +809,40 @@ fn run_one_generator_pass(
         .map_err(|error| format!("prepare_memory_execution: {error}"))?;
 
     if let Some(mut handle) = handle {
-        handle
-            .apply_to_request(&mut req)
-            .map_err(|error| format!("apply prepared execution to request: {error}"))?;
+        if let Err(error) = handle.apply_to_request(&mut req) {
+            if matches!(error, gen_core::Error::ProcessPoisoned(_)) {
+                std::mem::forget(handle);
+                return Err(format!("apply prepared execution to request: {error}"));
+            }
+            let finish = handle.finish(MemoryRunOutcome::Error {
+                message: error.to_string(),
+            });
+            return match finish {
+                Ok(()) => Err(format!("apply prepared execution to request: {error}")),
+                Err(finish_err) => Err(format!(
+                    "apply prepared execution to request: {error}; finish memory execution: {finish_err}"
+                )),
+            };
+        }
         let (execution, mut guard) = handle.into_parts();
-        let mut observer = execution.observer();
         let result = if let Some(video_plan) = video_plan {
-            generator.generate_video_planned_with_execution(
-                &req,
-                video_plan,
-                Some(&execution),
-                Some(&mut observer),
-                on_progress,
-            )
+            video_plan
+                .bind_admission(load_spec, Some(context), &req)
+                .and_then(|bound| {
+                    generator.generate_video_planned_with_execution(
+                        &req,
+                        &bound,
+                        Some(&execution),
+                        None,
+                        on_progress,
+                    )
+                })
         } else if let Some(render_plan) = render_plan {
             generator.generate_planned_with_execution(
                 &req,
                 render_plan,
                 Some(&execution),
-                Some(&mut observer),
+                None,
                 on_progress,
             )
         } else if generator.descriptor().modality == Modality::Audio
@@ -648,14 +850,13 @@ fn run_one_generator_pass(
         {
             generator.generate_streaming_with_execution_report(&req, &mut |_| {}, on_progress)
         } else {
-            generator.generate_with_memory_execution(
-                &req,
-                Some(&execution),
-                Some(&mut observer),
-                on_progress,
-            )
+            generator.generate_with_memory_execution(&req, Some(&execution), None, on_progress)
         };
 
+        if matches!(result, Err(gen_core::Error::ProcessPoisoned(_))) {
+            std::mem::forget(guard);
+            return result.map_err(|err| err.to_string());
+        }
         let outcome = match &result {
             Ok(_) => MemoryRunOutcome::Complete,
             Err(gen_core::Error::Canceled) => MemoryRunOutcome::Canceled,
@@ -674,13 +875,17 @@ fn run_one_generator_pass(
         }
     } else {
         let result = if let Some(video_plan) = video_plan {
-            generator.generate_video_planned_with_execution(
-                &req,
-                video_plan,
-                None,
-                None,
-                on_progress,
-            )
+            video_plan
+                .bind_admission(load_spec, Some(context), &req)
+                .and_then(|bound| {
+                    generator.generate_video_planned_with_execution(
+                        &req,
+                        &bound,
+                        None,
+                        None,
+                        on_progress,
+                    )
+                })
         } else if let Some(render_plan) = render_plan {
             generator.generate_planned_with_execution(&req, render_plan, None, None, on_progress)
         } else if generator.descriptor().modality == Modality::Audio
@@ -728,9 +933,15 @@ fn execute_loaded_transform(
         }
     }
 
-    let (quality, negative_mutation, warm_repeat_scenario) =
-        evaluate_image_pair_quality(request, policy, &measured.image, warm_image.as_ref())?;
+    let (quality, warm_repeat_scenario) =
+        evaluate_image_pair_quality(policy, &measured.image, warm_image.as_ref())?;
     let strategy_json = attested_strategy(request, &plan.selection, None)?;
+    let basis =
+        PredictedPeakBasis::for_route(hooks.backend_name(), None, plan.target.geometry.frames);
+    let predicted_peaks = observed.predicted_ceiling_json(basis);
+    let admission = AdmissionProbeResults::not_run(
+        "registered transform routes have no Generator::memory_strategy_safety_check admission surface",
+    );
     assemble_runtime_complete_fragment(
         hooks,
         request,
@@ -738,8 +949,9 @@ fn execute_loaded_transform(
         strategy_json,
         plan.target.load_shape,
         observed,
+        predicted_peaks,
+        admission,
         quality,
-        negative_mutation,
         warm_repeat_scenario,
     )
 }
@@ -777,6 +989,15 @@ fn execute_loaded_audio_transform(
     )?;
     let warm_repeat = policy.not_run_warm_repeat_scenario()?;
     let strategy_json = attested_strategy(request, &plan.selection, None)?;
+    let basis = PredictedPeakBasis::for_route(
+        hooks.backend_name(),
+        Some(Modality::Audio),
+        plan.target.geometry.frames,
+    );
+    let predicted_peaks = observed.predicted_ceiling_json(basis);
+    let admission = AdmissionProbeResults::not_run(
+        "registered audio transform routes have no Generator::memory_strategy_safety_check admission surface",
+    );
     assemble_runtime_complete_fragment(
         hooks,
         request,
@@ -784,8 +1005,9 @@ fn execute_loaded_audio_transform(
         strategy_json,
         plan.target.load_shape,
         observed,
+        predicted_peaks,
+        admission,
         quality,
-        Value::Null,
         warm_repeat,
     )
 }
@@ -823,11 +1045,10 @@ fn first_audio_track(output: Option<&GenerationOutput>) -> Option<&AudioTrack> {
 }
 
 fn evaluate_generator_quality(
-    request: &Value,
     policy: crate::CapturePolicy,
     measured: &CompletedGeneration,
     warm: Option<&CompletedGeneration>,
-) -> Result<(Value, Value, Value), String> {
+) -> Result<(Value, Value), String> {
     if policy.warm_passes == 0 {
         let contract = if first_audio_track(measured.generation.output.as_ref()).is_some() {
             "registered route audio/video single-render capture"
@@ -843,15 +1064,13 @@ fn evaluate_generator_quality(
             ),
         )?;
         let warm_repeat = policy.not_run_warm_repeat_scenario()?;
-        return Ok((quality, Value::Null, warm_repeat));
+        return Ok((quality, warm_repeat));
     }
 
     let measured_img = first_rgb_image(measured.generation.output.as_ref());
     let warm_img = warm.and_then(|w| first_rgb_image(w.generation.output.as_ref()));
     match (measured_img, warm_img) {
-        (Some(left), Some(right)) => {
-            evaluate_image_pair_quality(request, policy, left, Some(right))
-        }
+        (Some(left), Some(right)) => evaluate_image_pair_quality(policy, left, Some(right)),
         _ => Ok((
             json!({
                 "contract": "registered route non-RGB output completed deterministically",
@@ -865,18 +1084,20 @@ fn evaluate_generator_quality(
                 "meanErrorThreshold": PIXEL_MEAN_THRESHOLD,
                 "rootMeanSquareErrorThreshold": PIXEL_RMS_THRESHOLD,
             }),
-            Value::Null,
-            json!({ "name": "warm_repeat", "result": "passed" }),
+            json!({
+                "name": "warm_repeat",
+                "result": "passed",
+                "reason": "non-RGB registered route warm repeat completed deterministically",
+            }),
         )),
     }
 }
 
 fn evaluate_image_pair_quality(
-    request: &Value,
     policy: crate::CapturePolicy,
     reference: &Image,
     candidate: Option<&Image>,
-) -> Result<(Value, Value, Value), String> {
+) -> Result<(Value, Value), String> {
     let Some(candidate) = candidate else {
         let quality = policy.not_run_quality(
             "registered route deterministic RGB comparison",
@@ -887,7 +1108,7 @@ fn evaluate_image_pair_quality(
             ),
         )?;
         let warm_repeat = policy.not_run_warm_repeat_scenario()?;
-        return Ok((quality, Value::Null, warm_repeat));
+        return Ok((quality, warm_repeat));
     };
 
     let (max_err, mean_err, rms_err) = compare_rgb_images(reference, candidate)?;
@@ -895,22 +1116,15 @@ fn evaluate_image_pair_quality(
         && mean_err <= PIXEL_MEAN_THRESHOLD
         && rms_err <= PIXEL_RMS_THRESHOLD;
 
+    // In-memory falsifiability check: verify the RGB comparator detects a perturbed candidate.
     let mut mutated = candidate.clone();
     for channel in &mut mutated.pixels {
         *channel = channel.wrapping_add(64);
     }
     let (neg_max, neg_mean, _) = compare_rgb_images(reference, &mutated)?;
-    let negative_mutation = json!({
-        "parameters": crate::strategy_parameters(request)?,
-        "measured": true,
-        "result": if neg_max > PIXEL_MAX_THRESHOLD || neg_mean > PIXEL_MEAN_THRESHOLD {
-            "failed_as_expected"
-        } else {
-            "not_run"
-        },
-        "maximumError": neg_max,
-        "meanError": neg_mean,
-    });
+    if neg_max <= PIXEL_MAX_THRESHOLD && neg_mean <= PIXEL_MEAN_THRESHOLD {
+        return Err("RGB comparator failed to detect synthetic pixel perturbation".to_owned());
+    }
 
     let quality = json!({
         "contract": "registered route deterministic RGB comparison against warm repeat",
@@ -927,8 +1141,13 @@ fn evaluate_image_pair_quality(
     let warm_repeat = json!({
         "name": "warm_repeat",
         "result": if passed { "passed" } else { "failed" },
+        "reason": if passed {
+            "identical-input warm repeat matched measured RGB output within determinism thresholds"
+        } else {
+            "identical-input warm repeat exceeded RGB determinism thresholds"
+        },
     });
-    Ok((quality, negative_mutation, warm_repeat))
+    Ok((quality, warm_repeat))
 }
 
 pub fn compare_rgb_images(left: &Image, right: &Image) -> Result<(f64, f64, f64), String> {
@@ -971,33 +1190,81 @@ fn assemble_runtime_complete_fragment(
     strategy_json: Value,
     load_shape: LoadShape,
     observed: ObservedPhaseMemory,
+    predicted_peaks: Value,
+    admission: AdmissionProbeResults,
     quality: Value,
-    negative_mutation: Value,
     warm_repeat_scenario: Value,
 ) -> Result<Value, String> {
     let execution_path = plan.execution_path();
     let lifecycle_note =
         "registered-route runtime capture measures live memory and replay without synthetic fault injection";
+    let quality_ok = if quality.get("warmPasses").and_then(Value::as_u64) == Some(0) {
+        quality.get("result").and_then(Value::as_str) == Some("not_run")
+    } else {
+        quality.get("result").and_then(Value::as_str) == Some("passed")
+    };
+    let warm_repeat_ok = matches!(
+        warm_repeat_scenario.get("result").and_then(Value::as_str),
+        Some("passed" | "not_run")
+    );
+    let is_runtime_complete =
+        plan.target.overlay == "none" && quality_ok && warm_repeat_ok && admission.all_passed();
+
+    let status = if is_runtime_complete {
+        "runtime_complete"
+    } else {
+        "gated"
+    };
+    let mut sweep = crate::exact_tuple_sweep(
+        request,
+        if is_runtime_complete {
+            "passed"
+        } else {
+            "failed"
+        },
+    )?;
+    if is_runtime_complete {
+        sweep["rangeVerified"] = json!(true);
+    }
+
+    let mut notes = vec![lifecycle_note.to_owned()];
+    if !is_runtime_complete {
+        if plan.target.overlay != "none" {
+            notes.push(format!(
+                "gated: declared overlay {:?} is not eligible for base-only runtime_complete status",
+                plan.target.overlay
+            ));
+        }
+        if !quality_ok || !warm_repeat_ok {
+            notes.push(
+                "gated: deterministic warm-repeat quality comparison did not pass".to_owned(),
+            );
+        }
+        if !admission.all_passed() {
+            notes.push("gated: one or more provider admission probes did not pass".to_owned());
+        }
+    }
+
     let mut fragment = json!({
-        "status": "runtime_complete",
+        "status": status,
         "strategy": strategy_json,
         "loadShape": crate::load_shape_key(load_shape),
         "artifact": plan.artifact.artifact_json(&plan.target.tier),
-        "sweep": crate::exact_tuple_sweep(request, "passed")?,
+        "sweep": sweep,
         "scenarios": [
-            { "name": "exact_fit", "result": "not_run", "reason": lifecycle_note },
-            { "name": "unknown_budget", "result": "not_run", "reason": lifecycle_note },
-            { "name": "stale_evidence", "result": "not_run", "reason": lifecycle_note },
+            admission.exact_fit,
+            admission.unknown_budget,
+            admission.stale_evidence,
             warm_repeat_scenario,
             { "name": "cancel", "result": "not_run", "reason": lifecycle_note },
             { "name": "error", "result": "not_run", "reason": lifecycle_note },
             { "name": "loadability", "result": "passed" },
             { "name": "overlay", "result": "not_run", "reason": "pending overlay settlement" }
         ],
-        "predictedPeakBytes": observed.predicted_ceiling_json(),
+        "predictedPeakBytes": predicted_peaks,
         "observedMemory": observed.to_observed_json(),
         "quality": quality,
-        "negativeMutation": negative_mutation,
+        "negativeMutation": Value::Null,
         "loadability": {
             "result": "passed",
             "resolvedPathFingerprint": plan.artifact.loadability_fingerprint(&plan.target.tier),
@@ -1005,7 +1272,7 @@ fn assemble_runtime_complete_fragment(
         "diagnostics": crate::diagnostics(
             hooks.adapter_name(),
             "executed",
-            [lifecycle_note.to_owned()],
+            notes,
             [("registeredRouteExecuted", "count", 1)],
         ),
         "capturedAt": crate::captured_at(),
@@ -1075,7 +1342,8 @@ pub fn build_preflight_gated_fragment(
 }
 
 /// Attest the executed `strategy` JSON block (`rung`, `engagedRungs`, `parameters`) from the
-/// resolved `MemorySelection` and `MemoryProviderContract`.
+/// resolved `MemorySelection` and `MemoryProviderContract`, failing closed if it disagrees with
+/// `planned.strategy`.
 pub fn attested_strategy(
     request: &Value,
     selection: &MemorySelection,
@@ -1083,7 +1351,7 @@ pub fn attested_strategy(
 ) -> Result<Value, String> {
     let engaged_rungs: Vec<&'static str> = if let Some(contract) = contract {
         contract
-            .engaged_composition(selection.strategy)
+            .engaged_composition_for_selection(selection)
             .into_iter()
             .map(crate::strategy_name)
             .collect()
@@ -1108,11 +1376,20 @@ pub fn attested_strategy(
         }
     };
     let parameters = attested_parameters(request, &selection.parameters)?;
-    Ok(json!({
+    let measured = json!({
         "rung": crate::strategy_name(selection.strategy),
         "engagedRungs": engaged_rungs,
         "parameters": parameters,
-    }))
+    });
+    let planned = crate::planned(request)?
+        .get("strategy")
+        .ok_or_else(|| "planned.strategy must be present".to_owned())?;
+    if planned != &measured {
+        return Err(format!(
+            "plan/provider strategy mismatch: plan={planned}, pinned provider measured={measured}"
+        ));
+    }
+    Ok(measured)
 }
 
 fn attested_parameters(
@@ -1169,22 +1446,34 @@ pub fn loaded_contract_facts(contract: &MemoryProviderContract) -> Value {
 mod tests {
     use super::*;
     use crate::registered_route::{resolve_planned_route_with_env, RouteDispatchKind};
+    use gen_core::render::{RenderLoadBinding, RenderPhaseIdentity};
     use gen_core::{
         AudioTransformCapabilities, AudioTransformDescriptor, AudioTransformKind,
-        AudioTransformRegistration, AudioTransformRequest, Capabilities, LoadSpec, ModelDescriptor,
-        ProviderRegistry, ProviderRegistryBuilder, RouteBindings, RouteDefaults, RouteRecord,
+        AudioTransformRegistration, AudioTransformRequest, Capabilities, LoadSpec,
+        MemoryBackendRealization, MemoryBudgetDomain, MemoryCalibrationIdentity, MemoryGeometry,
+        MemoryNumericTier, MemoryProviderContract, MemoryRunHandle,
+        MemoryStrategyEngagementExclusion, MemoryStrategyParameters, MemoryStrategySupport,
+        ModelDescriptor, PhaseObserver, Precision, PreparedMemoryExecution, ProviderRegistry,
+        ProviderRegistryBuilder, RequestExecutionGuard, RouteBindings, RouteDefaults, RouteRecord,
         RouteStructure, SeedAndBatchSemantics, TransformCapabilities, TransformDescriptor,
-        TransformRegistration, TransformRequest,
+        TransformRegistration, TransformRequest, VideoPhaseLayout, VideoPlanLayout,
+        VideoPlanRegistration,
     };
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     static MOCK_GEN_CALLS: AtomicUsize = AtomicUsize::new(0);
     static MOCK_TRANSFORM_CALLS: AtomicUsize = AtomicUsize::new(0);
     static MOCK_AUDIO_TRANSFORM_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_BATCH_LOADED_SEQUENTIAL: AtomicBool = AtomicBool::new(false);
 
     struct MockGenerator {
         descriptor: ModelDescriptor,
         reject_safety: bool,
+        ignore_budget: bool,
+        drift_on_warm: bool,
+        call_count: Cell<usize>,
     }
 
     impl Generator for MockGenerator {
@@ -1192,17 +1481,30 @@ mod tests {
             &self.descriptor
         }
 
-        fn memory_strategy_safety_check(
-            &self,
-            _context: &MemoryRunContext,
-        ) -> MemorySafetyDecision {
+        fn memory_strategy_safety_check(&self, context: &MemoryRunContext) -> MemorySafetyDecision {
             if self.reject_safety {
-                MemorySafetyDecision::Reject {
+                return MemorySafetyDecision::Reject {
                     reason: "mock safety gate refused".to_owned(),
-                }
-            } else {
-                MemorySafetyDecision::Accept
+                };
             }
+            if context.calibration_fingerprint != "mock-fp-v1" {
+                return MemorySafetyDecision::Reject {
+                    reason: format!(
+                        "stale calibration fingerprint {:?}",
+                        context.calibration_fingerprint
+                    ),
+                };
+            }
+            if !self.ignore_budget && !context.budget.fits(context.predicted_peak_bytes) {
+                return MemorySafetyDecision::Reject {
+                    reason: format!(
+                        "predicted {} exceeds effective budget {}",
+                        context.predicted_peak_bytes,
+                        context.budget.effective_bytes()
+                    ),
+                };
+            }
+            MemorySafetyDecision::Accept
         }
 
         fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
@@ -1214,7 +1516,10 @@ mod tests {
             req: &GenerationRequest,
             on_progress: &mut dyn FnMut(Progress),
         ) -> gen_core::Result<GenerationOutput> {
+            let n = self.call_count.get();
+            self.call_count.set(n + 1);
             MOCK_GEN_CALLS.fetch_add(1, Ordering::SeqCst);
+            on_progress(Progress::ConditioningComplete);
             on_progress(Progress::Step {
                 current: 1,
                 total: 2,
@@ -1222,10 +1527,16 @@ mod tests {
             on_progress(Progress::Decoding);
             let w = req.width.max(4);
             let h = req.height.max(4);
+            let mut pixels = crate::synthetic_reference_rgb(w, h);
+            if self.drift_on_warm && n > 0 {
+                for p in &mut pixels {
+                    *p = p.wrapping_add(48);
+                }
+            }
             Ok(GenerationOutput::Images(vec![Image {
                 width: w,
                 height: h,
-                pixels: crate::synthetic_reference_rgb(w, h),
+                pixels,
             }]))
         }
     }
@@ -1311,6 +1622,20 @@ mod tests {
         }
     }
 
+    fn mock_drift_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "mock_drift_gen",
+            ..mock_gen_descriptor()
+        }
+    }
+
+    fn mock_bad_admission_descriptor() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "mock_bad_admission_gen",
+            ..mock_gen_descriptor()
+        }
+    }
+
     fn mock_transform_descriptor() -> TransformDescriptor {
         TransformDescriptor {
             id: "mock_restore",
@@ -1342,31 +1667,72 @@ mod tests {
     }
 
     fn build_mock_registries() -> (ProviderRegistry, ProviderRegistry) {
-        let base_route = RouteRecord {
-            route_id: "mock_image_gen",
-            family: "mock_family",
-            backend: "mlx",
-            modality: Modality::Image,
-            mac_only: false,
-            structure: RouteStructure::default(),
-            limits: gen_core::ProductLimits {
-                min_size: 16,
-                max_size: 1024,
-                ..Default::default()
-            },
-            seed_and_batch: SeedAndBatchSemantics::default(),
-            defaults: RouteDefaults {
-                steps: Some(2),
-                dimensions: Some((64, 64)),
-                ..Default::default()
-            },
-            bindings: RouteBindings::generator(mock_gen_descriptor, |_spec: &LoadSpec| {
-                Ok(Box::new(MockGenerator {
-                    descriptor: mock_gen_descriptor(),
-                    reject_safety: false,
-                }))
-            }),
-        };
+        fn load_base(spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            MOCK_BATCH_LOADED_SEQUENTIAL.store(
+                spec.offload_policy == OffloadPolicy::Sequential,
+                Ordering::SeqCst,
+            );
+            Ok(Box::new(MockGenerator {
+                descriptor: mock_gen_descriptor(),
+                reject_safety: false,
+                ignore_budget: false,
+                drift_on_warm: false,
+                call_count: Cell::new(0),
+            }))
+        }
+        fn load_reject(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            Ok(Box::new(MockGenerator {
+                descriptor: mock_reject_descriptor(),
+                reject_safety: true,
+                ignore_budget: false,
+                drift_on_warm: false,
+                call_count: Cell::new(0),
+            }))
+        }
+        fn load_drift(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            Ok(Box::new(MockGenerator {
+                descriptor: mock_drift_descriptor(),
+                reject_safety: false,
+                ignore_budget: false,
+                drift_on_warm: true,
+                call_count: Cell::new(0),
+            }))
+        }
+        fn load_bad_admission(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            Ok(Box::new(MockGenerator {
+                descriptor: mock_bad_admission_descriptor(),
+                reject_safety: false,
+                ignore_budget: true,
+                drift_on_warm: false,
+                call_count: Cell::new(0),
+            }))
+        }
+        let make_route =
+            |id: &'static str,
+             desc: fn() -> ModelDescriptor,
+             loader: fn(&LoadSpec) -> gen_core::Result<Box<dyn Generator>>| {
+                RouteRecord {
+                    route_id: id,
+                    family: "mock_family",
+                    backend: "mlx",
+                    modality: Modality::Image,
+                    mac_only: false,
+                    structure: RouteStructure::default(),
+                    limits: gen_core::ProductLimits {
+                        min_size: 16,
+                        max_size: 1024,
+                        ..Default::default()
+                    },
+                    seed_and_batch: SeedAndBatchSemantics::default(),
+                    defaults: RouteDefaults {
+                        steps: Some(2),
+                        dimensions: Some((64, 64)),
+                        ..Default::default()
+                    },
+                    bindings: RouteBindings::generator(desc, loader),
+                }
+            };
+        let base_route = make_route("mock_image_gen", mock_gen_descriptor, load_base);
         let feature_route = RouteRecord {
             route_id: "mock_image_feature",
             family: "mock_family",
@@ -1399,37 +1765,21 @@ mod tests {
             defaults: RouteDefaults::default(),
             bindings: RouteBindings::default(),
         };
-        let reject_route = RouteRecord {
-            route_id: "mock_reject_gen",
-            family: "mock_family",
-            backend: "mlx",
-            modality: Modality::Image,
-            mac_only: false,
-            structure: RouteStructure::default(),
-            limits: gen_core::ProductLimits {
-                min_size: 16,
-                max_size: 1024,
-                ..Default::default()
-            },
-            seed_and_batch: SeedAndBatchSemantics::default(),
-            defaults: RouteDefaults {
-                steps: Some(2),
-                dimensions: Some((64, 64)),
-                ..Default::default()
-            },
-            bindings: RouteBindings::generator(mock_reject_descriptor, |_spec: &LoadSpec| {
-                Ok(Box::new(MockGenerator {
-                    descriptor: mock_reject_descriptor(),
-                    reject_safety: true,
-                }))
-            }),
-        };
+        let reject_route = make_route("mock_reject_gen", mock_reject_descriptor, load_reject);
+        let drift_route = make_route("mock_drift_gen", mock_drift_descriptor, load_drift);
+        let bad_admission_route = make_route(
+            "mock_bad_admission_gen",
+            mock_bad_admission_descriptor,
+            load_bad_admission,
+        );
 
         let media = ProviderRegistryBuilder::new()
             .register_route(base_route)
             .register_route(feature_route)
             .register_route(utility_route)
             .register_route(reject_route)
+            .register_route(drift_route)
+            .register_route(bad_admission_route)
             .register_transform(TransformRegistration {
                 descriptor: mock_transform_descriptor,
                 load: |_spec| {
@@ -1560,6 +1910,101 @@ mod tests {
         }
     }
 
+    /// Mirror every assertion in `scripts/memory-calibration-harness.mjs::validateRuntimeComplete`.
+    fn assert_valid_runtime_complete(fragment: &Value) {
+        assert_eq!(fragment["status"], "runtime_complete");
+        assert!(
+            fragment["negativeMutation"].is_null(),
+            "validateRuntimeComplete requires negativeMutation === null"
+        );
+        // Sweep assertions
+        assert_eq!(fragment["sweep"]["rangeVerified"], true);
+        let cases = fragment["sweep"]["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0]["result"], "passed");
+        assert_eq!(cases[0]["parameters"], fragment["strategy"]["parameters"]);
+
+        // Scenarios assertions
+        let scenarios = fragment["scenarios"].as_array().unwrap();
+        assert_eq!(scenarios.len(), 8);
+        let by_name: std::collections::BTreeMap<&str, &Value> = scenarios
+            .iter()
+            .map(|s| (s["name"].as_str().unwrap(), s))
+            .collect();
+        assert_eq!(by_name.len(), 8);
+        for name in [
+            "exact_fit",
+            "unknown_budget",
+            "stale_evidence",
+            "loadability",
+        ] {
+            assert_eq!(
+                by_name[name]["result"], "passed",
+                "{name} must pass for runtime_complete"
+            );
+        }
+        let exact = by_name["exact_fit"];
+        let pred = exact["predictedBytes"].as_u64().unwrap();
+        let eff = exact["effectiveBudgetBytes"].as_u64().unwrap();
+        assert_eq!(pred, eff, "exact_fit must exercise equality");
+        assert_eq!(
+            pred,
+            fragment["predictedPeakBytes"]["overall"].as_u64().unwrap()
+        );
+
+        for name in ["warm_repeat", "cancel", "error"] {
+            let reason = by_name[name]["reason"].as_str().unwrap_or("");
+            assert!(
+                !reason.trim().is_empty(),
+                "{name}.reason must be a non-empty string"
+            );
+        }
+        assert_eq!(by_name["overlay"]["result"], "not_applicable");
+        assert!(!by_name["overlay"]["reason"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty());
+
+        // Quality assertions
+        let q = &fragment["quality"];
+        assert!(!q["contract"].as_str().unwrap_or("").is_empty());
+        if q["warmPasses"].as_u64() == Some(0) {
+            assert_eq!(q["result"], "not_run");
+            assert!(q.get("maximumError").is_none());
+            assert!(q.get("meanError").is_none());
+            assert!(q.get("rootMeanSquareError").is_none());
+        } else {
+            assert_eq!(q["result"], "passed");
+            assert_eq!(q["identicalInputs"], true);
+            assert!(
+                q["maximumError"].as_f64().unwrap() <= q["maximumErrorThreshold"].as_f64().unwrap()
+            );
+            assert!(q["meanError"].as_f64().unwrap() <= q["meanErrorThreshold"].as_f64().unwrap());
+            assert!(
+                q["rootMeanSquareError"].as_f64().unwrap()
+                    <= q["rootMeanSquareErrorThreshold"].as_f64().unwrap()
+            );
+        }
+
+        // Loadability assertions
+        assert_eq!(fragment["loadability"]["result"], "passed");
+        assert!(!fragment["loadability"]["resolvedPathFingerprint"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty());
+
+        // Observed & predicted phase peaks
+        for phase in ["conditioning", "denoise", "decode", "overall"] {
+            let obs = &fragment["observedMemory"][phase];
+            let active = obs["activeBytes"].as_u64().unwrap();
+            let reclaim = obs["reclaimableBytes"].as_u64().unwrap();
+            let alloc = obs["allocatorBytes"].as_u64().unwrap();
+            assert_eq!(alloc, active + reclaim);
+            assert!(fragment["predictedPeakBytes"][phase].as_u64().is_some());
+        }
+        assert_schema_properties(fragment);
+    }
+
     #[test]
     fn generic_runner_executes_generator_feature_transform_audio_transform_and_refuses_utility() {
         let (media, audio) = build_mock_registries();
@@ -1591,7 +2036,7 @@ mod tests {
             && r["dispatchKind"] == "utility_unsupported"
             && r["capturable"] == false));
 
-        // 2. Standard Generator execution produces a schema-valid runtime_complete fragment.
+        // 2. Standard Generator execution produces a validateRuntimeComplete-compliant fragment.
         let before_gen = MOCK_GEN_CALLS.load(Ordering::SeqCst);
         let gen_frag = run_registered_route_with_env(
             &hooks,
@@ -1600,11 +2045,8 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        assert_eq!(gen_frag["status"], "runtime_complete");
-        assert_eq!(gen_frag["quality"]["result"], "passed");
-        assert_eq!(gen_frag["negativeMutation"]["result"], "failed_as_expected");
+        assert_valid_runtime_complete(&gen_frag);
         assert!(MOCK_GEN_CALLS.load(Ordering::SeqCst) >= before_gen + 3);
-        assert_schema_properties(&gen_frag);
 
         // 3. FeatureRoute loads base_route_id ("mock_image_gen") generically.
         let feat_frag = run_registered_route_with_env(
@@ -1614,10 +2056,9 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        assert_eq!(feat_frag["status"], "runtime_complete");
-        assert_schema_properties(&feat_frag);
+        assert_valid_runtime_complete(&feat_frag);
 
-        // 4. Transform route executes via load_transform + apply_with_execution_report.
+        // 4. Transform route executes via load_transform and honestly gates (no Generator safety check).
         let before_tx = MOCK_TRANSFORM_CALLS.load(Ordering::SeqCst);
         let tx_frag = run_registered_route_with_env(
             &hooks,
@@ -1626,11 +2067,12 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        assert_eq!(tx_frag["status"], "runtime_complete");
+        assert_eq!(tx_frag["status"], "gated");
+        assert!(tx_frag["negativeMutation"].is_null());
         assert!(MOCK_TRANSFORM_CALLS.load(Ordering::SeqCst) > before_tx);
         assert_schema_properties(&tx_frag);
 
-        // 5. AudioTransform executes via load_audio_transform + apply_with_execution_report.
+        // 5. AudioTransform executes via load_audio_transform and honestly gates.
         let before_atx = MOCK_AUDIO_TRANSFORM_CALLS.load(Ordering::SeqCst);
         let atx_frag = run_registered_route_with_env(
             &hooks,
@@ -1639,7 +2081,7 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        assert_eq!(atx_frag["status"], "runtime_complete");
+        assert_eq!(atx_frag["status"], "gated");
         assert_eq!(atx_frag["quality"]["warmPasses"], 0);
         assert!(MOCK_AUDIO_TRANSFORM_CALLS.load(Ordering::SeqCst) > before_atx);
         assert_schema_properties(&atx_frag);
@@ -1680,21 +2122,42 @@ mod tests {
         .unwrap_err();
         assert!(bound_err.contains("measured lower bound exc-mock"));
 
-        // 9. run_batch executes all 5 rungs in a single model load.
-        let rungs = [
-            "resident",
-            "staged_residency",
-            "bounded_decode",
-            "bounded_attention",
-            "bounded_transformer_residency",
+        // 9. run_batch executes all 5 rungs in a single Sequential model load.
+        let rungs: [(&str, Vec<&str>); 5] = [
+            ("resident", vec!["resident"]),
+            ("staged_residency", vec!["resident", "staged_residency"]),
+            (
+                "bounded_decode",
+                vec!["resident", "staged_residency", "bounded_decode"],
+            ),
+            (
+                "bounded_attention",
+                vec![
+                    "resident",
+                    "staged_residency",
+                    "bounded_decode",
+                    "bounded_attention",
+                ],
+            ),
+            (
+                "bounded_transformer_residency",
+                vec![
+                    "resident",
+                    "staged_residency",
+                    "bounded_decode",
+                    "bounded_attention",
+                    "bounded_transformer_residency",
+                ],
+            ),
         ];
         let base_planned =
             mock_request("mock_image_gen", "text_to_image", tmp.path())["planned"].clone();
         let planned_batch: Vec<Value> = rungs
             .iter()
-            .map(|rung| {
+            .map(|(rung, engaged)| {
                 let mut item = base_planned.clone();
                 item["strategy"]["rung"] = json!(rung);
+                item["strategy"]["engagedRungs"] = json!(engaged);
                 item
             })
             .collect();
@@ -1704,9 +2167,18 @@ mod tests {
             "hardware": { "probe": "mock", "memoryBytes": 64_u64 * 1024 * 1024 * 1024 },
             "planned": planned_batch,
         });
+        MOCK_BATCH_LOADED_SEQUENTIAL.store(false, Ordering::SeqCst);
         let batch_out = run_registered_batch(&hooks, &catalog, &batch_req).unwrap();
         assert_eq!(batch_out["modelLoads"], 1);
-        assert_eq!(batch_out["fragments"].as_array().unwrap().len(), 5);
+        assert!(
+            MOCK_BATCH_LOADED_SEQUENTIAL.load(Ordering::SeqCst),
+            "run_batch must load with OffloadPolicy::Sequential when batch includes staged rungs"
+        );
+        let batch_frags = batch_out["fragments"].as_array().unwrap();
+        assert_eq!(batch_frags.len(), 5);
+        for frag in batch_frags {
+            assert_valid_runtime_complete(frag);
+        }
 
         // 10. Resolve utility route classification check.
         let resolved_util = resolve_planned_route_with_env(
@@ -1719,5 +2191,624 @@ mod tests {
             resolved_util.dispatch.kind(),
             RouteDispatchKind::UtilityUnsupported
         );
+    }
+
+    #[test]
+    fn runtime_complete_gates_on_quality_failure_admission_failure_or_nonzero_overlay() {
+        let (media, audio) = build_mock_registries();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: Some(&audio),
+        };
+        let hooks = FakeHooks { refusal: None };
+        let tmp = tempfile::tempdir().unwrap();
+
+        // A. Quality mismatch gates status and marks sweep failed.
+        let drift_frag = run_registered_route_with_env(
+            &hooks,
+            &catalog,
+            &mock_request("mock_drift_gen", "text_to_image", tmp.path()),
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(drift_frag["status"], "gated");
+        assert_eq!(drift_frag["sweep"]["cases"][0]["result"], "failed");
+        assert_eq!(drift_frag["sweep"]["rangeVerified"], false);
+        assert_eq!(drift_frag["quality"]["result"], "failed");
+        assert!(drift_frag["negativeMutation"].is_null());
+        let warm = drift_frag["scenarios"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "warm_repeat")
+            .unwrap();
+        assert_eq!(warm["result"], "failed");
+        assert!(!warm["reason"].as_str().unwrap_or("").is_empty());
+
+        // B. Provider accepting zero/unknown budget fails unknown_budget probe and gates status.
+        let bad_admit = run_registered_route_with_env(
+            &hooks,
+            &catalog,
+            &mock_request("mock_bad_admission_gen", "text_to_image", tmp.path()),
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(bad_admit["status"], "gated");
+        assert_eq!(bad_admit["sweep"]["cases"][0]["result"], "failed");
+        let unknown = bad_admit["scenarios"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "unknown_budget")
+            .unwrap();
+        assert_eq!(unknown["result"], "failed");
+
+        // C. Non-"none" overlay gates status instead of falsely emitting runtime_complete.
+        let mut overlay_req = mock_request("mock_image_gen", "text_to_image", tmp.path());
+        overlay_req["planned"]["target"]["overlay"] = json!("lora");
+        let overlay_frag =
+            run_registered_route_with_env(&hooks, &catalog, &overlay_req, &|_| None).unwrap();
+        assert_eq!(overlay_frag["status"], "gated");
+        assert_eq!(overlay_frag["sweep"]["cases"][0]["result"], "failed");
+        let overlay_scenario = overlay_frag["scenarios"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "overlay")
+            .unwrap();
+        assert_eq!(overlay_scenario["result"], "passed");
+    }
+
+    #[test]
+    fn apply_to_request_failure_finishes_memory_handle_with_error() {
+        struct FailingApplyGuard {
+            outcomes: Arc<Mutex<Vec<MemoryRunOutcome>>>,
+        }
+        impl RequestExecutionGuard for FailingApplyGuard {
+            fn on_prepare_request(
+                &mut self,
+                _execution: &PreparedMemoryExecution,
+                _request: &mut GenerationRequest,
+            ) -> gen_core::Result<()> {
+                Err(gen_core::Error::Unsupported(
+                    "injected apply_to_request failure".to_owned(),
+                ))
+            }
+            fn finish(&mut self, outcome: MemoryRunOutcome) -> gen_core::Result<()> {
+                self.outcomes.lock().unwrap().push(outcome);
+                Ok(())
+            }
+        }
+        struct ApplyFailGenerator {
+            descriptor: ModelDescriptor,
+            outcomes: Arc<Mutex<Vec<MemoryRunOutcome>>>,
+        }
+        impl Generator for ApplyFailGenerator {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.descriptor
+            }
+            fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn prepare_memory_execution(
+                &self,
+                _req: &GenerationRequest,
+                context: &MemoryRunContext,
+                _plan: Option<&RenderPlan>,
+            ) -> gen_core::Result<Option<MemoryRunHandle<'_>>> {
+                let mut contract = MemoryProviderContract::compatibility_default(
+                    self.descriptor.id,
+                    MemoryBackendRealization::MlxMetal {
+                        bounded_wired_residency: true,
+                        lazy_or_mmap_materialization: true,
+                        explicit_evaluation_and_synchronization: true,
+                        cache_eviction: true,
+                    },
+                );
+                contract.calibration = Some(MemoryCalibrationIdentity::new(
+                    context.calibration_fingerprint.clone(),
+                    context.load_shape,
+                ));
+                let execution = PreparedMemoryExecution::from_contract(&contract, context)?;
+                Ok(Some(MemoryRunHandle::new(
+                    execution,
+                    FailingApplyGuard {
+                        outcomes: self.outcomes.clone(),
+                    },
+                )))
+            }
+            fn generate(
+                &self,
+                _req: &GenerationRequest,
+                _on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                unreachable!("generate must not run when apply_to_request fails")
+            }
+        }
+
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let generator = ApplyFailGenerator {
+            descriptor: mock_gen_descriptor(),
+            outcomes: outcomes.clone(),
+        };
+        let spec = LoadSpec::new(gen_core::WeightsSource::Dir("/tmp/mock".into()));
+        let req = GenerationRequest {
+            width: 64,
+            height: 64,
+            count: 1,
+            ..Default::default()
+        };
+        let context = MemoryRunContext {
+            selection: MemorySelection {
+                strategy: MemoryStrategy::Resident,
+                parameters: MemoryStrategyParameters::default(),
+                tier: MemoryNumericTier {
+                    precision: Precision::Bf16,
+                    quant: None,
+                    component_precision_floors: &[],
+                },
+            },
+            optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
+            calibration_abi: 1,
+            calibration_fingerprint: "mock-fp-v1".to_owned(),
+            load_shape: LoadShape::EagerMaterialization,
+            mode: gen_core::MemoryMode::TextToImage,
+            has_reference: false,
+            use_pid: false,
+            has_phases: false,
+            geometry: MemoryGeometry {
+                width: 64,
+                height: 64,
+                batch: 1,
+                frames: 1,
+                reference_count: 0,
+            },
+            reference_resources: None,
+            overlay: None,
+            budget: MemoryBudget {
+                total_bytes: 8 * 1024 * MIB,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            predicted_peak_bytes: 1024 * MIB,
+            cache_state: MemoryCacheState::Cold,
+            evidence_revision: "test".to_owned(),
+            low_res_start: None,
+        };
+        let err = run_one_generator_pass(&generator, &spec, req, &context, None, None, &mut |_| {})
+            .unwrap_err();
+        assert!(err.contains("injected apply_to_request failure"), "{err}");
+        let recorded = outcomes.lock().unwrap();
+        assert!(
+            matches!(recorded.as_slice(), [MemoryRunOutcome::Error { message }] if message.contains("injected apply_to_request failure")),
+            "apply_to_request failure must finish handle with Error, got {recorded:?}"
+        );
+    }
+
+    #[test]
+    fn video_plan_binds_admission_and_passes_no_outer_observer() {
+        static VIDEO_FINISH_COMPLETE: AtomicUsize = AtomicUsize::new(0);
+        static VIDEO_OBSERVER_WAS_NONE: AtomicBool = AtomicBool::new(false);
+        static VIDEO_PLAN_EXECUTED: AtomicBool = AtomicBool::new(false);
+
+        VIDEO_FINISH_COMPLETE.store(0, Ordering::SeqCst);
+        VIDEO_OBSERVER_WAS_NONE.store(false, Ordering::SeqCst);
+        VIDEO_PLAN_EXECUTED.store(false, Ordering::SeqCst);
+
+        struct RecordingGuard;
+        impl RequestExecutionGuard for RecordingGuard {
+            fn finish(&mut self, outcome: MemoryRunOutcome) -> gen_core::Result<()> {
+                if matches!(outcome, MemoryRunOutcome::Complete) {
+                    VIDEO_FINISH_COMPLETE.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+        }
+        struct MockVideoGenerator {
+            descriptor: ModelDescriptor,
+            load_binding: RenderLoadBinding,
+            contract: MemoryProviderContract,
+        }
+        impl Generator for MockVideoGenerator {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.descriptor
+            }
+            fn memory_strategy_contract(&self) -> Option<&MemoryProviderContract> {
+                Some(&self.contract)
+            }
+            fn memory_strategy_safety_check(
+                &self,
+                context: &MemoryRunContext,
+            ) -> MemorySafetyDecision {
+                gen_core::default_memory_strategy_safety_check(&self.contract, context)
+            }
+            fn video_load_binding(&self) -> Option<&RenderLoadBinding> {
+                Some(&self.load_binding)
+            }
+            fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn prepare_memory_execution(
+                &self,
+                _req: &GenerationRequest,
+                context: &MemoryRunContext,
+                _plan: Option<&RenderPlan>,
+            ) -> gen_core::Result<Option<MemoryRunHandle<'_>>> {
+                let execution = PreparedMemoryExecution::from_contract(&self.contract, context)?;
+                Ok(Some(MemoryRunHandle::new(execution, RecordingGuard)))
+            }
+            fn generate_video_planned_with_execution(
+                &self,
+                req: &GenerationRequest,
+                plan: &VideoRenderPlan,
+                execution: Option<&PreparedMemoryExecution>,
+                observer: Option<&mut dyn PhaseObserver>,
+                on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<CompletedGeneration> {
+                // Finding 4: runner must pass observer == None (never double-wrap execution.observer()).
+                VIDEO_OBSERVER_WAS_NONE.store(observer.is_none(), Ordering::SeqCst);
+                assert!(execution.is_some(), "execution handle must be forwarded");
+                // Delegate to gen-core's real run_with_execution -> validate_run_contract (requires self.bound == true!).
+                plan.check_provider(self.descriptor(), self.video_load_binding())?;
+                let completed = plan.run_with_execution(
+                    req,
+                    self.memory_strategy_contract(),
+                    execution,
+                    observer,
+                    |obs| {
+                        VIDEO_PLAN_EXECUTED.store(true, Ordering::SeqCst);
+                        let phase = &plan.layout().phases[0];
+                        obs.on_enter_phase(MemoryPhase::Conditioning, &phase.identity)?;
+                        obs.on_leave_phase(MemoryPhase::Conditioning)?;
+                        obs.on_enter_video_phase(&phase.identity, phase.latent_frames)?;
+                        obs.on_leave_phase(MemoryPhase::Denoise)?;
+                        obs.on_enter_phase(MemoryPhase::Decode, &phase.identity)?;
+                        obs.on_leave_phase(MemoryPhase::Decode)?;
+                        self.generate_with_execution_report(req, on_progress)
+                    },
+                )?;
+                Ok(completed)
+            }
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                on_progress(Progress::ConditioningComplete);
+                on_progress(Progress::Decoding);
+                let frames = (0..req.frames.unwrap_or(5))
+                    .map(|_| Image {
+                        width: req.width,
+                        height: req.height,
+                        pixels: crate::synthetic_reference_rgb(req.width, req.height),
+                    })
+                    .collect();
+                Ok(GenerationOutput::Video {
+                    frames,
+                    fps: req.fps.unwrap_or(24),
+                    audio: None,
+                })
+            }
+        }
+
+        fn mock_video_descriptor() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "mock_video_gen",
+                family: "mock_video",
+                backend: "mlx",
+                modality: Modality::Video,
+                capabilities: Capabilities {
+                    max_count: 1,
+                    min_size: 16,
+                    max_size: 1024,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+
+        fn load_mock_video(spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            let mut contract = MemoryProviderContract::compatibility_default(
+                "mock_video_gen",
+                MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: true,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            );
+            contract.calibration = Some(MemoryCalibrationIdentity::new(
+                "mock-video-fp-v1",
+                LoadShape::EagerMaterialization,
+            ));
+            Ok(Box::new(MockVideoGenerator {
+                descriptor: mock_video_descriptor(),
+                load_binding: RenderLoadBinding::from_video_spec(spec),
+                contract,
+            }))
+        }
+
+        fn compile_mock_video_plan(
+            _spec: &LoadSpec,
+            req: &GenerationRequest,
+        ) -> gen_core::Result<Option<VideoPlanLayout>> {
+            let geom = MemoryGeometry {
+                width: req.width,
+                height: req.height,
+                batch: req.count,
+                frames: req.frames.unwrap_or(5),
+                reference_count: 0,
+            };
+            Ok(Some(VideoPlanLayout {
+                retained_allocations: vec![],
+                packed_components: vec![],
+                output_conversion: Default::default(),
+                output: geom,
+                admission: geom,
+                phases: vec![VideoPhaseLayout {
+                    identity: RenderPhaseIdentity {
+                        pass: 0,
+                        phase: 0,
+                        geometry: geom,
+                    },
+                    latent_frames: 2,
+                    latent_bytes: 1024 * 1024,
+                    retained_bytes: 0,
+                    decoded_tensor_bytes: 1024 * 1024,
+                    decoded_host_bytes: 0,
+                    decoded_frames: geom.frames,
+                    decode_chunk_frames: geom.frames,
+                    source: 0..geom.frames as usize,
+                    history_frames: 0,
+                }],
+                references: vec![],
+                domain: MemoryBudgetDomain::UnifiedMemory,
+            }))
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut route = RouteRecord {
+            route_id: "mock_video_gen",
+            family: "mock_video",
+            backend: "mlx",
+            modality: Modality::Video,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 16,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(2),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(mock_video_descriptor, load_mock_video),
+        };
+        route.bindings.video_plan = Some(VideoPlanRegistration {
+            provider_id: "mock_video_gen",
+            compile: compile_mock_video_plan,
+        });
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+        let hooks = FakeHooks { refusal: None };
+        let mut req = mock_request("mock_video_gen", "text_to_video", tmp.path());
+        req["planned"]["calibrationFingerprint"] = json!("mock-video-fp-v1");
+        req["planned"]["target"]["geometry"]["frames"] = json!(5);
+
+        let frag = run_registered_route_with_env(&hooks, &catalog, &req, &|_| None)
+            .expect("bound VideoRenderPlan must pass gen-core validate_run_contract");
+        assert_valid_runtime_complete(&frag);
+        assert!(VIDEO_PLAN_EXECUTED.load(Ordering::SeqCst));
+        assert!(
+            VIDEO_OBSERVER_WAS_NONE.load(Ordering::SeqCst),
+            "runner must pass None as outer observer to generate_video_planned_with_execution"
+        );
+        assert_eq!(VIDEO_FINISH_COMPLETE.load(Ordering::SeqCst), 1);
+        // MLX video also uses active_bytes basis (256 MiB -> 320 MiB ceiling, NOT 320 MiB allocator -> 384 MiB).
+        assert_eq!(
+            frag["predictedPeakBytes"]["overall"].as_u64().unwrap(),
+            320 * MIB,
+            "MLX video must derive predictedPeakBytes from active_bytes (sc-18864)"
+        );
+    }
+
+    #[test]
+    fn next_telemetry_phase_prefers_conditioning_complete_and_renderer_load_with_step1_fallback() {
+        // 1. ConditioningComplete advances Conditioning -> Denoise; later Renderer/Step1 are no-ops.
+        assert_eq!(
+            next_telemetry_phase(MemoryPhase::Conditioning, Progress::ConditioningComplete),
+            Some(MemoryPhase::Denoise)
+        );
+        assert_eq!(
+            next_telemetry_phase(MemoryPhase::Denoise, Progress::Loading(LoadPhase::Renderer)),
+            None
+        );
+        assert_eq!(
+            next_telemetry_phase(
+                MemoryPhase::Denoise,
+                Progress::Step {
+                    current: 1,
+                    total: 4
+                }
+            ),
+            None
+        );
+
+        // 2. Loading(LoadPhase::Renderer) advances Conditioning -> Denoise; later Step1 is a no-op.
+        assert_eq!(
+            next_telemetry_phase(
+                MemoryPhase::Conditioning,
+                Progress::Loading(LoadPhase::Renderer)
+            ),
+            Some(MemoryPhase::Denoise)
+        );
+
+        // 3. Step { current: 1, .. } serves as fallback only when still in Conditioning.
+        assert_eq!(
+            next_telemetry_phase(
+                MemoryPhase::Conditioning,
+                Progress::Step {
+                    current: 1,
+                    total: 4
+                }
+            ),
+            Some(MemoryPhase::Denoise)
+        );
+        assert_eq!(
+            next_telemetry_phase(
+                MemoryPhase::Conditioning,
+                Progress::Step {
+                    current: 2,
+                    total: 4
+                }
+            ),
+            None
+        );
+
+        // 4. Decoding advances to Decode once.
+        assert_eq!(
+            next_telemetry_phase(MemoryPhase::Denoise, Progress::Decoding),
+            Some(MemoryPhase::Decode)
+        );
+        assert_eq!(
+            next_telemetry_phase(MemoryPhase::Decode, Progress::Decoding),
+            None
+        );
+    }
+
+    #[test]
+    fn predicted_ceiling_uses_active_bytes_for_mlx_video_and_allocator_for_image_or_candle() {
+        let sample = PhaseMemorySample {
+            active_bytes: 10 * 1024 * MIB,
+            reclaimable_bytes: 20 * 1024 * MIB,
+            allocator_bytes: 30 * 1024 * MIB,
+        };
+        let obs = ObservedPhaseMemory {
+            conditioning: sample,
+            denoise: sample,
+            decode: sample,
+            overall: sample,
+        };
+
+        assert_eq!(
+            PredictedPeakBasis::for_route("mlx", Some(Modality::Video), 49),
+            PredictedPeakBasis::ResidentActive
+        );
+        assert_eq!(
+            PredictedPeakBasis::for_route("mlx", Some(Modality::Image), 1),
+            PredictedPeakBasis::AllocatorBound
+        );
+        assert_eq!(
+            PredictedPeakBasis::for_route("candle", Some(Modality::Video), 49),
+            PredictedPeakBasis::AllocatorBound
+        );
+
+        let mlx_video = obs.predicted_ceiling_json(PredictedPeakBasis::ResidentActive);
+        let allocator_bound = obs.predicted_ceiling_json(PredictedPeakBasis::AllocatorBound);
+        assert!(
+            mlx_video["overall"].as_u64().unwrap() < 12 * 1024 * MIB,
+            "MLX video ceiling must derive from 10 GiB active_bytes, got {}",
+            mlx_video["overall"]
+        );
+        assert!(
+            allocator_bound["overall"].as_u64().unwrap() > 30 * 1024 * MIB,
+            "image/Candle ceiling must derive from 30 GiB allocator_bytes, got {}",
+            allocator_bound["overall"]
+        );
+    }
+
+    #[test]
+    fn attested_strategy_uses_selection_aware_composition_and_fails_closed_on_mismatch() {
+        let mut contract = MemoryProviderContract::compatibility_default(
+            "mock_contract",
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        for cap in &mut contract.strategies {
+            cap.support = MemoryStrategySupport::Implemented;
+        }
+        // Exclude StagedResidency from BoundedDecode's default composition so only
+        // `stage_residency: Some(true)` engages it via `engaged_composition_for_selection`.
+        contract
+            .default_engagement_exclusions
+            .push(MemoryStrategyEngagementExclusion {
+                selection: MemoryStrategy::BoundedDecode,
+                excluded_rung: MemoryStrategy::StagedResidency,
+                evidence: "staged residency is opt-in beside bounded decode".to_owned(),
+            });
+
+        let selection = MemorySelection {
+            strategy: MemoryStrategy::BoundedDecode,
+            parameters: MemoryStrategyParameters {
+                stage_residency: Some(true),
+                ..Default::default()
+            },
+            tier: MemoryNumericTier {
+                precision: Precision::Bf16,
+                quant: None,
+                component_precision_floors: &[],
+            },
+        };
+        assert!(
+            !contract
+                .engaged_composition(MemoryStrategy::BoundedDecode)
+                .contains(&MemoryStrategy::StagedResidency),
+            "non-selection engaged_composition omits opt-in StagedResidency"
+        );
+        assert!(
+            contract
+                .engaged_composition_for_selection(&selection)
+                .contains(&MemoryStrategy::StagedResidency),
+            "engaged_composition_for_selection includes opt-in StagedResidency"
+        );
+
+        let matching_req = json!({
+            "planned": {
+                "strategy": {
+                    "rung": "bounded_decode",
+                    "engagedRungs": ["resident", "staged_residency", "bounded_decode"],
+                    "parameters": { "stageResidency": true }
+                }
+            }
+        });
+        let attested = attested_strategy(&matching_req, &selection, Some(&contract)).unwrap();
+        assert_eq!(
+            attested["engagedRungs"],
+            json!(["resident", "staged_residency", "bounded_decode"])
+        );
+
+        // Plan omitting staged_residency must fail closed.
+        let mismatched_req = json!({
+            "planned": {
+                "strategy": {
+                    "rung": "bounded_decode",
+                    "engagedRungs": ["resident", "bounded_decode"],
+                    "parameters": { "stageResidency": true }
+                }
+            }
+        });
+        let err = attested_strategy(&mismatched_req, &selection, Some(&contract)).unwrap_err();
+        assert!(err.contains("plan/provider strategy mismatch"), "{err}");
     }
 }

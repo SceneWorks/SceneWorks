@@ -210,6 +210,11 @@ fn resolved_candle_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
         plan.memory_evidence, expected_evidence,
         "evidence.json keys and payload must be preserved verbatim"
     );
+    assert_eq!(
+        plan.load_spec.resolved_route.as_deref(),
+        Some("krea_2_turbo"),
+        "resolved_route must always be populated even when model_id == route_id"
+    );
     assert_eq!(plan.load_spec.quantize, Some(Quant::Q4));
     assert_eq!(
         plan.load_spec.load_shape,

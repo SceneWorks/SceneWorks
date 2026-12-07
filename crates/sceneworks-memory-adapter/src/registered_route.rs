@@ -8,7 +8,7 @@
 //! `TransformRequest`, `AudioTransformRequest`, and `MemorySelection` is derived solely from
 //! registered route metadata and the request plan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gen_core::{
@@ -18,8 +18,9 @@ use gen_core::{
     LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
     MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext, MemorySelection,
     MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor, OffloadPolicy, Precision,
-    ProviderRegistry, Quant, RouteRecord, StepSupport, TargetSize, TransformDescriptor,
-    TransformRequest, TransformerComponent, VideoMode, WeightsSource,
+    ProviderRegistry, Quant, RouteMemoryDerivationMode, RouteRecord, RouteStagedResidencyMode,
+    StepSupport, TargetSize, TransformDescriptor, TransformRequest, TransformerComponent,
+    VideoMode, WeightsSource,
 };
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
@@ -282,6 +283,7 @@ pub struct PlannedTarget {
     pub geometry: PlannedGeometry,
     pub strategy_rung: MemoryStrategy,
     pub strategy_parameters: Map<String, Value>,
+    pub offload_policy_override: Option<OffloadPolicy>,
     pub load_shape: LoadShape,
     pub fixture: String,
     pub calibration_fingerprint: String,
@@ -414,6 +416,17 @@ impl ResolvedDispatch {
             | Self::UtilityUnsupported { .. } => None,
         }
     }
+
+    pub fn family(&self) -> Option<&str> {
+        match self {
+            Self::Generator { descriptor, .. } | Self::FeatureRoute { descriptor, .. } => {
+                Some(descriptor.family)
+            }
+            Self::Transform { descriptor, .. } => Some(descriptor.family),
+            Self::AudioTransform { descriptor, .. } => Some(descriptor.family),
+            Self::UtilityUnsupported { .. } => None,
+        }
+    }
 }
 
 /// Typed executable request synthesized from `PlannedTarget` + `RouteRecord` / descriptor metadata.
@@ -472,10 +485,12 @@ impl ResolvedRoutePlan<'_> {
             Some(SynthesizedRequest::Generation(req)) => count_request_references(req),
             _ => 0,
         };
-        let optimization_authority = if self.selection.strategy == MemoryStrategy::Resident {
+        let optimization_authority = if !self.selection.strategy.is_optimized() {
             MemoryOptimizationAuthority::Resident
-        } else {
+        } else if calibration.is_some() {
             MemoryOptimizationAuthority::Calibrated
+        } else {
+            MemoryOptimizationAuthority::Estimated
         };
         let reserved_headroom_bytes = DEFAULT_HEADROOM_BYTES.min(total_bytes / 4);
         let predicted_peak_bytes = total_bytes.saturating_sub(reserved_headroom_bytes).max(1);
@@ -542,13 +557,77 @@ pub fn parse_load_shape(load_shape: &str) -> Result<LoadShape, String> {
     }
 }
 
-pub fn offload_policy_for_strategy(strategy: MemoryStrategy) -> OffloadPolicy {
-    match strategy {
-        MemoryStrategy::Resident => OffloadPolicy::Resident,
-        MemoryStrategy::StagedResidency
-        | MemoryStrategy::BoundedDecode
-        | MemoryStrategy::BoundedAttention
-        | MemoryStrategy::BoundedTransformerResidency => OffloadPolicy::Sequential,
+pub fn parse_offload_policy(value: &str) -> Result<OffloadPolicy, String> {
+    match value {
+        "resident" => Ok(OffloadPolicy::Resident),
+        "sequential" => Ok(OffloadPolicy::Sequential),
+        other => Err(format!("unsupported offloadPolicy {other:?}")),
+    }
+}
+
+pub fn route_supports_sequential_offload(route: Option<&RouteRecord>) -> bool {
+    let Some(route) = route else {
+        return true;
+    };
+    if let Some(mem) = &route.structure.memory_contract {
+        if mem.resident_only {
+            return false;
+        }
+        return match mem.staged_residency {
+            RouteStagedResidencyMode::Unsupported
+            | RouteStagedResidencyMode::StructurallyNotApplicable(_) => false,
+            RouteStagedResidencyMode::FromResidencySurface
+            | RouteStagedResidencyMode::FromResidencySurfaceUnlessAdapters(_) => {
+                route.structure.residency.supports_sequential_offload
+                    || route
+                        .structure
+                        .residency
+                        .unconditionally_engages_staged_residency
+            }
+            RouteStagedResidencyMode::Unconditional
+            | RouteStagedResidencyMode::UnconditionalUnlessAdapters(_)
+            | RouteStagedResidencyMode::WhenSpecLoadShape(_)
+            | RouteStagedResidencyMode::WhenSequentialAndEagerWithControl => true,
+        };
+    }
+    if !route.structure.residency.lifetime_graph.is_empty() {
+        return route.structure.residency.supports_sequential_offload;
+    }
+    true
+}
+
+pub fn offload_policy_for_strategy(
+    strategy: MemoryStrategy,
+    stage_residency: Option<bool>,
+    offload_policy_override: Option<OffloadPolicy>,
+    route: Option<&RouteRecord>,
+) -> OffloadPolicy {
+    if let Some(explicit) = offload_policy_override {
+        return explicit;
+    }
+    let supports_sequential = route_supports_sequential_offload(route);
+    match stage_residency {
+        Some(false) => OffloadPolicy::Resident,
+        Some(true) => {
+            if supports_sequential {
+                OffloadPolicy::Sequential
+            } else {
+                OffloadPolicy::Resident
+            }
+        }
+        None => match strategy {
+            MemoryStrategy::Resident => OffloadPolicy::Resident,
+            MemoryStrategy::StagedResidency
+            | MemoryStrategy::BoundedDecode
+            | MemoryStrategy::BoundedAttention
+            | MemoryStrategy::BoundedTransformerResidency => {
+                if supports_sequential {
+                    OffloadPolicy::Sequential
+                } else {
+                    OffloadPolicy::Resident
+                }
+            }
+        },
     }
 }
 
@@ -623,6 +702,17 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
 
     let strategy_rung = crate::planned_memory_strategy(request, lane_label)?;
     let strategy_parameters = crate::strategy_parameters(request)?.clone();
+    let offload_policy_override = request
+        .pointer("/offloadPolicy")
+        .or_else(|| planned.pointer("/offloadPolicy"))
+        .or_else(|| strategy_parameters.get("offloadPolicy"))
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| "offloadPolicy must be a string".to_owned())
+                .and_then(parse_offload_policy)
+        })
+        .transpose()?;
     let load_shape = parse_load_shape(crate::planned_load_shape(request)?)?;
     let fixture = crate::planned_fixture(request)?.to_owned();
     let calibration_fingerprint = crate::planned_calibration_fingerprint(request)?.to_owned();
@@ -644,6 +734,7 @@ pub fn parse_planned_target(request: &Value, lane_label: &str) -> Result<Planned
         },
         strategy_rung,
         strategy_parameters,
+        offload_policy_override,
         load_shape,
         fixture,
         calibration_fingerprint,
@@ -657,7 +748,13 @@ pub fn resolve_planned_route<'a>(
     catalog: &CatalogRef<'a>,
     request: &Value,
 ) -> Result<ResolvedRoutePlan<'a>, String> {
-    resolve_planned_route_with_env(catalog, request, &|name| std::env::var(name).ok())
+    let keys: Vec<String> = std::env::vars().map(|(key, _)| key).collect();
+    resolve_planned_route_with_env_keys(
+        catalog,
+        request,
+        &|name| std::env::var(name).ok(),
+        Some(&keys),
+    )
 }
 
 /// Deterministic, env-injectable version of [`resolve_planned_route`] for weights-free unit tests.
@@ -665,6 +762,17 @@ pub fn resolve_planned_route_with_env<'a>(
     catalog: &CatalogRef<'a>,
     request: &Value,
     env: &dyn Fn(&str) -> Option<String>,
+) -> Result<ResolvedRoutePlan<'a>, String> {
+    resolve_planned_route_with_env_keys(catalog, request, env, None)
+}
+
+/// Env-injectable variant that also supplies known environment variable names for generic
+/// `SCENEWORKS_ADAPTER_COMPONENT_<NAME>` / `SCENEWORKS_<STEM>_COMPONENT_<NAME>` discovery.
+pub fn resolve_planned_route_with_env_keys<'a>(
+    catalog: &CatalogRef<'a>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    env_keys: Option<&[String]>,
 ) -> Result<ResolvedRoutePlan<'a>, String> {
     let target = parse_planned_target(request, catalog.backend)?;
     if let Some(planned_backend) = &target.backend {
@@ -712,11 +820,28 @@ pub fn resolve_planned_route_with_env<'a>(
         }
     }
 
-    let artifact = resolve_artifact_source(request, &target, catalog.backend, model_spec, env)?;
-    let load_spec = build_load_spec(&target, &dispatch, &artifact, precision, quant);
+    let artifact = resolve_artifact_source(
+        request,
+        &target,
+        catalog.backend,
+        model_spec,
+        route_record,
+        &dispatch,
+        env,
+        env_keys,
+    )?;
+    let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
+    let load_spec = build_load_spec(
+        &target,
+        route_record,
+        &dispatch,
+        &artifact,
+        &selection,
+        precision,
+        quant,
+    );
 
     let memory_contract = resolve_memory_contract(catalog, &dispatch, &load_spec)?;
-    let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
     let synthesized = match &dispatch {
         ResolvedDispatch::Generator { descriptor, .. }
         | ResolvedDispatch::FeatureRoute { descriptor, .. } => {
@@ -1011,23 +1136,60 @@ fn download_identity_from_spec(
     select(true).or_else(|| select(false))
 }
 
+fn env_stems(target: &PlannedTarget, route_family: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let mut explicit = Vec::new();
+    for raw in [&target.provider, &target.model_id] {
+        let stem = env_stem(raw);
+        if !stem.is_empty() && !explicit.contains(&stem) {
+            explicit.push(stem);
+        }
+    }
+    let mut all = explicit.clone();
+    if let Some(family) = route_family {
+        let stem = env_stem(family);
+        if !stem.is_empty() && !all.contains(&stem) {
+            all.push(stem);
+        }
+    }
+    (explicit, all)
+}
+
+fn path_to_weights_source(path: &str) -> WeightsSource {
+    let pb = PathBuf::from(path);
+    if pb.is_file() {
+        WeightsSource::File(pb)
+    } else {
+        WeightsSource::Dir(pb)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve_artifact_source(
     request: &Value,
     target: &PlannedTarget,
     backend: &str,
     model_spec: Option<&ModelSpec>,
+    route_record: Option<&RouteRecord>,
+    dispatch: &ResolvedDispatch,
     env: &dyn Fn(&str) -> Option<String>,
+    env_keys: Option<&[String]>,
 ) -> Result<ResolvedArtifactSource, String> {
-    let provider_stem = env_stem(&target.provider);
-    let model_stem = env_stem(&target.model_id);
+    let route_family = route_record.map(|r| r.family).or_else(|| dispatch.family());
+    let (explicit_stems, all_stems) = env_stems(target, route_family);
+
+    let env_for_stems = |stems: &[String], suffix: &str| -> Option<String> {
+        stems
+            .iter()
+            .find_map(|stem| env(&format!("SCENEWORKS_{stem}_{suffix}")))
+            .filter(|value| !value.trim().is_empty())
+    };
 
     let weights_file = first_nonempty([
         request_string(request, "/weightsFile"),
         request_string(request, "/artifact/file"),
         request_string(request, "/planned/artifact/file"),
         env("SCENEWORKS_ADAPTER_WEIGHTS_FILE"),
-        env(&format!("SCENEWORKS_{provider_stem}_FILE")),
-        env(&format!("SCENEWORKS_{model_stem}_FILE")),
+        env_for_stems(&all_stems, "FILE"),
     ]);
     let weights_dir = first_nonempty([
         request_string(request, "/weightsRoot"),
@@ -1035,8 +1197,7 @@ fn resolve_artifact_source(
         request_string(request, "/planned/artifact/root"),
         env("SCENEWORKS_ADAPTER_WEIGHTS_ROOT"),
         env("SCENEWORKS_WEIGHTS_ROOT"),
-        env(&format!("SCENEWORKS_{provider_stem}_ROOT")),
-        env(&format!("SCENEWORKS_{model_stem}_ROOT")),
+        env_for_stems(&all_stems, "ROOT"),
     ]);
 
     let weights = if let Some(file) = weights_file {
@@ -1055,8 +1216,7 @@ fn resolve_artifact_source(
         request_string(request, "/artifact/repository"),
         request_string(request, "/planned/artifact/repository"),
         env("SCENEWORKS_ADAPTER_REPOSITORY"),
-        env(&format!("SCENEWORKS_{provider_stem}_REPOSITORY")),
-        env(&format!("SCENEWORKS_{model_stem}_REPOSITORY")),
+        env_for_stems(&all_stems, "REPOSITORY"),
         spec_download.as_ref().map(|(repo, _)| repo.clone()),
     ])
     .unwrap_or_else(|| format!("local/{}", target.model_id));
@@ -1065,8 +1225,7 @@ fn resolve_artifact_source(
         request_string(request, "/artifact/resolvedRevision"),
         request_string(request, "/planned/artifact/resolvedRevision"),
         env("SCENEWORKS_ADAPTER_REVISION"),
-        env(&format!("SCENEWORKS_{provider_stem}_REVISION")),
-        env(&format!("SCENEWORKS_{model_stem}_REVISION")),
+        env_for_stems(&all_stems, "REVISION"),
         spec_download.map(|(_, rev)| rev),
     ])
     .unwrap_or_else(|| "0".repeat(40));
@@ -1075,7 +1234,7 @@ fn resolve_artifact_source(
         request_string(request, "/textEncoderRoot"),
         request_string(request, "/artifact/textEncoderRoot"),
         env("SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT"),
-        env(&format!("SCENEWORKS_{provider_stem}_TEXT_ENCODER_ROOT")),
+        env_for_stems(&all_stems, "TEXT_ENCODER_ROOT"),
     ])
     .map(|path| WeightsSource::Dir(PathBuf::from(path)));
 
@@ -1083,18 +1242,11 @@ fn resolve_artifact_source(
         request_string(request, "/controlPath"),
         request_string(request, "/artifact/controlPath"),
         env("SCENEWORKS_ADAPTER_CONTROL_PATH"),
-        env(&format!("SCENEWORKS_{provider_stem}_CONTROL_PATH")),
+        env_for_stems(&all_stems, "CONTROL_PATH"),
     ])
-    .map(|path| {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            WeightsSource::File(pb)
-        } else {
-            WeightsSource::Dir(pb)
-        }
-    });
+    .map(|path| path_to_weights_source(&path));
 
-    let mut components = Vec::new();
+    let mut components_map: BTreeMap<String, WeightsSource> = BTreeMap::new();
     if let Some(map) = request
         .get("components")
         .or_else(|| request.pointer("/artifact/components"))
@@ -1104,15 +1256,69 @@ fn resolve_artifact_source(
             let path = value
                 .as_str()
                 .ok_or_else(|| format!("components.{name} must be a path string"))?;
-            let pb = PathBuf::from(path);
-            let source = if pb.is_file() {
-                WeightsSource::File(pb)
-            } else {
-                WeightsSource::Dir(pb)
-            };
-            components.push((name.clone(), source));
+            components_map.insert(name.clone(), path_to_weights_source(path));
         }
     }
+
+    let required_components: &[&str] = dispatch
+        .model_descriptor()
+        .map_or(&[], |desc| desc.required_components);
+    let mut candidate_components: BTreeSet<String> = required_components
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    if let Some(keys) = env_keys {
+        for key in keys {
+            if let Some(suffix) = key.strip_prefix("SCENEWORKS_ADAPTER_COMPONENT_") {
+                if !suffix.is_empty() {
+                    candidate_components.insert(suffix.to_ascii_lowercase());
+                }
+            }
+            for stem in &explicit_stems {
+                let prefix = format!("SCENEWORKS_{stem}_COMPONENT_");
+                if let Some(suffix) = key.strip_prefix(&prefix) {
+                    if !suffix.is_empty() {
+                        candidate_components.insert(suffix.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    } else {
+        for standard in [
+            "text_encoder",
+            "vae",
+            "autoencoder",
+            "tokenizer",
+            "tokenizer_clip_l",
+            "tokenizer_clip_bigg",
+            "vae_fp16_fix",
+            "base_snapshot",
+            "upsampler",
+        ] {
+            candidate_components.insert(standard.to_owned());
+        }
+    }
+
+    for name in candidate_components {
+        if components_map.contains_key(&name) {
+            continue;
+        }
+        let comp_stem = env_stem(&name);
+        let is_required = required_components.contains(&name.as_str());
+        let search_stems = if is_required {
+            &all_stems
+        } else {
+            &explicit_stems
+        };
+        let resolved = first_nonempty([
+            env(&format!("SCENEWORKS_ADAPTER_COMPONENT_{comp_stem}")),
+            env_for_stems(search_stems, &format!("COMPONENT_{comp_stem}")),
+        ]);
+        if let Some(path) = resolved {
+            components_map.insert(name, path_to_weights_source(&path));
+        }
+    }
+    let components: Vec<(String, WeightsSource)> = components_map.into_iter().collect();
 
     let mut adapters = Vec::new();
     if let Some(items) = request
@@ -1148,21 +1354,24 @@ fn resolve_artifact_source(
 
 fn build_load_spec(
     target: &PlannedTarget,
+    route_record: Option<&RouteRecord>,
     dispatch: &ResolvedDispatch,
     artifact: &ResolvedArtifactSource,
+    selection: &MemorySelection,
     precision: Precision,
     quant: Option<Quant>,
 ) -> LoadSpec {
+    let offload_policy = offload_policy_for_strategy(
+        target.strategy_rung,
+        selection.parameters.stage_residency,
+        target.offload_policy_override,
+        route_record,
+    );
     let mut spec = LoadSpec::new(artifact.weights.clone())
-        .with_offload_policy(offload_policy_for_strategy(target.strategy_rung))
-        .with_load_shape(target.load_shape);
+        .with_offload_policy(offload_policy)
+        .with_load_shape(target.load_shape)
+        .with_resolved_route(target.model_id.clone());
     spec.precision = precision;
-    if let Some(quant) = quant {
-        spec = spec.with_quant(quant);
-    }
-    if target.model_id != dispatch.route_id() {
-        spec = spec.with_resolved_route(target.model_id.clone());
-    }
     if let Some(text_encoder) = &artifact.text_encoder {
         spec.text_encoder = Some(text_encoder.clone());
     }
@@ -1174,6 +1383,27 @@ fn build_load_spec(
     }
     for adapter in &artifact.adapters {
         spec.adapters.push(adapter.clone());
+    }
+    if let Some(quant) = quant {
+        let supports_load_quant = dispatch
+            .model_descriptor()
+            .is_some_and(|desc| desc.capabilities.supported_quants.contains(&quant));
+        if supports_load_quant {
+            let candidate = spec.clone().with_quant(quant);
+            let dir_rejects_quant = matches!(candidate.weights, WeightsSource::Dir(_))
+                && route_record.is_some_and(|route| {
+                    route.structure.memory_contract.is_some()
+                        && route
+                            .validate_memory_load(&candidate, RouteMemoryDerivationMode::Production)
+                            .is_err()
+                        && route
+                            .validate_memory_load(&spec, RouteMemoryDerivationMode::Production)
+                            .is_ok()
+                });
+            if !dir_rejects_quant {
+                spec = candidate;
+            }
+        }
     }
     spec
 }
@@ -1725,14 +1955,43 @@ fn build_transform_request(
         ));
     }
     let (seed, steps) = parse_fixture_seed_and_steps(&target.fixture);
-    let scale = crate::IRIS_RESTORE_CAPTURE_SCALE.max(1);
-    let in_w = (target.geometry.width / scale).max(16);
-    let in_h = (target.geometry.height / scale).max(16);
+    let caps = &descriptor.capabilities;
+    let (image, target_size) = if caps.scale {
+        let mut scale = if caps.default_scale.is_finite() && caps.default_scale > 0.0 {
+            caps.default_scale
+        } else {
+            1.0
+        };
+        if caps.max_scale.is_finite() && caps.max_scale > 0.0 {
+            scale = scale.min(caps.max_scale);
+        }
+        let in_w = ((target.geometry.width as f32 / scale).round() as u32).max(16);
+        let in_h = ((target.geometry.height as f32 / scale).round() as u32).max(16);
+        (synthetic_image(in_w, in_h), TargetSize::Scale(scale))
+    } else if caps.resolution {
+        (
+            synthetic_image(target.geometry.width, target.geometry.height),
+            TargetSize::Resolution {
+                width: target.geometry.width,
+                height: target.geometry.height,
+            },
+        )
+    } else if caps.min_edge {
+        (
+            synthetic_image(target.geometry.width, target.geometry.height),
+            TargetSize::MinEdge(target.geometry.width.min(target.geometry.height)),
+        )
+    } else {
+        (
+            synthetic_image(target.geometry.width, target.geometry.height),
+            TargetSize::ModelDefault,
+        )
+    };
     Ok(TransformRequest {
-        image: synthetic_image(in_w, in_h),
-        target: TargetSize::Scale(scale as f32),
-        seed: Some(seed),
-        steps,
+        image,
+        target: target_size,
+        seed: caps.is_diffusion.then_some(seed),
+        steps: caps.is_diffusion.then_some(steps).flatten(),
         input_sizing: InputSizing::Original,
         ..Default::default()
     })
@@ -1789,4 +2048,819 @@ fn count_request_references(req: &GenerationRequest) -> u32 {
         });
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generic_runner::batch_load_spec_for_plans;
+    use gen_core::{
+        Capabilities, Generator, MemoryBackendRealization, MemoryCalibrationIdentity,
+        MemoryProviderContract, MemorySafetyDecision, MemoryStrategySupport,
+        ProviderRegistryBuilder, ResidentRequestMemory, RouteAttentionMemorySpec, RouteBindings,
+        RouteBlockStackMemorySpec, RouteCalibrationSource, RouteCalibrationSpec,
+        RouteCodecMemorySpec, RouteControlOverlayRule, RouteDefaults, RouteFormulaEnvelopeMode,
+        RouteMemoryArchitectureSpec, RouteMemoryBackendSpec, RouteMemoryContractSpec,
+        RouteMemoryFormulaSpec, RouteMemoryLoadRules, RouteMemorySurfaceUniverse,
+        RouteOverlayDirRule, RouteStructure, RouteSynchronizedPhaseRelease, SeedAndBatchSemantics,
+        TransformCapabilities,
+    };
+
+    fn dummy_load(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+        Err(gen_core::Error::Unsupported(
+            "weights-free unit test".into(),
+        ))
+    }
+
+    fn base_memory_contract_spec(
+        resident_only: bool,
+        staged_residency: RouteStagedResidencyMode,
+    ) -> RouteMemoryContractSpec {
+        RouteMemoryContractSpec {
+            resident_only,
+            surface_universe: RouteMemorySurfaceUniverse::Bf16Only,
+            backend: RouteMemoryBackendSpec::MLX_STANDARD,
+            staged_residency,
+            synchronized_phase_release: RouteSynchronizedPhaseRelease::WhenStagedImplemented,
+            codec: RouteCodecMemorySpec::Missing,
+            pid_decode: None,
+            attention: RouteAttentionMemorySpec::Missing,
+            block_stack: RouteBlockStackMemorySpec::Unsupported,
+            additional_prerequisites: &[],
+            default_engagement_exclusions: &[],
+            resident_request_memory: ResidentRequestMemory::PreserveLoadDefaults,
+            formula: RouteMemoryFormulaSpec {
+                mode: RouteFormulaEnvelopeMode::PhaseWhenEmptyComponentWhenNonEmpty,
+                base_variables: &[],
+                include_attention_chunk_when_implemented: false,
+                include_transformer_window_when_implemented: false,
+                include_overlay_when_resident_overlay_present: false,
+                static_resident_components: &[],
+                include_decode_tile_when_implemented: false,
+                formula_phases_override: None,
+            },
+            calibration: RouteCalibrationSpec {
+                weights_free: RouteCalibrationSource::None,
+                production_default: RouteCalibrationSource::None,
+                route_aliases: &[],
+            },
+            architecture: RouteMemoryArchitectureSpec::SnapshotGated,
+            phase_facts: None,
+            load_rules: RouteMemoryLoadRules {
+                require_dir_in_weights_free: false,
+                require_dir_in_production: false,
+                required_precision: None,
+                validate_supported_quants_from_weight_plan: false,
+                allow_adapters: true,
+                allow_control: RouteControlOverlayRule::AllowOptional,
+                allow_extra_controls: true,
+                allow_ip_adapter: RouteOverlayDirRule::AllowAny,
+                allow_pid_when_clean_base: true,
+                allow_identity: true,
+                allow_external_text_encoder: true,
+                allow_named_components: true,
+            },
+            pinned_load_shape: None,
+            lifecycle_phases_override: Some(&[
+                gen_core::MemoryPhase::Conditioning,
+                gen_core::MemoryPhase::Denoise,
+                gen_core::MemoryPhase::Decode,
+            ]),
+        }
+    }
+
+    fn test_plan_request(
+        model_id: &str,
+        provider: &str,
+        tier: &str,
+        rung: &str,
+        parameters: Value,
+    ) -> Value {
+        json!({
+            "action": "run",
+            "hardware": { "probe": "unit", "memoryBytes": 64_u64 * 1024 * 1024 * 1024 },
+            "planned": {
+                "backend": "mlx",
+                "loadShape": "eager_materialization",
+                "fixture": format!("{provider}-{tier}-seed16402-step2"),
+                "calibrationFingerprint": "unit-fp-v1",
+                "target": {
+                    "modelId": model_id,
+                    "provider": provider,
+                    "tier": tier,
+                    "mode": "text_to_image",
+                    "overlay": "none",
+                    "geometry": { "width": 512, "height": 512, "batch": 1, "frames": 1 }
+                },
+                "strategy": {
+                    "rung": rung,
+                    "engagedRungs": [rung],
+                    "parameters": parameters
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn build_load_spec_always_sets_resolved_route_and_respects_quant_and_dir_validation() {
+        fn prepacked_dir_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "prepacked_dir_route",
+                family: "prepacked_fam",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    supported_quants: &[Quant::Q4, Quant::Q8],
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn dense_only_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "dense_only_route",
+                family: "dense_fam",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    supported_quants: &[],
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn reject_dir_quant(_id: &str, spec: &LoadSpec) -> gen_core::Result<()> {
+            if matches!(spec.weights, WeightsSource::Dir(_)) && spec.quantize.is_some() {
+                return Err(gen_core::Error::Unsupported(
+                    "directory turnkey carries pre-packed weights; quantize must be None".into(),
+                ));
+            }
+            Ok(())
+        }
+
+        let mut prepacked_structure = RouteStructure {
+            memory_contract: Some(base_memory_contract_spec(
+                false,
+                RouteStagedResidencyMode::Unconditional,
+            )),
+            ..Default::default()
+        };
+        prepacked_structure.weight_plan.supported_quants = &[Quant::Q4, Quant::Q8];
+        let mut prepacked_route = RouteRecord {
+            route_id: "prepacked_dir_route",
+            family: "prepacked_fam",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: prepacked_structure,
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(prepacked_dir_desc, dummy_load),
+        };
+        prepacked_route.bindings.memory.load_validation = Some(reject_dir_quant);
+
+        let dense_route = RouteRecord {
+            route_id: "dense_only_route",
+            family: "dense_fam",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(dense_only_desc, dummy_load),
+        };
+
+        let media = ProviderRegistryBuilder::new()
+            .register_route(prepacked_route)
+            .register_route(dense_route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        // 1. Even when model_id == route_id, resolved_route MUST be Some(model_id).
+        //    And when Dir mode rejects LoadSpec.quantize, spec.quantize falls back to None while
+        //    MemorySelection.tier.quant keeps Some(Quant::Q4).
+        let dir_req = test_plan_request(
+            "prepacked_dir_route",
+            "prepacked_dir_route",
+            "q4",
+            "resident",
+            json!({}),
+        );
+        let dir_plan = resolve_planned_route_with_env(&catalog, &dir_req, &|_| None).unwrap();
+        assert_eq!(
+            dir_plan.load_spec.resolved_route.as_deref(),
+            Some("prepacked_dir_route"),
+            "resolved_route must always be set even when model_id == route_id"
+        );
+        assert_eq!(
+            dir_plan.load_spec.quantize, None,
+            "directory-mode load_validation rejection must fall back to LoadSpec.quantize = None"
+        );
+        assert_eq!(
+            dir_plan.selection.tier.quant,
+            Some(Quant::Q4),
+            "MemorySelection.tier.quant must retain Some(Quant::Q4)"
+        );
+
+        // 2. Same route loaded from WeightsSource::File keeps LoadSpec.quantize = Some(Quant::Q4).
+        let mut file_req = dir_req.clone();
+        file_req["weightsFile"] = json!("/tmp/mock.safetensors");
+        let file_plan = resolve_planned_route_with_env(&catalog, &file_req, &|_| None).unwrap();
+        assert_eq!(file_plan.load_spec.quantize, Some(Quant::Q4));
+
+        // 3. Route without Quant::Q4 in capabilities.supported_quants leaves LoadSpec.quantize = None.
+        let dense_req = test_plan_request(
+            "dense_only_route",
+            "dense_only_route",
+            "q4",
+            "resident",
+            json!({}),
+        );
+        let dense_plan = resolve_planned_route_with_env(&catalog, &dense_req, &|_| None).unwrap();
+        assert_eq!(
+            dense_plan.load_spec.resolved_route.as_deref(),
+            Some("dense_only_route")
+        );
+        assert_eq!(dense_plan.load_spec.quantize, None);
+        assert_eq!(dense_plan.selection.tier.quant, Some(Quant::Q4));
+    }
+
+    #[test]
+    fn offload_policy_respects_stage_residency_override_route_contract_and_batch_mode() {
+        fn resident_only_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "resident_only_route",
+                family: "res_fam",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn staged_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "staged_capable_route",
+                family: "staged_fam",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+
+        let resident_only_route = RouteRecord {
+            route_id: "resident_only_route",
+            family: "res_fam",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure {
+                memory_contract: Some(base_memory_contract_spec(
+                    true,
+                    RouteStagedResidencyMode::Unsupported,
+                )),
+                ..Default::default()
+            },
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(resident_only_desc, dummy_load),
+        };
+        let staged_route = RouteRecord {
+            route_id: "staged_capable_route",
+            family: "staged_fam",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure {
+                memory_contract: Some(base_memory_contract_spec(
+                    false,
+                    RouteStagedResidencyMode::Unconditional,
+                )),
+                ..Default::default()
+            },
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(staged_desc, dummy_load),
+        };
+
+        // Direct unit checks of offload_policy_for_strategy.
+        assert_eq!(
+            offload_policy_for_strategy(
+                MemoryStrategy::BoundedDecode,
+                Some(false),
+                None,
+                Some(&staged_route)
+            ),
+            OffloadPolicy::Resident,
+            "explicit stageResidency: false must keep Resident"
+        );
+        assert_eq!(
+            offload_policy_for_strategy(
+                MemoryStrategy::Resident,
+                Some(true),
+                None,
+                Some(&staged_route)
+            ),
+            OffloadPolicy::Sequential,
+            "explicit stageResidency: true must select Sequential on staged-capable route"
+        );
+        assert_eq!(
+            offload_policy_for_strategy(
+                MemoryStrategy::StagedResidency,
+                None,
+                None,
+                Some(&resident_only_route)
+            ),
+            OffloadPolicy::Resident,
+            "resident_only routes must never be forced to Sequential"
+        );
+        assert_eq!(
+            offload_policy_for_strategy(
+                MemoryStrategy::BoundedDecode,
+                Some(true),
+                Some(OffloadPolicy::Resident),
+                Some(&staged_route)
+            ),
+            OffloadPolicy::Resident,
+            "explicit offloadPolicy override takes precedence"
+        );
+
+        let media = ProviderRegistryBuilder::new()
+            .register_route(resident_only_route)
+            .register_route(staged_route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        // Explicit offloadPolicy in request overrides strategy default.
+        let mut override_req = test_plan_request(
+            "staged_capable_route",
+            "staged_capable_route",
+            "bf16",
+            "staged_residency",
+            json!({}),
+        );
+        override_req["offloadPolicy"] = json!("resident");
+        let override_plan =
+            resolve_planned_route_with_env(&catalog, &override_req, &|_| None).unwrap();
+        assert_eq!(
+            override_plan.load_spec.offload_policy,
+            OffloadPolicy::Resident
+        );
+
+        // Batch load spec selects Sequential for staged-capable route even though rung 0 is Resident.
+        let rungs = ["resident", "staged_residency", "bounded_decode"];
+        let staged_plans: Vec<_> = rungs
+            .iter()
+            .map(|rung| {
+                let req = test_plan_request(
+                    "staged_capable_route",
+                    "staged_capable_route",
+                    "bf16",
+                    rung,
+                    json!({}),
+                );
+                resolve_planned_route_with_env(&catalog, &req, &|_| None).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            staged_plans[0].load_spec.offload_policy,
+            OffloadPolicy::Resident
+        );
+        assert_eq!(
+            batch_load_spec_for_plans(&staged_plans).offload_policy,
+            OffloadPolicy::Sequential
+        );
+
+        // Batch load spec stays Resident for resident_only route.
+        let resident_plans: Vec<_> = rungs
+            .iter()
+            .map(|rung| {
+                let req = test_plan_request(
+                    "resident_only_route",
+                    "resident_only_route",
+                    "bf16",
+                    rung,
+                    json!({}),
+                );
+                resolve_planned_route_with_env(&catalog, &req, &|_| None).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            batch_load_spec_for_plans(&resident_plans).offload_policy,
+            OffloadPolicy::Resident
+        );
+    }
+
+    #[test]
+    fn memory_run_context_uses_estimated_authority_when_optimized_and_uncalibrated() {
+        fn uncal_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "uncalibrated_route",
+                family: "uncal_fam",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        let route = RouteRecord {
+            route_id: "uncalibrated_route",
+            family: "uncal_fam",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(uncal_desc, dummy_load),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        let mut uncal_contract = MemoryProviderContract::compatibility_default(
+            "uncalibrated_route",
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        for cap in &mut uncal_contract.strategies {
+            cap.support = MemoryStrategySupport::Implemented;
+        }
+        assert!(uncal_contract.calibration.is_none());
+
+        // 1. Optimized + uncalibrated => Estimated authority, which passes gen-core safety check!
+        let opt_req = test_plan_request(
+            "uncalibrated_route",
+            "uncalibrated_route",
+            "bf16",
+            "staged_residency",
+            json!({}),
+        );
+        let opt_plan = resolve_planned_route_with_env(&catalog, &opt_req, &|_| None).unwrap();
+        let ctx_uncal = opt_plan.build_memory_run_context(
+            32 * 1024 * 1024 * 1024,
+            MemoryCacheState::Cold,
+            Some(&uncal_contract),
+        );
+        assert_eq!(
+            ctx_uncal.optimization_authority,
+            MemoryOptimizationAuthority::Estimated
+        );
+        assert_eq!(
+            gen_core::default_memory_strategy_safety_check(&uncal_contract, &ctx_uncal),
+            MemorySafetyDecision::Accept
+        );
+
+        // 2. Optimized + calibrated => Calibrated authority.
+        let mut cal_contract = uncal_contract.clone();
+        cal_contract.calibration = Some(MemoryCalibrationIdentity::new(
+            "unit-fp-v1",
+            LoadShape::EagerMaterialization,
+        ));
+        let ctx_cal = opt_plan.build_memory_run_context(
+            32 * 1024 * 1024 * 1024,
+            MemoryCacheState::Cold,
+            Some(&cal_contract),
+        );
+        assert_eq!(
+            ctx_cal.optimization_authority,
+            MemoryOptimizationAuthority::Calibrated
+        );
+
+        // 3. Resident + uncalibrated => Resident authority.
+        let res_req = test_plan_request(
+            "uncalibrated_route",
+            "uncalibrated_route",
+            "bf16",
+            "resident",
+            json!({}),
+        );
+        let res_plan = resolve_planned_route_with_env(&catalog, &res_req, &|_| None).unwrap();
+        let ctx_res = res_plan.build_memory_run_context(
+            32 * 1024 * 1024 * 1024,
+            MemoryCacheState::Cold,
+            Some(&uncal_contract),
+        );
+        assert_eq!(
+            ctx_res.optimization_authority,
+            MemoryOptimizationAuthority::Resident
+        );
+    }
+
+    #[test]
+    fn transform_request_derives_scale_from_capabilities_and_preserves_when_non_scaling() {
+        fn make_tx_target(width: u32, height: u32) -> PlannedTarget {
+            PlannedTarget {
+                model_id: "tx".to_owned(),
+                provider: "tx".to_owned(),
+                tier: "bf16".to_owned(),
+                mode: "upscale".to_owned(),
+                overlay: "none".to_owned(),
+                geometry: PlannedGeometry {
+                    width,
+                    height,
+                    batch: 1,
+                    frames: 1,
+                    fps: None,
+                    duration_secs: None,
+                },
+                strategy_rung: MemoryStrategy::Resident,
+                strategy_parameters: Map::new(),
+                offload_policy_override: None,
+                load_shape: LoadShape::EagerMaterialization,
+                fixture: "tx-bf16-seed42-step4".to_owned(),
+                calibration_fingerprint: "fp".to_owned(),
+                backend: Some("mlx".to_owned()),
+            }
+        }
+
+        // 1. Scaling transform uses default_scale clamped by max_scale.
+        let desc_2x = TransformDescriptor {
+            id: "esrgan_x2",
+            family: "esrgan",
+            backend: "mlx",
+            capabilities: TransformCapabilities {
+                scale: true,
+                default_scale: 2.0,
+                max_scale: 2.0,
+                is_diffusion: false,
+                ..Default::default()
+            },
+        };
+        let req_2x = build_transform_request(&make_tx_target(512, 512), &desc_2x).unwrap();
+        assert_eq!(req_2x.target, TargetSize::Scale(2.0));
+        assert_eq!((req_2x.image.width, req_2x.image.height), (256, 256));
+        assert_eq!(req_2x.seed, None);
+
+        // 2. default_scale exceeding max_scale is clamped to max_scale.
+        let desc_clamped = TransformDescriptor {
+            id: "clamped_x4",
+            family: "esrgan",
+            backend: "mlx",
+            capabilities: TransformCapabilities {
+                scale: true,
+                default_scale: 8.0,
+                max_scale: 4.0,
+                is_diffusion: true,
+                ..Default::default()
+            },
+        };
+        let req_clamped =
+            build_transform_request(&make_tx_target(512, 512), &desc_clamped).unwrap();
+        assert_eq!(req_clamped.target, TargetSize::Scale(4.0));
+        assert_eq!(
+            (req_clamped.image.width, req_clamped.image.height),
+            (128, 128)
+        );
+        assert_eq!(req_clamped.seed, Some(42));
+        assert_eq!(req_clamped.steps, Some(4));
+
+        // 3. Non-scaling transform preserves (width, height).
+        let desc_preserve = TransformDescriptor {
+            id: "face_restore",
+            family: "restore",
+            backend: "mlx",
+            capabilities: TransformCapabilities {
+                scale: false,
+                resolution: true,
+                ..Default::default()
+            },
+        };
+        let req_preserve =
+            build_transform_request(&make_tx_target(512, 384), &desc_preserve).unwrap();
+        assert_eq!(
+            req_preserve.target,
+            TargetSize::Resolution {
+                width: 512,
+                height: 384
+            }
+        );
+        assert_eq!(
+            (req_preserve.image.width, req_preserve.image.height),
+            (512, 384)
+        );
+
+        // 4. Non-scaling transform without resolution/min_edge uses ModelDefault at (width, height).
+        let desc_default = TransformDescriptor {
+            id: "color_fix",
+            family: "restore",
+            backend: "mlx",
+            capabilities: TransformCapabilities {
+                scale: false,
+                resolution: false,
+                min_edge: false,
+                ..Default::default()
+            },
+        };
+        let req_default =
+            build_transform_request(&make_tx_target(512, 384), &desc_default).unwrap();
+        assert_eq!(req_default.target, TargetSize::ModelDefault);
+        assert_eq!(
+            (req_default.image.width, req_default.image.height),
+            (512, 384)
+        );
+    }
+
+    #[test]
+    fn resolve_artifact_source_reads_generic_stem_and_component_env_vars() {
+        fn multi_comp_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "my_custom_route",
+                family: "custom_fam",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &["text_encoder", "vae"],
+                control_kinds: None,
+            }
+        }
+        let mut custom_structure = RouteStructure::default();
+        custom_structure.weight_plan.required_components = &["text_encoder", "vae"];
+        let route = RouteRecord {
+            route_id: "my_custom_route",
+            family: "custom_fam",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: custom_structure,
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(multi_comp_desc, dummy_load),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        let req = test_plan_request(
+            "my_custom_model",
+            "my_custom_route",
+            "bf16",
+            "resident",
+            json!({}),
+        );
+        let env_map: BTreeMap<&str, &str> = BTreeMap::from([
+            ("SCENEWORKS_CUSTOM_FAM_ROOT", "/weights/family-fallback"),
+            (
+                "SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER",
+                "/weights/adapter-te",
+            ),
+            (
+                "SCENEWORKS_MY_CUSTOM_ROUTE_COMPONENT_TEXT_ENCODER",
+                "/weights/route-te-shadowed",
+            ),
+            (
+                "SCENEWORKS_MY_CUSTOM_ROUTE_COMPONENT_VAE",
+                "/weights/route-vae",
+            ),
+            (
+                "SCENEWORKS_MY_CUSTOM_MODEL_COMPONENT_AUX_NET",
+                "/weights/model-aux",
+            ),
+        ]);
+        let keys: Vec<String> = env_map.keys().map(|k| (*k).to_owned()).collect();
+        let plan = resolve_planned_route_with_env_keys(
+            &catalog,
+            &req,
+            &|name| env_map.get(name).map(|v| (*v).to_owned()),
+            Some(&keys),
+        )
+        .unwrap();
+
+        assert_eq!(
+            plan.load_spec.weights,
+            WeightsSource::Dir(PathBuf::from("/weights/family-fallback"))
+        );
+        assert_eq!(
+            plan.load_spec.components.get("text_encoder"),
+            Some(&WeightsSource::Dir(PathBuf::from("/weights/adapter-te"))),
+            "SCENEWORKS_ADAPTER_COMPONENT_<NAME> takes precedence over stem env"
+        );
+        assert_eq!(
+            plan.load_spec.components.get("vae"),
+            Some(&WeightsSource::Dir(PathBuf::from("/weights/route-vae")))
+        );
+        assert_eq!(
+            plan.load_spec.components.get("aux_net"),
+            Some(&WeightsSource::Dir(PathBuf::from("/weights/model-aux")))
+        );
+
+        // Request components override env vars.
+        let mut req_override = req.clone();
+        req_override["components"] = json!({ "vae": "/weights/request-vae" });
+        let plan_override = resolve_planned_route_with_env_keys(
+            &catalog,
+            &req_override,
+            &|name| env_map.get(name).map(|v| (*v).to_owned()),
+            Some(&keys),
+        )
+        .unwrap();
+        assert_eq!(
+            plan_override.load_spec.components.get("vae"),
+            Some(&WeightsSource::Dir(PathBuf::from("/weights/request-vae")))
+        );
+    }
 }
