@@ -2172,9 +2172,10 @@ async fn ltx_prepared_bundle_delete_detaches_the_item_and_removes_its_file() {
     let (status, _, _) = request_raw(app.clone(), "GET", &bundle_file, Body::empty(), &[]).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Removing again is a no-op; an unknown item is not found.
-    let (status, _) = request(app.clone(), "DELETE", &endpoint, Value::Null).await;
+    // Removing again is a no-op (no version bump); an unknown item is not found.
+    let (status, again) = request(app.clone(), "DELETE", &endpoint, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["version"], removed["version"], "{again}");
     let (status, _) = request(
         app,
         "DELETE",
