@@ -108,6 +108,7 @@ pub mod safetensors;
 pub mod session_log;
 pub mod sga_capabilities;
 pub mod slug;
+pub mod step_cache;
 pub mod store_util;
 pub mod style_composer;
 pub mod supra2;

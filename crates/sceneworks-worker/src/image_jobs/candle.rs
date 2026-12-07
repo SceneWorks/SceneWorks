@@ -3276,6 +3276,7 @@ async fn generate_candle_registry_stream_using(
                         let pag_report = std::cell::RefCell::new(None);
                         let nag_report = std::cell::RefCell::new(None);
                         let low_res_start_report = std::cell::RefCell::new(None);
+                        let step_cache_report = std::cell::RefCell::new(None);
                         let images = render_on_surface(
                             generator,
                             "",
@@ -3313,6 +3314,7 @@ async fn generate_candle_registry_stream_using(
                                 pag_report: Some(&pag_report),
                                 nag_report: Some(&nag_report),
                                 low_res_start_report: Some(&low_res_start_report),
+                                step_cache_report: Some(&step_cache_report),
                                 source_image: None,
                                 ref_mods: None,
                                 prompt_batch: Some(batch),
@@ -3350,6 +3352,10 @@ async fn generate_candle_registry_stream_using(
                             &mut facts,
                             low_res_start_report.take().as_ref(),
                         );
+                        lane_controls::record_step_cache_execution_report(
+                            &mut facts,
+                            step_cache_report.take().as_ref(),
+                        );
                         lane_controls::record_chained_denoise_passes_receipt(
                             &mut facts,
                             lane_controls.chained_denoise_passes.as_ref(),
@@ -3381,6 +3387,7 @@ async fn generate_candle_registry_stream_using(
                     let pag_report = std::cell::RefCell::new(None);
                     let nag_report = std::cell::RefCell::new(None);
                     let low_res_start_report = std::cell::RefCell::new(None);
+                    let step_cache_report = std::cell::RefCell::new(None);
                     let render = |seed: i64, on_progress: &mut dyn FnMut(Progress)| {
                         let surface = LaneRgbaSurface {
                             multi_reference_alpha: &edit_ref_alpha,
@@ -3395,6 +3402,7 @@ async fn generate_candle_registry_stream_using(
                             pag_report: Some(&pag_report),
                             nag_report: Some(&nag_report),
                             low_res_start_report: Some(&low_res_start_report),
+                            step_cache_report: Some(&step_cache_report),
                             source_image: flux_source_image.as_ref(),
                             ref_mods: ref_mods.as_ref(),
                             prompt_batch: None,
@@ -3544,6 +3552,10 @@ async fn generate_candle_registry_stream_using(
                     lane_controls::record_low_res_start_execution_report(
                         &mut facts,
                         low_res_start_report.take().as_ref(),
+                    );
+                    lane_controls::record_step_cache_execution_report(
+                        &mut facts,
+                        step_cache_report.take().as_ref(),
                     );
                     lane_controls::record_chained_denoise_passes_receipt(
                         &mut facts,

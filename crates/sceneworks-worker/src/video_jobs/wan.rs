@@ -1623,6 +1623,9 @@ pub(super) struct VideoGenInput {
     /// fold-in + the SVD/LTX sampler-only outliers, until candle adoption) leaves these `None`.
     pub(super) sampler: Option<String>,
     pub(super) scheduler: Option<String>,
+    /// Explicit user opt-in diffusion step caching (`advanced.stepCache`, SW-7444 / OPT-17).
+    /// Default is `None`; never auto-enabled by admission or memory strategy.
+    pub(super) step_cache: Option<gen_core::StepCacheConfig>,
     pub(super) seed: u64,
     /// Per-request control-clip conditioning scale (Wan-VACE `conditioning_scale`, sc-3441 /
     /// sc-3521); `None` ⇒ the engine default (1.0). Unused by the non-control paths.
@@ -1753,6 +1756,7 @@ impl Default for VideoGenInput {
             scheduler_shift: None,
             sampler: None,
             scheduler: None,
+            step_cache: None,
             seed: 0,
             control_scale: None,
             video_mode: None,
@@ -2517,6 +2521,7 @@ pub(super) fn take_video_request(
         enhance_temperature: input.enhance_temperature,
         #[cfg(test)]
         memory: input.memory,
+        step_cache: input.step_cache,
         cancel: cancel.clone(),
         ..Default::default()
     };
@@ -2663,6 +2668,7 @@ fn run_prepared_video_generation_with_receipts(
         .filter(|report| report.requested)
         .map(|report| report.outcome_json());
     let adapter_apply_reports = completed.generation.adapter_apply_reports;
+    let step_cache = completed.generation.step_cache;
     let output = completed
         .generation
         .output
@@ -2685,6 +2691,7 @@ fn run_prepared_video_generation_with_receipts(
             }),
             adapter_apply_reports,
             veda_execution,
+            step_cache,
             execution_report: Some(completed.execution),
             memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
                 strategy: ctx.selection.strategy,
@@ -3251,6 +3258,13 @@ pub(super) async fn generate_video_using(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    // SW-7444 (OPT-17): explicit user opt-in diffusion step caching. Default is `None`;
+    // admission and memory strategy below MUST NEVER set or modify `input.step_cache`.
+    if input.step_cache.is_none() {
+        input.step_cache = options
+            .resolved_step_cache(&admission_model_id, &manifest_entry)
+            .map_err(WorkerError::InvalidPayload)?;
+    }
     let admission_manifest_entry = manifest_entry.clone();
     let admission_model_family =
         super::resolve_catalog_video_family(&admission_model_id, &admission_manifest_entry);

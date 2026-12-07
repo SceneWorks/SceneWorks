@@ -672,6 +672,7 @@ pub(super) fn explicit_sampling_request(request: &ImageRequest) -> gen_core::Gen
         ..Default::default()
     };
     req.features.pag = request.resolved_pag().ok().flatten();
+    req.step_cache = request.resolved_step_cache().ok().flatten();
     if let Some(bound) = request
         .resolved_advanced
         .as_ref()

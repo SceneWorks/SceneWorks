@@ -545,6 +545,10 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
                                 serde_json::to_value(completed.execution)
                                     .map_err(WorkerError::Json)?,
                             );
+                            super::lane_controls::record_step_cache_execution_report(
+                                &mut facts,
+                                completed.generation.step_cache.as_ref(),
+                            );
                             let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts {
                                 index,
                                 facts,

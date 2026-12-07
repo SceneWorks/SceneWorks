@@ -1425,6 +1425,8 @@ fn portable_owner_module(file: &str) -> bool {
             | "crates/sceneworks-options/src/low_res_start.rs"
             // SW-6132: the shared `advanced.lossyAttention` shape/model rule and its routing probe.
             | "crates/sceneworks-options/src/lossy_attention.rs"
+            // SW-7444: the shared `advanced.stepCache` opt-in shape and route validation rule.
+            | "crates/sceneworks-options/src/step_cache.rs"
             | "crates/sceneworks-options/src/moss_advanced.rs"
             | "crates/sceneworks-options/src/moss_validation.rs"
             | "crates/sceneworks-options/src/nag.rs"

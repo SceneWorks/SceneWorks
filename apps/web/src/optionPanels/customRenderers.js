@@ -31,6 +31,7 @@ export const COMPOSITE_CUSTOM_RENDERERS = Object.freeze([
   "lowResStart",
   "nag",
   "pag",
+  "stepCache",
 ]);
 
 export const ENUMERATED_CUSTOM_RENDERERS = Object.freeze(

@@ -2554,6 +2554,15 @@ fn attach_render_reports_to_share(
             report,
         );
     }
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY))
+        .and_then(sceneworks_core::options::step_cache::sanitize_share_step_cache_report)
+    {
+        share.advanced.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            report,
+        );
+    }
     if let Some(low_res) = raw_settings
         .and_then(|raw| {
             raw.get(sceneworks_core::options::image_sampling_controls::LOW_RES_START_KEY)
@@ -3881,7 +3890,29 @@ pub(crate) fn streaming_result(plan: &ImagePlan, asset_writes: &[Value]) -> Json
             Value::Array(prefix_kv_cache),
         );
     }
+    let step_cache = job_step_cache_records(asset_writes);
+    if !step_cache.is_empty() {
+        result.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            Value::Array(step_cache),
+        );
+    }
     result
+}
+
+fn job_step_cache_records(asset_writes: &[Value]) -> Vec<Value> {
+    asset_writes
+        .iter()
+        .filter_map(|write| {
+            write
+                .get("rawAdapterSettings")
+                .and_then(|settings| {
+                    settings.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY)
+                })
+                .filter(|record| record.is_object())
+                .cloned()
+        })
+        .collect()
 }
 
 /// The job result's prefix-KV-cache summary (epic 25899): each written image's
@@ -3952,6 +3983,8 @@ fn stub_raw_settings(request: &ImageRequest) -> JsonObject {
     // Worker-owned (epic 25899): the stub renders no prefix cache, so a replayed record must not
     // reach the asset or the job result's `prefixKvCache` summary.
     raw.remove(PREFIX_KV_CACHE_RESULT_KEY);
+    raw.remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+    raw.remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
     raw.insert("realModelInference".to_owned(), Value::Bool(false));
     raw
 }

@@ -4891,6 +4891,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         audio: None,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -4915,6 +4916,7 @@ fn encoded_clip_measures_the_file_not_the_request() {
         audio: None,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -4942,6 +4944,7 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         audio,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -16955,6 +16958,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             }),
             adapter_apply_reports: Vec::new(),
             veda_execution: None,
+            step_cache: None,
             execution_report: None,
             memory_decision: None,
         };
@@ -17005,6 +17009,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         }),
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -17889,6 +17894,7 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         audio: None,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -22519,6 +22525,7 @@ async fn stage_minimax_h3_clip_asset(
         }),
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     };
@@ -25650,4 +25657,153 @@ fn imported_minimax_h3_partitions_resolve_ref_mod_conditioning() {
         assert!(resolution.is_composed());
         assert_eq!(request.model, "imported_h3");
     }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn sw_7444_video_request_forwards_step_cache_only_on_opt_in_and_surfaces_telemetry() {
+    use crate::video_jobs::wan::{
+        apply_video_admission_outcome, run_loaded_video_generation, take_video_request,
+        VideoGenInput,
+    };
+    use std::sync::Mutex;
+
+    let cancel = CancelFlag::new();
+
+    // 1. Default VideoGenInput leaves step_cache == None; applying full optimized memory admission
+    //    MUST NEVER auto-enable step_cache (E11 invariant).
+    let mut default_input = VideoGenInput {
+        engine_id: "wan_2_2_ti2v_5b",
+        prompt: "waves crashing".into(),
+        width: 832,
+        height: 480,
+        frames: 25,
+        fps: 24,
+        ..Default::default()
+    };
+    let mut default_req = take_video_request(&mut default_input, &cancel);
+    assert_eq!(default_req.step_cache, None);
+    let optimized_outcome = crate::video_admission::VideoAdmissionOutcome {
+        memory: Some(gen_core::GenerationMemory {
+            stage_residency: true,
+            tile_vae_decode: true,
+            chunk_attention: true,
+            stream_transformer_blocks: true,
+            ..Default::default()
+        }),
+        context: None,
+        refusal: None,
+        memory_warning: None,
+    };
+    apply_video_admission_outcome(&mut default_req, optimized_outcome).unwrap();
+    assert_eq!(
+        default_req.step_cache, None,
+        "video admission optimized composition must never auto-enable step_cache"
+    );
+
+    // 2. Explicit opt-in forwards Some(StepCacheConfig) through run_loaded_video_generation and
+    //    captures GenerationReport::step_cache onto DecodedVideo::step_cache and rawAdapterSettings.
+    struct StepCacheVideoProbe {
+        seen: Mutex<Vec<Option<gen_core::StepCacheConfig>>>,
+        reply: gen_core::StepCacheTelemetry,
+    }
+    impl Generator for StepCacheVideoProbe {
+        fn descriptor(&self) -> &gen_core::ModelDescriptor {
+            static DESC: std::sync::OnceLock<gen_core::ModelDescriptor> =
+                std::sync::OnceLock::new();
+            DESC.get_or_init(|| gen_core::ModelDescriptor {
+                id: "wan_2_2_ti2v_5b",
+                family: "wan",
+                backend: "mlx",
+                modality: gen_core::Modality::Video,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 1280,
+                    max_count: 1,
+                    supports_guidance: true,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            })
+        }
+        fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
+            Ok(())
+        }
+        fn generate(
+            &self,
+            req: &GenerationRequest,
+            _on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<GenerationOutput> {
+            self.seen.lock().unwrap().push(req.step_cache);
+            Ok(GenerationOutput::Video {
+                frames: vec![Image {
+                    width: 16,
+                    height: 16,
+                    pixels: vec![0u8; 16 * 16 * 3],
+                }],
+                fps: req.fps.unwrap_or(24),
+                audio: None,
+            })
+        }
+        fn generate_with_report(
+            &self,
+            req: &GenerationRequest,
+            on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<gen_core::GenerationReport> {
+            let output = self.generate(req, on_progress)?;
+            let mut report = gen_core::GenerationReport::from_output(output);
+            report.step_cache = Some(self.reply);
+            Ok(report)
+        }
+    }
+
+    let cfg = gen_core::StepCacheConfig::first_block_cache(0.12);
+    let telemetry = gen_core::StepCacheTelemetry {
+        strategy: gen_core::StepCacheStrategy::FirstBlockCache,
+        threshold: 0.12,
+        skipped_steps: 12,
+        evaluated_steps: 18,
+    };
+    let probe = StepCacheVideoProbe {
+        seen: Mutex::new(Vec::new()),
+        reply: telemetry,
+    };
+    let opt_in_input = VideoGenInput {
+        engine_id: "wan_2_2_ti2v_5b",
+        prompt: "waves crashing".into(),
+        width: 832,
+        height: 480,
+        frames: 25,
+        fps: 24,
+        step_cache: Some(cfg),
+        ..Default::default()
+    };
+    let mut noop = |_p: Progress| {};
+    let decoded = run_loaded_video_generation(&probe, opt_in_input, &cancel, &mut noop).unwrap();
+    assert_eq!(*probe.seen.lock().unwrap(), vec![Some(cfg)]);
+    assert_eq!(decoded.step_cache, Some(telemetry));
+
+    // Verify record_step_cache_outcome scrubs forged client receipt keys and records real telemetry.
+    let forged = json!({
+        "stepCacheExecutionReport": { "forged": true },
+        "step_cache_execution_report": { "forged": true },
+        "steps": 30
+    });
+    let scrubbed = record_step_cache_outcome(forged.clone(), None);
+    assert!(scrubbed.get("stepCacheExecutionReport").is_none());
+    assert!(scrubbed.get("step_cache_execution_report").is_none());
+
+    let recorded = record_step_cache_outcome(forged, decoded.step_cache.as_ref());
+    assert_eq!(
+        recorded.get("stepCacheExecutionReport"),
+        Some(&json!({
+            "strategy": "first_block_cache",
+            "threshold": 0.12,
+            "skippedSteps": 12,
+            "evaluatedSteps": 18
+        }))
+    );
 }

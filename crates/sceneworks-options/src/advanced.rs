@@ -12,6 +12,16 @@ use crate::{
 const IMAGE: Predicate = Modality("image");
 const VIDEO: Predicate = Modality("video");
 const VISUAL: Predicate = Any(&[IMAGE, VIDEO]);
+const STEP_CACHE_FAMILIES: Predicate = Any(&[
+    Family("flux2-dev"),
+    Family("qwen-image-2-1"),
+    Family("sd3"),
+    Family("ideogram"),
+    Family("wan-video"),
+    Family("ltx-video"),
+    Family("mochi"),
+]);
+const STEP_CACHE: Predicate = All(&[VISUAL, STEP_CACHE_FAMILIES]);
 const PHASES: Predicate = ModelContains("loraCompatibility.types", "acceleration");
 const MOSS: Predicate = Family("moss_image");
 const LTX: Predicate = Family("ltx-video");
@@ -424,6 +434,22 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("lossyAttention.sol", "sinkQ", Numbers, Literal("[0, 0]"), ModelField("lossyAttention"), MachineBudget, "SolConfig.sink_q").limits(&["[start, end) u32 pair; end >= start; end <= i32::MAX"]),
     nested!("lossyAttention.sol", "tail", Bool, Literal("true"), ModelField("lossyAttention"), MachineBudget, "SolConfig.tail"),
     nested!("lossyAttention.sol", "queryChunkBlocks", Integer, Literal("0"), ModelField("lossyAttention"), MachineBudget, "SolConfig.query_chunk_blocks").limits(&["u32; 0 runs one window"]),
+    // SW-7444 (OPT-17): explicit user opt-in diffusion step caching (First-Block Cache / TeaCache)
+    // for multi-step image and video DiTs. Off by default (absent); never auto-selected by admission
+    // or memory strategy.
+    opt!("stepCache", Object("StepCacheConfig {enabled, strategy, threshold, firstStepsToKeep, lastStepsToKeep, maxConsecutiveSkips}"), Absent, STEP_CACHE, WhatToMake, "GenerationRequest.step_cache")
+        .aliases(&["step_cache"])
+        .limits(&["step_cache::requested_step_cache"])
+        .ui("Diffusion step caching", "stepCache")
+        .ui_group("sampling")
+        .ui_tooltip("Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences.")
+        .compat("Explicit user opt-in only; omitted when off. Never auto-selected by admission or memory strategy. Accepts step_cache and snake_case field aliases."),
+    nested!("stepCache", "enabled", Bool, Absent, STEP_CACHE, WhatToMake, "StepCacheWire.enabled"),
+    nested!("stepCache", "strategy", OneOf("first_block_cache | tea_cache"), Provider("StepCacheStrategy::FirstBlockCache"), STEP_CACHE, WhatToMake, "StepCacheConfig.strategy"),
+    nested!("stepCache", "threshold", Number, Provider("0.0 (no-skip exact floor)"), STEP_CACHE, WhatToMake, "StepCacheConfig.threshold").limits(&["finite >= 0.0; 0.0 skips zero steps"]),
+    nested!("stepCache", "firstStepsToKeep", Integer, Provider("DEFAULT_STEP_CACHE_FIRST_STEPS_TO_KEEP (1)"), STEP_CACHE, WhatToMake, "StepCacheConfig.first_steps_to_keep").aliases(&["first_steps_to_keep"]).limits(&["u32 >= 0"]),
+    nested!("stepCache", "lastStepsToKeep", Integer, Provider("DEFAULT_STEP_CACHE_LAST_STEPS_TO_KEEP (1)"), STEP_CACHE, WhatToMake, "StepCacheConfig.last_steps_to_keep").aliases(&["last_steps_to_keep"]).limits(&["u32 >= 0"]),
+    nested!("stepCache", "maxConsecutiveSkips", Integer, Provider("DEFAULT_STEP_CACHE_MAX_CONSECUTIVE_SKIPS (2)"), STEP_CACHE, WhatToMake, "StepCacheConfig.max_consecutive_skips").aliases(&["max_consecutive_skips"]).limits(&["u32 >= 0"]),
     opt!("mlxQuantize", Integer, Model("mlx.quantize"), VISUAL, MachineBudget, "model load quantization bits").limits(&["download variants","declared memory routes"]).compat("JSON integer or numeric string. Explicit null blocks portable bound-tier fallback; absent selection is resolved after verified source binding."),
     opt!("mlxQuantizeExplicit", Bool, Literal("false"), VISUAL, MachineBudget, "user tier selection provenance"),
     opt!("convRot", Bool, Literal("false"), IMAGE, MachineBudget, "ConvRot load recipe").limits(&["declared memory routes"]),
@@ -572,6 +598,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     context!("mossImageEditExecutionReport", Object("MossImageEditExecutionReport"), MOSS, "MOSS edit receipt").aliases(&["moss_image_edit_execution_report"]),
     context!("nagExecutionReport", Object("NagExecutionReport"), IMAGE, "NAG provider execution receipt").aliases(&["nag_execution_report"]),
     context!("pagExecutionReport", Object("PagExecutionReport"), IMAGE, "PAG provider execution receipt").aliases(&["pag_execution_report"]),
+    // SW-7444: worker-owned diffusion step-cache telemetry receipt (`rawAdapterSettings.stepCacheExecutionReport`).
+    context!("stepCacheExecutionReport", Object("StepCacheTelemetry"), VISUAL, "GenerationReport.step_cache execution receipt").aliases(&["step_cache_execution_report"]),
     // SW-6132: the worker-owned lossy attention receipt (`rawAdapterSettings.attentionExecution`); a replay drops it.
     context!("attentionExecution", Object("lossy attention execution receipt"), VISUAL, "worker attention path receipt"),
     context!("mossImageSampleIndex", Integer, MOSS, "native batch output ordinal"),
