@@ -61,6 +61,27 @@ impl ProjectStore {
             items,
             extra,
             idempotency_key,
+            None,
+        )
+    }
+
+    pub fn create_training_dataset_from_protected_source(
+        &self,
+        project_id: &str,
+        input: TrainingDatasetCreateInput,
+        items: Vec<ExternalTrainingDatasetItemInput>,
+        extra: ExtraFields,
+        idempotency_key: &str,
+        source: &Path,
+    ) -> ProjectStoreResult<(TrainingDataset, bool)> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path).create_dataset_from_external(
+            project_id,
+            input,
+            items,
+            extra,
+            idempotency_key,
+            Some(source),
         )
     }
 
@@ -212,6 +233,19 @@ impl ProjectStore {
     ) -> ProjectStoreResult<TrainingDataset> {
         let (project_path, _project_guard) = self.lock_project(project_id)?;
         TrainingDatasetStore::new(project_path).update_dataset(project_id, dataset_id, input)
+    }
+
+    /// Run the catalog's registered-source check only for a save that would remove owned media.
+    pub fn update_training_dataset_with_video_removal_check(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetUpdateInput,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path.canonicalize()?)
+            .update_dataset_with_video_removal_check(project_id, dataset_id, input, check)
     }
 
     /// Finalize an empty import against its observed revision under the same

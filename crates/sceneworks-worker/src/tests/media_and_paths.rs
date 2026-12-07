@@ -1091,6 +1091,7 @@ fn synthetic_ffmpeg_success_args() -> Vec<String> {
 struct FfmpegLifecycleStubState {
     cancel_requested: bool,
     heartbeats: Arc<AtomicUsize>,
+    busy_heartbeat: Arc<tokio::sync::Notify>,
     progress: Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
@@ -1099,14 +1100,23 @@ impl FfmpegLifecycleStubState {
         Self {
             cancel_requested,
             heartbeats: Arc::new(AtomicUsize::new(0)),
+            busy_heartbeat: Arc::default(),
             progress: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 }
 
 async fn spawn_ffmpeg_lifecycle_stub(state: FfmpegLifecycleStubState) -> String {
-    async fn heartbeat_route(State(state): State<FfmpegLifecycleStubState>) -> Response {
+    use sceneworks_core::contracts::{WorkerHeartbeatRequest, WorkerStatus};
+
+    async fn heartbeat_route(
+        State(state): State<FfmpegLifecycleStubState>,
+        Json(heartbeat): Json<WorkerHeartbeatRequest>,
+    ) -> Response {
         state.heartbeats.fetch_add(1, Ordering::SeqCst);
+        if heartbeat.status == WorkerStatus::Busy && heartbeat.current_job_id.is_some() {
+            state.busy_heartbeat.notify_one();
+        }
         Json(worker_snapshot_json("test-worker")).into_response()
     }
     async fn job_route(
@@ -1191,21 +1201,43 @@ async fn ffmpeg_runner_job_context_timeout_keeps_heartbeat_and_is_typed() {
     let base_url = spawn_ffmpeg_lifecycle_stub(state.clone()).await;
     let mut settings = test_settings(base_url.clone(), None);
     settings.api_url = base_url;
+    settings.worker_id = "ffmpeg-timeout-worker".to_owned();
+    settings.heartbeat_seconds = 15;
     let api = ApiClient::new(&settings);
     let context = FfmpegContext::new(&api, &settings, "job-21742", "cancel fixture");
 
-    let error = run_ffmpeg_capture_stderr_with_timeout(
-        synthetic_ffmpeg_sleep_args(),
-        Some(context),
-        Duration::from_millis(250),
-    )
-    .await
-    .expect_err("a job-context FFmpeg child must hit the same deadline");
-
-    assert!(
-        state.heartbeats.load(Ordering::SeqCst) >= 1,
-        "the immediate lifecycle tick must preserve FFmpeg's Busy heartbeat"
-    );
+    // The sleeper is a single process so killing it also closes its pipes on Windows.
+    let args = if cfg!(windows) {
+        vec![
+            "powershell.exe".to_owned(),
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            "Start-Sleep -Seconds 60".to_owned(),
+        ]
+    } else {
+        vec!["sleep".to_owned(), "60".to_owned()]
+    };
+    let deadline = Duration::from_secs(30);
+    let io_guard = Duration::from_secs(10);
+    let run = run_ffmpeg_capture_stderr_with_timeout(args, Some(context), deadline);
+    tokio::pin!(run);
+    // Let real loopback I/O complete before expiring the execution deadline. The guard is
+    // shorter than the heartbeat interval so only the immediate tick can satisfy the test.
+    tokio::select! {
+        result = &mut run => panic!("FFmpeg finished before sending a Busy heartbeat: {result:?}"),
+        received = tokio::time::timeout(io_guard, state.busy_heartbeat.notified()) => {
+            received.expect("the immediate lifecycle tick must send a Busy heartbeat");
+        }
+    }
+    tokio::time::pause();
+    tokio::time::advance(deadline).await;
+    // Reaping the real child uses real time.
+    tokio::time::resume();
+    let error = tokio::time::timeout(io_guard, run)
+        .await
+        .expect("the elapsed execution deadline must stop FFmpeg")
+        .expect_err("a job-context FFmpeg child must hit the same deadline");
     match error {
         WorkerError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::TimedOut),
         other => panic!("expected a typed TimedOut I/O error, got {other:?}"),

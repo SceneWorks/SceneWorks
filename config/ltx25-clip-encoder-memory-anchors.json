@@ -1,0 +1,23 @@
+{
+  "geometry": {
+    "width": 768,
+    "height": 512,
+    "frames": 25,
+    "fps": 24
+  },
+  "videoEncoderSha256": "0124009dd40370a08672c71ab7918cbafeb3eb4a99fab1bfdfa65bce476a1f1a",
+  "videoConfigSha256": "c26964190770345b13ed9e5b57b1ec5a89e87fbec0d90950d7cab82d38aa11ec",
+  "audioEncoderSha256": "c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5",
+  "mlx": {
+    "observedPeakBytes": 5245514520,
+    "evidenceUrl": "https://github.com/SceneWorks/inference/actions/runs/47691517336",
+    "proofSourceCommit": "ba875835d51904d2f967caaf06a6a98de6fd0900",
+    "scope": "MLX active allocator high-water on nax-macos-2 after reset, two native F32 prepares and their fixture validation. No selectable memory optimization."
+  },
+  "candle": {
+    "observedPeakBytes": 4932501504,
+    "evidenceUrl": "https://github.com/SceneWorks/inference/actions/runs/47721018434",
+    "proofSourceCommit": "038643a66e09b7c903aed3420d7601d8b657e009",
+    "scope": "CUDA current-pool reserved high-water across a cold and warm F32 prepare, from first weight load through second bundle write, on physical GPU1 (RTX PRO 6000 Blackwell Max-Q, GPU-e4b79931-7be6-f216-460a-f5405cfafffe). Active pool high-water was 3568400772 bytes. Context/module memory and other out-of-pool allocations are outside this measurement. No selectable memory optimization."
+  }
+}

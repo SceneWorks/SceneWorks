@@ -193,7 +193,10 @@ pub fn candle_requires_gradient_checkpointing(plan: &TrainingPlan) -> bool {
         "z_image_lora" => true,
         "krea_lora" => true,
         "krea_control" => true,
-        "ltx_mlx_lora" => true,
+        // Both LTX-2.3 aliases use its old dense backward; LTX-2.5 AV refuses whole-block checkpointing.
+        "ltx_mlx_lora" => {
+            engine_trainer_id_for(&plan.target.kernel, &plan.target.base_model) == Some("ltx_2_3")
+        }
         "wan_moe_lora" => matches!(
             plan.target.base_model.as_str(),
             "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
@@ -374,4 +377,50 @@ pub fn flux3_training_config_witness(
         "resolution": normalized.resolution,
         "steps": normalized.steps
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn training_config_only_forces_whole_block_checkpointing_for_ltx_2_3() {
+        let registry = crate::training::builtin_training_targets();
+        for (target_id, base_model, forced_on_candle) in [
+            ("ltx_video_lora", "ltx_2_3", true),
+            ("ltx_video_lora", "ltx_2_3_eros", true),
+            ("ltx_2_5_video_lora", "ltx_2_5", false),
+        ] {
+            let target = registry
+                .targets
+                .iter()
+                .find(|target| target.id == target_id)
+                .unwrap();
+            let mut config = target.defaults.clone();
+            config
+                .advanced
+                .insert("gradientCheckpointing".to_owned(), json!(false));
+            let plan: TrainingPlan = serde_json::from_value(json!({
+                "schemaVersion": 1, "planVersion": TRAINING_PLAN_VERSION, "jobId": "job",
+                "target": {"targetId": target_id, "kernel": target.kernel, "family": target.family,
+                    "modality": target.modality, "outputKind": target.output_kind,
+                    "baseModel": base_model, "baseModelPath": "model"},
+                "dataset": {"datasetId": "ds", "datasetVersion": 1, "rootPath": "data", "items": []},
+                "config": config,
+                "output": {"loraId": "lora", "outputDir": "output", "fileName": "test.safetensors",
+                    "format": "safetensors", "triggerWords": []},
+                "provenance": {"datasetId": "ds", "datasetVersion": 1, "targetId": target_id,
+                    "baseModel": base_model, "configSnapshot": {}, "outputLoraId": "lora",
+                    "sourceJobId": "job", "createdAt": "now"}
+            })).unwrap();
+            for candle_backend in [false, true] {
+                let mapped = engine_training_config_for_backend(&plan, candle_backend).unwrap();
+                assert_eq!(
+                    mapped.gradient_checkpointing,
+                    candle_backend && forced_on_candle,
+                    "{base_model}, Candle: {candle_backend}"
+                );
+            }
+        }
+    }
 }

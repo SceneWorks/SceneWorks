@@ -47,6 +47,38 @@ fn quant_matrix_model(repo: &str) -> Value {
     })
 }
 
+#[test]
+fn installed_q4_offers_an_update_for_its_missing_soft_companion() {
+    let _env = isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let primary = "fixture/training-base";
+    let component = "fixture/training-encoder";
+    let mut model = quant_matrix_model(primary);
+    model["downloads"].as_array_mut().unwrap().push(json!({
+        "repo": component, "provider": "huggingface", "variant": "q4",
+        "required": "soft", "coRequisite": true, "files": ["encoder.safetensors"]
+    }));
+    seed_cache(
+        data.path(),
+        primary,
+        &["q4/model.safetensors", "bf16/model.safetensors"],
+    );
+    let check = |expected| {
+        let mut output = model.as_object().unwrap().clone();
+        apply_variant_fields(&mut output, data.path());
+        let rows = output["variants"].as_array().unwrap();
+        let q4 = rows.iter().find(|row| row["variant"] == "q4").unwrap();
+        assert_eq!(q4["installState"], "installed");
+        assert_eq!(q4["updateAvailable"].as_bool(), expected);
+        assert!(rows
+            .iter()
+            .all(|row| row["variant"] == "q4" || row["updateAvailable"].is_null()));
+    };
+    check(Some(true));
+    seed_cache(data.path(), component, &["encoder.safetensors"]);
+    check(None);
+}
+
 /// H3 cards install independent DiT partitions. CUDA bf16's upstream layout is flat,
 /// while packed tiers (and the reference card) put the partition under the quant directory.
 fn assert_h3_quant_matrix_completeness(model_id: &str, partition: &str, flat_bf16: bool) {

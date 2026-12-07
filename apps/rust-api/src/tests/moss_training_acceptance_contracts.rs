@@ -556,7 +556,7 @@ async fn pre_model_library_and_dispatch_cpu_contract(
     _temp: tempfile::TempDir,
     settings: crate::Settings,
 ) {
-    use super::moss_training_acceptance::{seed_acceptance_manifests, worker_settings};
+    use super::moss_training_acceptance::worker_settings;
     use super::support::*;
     use sceneworks_core::model_artifacts::portable_binding::{
         portable_file_ledger_sha256, PortableArtifactFile, PortableSourceClaim,

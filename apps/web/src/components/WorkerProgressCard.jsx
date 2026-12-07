@@ -19,6 +19,7 @@ import { deriveWorkerHardware, findWorkerForJob, liveMeters } from "../workers.j
 import { AssetMedia, AssetThumbnail, assetUrl, posterUrl, suppressThumbnailContextMenu } from "./assetMedia.jsx";
 import { LikenessBadge } from "./LikenessBadge.jsx";
 import { AudioTrackBadge } from "./AudioTrackBadge.jsx";
+import { assetBatchIndex } from "../jobResultAssets.js";
 import { ModelAttribution } from "./ModelAttribution.jsx";
 // Keep chunk failures local to this optional result detail. A retry must create a new lazy
 // component: React.lazy caches rejected imports as well as successful ones.
@@ -356,28 +357,42 @@ function ProgressBar({ status, progress }) {
 // ships interimAssets is just empty.
 const THUMBNAIL_VARIANTS = new Set(["image-grid", "video-player", "audio-player", "small-row", "hidden"]);
 
-// Live denoise preview (epic 16624, sc-16905). Image workers stream a single latent-resolution
-// frame of the developing render as `result.previewFrame` (sc-16904: `{imageIndex, current,
-// total, dataUrl}`, single slot, replaced per progress POST and dropped when the image's final
-// asset lands). Shim it into the sc-2085 interim-thumbnail seam so every screen that renders this
-// card gets the live preview without threading a prop. The stable id keeps the grid cell in place
-// across frames (the <img> src just updates), and can never collide with a real asset id, so the
-// finals-supersede-interims dedupe in mergeThumbnails is untouched. Terminal jobs never show a
-// frame even if a stale one survived in the record (e.g. a failure between POSTs). Engines that
-// don't emit previews simply never produce the field — the card looks exactly as before.
+// Workers stream one display-only frame at a time as `result.previewFrame`, including a
+// thumbnail when an image finishes. Retain frames per slot until the batch commits its assets;
+// terminal jobs never show stale previews, and real assets supersede their preview slots.
 export function livePreviewInterimAssets(job) {
   const frame = job?.result?.previewFrame;
   if (!frame?.dataUrl || terminalStatuses.has(job.status)) {
     return [];
   }
-  return [
-    {
-      id: "live-denoise-preview",
-      type: "image",
-      url: frame.dataUrl,
-      __interim: true,
-    },
-  ];
+  const index = frame.imageIndex ?? 0;
+  return [{
+    id: `live-denoise-preview-${index}`,
+    type: "image",
+    url: frame.dataUrl,
+    __interim: true,
+    batchIndex: index,
+  }];
+}
+
+// Private staged outputs are not catalog assets yet. Keep the latest thumbnail for each
+// batch slot across slim ticks and subsequent images, scoped to this job's current attempt.
+function useRetainedPreviewAssets(job) {
+  const scope = terminalStatuses.has(job.status) ? null :
+    JSON.stringify([job.id, job.attempts, job.workerId, job.startedAt]);
+  const [[cachedScope, assets], setCache] = useState([scope, []]);
+  // Reconcile during render so a new attempt cannot paint a previous attempt's frames.
+  if (cachedScope !== scope) {
+    setCache([scope, []]);
+    return [];
+  }
+  const incoming = livePreviewInterimAssets(job)[0];
+  if (incoming && assets[incoming.batchIndex]?.url !== incoming.url) {
+    const next = [...assets];
+    next[incoming.batchIndex] = incoming;
+    setCache([scope, next]);
+  }
+  return assets.filter(Boolean);
 }
 
 function mergeThumbnails(finalAssets, interimAssets) {
@@ -387,7 +402,9 @@ function mergeThumbnails(finalAssets, interimAssets) {
   if (finalArray.length === 0) return interimArray;
   // Dedupe by id; finals supersede interims.
   const finalIds = new Set(finalArray.map((asset) => asset?.id).filter(Boolean));
-  const survivingInterim = interimArray.filter((asset) => !finalIds.has(asset?.id));
+  const finalSlots = new Set(finalArray.map(assetBatchIndex));
+  const survivingInterim = interimArray.filter((asset) => !finalIds.has(asset?.id) &&
+    !finalSlots.has(asset.batchIndex));
   return [...finalArray, ...survivingInterim];
 }
 
@@ -423,7 +440,7 @@ function ThumbnailGrid({ assets, variant, onThumbnailClick, isRunning, expectedC
             </span>
           );
         }
-        const interactive = !!onThumbnailClick;
+        const interactive = !!onThumbnailClick && !asset.__interim;
         const inner = (
           <>
             <AssetThumbnail asset={asset} className="worker-progress-card__thumb-media" />
@@ -796,10 +813,8 @@ export function WorkerProgressCard({
   // The placeholder shares the interim-thumbnail seam with the real frame, so it lands in the same
   // grid cell the frame will occupy. Exactly one of the two is ever non-empty: `livePreviewState`
   // returns "live" the moment a frame exists and "pending" only when one does not.
-  const derivedInterimAssets = useMemo(() => {
-    const frame = livePreviewInterimAssets(job);
-    return frame.length > 0 ? frame : livePreviewPlaceholderAssets(previewState);
-  }, [job, previewState]);
+  const previewAssets = useRetainedPreviewAssets(job);
+  const derivedInterimAssets = previewAssets.length ? previewAssets : livePreviewPlaceholderAssets(previewState);
 
   const isTerminal = terminalStatuses.has(job.status);
   const attempts = job.attempts ?? 1;

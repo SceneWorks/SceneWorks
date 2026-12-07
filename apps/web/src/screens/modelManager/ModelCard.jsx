@@ -79,7 +79,8 @@ export const ModelCard = React.memo(function ModelCard({
     const installed = model.installState === "installed";
     const cleanupOnly = model.platformCleanupOnly === true;
     const incomplete = model.cacheState === "incomplete" || model.repairAvailable;
-    const repairVariant = model.variants?.find((variant) => !variant.installed && variant.cacheState === "incomplete");
+    const repairVariant = model.variants?.find((variant) => !variant.installed && variant.cacheState === "incomplete")
+      ?? model.variants?.find((variant) => variant.updateAvailable === true);
     const missingRequiredFiles = Array.isArray(model.missingRequiredFiles) ? model.missingRequiredFiles : [];
     const localDownloadJob = cleanupOnly || installed ? null : downloadJobs.find((job) => job.status !== "completed");
     const failedDownload = localDownloadJob && terminalStatuses.has(localDownloadJob.status);

@@ -675,6 +675,12 @@ export function ImageStudio() {
   // (`advanced.enhancePrompt`); only flux2_dev acts on it. Sticky pref (persisted), default off.
   const [enhancePrompt, setEnhancePrompt] = useState(saved.enhancePrompt ?? false);
   const [savedRecipeTierRequest, setRecipeTierRequest] = useState(null);
+  // Choosing another model starts a new run on that model's own precision settings.
+  // Recipe replay uses setModel directly so its exact tier remains authoritative.
+  const handleModelChange = (nextModel) => {
+    if (nextModel !== model) setRecipeTierRequest(null);
+    setModel(nextModel);
+  };
   // Transparency / RGBA output (sc-24113): on emits `advanced.transparentBackground: true`, which
   // the worker's `qwen_alpha` adapter turns into a four-channel decode and the sc-24111 egress path
   // writes as a genuinely transparent PNG. Sticky pref, default off; the toggle only RENDERS when
@@ -3856,7 +3862,7 @@ export function ImageStudio() {
                 content: (
                   <ImageModelSettings
                     selectedModel={selectedModel}
-                    setModel={setModel}
+                    setModel={handleModelChange}
                     model={model}
                     pickerModels={pickerModels}
                     modeLabel={modeLabel}

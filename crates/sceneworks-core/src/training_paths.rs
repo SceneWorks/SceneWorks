@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 
 pub const MODEL_CONVERSION_BACKUPS_DIR_NAME: &str = ".sceneworks-finalize-backups";
 
+/// LTX-2.5 training uses the undistilled Q4 bundle inside the platform snapshot.
+pub fn ltx25_training_tier_subdirectory() -> PathBuf {
+    PathBuf::from("dev").join("q4")
+}
+
 pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf, String> {
     crate::safe_path::confine_under(base, relative, crate::safe_path::Confinement::Lexical)
         .map_err(|_| format!("Unsafe snapshot path: {relative}"))

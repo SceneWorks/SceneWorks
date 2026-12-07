@@ -2,6 +2,7 @@
 // Runs in ordinary CI with zero GPU, zero model weights, and zero Cargo builds.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -47,7 +48,12 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = "1c6a48fb28884aed1a65df0a51253b334e15da46";
 const HEAD = "cb4e5739054b26137d03f586185fb3cb6d43935c";
-const PIN = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f";
+const PIN = (() => {
+  const lock = readFileSync(path.join(ROOT, "Cargo.lock"), "utf8");
+  const match = lock.match(/git\+https:\/\/github\.com\/SceneWorks\/inference\?rev=([0-9a-f]{40})/);
+  assert.ok(match, "expected pinned SceneWorks/inference revision in Cargo.lock");
+  return match[1];
+})();
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 

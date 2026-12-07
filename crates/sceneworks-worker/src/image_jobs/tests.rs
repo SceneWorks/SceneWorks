@@ -24866,7 +24866,7 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
         })
         .await
         .unwrap();
-        // Completed Image clears the parked preview and posts the full (non-slim) result.
+        // Completed Image replaces the parked denoise frame with its finished thumbnail.
         tx.send(StreamEvent::Image {
             index: 0,
             seed: Some(42),
@@ -24933,15 +24933,21 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
     assert_eq!(step3_preview.current, 3);
     assert_eq!(step3_preview.total, 4);
 
-    // Image 0: FULL result post (slim_step == false) with cleared preview slot.
+    // Image 0: non-step update with the finished thumbnail, never the stale denoise frame.
     assert!(
         !sink.updates[3].slim_step,
         "the Image arm must post the FULL result (slim_step == false)"
     );
-    assert!(
-        sink.updates[3].preview.is_none(),
-        "the completed Image update must not carry a stale interim preview"
-    );
+    let finished_preview = sink.updates[3]
+        .preview
+        .as_ref()
+        .expect("the completed Image update carries its finished thumbnail");
+    assert_eq!(finished_preview.item_index, 0);
+    assert_eq!((finished_preview.current, finished_preview.total), (1, 1));
+    assert!(finished_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+    assert_ne!(finished_preview.data_url, step3_preview.data_url);
     assert_eq!(sink.asset_writes.len(), 1);
 }
 

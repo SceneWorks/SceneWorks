@@ -118,6 +118,25 @@ pub(crate) fn copy_fingerprinted(
     is_canceled: &dyn Fn() -> bool,
     cancel_message: &str,
 ) -> WorkerResult<()> {
+    copy_media_fingerprinted(
+        source,
+        copy,
+        expected,
+        &format!("RefMod source {label}"),
+        is_canceled,
+        cancel_message,
+    )
+}
+
+/// Copy media to private scratch while proving its frozen digest before any decode.
+pub(crate) fn copy_media_fingerprinted(
+    source: &Path,
+    copy: &Path,
+    expected: &str,
+    label: &str,
+    is_canceled: &dyn Fn() -> bool,
+    cancel_message: &str,
+) -> WorkerResult<()> {
     use sha2::Digest as _;
     use std::io::{Read, Write};
     let mut reader = std::fs::File::open(source)?;
@@ -126,7 +145,7 @@ pub(crate) fn copy_fingerprinted(
         let free = sceneworks_core::disk::disk_free_bytes(dir)?;
         if free < size.saturating_add(COPY_FREE_SPACE_MARGIN) {
             return Err(WorkerError::InvalidPayload(format!(
-                "RefMod source {label} needs {} free in {} to be decoded (a {} copy plus room for \
+                "{label} needs {} free in {} to be decoded (a {} copy plus room for \
                  its frames), but only {} is free. Free space on that volume and try again.",
                 sceneworks_core::display_util::format_bytes(
                     size.saturating_add(COPY_FREE_SPACE_MARGIN)
@@ -157,7 +176,9 @@ pub(crate) fn copy_fingerprinted(
     let actual = sceneworks_core::hashing::hex(&digest.finalize());
     if !actual.eq_ignore_ascii_case(expected) {
         let _ = std::fs::remove_file(copy);
-        return Err(changed_since_fingerprint(label, expected, &actual));
+        return Err(WorkerError::InvalidPayload(format!(
+            "{label} changed after it was fingerprinted (recorded {expected}, now {actual}). Restore the source or recreate it from the current file."
+        )));
     }
     Ok(())
 }
