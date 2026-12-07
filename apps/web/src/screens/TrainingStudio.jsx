@@ -2226,7 +2226,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
         const flagged = new Set(captionDialog.itemIds ?? []);
         itemIds = (saved.items ?? []).map((item) => item.id).filter((id) => flagged.has(id));
         if (!itemIds.length) {
-          setDatasetError("No flagged images to re-caption.");
+          setDatasetError("No mismatched images to re-caption.");
           return;
         }
       }

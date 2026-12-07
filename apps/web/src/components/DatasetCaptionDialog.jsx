@@ -39,12 +39,12 @@ export function DatasetCaptionDialog({
   const title = single
     ? `Re-caption ${scope.name ?? "image"}`
     : flagged
-      ? `Re-caption ${scope.count ?? 0} flagged ${scope.count === 1 ? "image" : "images"}`
+      ? `Re-caption ${scope.count ?? 0} mismatched ${scope.count === 1 ? "image" : "images"}`
       : "Caption images";
   const runLabel = single
     ? "Re-caption image"
     : flagged
-      ? "Re-caption flagged"
+      ? "Re-caption mismatched"
       : settings.recaption
         ? "Re-caption all"
         : "Caption missing";

@@ -89,7 +89,7 @@ export function DatasetPreviewPanel({ asset, state, onRemove }) {
       <div className="preview-dataset-actions">
         {!isVideo ? (
           <button
-            className="preview-dataset-recaption"
+            className="secondary-action preview-dataset-recaption"
             disabled={captioning}
             onClick={() => handlers.recaption(asset)}
             type="button"

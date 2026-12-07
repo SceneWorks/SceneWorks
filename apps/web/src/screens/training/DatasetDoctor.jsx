@@ -548,7 +548,7 @@ export function DatasetDoctorReadout({
               onClick={() => onRecaptionFlagged(recaptionFlaggedIds)}
             >
               Re-caption {recaptionFlaggedIds.length}{" "}
-              {recaptionFlaggedIds.length === 1 ? "flagged image" : "flagged images"}
+              {recaptionFlaggedIds.length === 1 ? "mismatched image" : "mismatched images"}
             </button>
           ) : null}
           {canAnalyzeDataset ? (

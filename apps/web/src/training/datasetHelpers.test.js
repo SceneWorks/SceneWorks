@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { summarize } from "../validation/issues.js";
+import { datasetCoverAsset } from "./datasetPaths.js";
 import {
   appendReferences,
+  assetDisplayName,
   captionDraftsFromDataset,
   captionSourceLabel,
   datasetOwnedAssets,
@@ -49,6 +51,42 @@ describe("duplicate filenames", () => {
   it("agrees with the health count on what collides", () => {
     const health = datasetHealth({ activeDataset: null, imageAssets: assets, selectedAssetIds: assets.map((asset) => asset.id) });
     expect(health.duplicateFilenames).toBe(2);
+  });
+
+  // SW-7471: dataset-owned items store unique generated paths, but the card shows the display name.
+  it("keys on the name the card shows, for dataset-owned, Library and uploaded items alike", () => {
+    const dataset = {
+      id: "ds",
+      items: [
+        { id: "i10", path: "images/item_0010.png", displayName: "kolors-teahouse.png" },
+        { id: "i11", path: "images/item_0011.png", displayName: "Kolors-Teahouse.PNG" },
+        { id: "i12", path: "images/item_0012.png", displayName: "garden.png" },
+      ],
+    };
+    const owned = datasetOwnedAssets(dataset, "p", []);
+    const library = { id: "lib", type: "image", file: { path: "assets/2026/garden.png" } };
+    const uploaded = { id: "up", type: "image", datasetOnly: true, displayName: "pond.png", file: { path: "uploads/u1.png" } };
+    const members = [...owned, library, uploaded];
+    expect(owned.map(assetDisplayName)).toEqual(["kolors-teahouse.png", "Kolors-Teahouse.PNG", "garden.png"]);
+    expect(assetDisplayName(library)).toBe("garden.png");
+    expect(assetDisplayName(uploaded)).toBe("pond.png");
+
+    const ids = duplicateFilenameAssetIds(members);
+    expect([...ids].sort()).toEqual([owned[0].id, owned[1].id, owned[2].id, "lib"].sort());
+    const health = datasetHealth({ activeDataset: dataset, imageAssets: members, selectedAssetIds: members.map((asset) => asset.id) });
+    expect(health.duplicateFilenames).toBe(2);
+  });
+});
+
+// SW-7471: a video dataset's cover is a clip with no generated poster.
+describe("datasetCoverAsset", () => {
+  it("marks a video dataset's cover as a dataset-owned clip and keeps an image cover an image", () => {
+    expect(datasetCoverAsset({ coverPath: "training/datasets/v/videos/a.mp4", modality: "video" }, "p")).toEqual({
+      projectId: "p", type: "video", datasetOwned: true, file: { path: "training/datasets/v/videos/a.mp4", mimeType: "video/mp4" },
+    });
+    expect(datasetCoverAsset({ coverPath: "training/datasets/i/images/a.png", modality: "image" }, "p"))
+      .toEqual({ projectId: "p", type: "image", file: { path: "training/datasets/i/images/a.png" } });
+    expect(datasetCoverAsset({ modality: "video" }, "p")).toBeNull();
   });
 });
 

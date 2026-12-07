@@ -14,6 +14,12 @@ export function imageAssetName(asset) {
   return String(path).replaceAll("\\", "/").split("/").pop() || "asset";
 }
 
+// The name a dataset card shows: the item's display name, else its file name (SW-7471). A
+// dataset-owned item's stored path is a generated `images/item_0010.png`, never the visible name.
+export function assetDisplayName(asset) {
+  return asset?.displayName ?? imageAssetName(asset);
+}
+
 export function datasetItemCount(dataset) {
   const value = Number(dataset.itemCount ?? dataset.items?.length ?? 0);
   return Number.isFinite(value) ? value : 0;
@@ -133,9 +139,10 @@ export function selectionAfterDuplicateRemoval({ dataset, currentSelection = [],
 }
 
 // Filenames collide case-insensitively: the duplicate-filename count and the Duplicate names filter
-// share this key so they agree on what a collision is.
+// share this key so they agree on what a collision is. The key is the name the card shows (SW-7471),
+// so two cards that both read `teahouse.png` collide even when their stored paths differ.
 function filenameKey(asset) {
-  return imageAssetName(asset).toLowerCase();
+  return assetDisplayName(asset).toLowerCase();
 }
 
 // Ids of every member whose filename collides with another member's — all the copies, where

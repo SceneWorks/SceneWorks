@@ -5733,16 +5733,21 @@ input.dataset-name-input.boxed:focus {
   font-size: 11.5px;
 }
 
+/* Needs-attention wears the warn amber, never the accent: only `.active` is teal. The mixes are in
+   oklab: an oklch mix of the amber (hue 70-80) with the cool grey border (hue 240) interpolates
+   the hue to ~175, which rendered this edge teal like the selected tile (SW-7471). */
 .dataset-health-tile.needs-attention {
-  border-color: color-mix(in oklch, var(--warn) 40%, var(--border));
+  border-color: var(--warn);
+  background: color-mix(in oklab, var(--warn-soft) 45%, var(--surface-2));
 }
 
 .dataset-health-tile.needs-attention .dataset-health-tile-count {
-  color: color-mix(in oklch, var(--warn) 80%, var(--text));
+  color: color-mix(in oklab, var(--warn) 80%, var(--text));
 }
 
 .dataset-health-tile.active.needs-attention {
   border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .dataset-health-status {
@@ -12815,6 +12820,8 @@ input.dataset-name-input.boxed:focus {
   gap: 6px;
 }
 
+/* Sized by `.secondary-action` like Remove beside it (SW-7471); this rule, later in the file,
+   only swaps in the filled AI violet. */
 .preview-dataset-recaption {
   border: 1px solid var(--ai);
   background: var(--ai);

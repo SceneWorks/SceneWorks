@@ -213,6 +213,70 @@ describe("posterUrl poster-existence gating (sc-10468)", () => {
   });
 });
 
+// SW-7471: a training dataset's own clips have no generated poster. A derived `.poster.jpg` 404s,
+// and Chromium then holds the player at 150px tall and paints it black; the thumbnails showed the
+// deleted-asset marker. They render the clip's own first frame instead.
+describe("training dataset clips (SW-7471)", () => {
+  const ownedClip = {
+    id: "dataset-item:ds:i1",
+    type: "video",
+    datasetOwned: true,
+    displayName: "walk.mp4",
+    file: { path: "training/datasets/ds/videos/walk.mp4", mimeType: "video/mp4" },
+    projectId: "p1",
+  };
+  const uploadedClip = { ...ownedClip, id: "upload-1", datasetOwned: undefined, datasetOnly: true };
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it.each([["a dataset-owned", ownedClip], ["an uploaded", uploadedClip]])("never derives a poster for %s clip", (_kind, clip) => {
+    expect(posterUrl(clip)).toBe("");
+  });
+
+  it.each([["a dataset-owned", ownedClip], ["an uploaded", uploadedClip]])("thumbnails %s clip with its own first frame", async (_kind, clip) => {
+    await act(() => root.render(<AssetThumbnail asset={clip} />));
+    const video = container.querySelector("video");
+    expect(video).not.toBeNull();
+    expect(video.getAttribute("src")).toContain("/files/training/datasets/ds/videos/walk.mp4");
+    expect(video.preload).toBe("metadata");
+    expect(video.muted).toBe(true);
+    expect(video.hasAttribute("controls")).toBe(false);
+    expect(container.querySelector(".asset-thumb-missing")).toBeNull();
+  });
+
+  it("plays a dataset clip in the viewer without a poster attribute", async () => {
+    await act(() => root.render(<AssetMedia asset={ownedClip} />));
+    const video = container.querySelector("video");
+    expect(video.getAttribute("src")).toContain("/files/training/datasets/ds/videos/walk.mp4");
+    expect(video.getAttribute("poster") ?? "").toBe("");
+  });
+
+  it("keeps the poster image thumbnail for a Library video", async () => {
+    const library = { ...videoAsset, url: "/api/v1/projects/p1/files/assets/clip.mp4", posterUrl: "/api/v1/projects/p1/files/assets/clip.poster.jpg" };
+    await act(() => root.render(<AssetThumbnail asset={library} />));
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector("img").getAttribute("src")).toContain("clip.poster.jpg");
+  });
+
+  it("shows the deleted-asset marker when the clip will not load", async () => {
+    await act(() => root.render(<AssetThumbnail asset={ownedClip} />));
+    await act(async () => container.querySelector("video").dispatchEvent(new Event("error")));
+    expect(container.querySelector(".asset-thumb-missing")).not.toBeNull();
+  });
+});
+
 // Live denoise preview frames (sc-16905) arrive as complete data: URLs. Every URL producer must
 // pass them through byte-identical — an API prefix, media ticket, or thumbnail param anywhere in
 // the chain corrupts the base64 body.

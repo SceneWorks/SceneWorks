@@ -27,7 +27,7 @@ import { DatasetCaptionWindow } from "./DatasetCaptionWindow.jsx";
 import { useLatestHandlers } from "../../training/useLatestHandlers.js";
 import { useDatasetPreviewController, usePublishDatasetPreview } from "../../training/datasetPreviewController.js";
 import {
-  datasetItemCount, datasetItemSelectionKey, duplicateFilenameAssetIds, imageAssetName,
+  datasetItemCount, datasetItemSelectionKey, assetDisplayName, duplicateFilenameAssetIds,
 } from "../../training/datasetHelpers.js";
 import { captionAlignmentFlaggedItemIds } from "../../training/datasetReadiness.js";
 import { joyCaptionExtraOptions, joyCaptionLengths, joyCaptionTypes } from "../../training/joyCaptionPrompts.js";
@@ -271,7 +271,7 @@ export function DatasetEditorPanel({
     () => readiness ? memberAssets.filter((asset) => !hasActiveFlags(readinessByKey?.get(asset.id))).length : 0,
     [readiness, memberAssets, readinessByKey],
   );
-  // Caption flagged images… targets the same caption-mismatch findings as the Doctor readout's own
+  // Re-caption mismatched images… targets the same caption-mismatch findings as the Doctor readout's own
   // Re-caption button.
   const recaptionFlaggedIds = React.useMemo(() => captionAlignmentFlaggedItemIds(readiness), [readiness]);
   const doctorKey = activeDataset?.id ?? "draft";
@@ -409,11 +409,11 @@ export function DatasetEditorPanel({
     { id: "all", label: "Caption all images…", disabled: !memberAssets.length, onSelect: () => setCaptionDialog({ type: "all" }) },
     {
       id: "flagged",
-      label: "Caption flagged images…",
+      label: "Re-caption mismatched images…",
       disabled: !recaptionFlaggedIds.length,
       title: recaptionFlaggedIds.length
         ? "Re-caption the images whose caption doesn't match the picture"
-        : "No images are flagged for a caption mismatch",
+        : "No images have a caption that doesn't match the picture",
       onSelect: () => setCaptionDialog({ type: "flagged", itemIds: recaptionFlaggedIds }),
     },
   ];
@@ -614,7 +614,7 @@ export function DatasetEditorPanel({
                   key={activeDataset?.id ?? "draft"}
                   report={readiness}
                   renderThumbnail={renderClusterThumbnail}
-                  itemLabel={(itemId) => assetByItemId.has(itemId) ? imageAssetName(assetByItemId.get(itemId)) : itemId}
+                  itemLabel={(itemId) => assetByItemId.has(itemId) ? assetDisplayName(assetByItemId.get(itemId)) : itemId}
                   onRemoveDuplicates={datasetDoctor?.onRemoveDuplicates}
                   onDeleteSelected={datasetDoctor?.onDeleteSelected}
                   busy={savingDataset || deletingDataset}
@@ -681,7 +681,8 @@ export function DatasetEditorPanel({
           <span className="dataset-count">
             {resultsTab === "grid" && visibleFilter !== "all" ? `${visibleAssets.length} shown · ` : ""}
             {health.itemCount} {video ? "clip" : "image"}{health.itemCount === 1 ? "" : "s"} · {captionedCount} captioned
-            {activeMaskReport ? (
+            {/* Subject masks apply to images only, so a clip set never shows mask coverage. */}
+            {activeMaskReport && !video ? (
               <>
                 {" · "}
                 <span aria-label="Subject mask coverage">
@@ -876,7 +877,7 @@ export function DatasetEditorPanel({
             captionDialog.type === "item"
               ? {
                   type: "item",
-                  name: captionDialog.member.displayName ?? imageAssetName(captionDialog.member),
+                  name: assetDisplayName(captionDialog.member),
                 }
               : captionDialog.type === "flagged"
                 ? { type: "flagged", count: captionDialog.itemIds?.length ?? 0 }

@@ -166,8 +166,16 @@ export function suppressThumbnailContextMenu(event) {
 // render, spamming the log). We only fall back to deriving the poster path for
 // transient/live-job assets the server hasn't normalized yet (no `url`), preserving
 // the in-progress poster behavior in the studios.
+//
+// A training dataset's own clips (saved items and fresh uploads) never get a poster either. A derived
+// `.poster.jpg` 404s, and Chromium then keeps the player at the default 150px height and paints it
+// black even after the clip's metadata loads (SW-7471), so those clips use their own first frame.
+function isDatasetFile(asset) {
+  return Boolean(asset?.datasetOwned || asset?.datasetOnly);
+}
+
 function barePosterUrl(asset) {
-  if (!assetCanRenderAsVideo(asset)) {
+  if (!assetCanRenderAsVideo(asset) || isDatasetFile(asset)) {
     return "";
   }
   if (asset?.posterUrl) {
@@ -244,6 +252,9 @@ export function AssetThumbnail({ asset, className = "" }) {
     return null;
   }
   if (asset.type === "tensor") return <span className={className}>FP32 tensor · {asset.tensor?.shape?.join(" × ") ?? "NPY"}</span>;
+  if (assetCanRenderAsVideo(asset) && isDatasetFile(asset)) {
+    return <VideoFrameThumb className={className} src={assetUrl(asset)} />;
+  }
   const src = thumbnailUrl(asset);
   if (!src) {
     return <span className={className} onContextMenu={suppressThumbnailContextMenu}>{asset.type ?? "asset"}</span>;
@@ -280,6 +291,31 @@ function VideoPoster({ asset, className }) {
       onContextMenu={suppressThumbnailContextMenu}
       onError={() => setFailed(true)}
       src={poster}
+    />
+  );
+}
+
+// A clip's own first frame as its thumbnail, for clips with no generated poster (a training
+// dataset's clips). Falls back to the deleted-asset marker when the file will not load.
+export function VideoFrameThumb({ src, className = "" }) {
+  const [failed, setFailed] = React.useState(false);
+  // Same per-URL retry as ImageThumb (sc-9063).
+  React.useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (failed || !src) {
+    return <MissingMedia className={className} />;
+  }
+  return (
+    <video
+      aria-hidden="true"
+      className={className || undefined}
+      muted
+      onContextMenu={suppressThumbnailContextMenu}
+      onError={() => setFailed(true)}
+      playsInline
+      preload="metadata"
+      src={src}
     />
   );
 }

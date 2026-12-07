@@ -312,6 +312,16 @@ describe("DatasetEditorPanel subject masks", () => {
   const openTab = (label) => act(async () => [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === label).click());
   const extrasRows = () => [...container.querySelectorAll('table[aria-label="Training extras"] tbody tr')].slice(1);
 
+  // SW-7471: subject masks do not apply to clips, so the status line read "3 clips · 0 captioned · 0/3 masked".
+  it("omits mask coverage for a video dataset", async () => {
+    const props = maskProps({ report: { ...report, masked: 0, empty: 0, items: [] } });
+    props.datasetSession.activeDataset = { ...props.datasetSession.activeDataset, modality: "video" };
+    await act(async () => root.render(<DatasetEditorPanel {...props} />));
+    const status = container.querySelector(".dataset-count");
+    expect(status.textContent).toBe("2 clips · 0 captioned");
+    expect(container.querySelector('[aria-label="Subject mask coverage"]')).toBeNull();
+  });
+
   it("reports coverage, flags the empty mask in Training extras, and runs Subject masks", async () => {
     const props = maskProps();
     await act(async () => root.render(<DatasetEditorPanel {...props} />));
@@ -774,7 +784,7 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
     expect(container.querySelector('button[aria-label="Caption"]').className).toContain("ai-action");
     await chooseMenuItem(container, "Caption", "Caption all images…");
     expect(props.datasetSession.setCaptionDialog).toHaveBeenLastCalledWith({ type: "all" });
-    await chooseMenuItem(container, "Caption", "Caption flagged images…");
+    await chooseMenuItem(container, "Caption", "Re-caption mismatched images…");
     expect(props.datasetSession.setCaptionDialog).toHaveBeenLastCalledWith({ type: "flagged", itemIds: ["item_c"] });
 
     // The Doctor readout's own Re-caption action still runs the same flagged caption.
@@ -782,13 +792,16 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
     await click(container.querySelector(".dataset-doctor-line-toggle"));
     await click([...container.querySelectorAll(".dataset-doctor-actions button")].find((node) => node.textContent.startsWith("Re-caption")));
     expect(props.datasetSession.setCaptionDialog).toHaveBeenCalledWith({ type: "flagged", itemIds: ["item_c"] });
+    // SW-7471: both entry points name the caption-mismatch set, not the Flagged tile's findings.
+    expect(container.querySelector(".dataset-doctor-actions").textContent).toContain("Re-caption 1 mismatched image");
   });
 
-  it("disables Caption all without members and Caption flagged without caption findings", async () => {
+  it("disables Caption all without members and Re-caption mismatched without caption findings", async () => {
     await render(populated({ memberAssets: [], withReport: false }));
     const items = await openMenu(container, "Caption");
     expect(items.get("Caption all images…").disabled).toBe(true);
-    expect(items.get("Caption flagged images…").disabled).toBe(true);
+    expect(items.get("Re-caption mismatched images…").disabled).toBe(true);
+    expect(items.get("Re-caption mismatched images…").title).toBe("No images have a caption that doesn't match the picture");
   });
 
   it.each([
@@ -904,6 +917,53 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
   it("shows Holdout only while the holdout toggle is available", async () => {
     await render(populated());
     expect(tile("Holdout")).toBeUndefined();
+  });
+
+  // SW-7471: dataset-owned items store unique generated paths, so two cards both reading
+  // kolors-teahouse.png counted 0 duplicates.
+  it("counts Duplicate names by the name each card shows, not its stored path", async () => {
+    const owned = (id, path, displayName) => ({ id, type: "image", datasetOwned: true, displayName, file: { path } });
+    await render(populated({
+      memberAssets: [
+        owned("asset-a", "training/datasets/ds-1/images/item_0010.png", "kolors-teahouse.png"),
+        owned("asset-b", "training/datasets/ds-1/images/item_0011.png", "Kolors-Teahouse.png"),
+        owned("asset-c", "training/datasets/ds-1/images/item_0012.png", "garden.png"),
+      ],
+    }));
+    expect(tileCount("Duplicate names")).toBe(2);
+    await click(tile("Duplicate names"));
+    expect(cards().map((card) => card.querySelector(".training-caption-card-meta strong").textContent))
+      .toEqual(["kolors-teahouse.png", "Kolors-Teahouse.png"]);
+  });
+
+  // SW-7471: an oklch mix of the warn amber with the grey border landed on hue ~176 — the selected
+  // tile's teal. Needs-attention wears the warn token; only the active tile wears the accent.
+  it("styles a needs-attention tile with the warn token, distinct from the accent-edged active tile", async () => {
+    await render(populated());
+    expect(tile("Missing caption").classList.contains("needs-attention")).toBe(true);
+    expect(tile("All").classList.contains("needs-attention")).toBe(false);
+    const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    const rule = (selector) => css.match(new RegExp(`^${selector.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\\s*\\{([^}]*)\\}`, "m"))?.[1];
+    const attention = rule(".dataset-health-tile.needs-attention");
+    expect(attention).toMatch(/border-color:\s*var\(--warn\);/);
+    expect(attention).not.toMatch(/accent|in oklch/);
+    expect(rule(".dataset-health-tile.needs-attention .dataset-health-tile-count")).not.toMatch(/accent|in oklch/);
+    expect(rule(".dataset-health-tile.active")).toMatch(/border-color:\s*var\(--accent\);/);
+    expect(rule(".dataset-health-tile.active.needs-attention")).toMatch(/border-color:\s*var\(--accent\);[\s\S]*background:\s*var\(--accent-soft\);/);
+  });
+
+  // SW-7471: a video dataset's cover showed the deleted-asset marker; it shows the clip's own frame.
+  it("shows a video dataset's cover as the first clip's frame", async () => {
+    const clip = {
+      id: "asset-a", projectId: "proj-1", type: "video", datasetOwned: true, displayName: "walk.mp4",
+      file: { path: "training/datasets/ds-1/videos/walk.mp4", mimeType: "video/mp4" },
+    };
+    const props = populated({ withReport: false, memberAssets: [clip] });
+    props.datasetSession.activeDataset = { ...props.datasetSession.activeDataset, modality: "video" };
+    await render(props);
+    const thumb = container.querySelector(".dataset-identity-thumb");
+    expect(thumb.querySelector(".asset-thumb-missing")).toBeNull();
+    expect(thumb.querySelector("video").getAttribute("src")).toContain("/files/training/datasets/ds-1/videos/walk.mp4");
   });
 
   it("keeps a caption editor mounted while it resolves the Missing filter", async () => {
