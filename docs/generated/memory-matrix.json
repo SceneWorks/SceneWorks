@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:69292c5fc6460b35aadb82508f2a3fcdbec66b44d2aec7815ecd83ced444a389",
+    "sceneWorksRevision": "source-tree:f16c920b68487eb3205b4069cd4f250bc76f17202189c130fb2b52c92f9a7b4b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "f5e94c75cf6c4ac00a961d9bc510dfe715197572d71c3819d1729b55551a1c22"
+        "sha256": "0c5cd2933f5c05649c6f87375f5b69a128122eb82daa58c2a7de853594335503"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "b43de835e5c5c246452e891d90e9c50b8b596a6308329b14a071d07ec9104192"
+        "sha256": "48ebbf4632e0358d53e7ceaf883609d83b4bf77dbc083a8bdd5dd1142639c7d0"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -241269,15 +241269,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:z_image_edit:candle:bf16:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-600af0ab1152ece30e8c",
+      "residentPeakBytes": 33511440384,
       "optimizedAnchorId": "regime:z_image_edit:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-efed9c406488b59bacf9",
       "optimizedPeakBytes": 12995002368,
       "minimumBytes": 12995002368,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#regime:z_image_edit:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-efed9c406488b59bacf9",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 20920612205,
+      "residentDerivedGapBytes": 7925609837
     },
     {
       "modelQuantId": "z_image_edit:candle:q4",
