@@ -189,6 +189,13 @@ async fn run_image_dlss5_job_using(
     .await
     .map_err(|error| task_join_error("DLSS 5 result task", error))??;
 
+    let stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
     let result = write_single_child_asset(
         &project_path,
         result,
@@ -201,6 +208,7 @@ async fn run_image_dlss5_job_using(
             // An editor layer with no generation recipe to replay. The edit and its settings are
             // recorded on the image the editor saves.
             workflow: None,
+            stager: Some(&stager),
         },
         |write| {
             json!({
@@ -230,18 +238,14 @@ async fn run_image_dlss5_job_using(
         },
     )
     .await?;
-    update_job(
+    crate::generation_lane::video_adapter::commit_staged_lane_hooks_result(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "DLSS 5 complete.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        CANCEL_MESSAGE,
+        "DLSS 5 complete.".to_owned(),
+        result,
+        stager,
     )
     .await?;
     Ok(())

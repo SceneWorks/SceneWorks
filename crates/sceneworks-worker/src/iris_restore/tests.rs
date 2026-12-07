@@ -1004,12 +1004,30 @@ mod job_tests {
             "the release export names no trained model"
         );
         assert_ne!(asset["assetId"], json!(fixture.source_id));
-        // The written file is the planned size, and the source is byte-identical.
-        let written = fixture
+        // SW-7062 (LANE-4): the worker stages under `.staging/attempts/job-iris/...` rather than
+        // writing directly to public `assets/`; promoting the staged fact yields the planned PNG.
+        let public_target = fixture
             .project_path
             .join(asset["mediaPath"].as_str().unwrap());
-        let decoded = image::open(&written).unwrap();
+        assert!(
+            !public_target.exists(),
+            "public mediaPath must not exist before API promotion"
+        );
+        let staged_rel = asset[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+            .as_str()
+            .expect("iris restore stages under AttemptOutputStager");
+        let staged_written = fixture.project_path.join(staged_rel);
+        let decoded = image::open(&staged_written).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (2048, 1536));
+        let mut promoted_fact = asset.clone();
+        sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+            &fixture.project_path,
+            "job-iris",
+            None,
+            &mut promoted_fact,
+        )
+        .expect("staged iris restore promotes cleanly");
+        assert!(public_target.is_file());
         assert_eq!(source_file_bytes(&fixture), fixture.source_bytes);
     }
 

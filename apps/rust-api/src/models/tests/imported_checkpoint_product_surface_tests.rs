@@ -59,7 +59,7 @@ fn project(mut entry: JsonObject) -> JsonObject {
 struct CompiledImport {
     entry: JsonObject,
     data_dir: std::path::PathBuf,
-    _import: sceneworks_worker::minimax_h3_import_fixture::ManagedMiniMaxH3Import,
+    _import: sceneworks_core::minimax_h3_import_fixture::ManagedMiniMaxH3Import,
     _temp: tempfile::TempDir,
 }
 
@@ -67,7 +67,7 @@ fn real_imported_h3_entry(partition: &str) -> CompiledImport {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
     let imported =
-        sceneworks_worker::minimax_h3_import_fixture::stage_managed_minimax_h3_import_source(
+        sceneworks_core::minimax_h3_import_fixture::stage_managed_minimax_h3_import_source(
             &data_dir,
             "my_singularity_tune",
             "dense",
@@ -203,7 +203,7 @@ fn a_missing_resident_component_blocks_readiness_and_names_the_download() {
         _temp,
     } = real_imported_h3_entry("fl2va");
     // Remove actual committed bytes, never edit downloads after commitment to bless a new row.
-    let audio = sceneworks_worker::minimax_h3_import_fixture::shared_component_snapshot(&data_dir)
+    let audio = sceneworks_core::minimax_h3_import_fixture::shared_component_snapshot(&data_dir)
         .join("audio_vae/fixture.safetensors");
     assert!(audio.starts_with(&data_dir));
     std::fs::remove_file(&audio).unwrap();

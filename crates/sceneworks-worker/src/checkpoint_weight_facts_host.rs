@@ -49,20 +49,10 @@ use serde_json::{Map, Value};
 /// `runtime_checkpoint_facts` uses that actual capability instead of this startup rendering.
 pub(crate) fn host_native_execution_capability() -> NativeExecutionCapabilityFact {
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        if let Some(cap) =
-            crate::gpu::cached_compute_cap().filter(|cap| cap.is_finite() && *cap >= 0.0)
-        {
-            let capability =
-                runtime_cuda::media::logical_weights::CandleCodecResidency::from_cuda_compute_cap(
-                    (cap.trunc() as i32, (cap.fract() * 10.0).round() as i32),
-                )
-                .native_execution_capability();
-            return NativeExecutionCapabilityFact::new(capability.native_codec_ids())
-                .expect("the backend produces canonical codec ids");
-        }
-    }
-    NativeExecutionCapabilityFact::dense_only()
+    let compute_cap = crate::gpu::cached_compute_cap();
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    let compute_cap = None;
+    crate::inference_runtime::host_native_execution_capability(compute_cap)
 }
 
 /// What this host materialized the load as — the engine's receipt on the runtime handle translated

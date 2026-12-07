@@ -284,11 +284,19 @@ fn runtime_text_encoder_options_blocking(
     data_dir: &FsPath,
     external_roots: &[PathBuf],
 ) -> Vec<Vec<Value>> {
+    #[cfg(feature = "worker")]
     let image_options = sceneworks_worker::image_text_encoder_options_for_catalog(
         catalog,
         data_dir,
         external_roots,
     );
+    #[cfg(not(feature = "worker"))]
+    let image_options = {
+        let _ = external_roots;
+        sceneworks_core::text_encoder_selection::image_text_encoder_options_for_catalog_without_native_runtime(
+            catalog,
+        )
+    };
     catalog
         .iter()
         .zip(image_options)
@@ -300,7 +308,7 @@ fn runtime_text_encoder_options_blocking(
 
 fn runtime_text_encoder_option_values(
     model: &Value,
-    image_options: Vec<sceneworks_worker::ImageTextEncoderOption>,
+    image_options: Vec<sceneworks_core::text_encoder_selection::ImageTextEncoderOption>,
     data_dir: &FsPath,
 ) -> Vec<Value> {
     let mut options = image_options
@@ -313,11 +321,13 @@ fn runtime_text_encoder_option_values(
             .and_then(Value::as_str)
             .unwrap_or_default();
         options.extend(
-            sceneworks_worker::text_encoder_options_for_adapter(adapter, data_dir)
-                .into_iter()
-                .map(|option| {
-                    serde_json::to_value(option).expect("video text encoder option serializes")
-                }),
+            sceneworks_core::text_encoder_selection::text_encoder_options_for_adapter(
+                adapter, data_dir,
+            )
+            .into_iter()
+            .map(|option| {
+                serde_json::to_value(option).expect("video text encoder option serializes")
+            }),
         );
     }
     options
@@ -332,8 +342,14 @@ pub(super) fn apply_runtime_text_encoder_options(
     data_dir: &FsPath,
     external_roots: &[PathBuf],
 ) -> Result<(), ApiError> {
+    #[cfg(feature = "worker")]
     let image_options =
         sceneworks_worker::image_text_encoder_options(catalog, model, data_dir, external_roots);
+    #[cfg(not(feature = "worker"))]
+    let image_options = {
+        let _ = (catalog, external_roots);
+        sceneworks_core::text_encoder_selection::image_text_encoder_options_without_native_runtime()
+    };
     let options = runtime_text_encoder_option_values(model, image_options, data_dir);
     set_runtime_text_encoder_options(model, options)
 }
@@ -374,6 +390,7 @@ pub(crate) async fn resolve_selected_image_text_encoder(
         .iter()
         .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
         .unwrap_or(manifest_entry);
+    #[cfg(feature = "worker")]
     let resolution = sceneworks_worker::resolve_image_text_encoder_selection(
         catalog.as_ref(),
         catalog_model,
@@ -383,6 +400,15 @@ pub(crate) async fn resolve_selected_image_text_encoder(
     )
     .map_err(ApiError::bad_request)?
     .ok_or_else(|| ApiError::internal("non-default text encoder resolved as default"))?;
+    #[cfg(not(feature = "worker"))]
+    let resolution = {
+        let _ = catalog_model;
+        sceneworks_core::text_encoder_selection::resolve_image_text_encoder_selection_without_native_runtime(
+            selected,
+        )
+        .map_err(ApiError::bad_request)?
+        .ok_or_else(|| ApiError::internal("non-default text encoder resolved as default"))?
+    };
     let object = manifest_entry
         .as_object_mut()
         .ok_or_else(|| ApiError::internal("Model manifest entry must be an object"))?;

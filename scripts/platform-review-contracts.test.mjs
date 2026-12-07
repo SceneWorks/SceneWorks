@@ -82,7 +82,7 @@ function assertH3RootToolchainReader(job) {
 const MLX_WORKER_TESTS =
   "cargo test -p sceneworks-worker -p sceneworks-rust-worker --features sceneworks-worker/test-support -- --skip nax_16bit_sdpa_is_correct";
 const MLX_REST_TESTS =
-  "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options";
+  "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support";
 
 test("ordinary hosted macOS CI never opts into ignored H3 model forwards", async () => {
   const hosted = workflowJob(await source(".github/workflows/macos-mlx.yml"), "macos-checks");
@@ -1015,7 +1015,7 @@ test("Windows H3 opt-out with every model selector false runs the existing ordin
   assert.match(stepBody(worker, "Test the candle GPU worker (backend-candle)"),
     /^ +node scripts\/unit-hf-sandbox\.mjs -- cargo test -p sceneworks-worker --features backend-candle$/m);
   assert.match(stepBody(worker, "Check the candle sidecar builds (rust-api, backend-candle)"),
-    /cargo check -p sceneworks-rust-api --features backend-candle --tests/);
+    /cargo check -p sceneworks-rust-api --features backend-candle,worker-test-support --tests/);
   assert.match(stepBody(worker, "Clippy (candle worker)"),
     /cargo clippy -p sceneworks-worker --features backend-candle --all-targets -- -D warnings/);
   for (const step of jobSteps(worker)) {
@@ -2594,7 +2594,7 @@ test("hosted macOS bounds the complete cold native pipeline at two hours", async
     assert.match(job, /^    runs-on: macos-26$/m);
     for (const command of [
       "cargo build -p sceneworks-worker",
-      "cargo clippy --all-targets -- -D warnings",
+      "cargo clippy --all-targets --features sceneworks-rust-api/worker-test-support -- -D warnings",
       "cargo clippy -p sceneworks-memory-adapter --features mlx --all-targets -- -D warnings",
       "node scripts/unit-hf-sandbox.mjs -- cargo test -p sceneworks-memory-adapter --features mlx",
       `node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}`,
@@ -3368,7 +3368,10 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   // macos-mlx.yml did catch it. But it was scoped to `-p sceneworks-worker`, so the
   // other crates a Mac ships were dark. Both halves are pinned here.
   const mlx = await source(".github/workflows/macos-mlx.yml");
-  assert.match(mlx, /^\s+run: cargo clippy --all-targets -- -D warnings$/m);
+  assert.match(
+    mlx,
+    /^\s+run: cargo clippy --all-targets --features sceneworks-rust-api\/worker-test-support -- -D warnings$/m,
+  );
   // The lane is now split by HARDWARE, not by cost: `macos-checks` (hosted macos-26)
   // carries the build, both clippy steps and the workspace suite, while `nax-worker`
   // (self-hosted, M5) carries only the matrix-unit guard. Pin BOTH halves against each
@@ -3416,7 +3419,9 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   // any unrelated red test skips the lint entirely — observed on PR #2078's first run,
   // where an inherited mlx_fit_gate failure (sc-17037) meant the widened clippy never
   // executed. Lint coverage gated behind a fully green test suite is not coverage.
-  const clippyAt = mlx.indexOf("run: cargo clippy --all-targets -- -D warnings");
+  const clippyAt = mlx.indexOf(
+    "run: cargo clippy --all-targets --features sceneworks-rust-api/worker-test-support -- -D warnings",
+  );
   const testAt = mlx.indexOf(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}`);
   assert.ok(clippyAt > 0, "macos-mlx.yml must lint every default member");
   assert.ok(testAt > 0, "macos-mlx.yml must run the workspace tests");

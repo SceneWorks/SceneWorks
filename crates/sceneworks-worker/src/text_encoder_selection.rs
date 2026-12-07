@@ -24,14 +24,7 @@ const DEFAULT_SELECTION_ID: &str = "default";
 const SELECTION_ID_PREFIX: &str = "text_encoder_";
 const MAX_SHALLOW_ENTRIES: usize = 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImageTextEncoderOption {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub is_default: bool,
-}
+pub use sceneworks_core::text_encoder_selection::ImageTextEncoderOption;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

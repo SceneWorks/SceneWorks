@@ -81,6 +81,7 @@ DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 PATCH	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
+POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/move	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress	token
@@ -330,6 +331,7 @@ GET	/api/v1/loras	token
 HEAD	/api/v1/loras	token
 DELETE	/api/v1/loras/:lora_id	token
 PATCH	/api/v1/loras/:lora_id	token
+POST	/api/v1/loras/:lora_id/promote	token
 GET	/api/v1/loras/:lora_id/embedded-tags	token
 HEAD	/api/v1/loras/:lora_id/embedded-tags	token
 POST	/api/v1/loras/:lora_id/download	token

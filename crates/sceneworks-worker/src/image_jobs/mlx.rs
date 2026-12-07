@@ -1290,8 +1290,8 @@ pub(super) async fn generate_stream_using(
             // ⇒ not a With-Character generation, or non-fatal staging/construction failure ⇒ omitted.
             let scorer_requested = face_stack_dir.is_some() && likeness_source.is_some();
             let scorer_active_before = if scorer_requested {
-                mlx_rs::memory::clear_cache();
-                mlx_rs::memory::get_active_memory() as u64
+                crate::inference_runtime::mlx::clear_cache();
+                crate::inference_runtime::mlx::active_memory_bytes()
             } else {
                 0
             };
@@ -1306,8 +1306,8 @@ pub(super) async fn generate_stream_using(
                 // pre-load baseline. Add only its active-memory delta so scorer weights cannot be
                 // credited as generation weights without double-charging the cached generator.
                 // Measure attempted construction too: a failed scorer may still have allocated.
-                mlx_rs::memory::clear_cache();
-                let scorer_active_after = mlx_rs::memory::get_active_memory() as u64;
+                crate::inference_runtime::mlx::clear_cache();
+                let scorer_active_after = crate::inference_runtime::mlx::active_memory_bytes();
                 crate::mlx_fit_gate::add_post_load_external_delta(
                     external_committed_bytes,
                     scorer_active_before,

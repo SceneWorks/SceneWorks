@@ -189,6 +189,7 @@ pub(crate) struct CacheThread<K, M> {
     fatal_panics: bool,
     poisoned: bool,
     residency_observer: Option<ResidencyObserver<M>>,
+    key_observer: Option<KeyObserver<K>>,
 }
 
 struct Entry<K, M> {
@@ -196,14 +197,20 @@ struct Entry<K, M> {
     model: M,
 }
 
+type KeyObserver<K> = Box<dyn Fn(Option<&K>) + Send>;
+
 impl<K, M> CacheThread<K, M> {
-    fn report_residency(&self, bytes: u64) {
+    fn clear_residency(&self) {
+        if let Some(observer) = &self.key_observer {
+            observer(None);
+        }
         if let Some(observer) = self.residency_observer.as_ref() {
-            (observer.report)(bytes);
+            (observer.report)(0);
         }
     }
 
     fn sync_residency(&self) {
+        self.sync_key();
         if let Some(observer) = self.residency_observer.as_ref() {
             let bytes = self
                 .entry
@@ -212,12 +219,18 @@ impl<K, M> CacheThread<K, M> {
             (observer.report)(bytes);
         }
     }
+
+    fn sync_key(&self) {
+        if let Some(observer) = &self.key_observer {
+            observer(self.entry.as_ref().map(|entry| &entry.key));
+        }
+    }
 }
 
 impl<K, M> Drop for CacheThread<K, M> {
     fn drop(&mut self) {
         if self.entry.is_some() {
-            self.report_residency(0);
+            self.clear_residency();
         }
     }
 }
@@ -244,7 +257,18 @@ where
             fatal_panics: false,
             poisoned: false,
             residency_observer: None,
+            key_observer: None,
         }
+    }
+
+    /// Publish metadata from the cache owner at the same boundaries as physical residency.
+    /// Readers never have to queue behind a running model or retain the model itself.
+    pub(crate) fn with_key_observer(
+        mut self,
+        observer: impl Fn(Option<&K>) + Send + 'static,
+    ) -> Self {
+        self.key_observer = Some(Box::new(observer));
+        self
     }
 
     pub(crate) fn with_residency_observer(
@@ -258,7 +282,7 @@ where
 
     fn mark_poisoned(&mut self) {
         self.poisoned = true;
-        self.report_residency(0);
+        self.clear_residency();
     }
 
     fn mark_poisoned_with_error(&mut self, _error: &WorkerError) {
@@ -276,7 +300,7 @@ where
             crate::release_or_forget(model);
             key
         });
-        self.report_residency(0);
+        self.clear_residency();
         evicted
     }
 
@@ -287,7 +311,7 @@ where
         if let Some(entry) = self.entry.take() {
             crate::release_or_forget(entry);
         }
-        self.report_residency(0);
+        self.clear_residency();
     }
 
     /// The resident model, if any (read-only; the YuE2 admission reads what it would free).
@@ -382,6 +406,8 @@ where
         };
         if reconfigured {
             self.sync_residency();
+        } else if reused {
+            self.sync_key();
         }
         let access = if reused {
             CacheAccess::Warm
@@ -580,6 +606,17 @@ pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
     let mut cache =
         CacheThread::<K, M>::with_residency_observer(evict_before_load, residency_observer);
     cache.fatal_panics = fatal_panics;
+    run_cache_worker_with_cache(rx, idle_timeout, cache, log_idle_evict);
+}
+
+pub(crate) fn run_cache_worker_with_cache<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    mut cache: CacheThread<K, M>,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
     loop {
         let job = match recv_job(&rx, idle_timeout) {
             WorkerEvent::Job(job) => job,
@@ -597,7 +634,7 @@ pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
         if let Err(_panic) =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut cache)))
         {
-            if fatal_panics {
+            if cache.fatal_panics {
                 cache.mark_poisoned();
                 #[cfg(not(test))]
                 crate::mlx_worker_recovery::global().observe_process_fault(&format!(
@@ -609,7 +646,7 @@ pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
             }
         }
         if cache.poisoned || !crate::owner_device_cleanup_allowed() {
-            cache.report_residency(0);
+            cache.clear_residency();
             // A backend destructor may itself submit to the poisoned device — this owner's, or one
             // another thread already quarantined the process for. Abandon this process's resident
             // object; OS process retirement releases it without another GPU operation.
@@ -871,26 +908,134 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
 pub(crate) fn release_backend_cache_after_evict() {
-    // No allocator call against a device a typed fault has poisoned.
-    if crate::owner_device_cleanup_allowed() {
-        mlx_rs::memory::clear_cache();
-    }
+    crate::inference_runtime::clear_backend_cache_for_production();
 }
 
-/// Off-Mac (candle/CUDA) this is intentionally a no-op (epic 10765, sc-10766). candle's CUDA backend
-/// uses cudarc, which exposes no `empty_cache`/trim to call here — but none is needed: dropping the
-/// evicted model is what frees its VRAM. GPU-measured (sc-13960, RTX PRO 6000): a full generator drop
-/// returns most of that VRAM to the DRIVER — `nvidia-smi` free RISES (a resident ~45.7 GB QwenEdit's
-/// drop gave ~45 GB back) — so the incoming load has room without any separate driver-level trim. (The
-/// stronger "cudarc keeps the freed pages pooled in-process so `nvidia-smi` free stays flat" framing
-/// holds at most for a WITHIN-DEVICE component free under sequential residency, where the device stays
-/// alive; it does NOT hold for a full evict, which drops the device.) The VRAM fit-gate therefore
-/// budgets on predicted peak, not resident deltas — and predicts the post-evict `free` via
-/// `reclaimable_pool_gb` rather than trying to read it (the gate runs before the evict).
-#[cfg(any(not(target_os = "macos"), test))]
-pub(crate) fn release_backend_cache_after_evict() {}
+/// Explicit ownership record for every resident model/session cache in `sceneworks-worker`
+/// (`SW-7063` / `LANE-3`), aligned 1-to-1 with [`sceneworks_core::job_classification::CacheOwner`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) struct WorkerCacheDescriptor {
+    pub(crate) id: &'static str,
+    pub(crate) owner: sceneworks_core::job_classification::CacheOwner,
+    pub(crate) symbol_path: &'static str,
+    pub(crate) evict_hook: &'static str,
+    pub(crate) policy: &'static str,
+}
+
+/// Complete inventory of resident model/session caches in `sceneworks-worker` (`SW-7063` / `LANE-3`).
+/// Every static `OnceLock` cache that holds loaded model weights or ONNX/MLX/Candle inference
+/// sessions MUST be registered here with an explicit [`CacheOwner`] and eviction hook.
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) const WORKER_RESIDENT_CACHES: &[WorkerCacheDescriptor] = &[
+    WorkerCacheDescriptor {
+        id: "generator_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedGeneratorCache,
+        symbol_path: "generator_cache::GENERATOR_WORKER",
+        evict_hook: "generator_cache::evict_cached_generator",
+        policy: "single-resident dedicated cache thread; idle-evicted; exact residency reported to admission",
+    },
+    WorkerCacheDescriptor {
+        id: "transform_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedTransformCache,
+        symbol_path: "transform_cache::TRANSFORM_WORKER",
+        evict_hook: "transform_cache::evict_resident_transform",
+        policy: "single-resident dedicated cache thread for image-to-image restoration transforms; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "refine_model_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedRefineModelCache,
+        symbol_path: "refine_model_cache::REFINE_WORKER",
+        evict_hook: "refine_model_cache::evict_resident_refiner",
+        policy: "single-resident dedicated cache thread with evict-before-load for text/vision LLMs; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "real_esrgan_upscalers",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "upscale_jobs::UPSCALERS",
+        evict_hook: "upscale_jobs::evict_cached_upscalers",
+        policy: "lane-managed Real-ESRGAN ONNX session cache keyed by (factor, path); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_yolo_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_jobs::DETECTOR",
+        evict_hook: "person_jobs::evict_cached_detector",
+        policy: "lane-managed YOLO11 detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "pose_dwpose_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "pose_jobs::DETECTOR",
+        evict_hook: "pose_jobs::evict_cached_detector",
+        policy: "lane-managed DWPose ONNX detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "kps_scrfd_weights",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "kps_jobs::WEIGHTS",
+        evict_hook: "kps_jobs::evict_cached_weights",
+        policy: "lane-managed parsed SCRFD checkpoint cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam2",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment::PREDICTOR",
+        evict_hook: "person_segment::evict_cached_predictor",
+        policy: "lane-managed SAM2 video predictor cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam3",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment_sam3::WEIGHTS|person_segment_sam3_candle::WEIGHTS",
+        evict_hook: "person_segment_sam3::evict_cached_weights|person_segment_sam3_candle::evict_cached_weights",
+        policy: "lane-managed parsed SAM3 checkpoint cache (MLX on macOS, Candle off-Mac); reset on poison",
+    },
+];
+
+/// Evict all initialized `CacheOwner::LaneManaged` static caches linked into this build and
+/// release backend cache pages if any resident entry was dropped (`SW-7063` / `LANE-3`).
+/// Returns the number of caches that actually held and released resident entries.
+#[allow(dead_code)] // Shared eviction hook invoked by lifecycle cleanup and tests.
+pub(crate) fn evict_lane_managed_caches() -> usize {
+    #[allow(unused_mut)]
+    let mut evicted = 0usize;
+    #[cfg(native_lane)]
+    {
+        if crate::upscale_jobs::evict_cached_upscalers() {
+            evicted += 1;
+        }
+        if crate::person_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+        if crate::pose_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if crate::kps_jobs::evict_cached_weights() {
+            evicted += 1;
+        }
+        if crate::person_segment::evict_cached_predictor() {
+            evicted += 1;
+        }
+        if crate::person_segment_sam3::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        if crate::person_segment_sam3_candle::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    if evicted > 0 {
+        release_backend_cache_after_evict();
+    }
+    evicted
+}
 
 #[cfg(test)]
 mod tests {
@@ -900,6 +1045,81 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
+    #[test]
+    fn key_observer_tracks_load_warm_reuse_failed_replacement_and_drop() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let observed = seen.clone();
+        let mut cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            observed.lock().unwrap().push(key.copied());
+        });
+        cache
+            .with_model(1, || Ok(()), |_| Ok(()), "missing")
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().last(), Some(&Some(1)));
+        cache
+            .with_model(1, || panic!("warm hit must reuse"), |_| Ok(()), "missing")
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().last(), Some(&Some(1)));
+        assert!(cache
+            .with_model(
+                2,
+                || Err(WorkerError::Engine("failed load".into())),
+                |_| Ok(()),
+                "missing"
+            )
+            .is_err());
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+        cache
+            .with_model(3, || Ok(()), |_| Ok(()), "missing")
+            .unwrap();
+        drop(cache);
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+    }
+
+    #[test]
+    fn key_observer_clears_on_idle_eviction_without_reader_polling() {
+        let (observed_tx, observed_rx) = mpsc::channel();
+        let cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            observed_tx.send(key.copied()).unwrap();
+        });
+        let (tx, rx) = mpsc::channel::<CacheJob<u32, ()>>();
+        let worker = thread::spawn(move || {
+            run_cache_worker_with_cache(rx, Some(Duration::from_millis(20)), cache, |_, _| {});
+        });
+        tx.send(Box::new(|cache| cache.install(1, ()))).unwrap();
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            None
+        );
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn poisoned_owner_stops_advertising_its_resident_key() {
+        let seen = Arc::new(Mutex::new(None));
+        let observed = seen.clone();
+        let mut cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            *observed.lock().unwrap() = key.copied();
+        });
+        cache.install(1, ());
+        assert_eq!(*seen.lock().unwrap(), Some(1));
+        cache.mark_poisoned();
+        assert_eq!(*seen.lock().unwrap(), None);
+    }
+
+    /// A live context (as retained by graph parameter caches) must not pin a dropped model's
+    /// freed pool pages. Keep a second allocation live to prove cleanup releases only free pages.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[test]
+    #[ignore = "requires an isolated CUDA device"]
+    fn cuda_eviction_returns_freed_pages_with_a_retained_context() {
+        crate::inference_runtime::cuda::verify_cuda_eviction_returns_freed_pages_with_a_retained_context();
+    }
     struct DropProbe(Arc<AtomicUsize>);
 
     impl Drop for DropProbe {

@@ -20,13 +20,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use gen_core::CancelFlag;
-use runtime_cuda::media::candle_core::{Device, Tensor};
-use runtime_cuda::media::default_device;
-use runtime_cuda::media::gen_core::Quant;
-use runtime_cuda::utilities::sam3::{
+use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
+use crate::inference_runtime::cuda::media::{default_device, CandleError};
+use crate::inference_runtime::cuda::utilities::sam3::{
     Sam3ImageSegmenter, Sam3TextConfig, Sam3Tokenizer, Sam3VideoModel, VideoFrameOutput, Weights,
 };
+use gen_core::CancelFlag;
+use gen_core::Quant;
 
 use crate::person_segment_sam3_common::{
     check_segment_canceled, frame_mask_for_object, mask_to_frame, normalize_chw, paint_order,
@@ -80,6 +80,16 @@ fn parse_quant(value: &str) -> Option<Quant> {
 /// reuse ONE built model across a whole dataset of stills. Mirrors the MLX module's cache +
 /// poison-recovery idiom.
 static WEIGHTS: OnceLock<Mutex<Option<Weights>>> = OnceLock::new();
+
+/// Evict the resident parsed Candle SAM3 checkpoint cache (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_weights() -> bool {
+    let Some(cell) = WEIGHTS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
 
 /// Run `f` with the process-wide cached SAM3 checkpoint (parsed on first use), holding its lock for
 /// the duration — the one place both the per-clip and the per-image-batch paths acquire it.
@@ -154,9 +164,7 @@ impl PersonConceptSession {
                     .map(|cb| cb as &mut dyn FnMut(usize, usize)),
             )
             .map_err(|e| match e {
-                runtime_cuda::media::CandleError::Canceled => {
-                    WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
-                }
+                CandleError::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
                 e => crate::generation_error("sam3 propagate", e),
             })
     }
@@ -302,7 +310,7 @@ pub(crate) fn segment_box_blocking(
             .map_err(|e| WorkerError::Engine(e.to_string()))?;
         let values = instance
             .mask
-            .to_dtype(runtime_cuda::media::candle_core::DType::F32)
+            .to_dtype(DType::F32)
             .and_then(|mask| mask.flatten_all())
             .and_then(|mask| mask.to_vec1::<f32>())
             .map_err(|e| WorkerError::Engine(format!("sam3 mask read: {e}")))?;

@@ -67,9 +67,9 @@ const GENERATOR_EVICT_BEFORE_LOAD: bool = false;
 #[cfg(all(target_os = "macos", not(test)))]
 fn capture_backend_committed_bytes() -> WorkerResult<u64> {
     if crate::owner_device_cleanup_allowed() {
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     }
-    Ok(mlx_rs::memory::get_active_memory() as u64)
+    Ok(crate::inference_runtime::mlx::active_memory_bytes())
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
@@ -115,30 +115,18 @@ static GENERATOR_WORKER: OnceLock<mpsc::Sender<GeneratorJob>> = OnceLock::new();
 /// refcounted, and dropping the last reference destroys it out from under the thread that still has
 /// it current (a later `mem_get_info` then fails with `CUDA_ERROR_CONTEXT_IS_DESTROYED`).
 ///
-/// Holding it only for the load keeps eviction reclaim intact — the generator's own reference is the
-/// last one, so dropping the cached generator still tears the context down.
+/// Holding it only for the load keeps eviction reclaim intact. If graph caches retain other context
+/// references, the shared post-eviction cleanup synchronizes frees and trims unused pool pages.
 ///
 /// Device 0 is this worker's GPU: the `auto` supervisor spawns each per-GPU child with
 /// `CUDA_VISIBLE_DEVICES=<its gpu id>`, which is the same assumption
 /// `runtime_cuda::media::default_device()` makes when the load builds its device.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
-type BackendLoadContext =
-    std::sync::Arc<runtime_cuda::media::candle_core::cuda::cudarc::driver::CudaContext>;
+type BackendLoadContext = crate::inference_runtime::cuda::CudaPrimaryContextLease;
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 fn bind_backend_load_context() -> WorkerResult<BackendLoadContext> {
-    let context = runtime_cuda::media::candle_core::cuda::cudarc::driver::CudaContext::new(0)
-        .map_err(|error| {
-            crate::WorkerError::Engine(format!(
-                "CUDA context for the generator load failed: {error}"
-            ))
-        })?;
-    context.bind_to_thread().map_err(|error| {
-        crate::WorkerError::Engine(format!(
-            "binding the CUDA context to the generator cache thread failed: {error}"
-        ))
-    })?;
-    Ok(context)
+    crate::inference_runtime::cuda::bind_cuda_primary_context()
 }
 
 // The MLX, non-candle, and unit-seam builds take no lease: Metal needs no per-thread context and
@@ -859,7 +847,7 @@ pub(crate) fn resolve_gpu_memory_limit(requested: u64, total_unified_bytes: Opti
 #[cfg(target_os = "macos")]
 pub(crate) fn device_wired_ceiling_bytes() -> usize {
     static CEILING: OnceLock<usize> = OnceLock::new();
-    *CEILING.get_or_init(|| mlx_rs::memory::get_memory_limit() / 3 * 2)
+    *CEILING.get_or_init(|| crate::inference_runtime::mlx::memory_limit_bytes() / 3 * 2)
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
@@ -880,7 +868,7 @@ fn set_gpu_memory_limit_inner(requested: u64) {
         return;
     }
     let limit = effective as usize;
-    let previous_limit = mlx_rs::memory::set_memory_limit(limit);
+    let previous_limit = crate::inference_runtime::mlx::set_memory_limit_bytes(limit);
     // The wired cap is only touched for a ceiling the USER configured. `set_wired_limit` raises the
     // amount MLX PINS (macOS cannot reclaim pinned pages), so applying one off the derived default
     // would push the small Mac in #1932 the wrong way — the point there is to let the OS reclaim.
@@ -888,7 +876,10 @@ fn set_gpu_memory_limit_inner(requested: u64) {
     // `0` in both log fields means "left untouched", which is exactly what MLX reads `0` as too.
     let (wired_limit, previous_wired) = if requested > 0 {
         let wired_limit = clamp_wired_limit(limit, wired_ceiling);
-        (wired_limit, mlx_rs::memory::set_wired_limit(wired_limit))
+        (
+            wired_limit,
+            crate::inference_runtime::mlx::set_wired_limit_bytes(wired_limit),
+        )
     } else {
         (0, 0)
     };
@@ -925,7 +916,7 @@ pub(crate) struct RequestGpuMemoryLimitGuard {
 impl Drop for RequestGpuMemoryLimitGuard {
     fn drop(&mut self) {
         if crate::owner_device_cleanup_allowed() {
-            mlx_rs::memory::set_memory_limit(self.previous);
+            crate::inference_runtime::mlx::set_memory_limit_bytes(self.previous);
         }
     }
 }
@@ -940,10 +931,10 @@ pub(crate) fn apply_request_gpu_memory_limit(
     if evidence_ceiling_bytes == 0 {
         return None;
     }
-    let previous = mlx_rs::memory::get_memory_limit();
+    let previous = crate::inference_runtime::mlx::memory_limit_bytes();
     let evidence_ceiling = usize::try_from(evidence_ceiling_bytes).unwrap_or(usize::MAX);
     let applied = previous.min(evidence_ceiling);
-    mlx_rs::memory::set_memory_limit(applied);
+    crate::inference_runtime::mlx::set_memory_limit_bytes(applied);
     tracing::info!(
         event = "mlx_request_memory_limit_applied",
         evidenceCeilingBytes = evidence_ceiling,
@@ -995,9 +986,9 @@ pub(crate) fn write_gpu_telemetry(config_dir: &Path) {
     // default (GitHub #1932) — that is a cap this worker really applied, not MLX's internal budget.
     // Still `0` when nothing was applied at all.
     let telemetry = sceneworks_core::app_paths::GpuMemoryTelemetry {
-        active_bytes: mlx_rs::memory::get_active_memory() as u64,
-        peak_bytes: mlx_rs::memory::get_peak_memory() as u64,
-        cache_bytes: mlx_rs::memory::get_cache_memory() as u64,
+        active_bytes: crate::inference_runtime::mlx::active_memory_bytes(),
+        peak_bytes: crate::inference_runtime::mlx::peak_memory_bytes(),
+        cache_bytes: crate::inference_runtime::mlx::cache_memory_bytes(),
         limit_bytes: EFFECTIVE_GPU_MEMORY_LIMIT.load(Ordering::SeqCst),
     };
     if let Ok(json) = serde_json::to_string(&telemetry) {
@@ -1983,9 +1974,8 @@ where
         let _progress = progress_context.install();
         let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // Free the resident cached generator (if any) before loading the fresh one, so the process
-            // has room for the large in-place weights. On CUDA `release_backend_cache_after_evict` is a
-            // no-op (cudarc has no empty_cache); the drop itself frees the VRAM (GPU-measured sc-13960:
-            // a full generator drop returns most of it to the driver — `nvidia-smi` free rises).
+            // has room for the large in-place weights. CUDA cleanup completes asynchronous frees
+            // and returns unused pool pages even when graph caches keep the context alive.
             if cache.evict().is_some() {
                 cache_thread::release_backend_cache_after_evict();
             }
@@ -2155,8 +2145,7 @@ async fn evict_cached_generator_on(worker: &mpsc::Sender<GeneratorJob>) -> Worke
         let _progress = progress_context.install();
         let evicted = cache.evict().is_some();
         if evicted {
-            // On CUDA a no-op (cudarc has no empty_cache); the evicted generator's drop already
-            // returned its allocation to the process pool for the incoming bespoke load to reuse.
+            // Complete CUDA frees and trim unused pool pages before acknowledging the eviction.
             cache_thread::release_backend_cache_after_evict();
         }
         let _ = reply_tx.send(evicted);
@@ -2274,7 +2263,7 @@ mod tests {
     #[test]
     #[ignore = "needs a Metal device; run explicitly on a real Mac"]
     fn device_wired_ceiling_is_a_plausible_fraction_and_never_throws() {
-        let default_limit = mlx_rs::memory::get_memory_limit();
+        let default_limit = crate::inference_runtime::mlx::memory_limit_bytes();
         assert!(
             default_limit > 0,
             "MLX default memory limit should be positive"
@@ -2304,8 +2293,11 @@ mod tests {
             "derived ceiling {ceiling} is not a plausible fraction of {total}"
         );
         // The clamp target must not throw (would exit(-1) this process). Restore the prior value after.
-        let prev = mlx_rs::memory::set_wired_limit(clamp_wired_limit(usize::MAX, ceiling));
-        mlx_rs::memory::set_wired_limit(prev);
+        let prev = crate::inference_runtime::mlx::set_wired_limit_bytes(clamp_wired_limit(
+            usize::MAX,
+            ceiling,
+        ));
+        crate::inference_runtime::mlx::set_wired_limit_bytes(prev);
     }
 
     // GitHub #1932: with no user-configured ceiling, MLX's own default budget is ~1.5x the device

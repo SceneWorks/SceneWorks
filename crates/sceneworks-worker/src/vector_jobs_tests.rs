@@ -366,6 +366,8 @@ fn test_vector_watchdog() -> crate::generation_lane::WatchdogPolicy {
         progress_tick_interval: Some(Duration::from_millis(15)),
         cancel_poll_min_interval: Duration::from_secs(2),
         stall_timeout: None,
+        load_stall_timeout: None,
+        stall_grace: None,
     }
 }
 

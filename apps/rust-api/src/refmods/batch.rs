@@ -205,6 +205,8 @@ pub(crate) async fn create_ref_mod_batch_job(
     ApiJson(request): ApiJson<RefModBatchBody>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     ensure_refmod_engine_available(&state)?;
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     // SW-6062: the library is checked before any dataset is resolved or probed.
     let library =
         RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;

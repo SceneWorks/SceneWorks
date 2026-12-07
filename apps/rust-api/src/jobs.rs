@@ -304,6 +304,20 @@ pub(crate) async fn create_job(
         )
         .await?;
     }
+    let _scope_guard = crate::scope_transfers::lock_job_payload(
+        &state,
+        &payload.job_type,
+        payload.project_id.as_deref(),
+        &payload.payload,
+    )
+    .await?;
+    crate::scope_transfers::ensure_job_lora_ownership(
+        &state,
+        &payload.job_type,
+        payload.project_id.as_deref(),
+        &payload.payload,
+    )
+    .await?;
     let selected_entry = canonical_entry.as_ref().or_else(|| {
         if crate::model_sources::canonical_utility_model_carrier(&payload.job_type) {
             payload.payload.get("modelManifestEntry")
@@ -1103,6 +1117,8 @@ pub(crate) async fn retry_job(
     request: AxumRequest,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
+    let _scope_guard =
+        crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
     // SW-6061, SW-6062: a replay that creates or renders RefMods checks them and enqueues under one
     // lock.
@@ -1136,6 +1152,8 @@ pub(crate) async fn retry_job(
         )
         .await?;
     payload.payload_changes = canonical_payload;
+    crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
+        .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
         store.retry_job_with_portable_binding(
             &job_id,
@@ -1351,20 +1369,25 @@ fn training_plan_resume_checkpoint_step(
     let Some(file_name) = plan.pointer("/output/fileName").and_then(Value::as_str) else {
         return Ok(None);
     };
-    let output_dir = sceneworks_worker::resolve_training_output_dir_under(
+    let output_dir = sceneworks_core::training_paths::resolve_training_output_dir_under(
         &state.settings.data_dir,
         output_dir,
         "Training outputDir",
     )
-    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    .map_err(ApiError::bad_request)?;
     if plan.pointer("/target/kernel").and_then(Value::as_str) == Some("moss_image_lora") {
-        return sceneworks_worker::latest_moss_training_resume_step(&output_dir, file_name)
-            .map_err(|error| ApiError::bad_request(error.to_string()));
+        return sceneworks_core::training_paths::latest_moss_training_resume_step(
+            &output_dir,
+            file_name,
+        )
+        .map_err(ApiError::bad_request);
     }
-    Ok(sceneworks_worker::latest_training_resume_step(
-        &output_dir,
-        sceneworks_worker::training_resume_stem(file_name),
-    ))
+    Ok(
+        sceneworks_core::training_paths::latest_training_resume_step(
+            &output_dir,
+            sceneworks_core::training_paths::training_resume_stem(file_name),
+        ),
+    )
 }
 
 async fn retry_job_request_from_body(request: AxumRequest) -> Result<RetryJobRequest, ApiError> {
@@ -1388,6 +1411,8 @@ pub(crate) async fn duplicate_job(
     ApiJson(mut payload): ApiJson<DuplicateJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let fresh_output = guard_iris_training_rerun(&state, &job_id, true).await?;
+    let _scope_guard =
+        crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     // SW-6062: as for a retry.
     let _refmod_lock =
         crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
@@ -1437,6 +1462,8 @@ pub(crate) async fn duplicate_job(
     } else {
         None
     };
+    crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
+        .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
         // Both halves: main's preallocated id for a freshened FLUX.3 training duplicate, and the
         // feature's canonical-admission source provenance (never read from payload metadata).
@@ -2607,14 +2634,15 @@ fn freeze_minimax_h3_image_implicit_tier(
     {
         return Ok(());
     }
-    let Some(bits) =
-        sceneworks_worker::minimax_h3_image_installed_render_tier(&state.settings.data_dir, entry)
-            .map(|tier| match tier {
-                "q4" => 4,
-                "q8" => 8,
-                _ => 0,
-            })
-    else {
+    let Some(bits) = sceneworks_core::minimax_h3_image::minimax_h3_image_installed_render_tier(
+        &state.settings.data_dir,
+        entry,
+    )
+    .map(|tier| match tier {
+        "q4" => 4,
+        "q8" => 8,
+        _ => 0,
+    }) else {
         return Ok(());
     };
     let advanced = payload
@@ -3238,8 +3266,11 @@ async fn validate_raw_job_payload(
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| ApiError::bad_request("model_convert outputDir must be a string"))?;
-        sceneworks_worker::resolve_model_convert_output(&state.settings.data_dir, output_dir)
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        sceneworks_core::training_paths::resolve_model_convert_output(
+            &state.settings.data_dir,
+            output_dir,
+        )
+        .map_err(ApiError::bad_request)?;
     }
     Ok(())
 }
@@ -4601,7 +4632,7 @@ pub(crate) async fn register_trained_base_checkpoint(
                 export.display()
             ))
         })?;
-        sceneworks_worker::write_produced_artifact_receipt(
+        sceneworks_core::produced_artifacts::write_produced_artifact_receipt(
             &export,
             &job.id,
             source_model_id,

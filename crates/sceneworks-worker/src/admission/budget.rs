@@ -14,7 +14,9 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::{Mutex, OnceLock};
 
 use gen_core::MemoryCacheState;
 use sceneworks_core::admission::{
@@ -347,23 +349,17 @@ pub(crate) fn domain_budget_to_vram_budget(budget: DomainBudget) -> VramBudget {
 }
 
 // ---------------------------------------------------------------------------
-// Process-wide Candle reclaimable-pool high-water store (shared with vram_gate)
+// Process-wide cache-owned reclaimable VRAM residency (`SW-7060`, `SW-7063` / `LANE-3`)
 // ---------------------------------------------------------------------------
-
-pub(crate) fn reclaimable_pool_store() -> &'static Mutex<std::collections::HashMap<String, f64>> {
-    static STORE: OnceLock<Mutex<std::collections::HashMap<String, f64>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
-}
 
 static CACHED_GENERATOR_RESIDENCY_BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// Record exact current resident bytes for the single generator owned by `generator_cache`
-/// (`SW-7060` / `LANE-3`).
+/// (`SW-7060` / `SW-7063` / `LANE-3`).
 ///
-/// Replaces manual per-lane `note_loaded_peak` bookkeeping in `image_jobs/*`: every cached
-/// generator load or in-place reconfiguration stores the exact current resident footprint (never a
-/// monotonic high-water), and every cache eviction/discard resets this value to `0` so admission
-/// never credits phantom VRAM from an already-evicted model.
+/// Every cached generator load or in-place reconfiguration stores the exact current resident
+/// footprint (never a monotonic high-water), and every cache eviction/discard resets this value to
+/// `0` so admission never credits phantom VRAM from an already-evicted model.
 pub(crate) fn record_cached_generator_residency_bytes(bytes: u64) {
     CACHED_GENERATOR_RESIDENCY_BYTES.store(bytes, Ordering::Relaxed);
 }
@@ -400,34 +396,9 @@ pub(crate) fn cached_residency_test_lock() -> CachedResidencyTestGuard {
     CachedResidencyTestGuard { _lock: guard }
 }
 
-/// Record the peak VRAM (GiB) an admitted load will occupy on `gpu_id`, as a monotonic high-water.
-///
-/// Retained strictly for unit tests and the CUDA GPU smoke harness (`qwen_edit_candle_gpu_smoke`);
-/// production image lanes rely on `generator_cache` -> [`record_cached_generator_residency_bytes`].
-#[cfg(test)]
-pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
-    if !peak_gb.is_finite() || peak_gb <= 0.0 {
-        return;
-    }
-    let mut store = reclaimable_pool_store()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    let entry = store.entry(gpu_id.to_owned()).or_insert(0.0);
-    if peak_gb > *entry {
-        *entry = peak_gb;
-    }
-}
-
-/// Pure helper combining any per-GPU recorded pool (GiB) with the cache-owned current residency.
-pub(crate) fn reclaimable_pool_gb_with_cached_bytes(gpu_id: &str, cached_bytes: u64) -> f64 {
-    let per_gpu = reclaimable_pool_store()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .get(gpu_id)
-        .copied()
-        .unwrap_or(0.0);
-    let cached_gb = cached_bytes as f64 / BYTES_PER_GIB;
-    per_gpu.max(cached_gb)
+/// Pure helper converting cache-owned resident bytes into GiB (`LANE-3`).
+pub(crate) fn reclaimable_pool_gb_with_cached_bytes(_gpu_id: &str, cached_bytes: u64) -> f64 {
+    cached_bytes as f64 / BYTES_PER_GIB
 }
 
 /// Reclaimable in-process VRAM pool (GiB) recorded for `gpu_id` (`0.0` on cold start or empty cache).
@@ -705,9 +676,9 @@ impl BackendBudget for MlxBackendBudget {
                 {
                     // Reclaim only allocator-cache buffers from prior geometries; live arrays
                     // remain committed so A->B->A stays independent of B's freed scratch.
-                    mlx_rs::memory::clear_cache();
-                    let active = mlx_rs::memory::get_active_memory() as u64;
-                    let cached = mlx_rs::memory::get_cache_memory() as u64;
+                    crate::inference_runtime::mlx::clear_cache();
+                    let active = crate::inference_runtime::mlx::active_memory_bytes();
+                    let cached = crate::inference_runtime::mlx::cache_memory_bytes();
                     let total_gib =
                         resolve_emulated_unified_total_gib(raw_unified_memory_gib(), cap_gb)?;
                     let total_bytes = gib_to_bytes_rounded(total_gib);
@@ -764,8 +735,8 @@ impl BackendBudget for MlxBackendBudget {
                         )
                         .with_source("metal:recommendedMaxWorkingSetSize")
                     })?;
-                    let active = mlx_rs::memory::get_active_memory() as u64;
-                    let cached = mlx_rs::memory::get_cache_memory() as u64;
+                    let active = crate::inference_runtime::mlx::active_memory_bytes();
+                    let cached = crate::inference_runtime::mlx::cache_memory_bytes();
                     let resident_bytes = active.saturating_add(cached);
                     let reclaimable_bytes = cached
                         .saturating_add(self.reclaimable_resident_bytes.min(active))
@@ -1487,16 +1458,14 @@ pub(crate) async fn probe_candle_vram_with_reclaimable(
 /// (`ADM-8`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 pub(crate) fn probe_cuda_driver_mem_get_info() -> Result<(u64, u64), BudgetUnavailable> {
-    runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-        .map(|(free, total)| (free as u64, total as u64))
-        .map_err(|error| {
-            BudgetUnavailable::new(
-                BudgetDomain::DeviceVram,
-                "cuda_driver_mem_get_info_failed",
-                format!("cuMemGetInfo_v2 failed: {error}"),
-            )
-            .with_source("cudarc:cuMemGetInfo_v2")
-        })
+    crate::inference_runtime::cuda::driver_mem_get_info().map_err(|error| {
+        BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "cuda_driver_mem_get_info_failed",
+            format!("cuMemGetInfo_v2 failed: {error}"),
+        )
+        .with_source("cudarc:cuMemGetInfo_v2")
+    })
 }
 
 #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle", not(test))))]

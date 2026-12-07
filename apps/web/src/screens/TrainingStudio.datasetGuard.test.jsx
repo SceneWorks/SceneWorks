@@ -89,6 +89,46 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     vi.restoreAllMocks();
   });
 
+  async function selectMoveDestination() {
+    const select = container.querySelector('select[aria-label="Destination workspace"]');
+    await act(async () => {
+      select.value = "project-b";
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    return [...container.querySelectorAll("button")].find((button) => button.textContent === "Move dataset");
+  }
+
+  it("confirms a move, sends the saved version, and clears the source editor", async () => {
+    const moveTrainingDataset = vi.fn().mockResolvedValue({ ...datasetOne, projectId: "project-b" });
+    const context = baseContext({ projects: [{ id: "project-a", name: "A" }, { id: "project-b", name: "B" }], moveTrainingDataset });
+    root = createRoot(container);
+    await act(async () => root.render(<AppContext.Provider value={context}><TrainingDataSetsLibrary /></AppContext.Provider>));
+    const button = await selectMoveDestination();
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    expect(appConfirmMock).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: "Move dataset" }));
+    expect(moveTrainingDataset).toHaveBeenCalledWith("dataset-1", "project-b", 2, "project-a");
+    expect(nameInput(container).value).toBe("");
+    expect(container.textContent).toContain("Dataset moved to B");
+  });
+
+  it("preserves the dataset on a declined or failed move and blocks dirty drafts", async () => {
+    const moveTrainingDataset = vi.fn().mockRejectedValue(new Error("Dataset is in use"));
+    const context = baseContext({ projects: [{ id: "project-b", name: "B" }], moveTrainingDataset });
+    root = createRoot(container);
+    await act(async () => root.render(<AppContext.Provider value={context}><TrainingDataSetsLibrary /></AppContext.Provider>));
+    const button = await selectMoveDestination();
+    appConfirmMock.mockResolvedValueOnce(false);
+    await act(async () => button.click());
+    expect(moveTrainingDataset).not.toHaveBeenCalled();
+    expect(nameInput(container).value).toBe("Mira Set");
+    await act(async () => button.click());
+    expect(container.textContent).toContain("Dataset is in use");
+    expect(nameInput(container).value).toBe("Mira Set");
+    await typeName(container, "Unsaved rename");
+    expect(button.disabled).toBe(true);
+  });
+
 
   it("does NOT prompt when auto-opening a dataset with no unsaved draft", async () => {
     const context = baseContext();

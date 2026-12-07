@@ -87,6 +87,7 @@ impl<C: CancelHandle, R> CancelJoinGuard<C, R> {
 
     /// Reclaim the raw [`JoinHandle`] on the success path so the caller can `.await` it. This
     /// disarms the guard — its `Drop` becomes a no-op — so a clean completion never aborts the task.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn into_handle(mut self) -> tokio::task::JoinHandle<R> {
         // Disarm the guard: clear the cancel flag too so the ensuing `Drop` is a total no-op — a
         // clean completion must neither cancel nor abort the reclaimed task.

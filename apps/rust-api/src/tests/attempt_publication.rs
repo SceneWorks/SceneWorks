@@ -91,6 +91,16 @@ async fn create_generation_job(state: &AppState, project_id: &str, job_type: Job
             "mode": "text_to_svg",
             "prompt": "sunlit icon",
         }),
+        JobType::VideoGenerate => json!({
+            "projectId": project_id,
+            "model": "wan_2_2",
+            "mode": "text_to_video",
+            "prompt": "sunlit workshop pan",
+            "width": 320,
+            "height": 240,
+            "fps": 16,
+            "durationSec": 2,
+        }),
         _ => json!({
             "projectId": project_id,
             "model": "sdxl",
@@ -1784,4 +1794,639 @@ async fn m11_security_staged_promotion_rejects_project_metadata_targets_and_leav
         "valid primary must not be partially promoted when companion targetPath is rejected"
     );
     assert_eq!(project_db_asset_count(&state, &project_id), 0);
+}
+
+/// SW-7062 / M11 end-to-end fault-injection & redelivery matrix for staged video clips with
+/// companion `.poster.jpg` files over the real Axum router, SQLite `JobsStore`, `ProjectStore`,
+/// and SSE event bus:
+/// 1. Last-write / pre-commit failure (missing staged `.poster.jpg` companion) -> 400 non-publish.
+/// 2. Canceled video attempt (`409 cancel_requested`) -> non-publication, 0 public files/DB rows.
+/// 3. Superseded attempt (`409 attempt_superseded`) vs winning attempt -> losing attempt rejected;
+///    winning attempt promotes both `.mp4` and `.poster.jpg`, indexes 1 clean video row, emits SSE.
+/// 4. Post-commit lost-ack redelivery with identical `(attemptId, attemptToken, finalizationKey)`
+///    -> idempotent 200 replay with 0 duplicate DB rows and 0 duplicate SSE notifications.
+#[tokio::test]
+async fn m11_sw7062_video_clip_with_poster_companion_fault_cancel_supersede_and_redelivery() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "SW7062 Video M11").await;
+    let caps = [
+        "video_generate",
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+
+    let make_video_fact = |asset_id: &str,
+                           media_rel: &str,
+                           staged_media_rel: &str,
+                           poster_rel: &str,
+                           staged_poster_rel: &str| {
+        json!({
+            "assetId": asset_id,
+            "type": "video",
+            "displayName": "Video Clip",
+            "createdAt": "2026-12-06T00:00:00Z",
+            "mimeType": "video/mp4",
+            "mediaPath": media_rel,
+            STAGED_MEDIA_PATH_KEY: staged_media_rel,
+            STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+                staged_path: staged_poster_rel.to_owned(),
+                target_path: poster_rel.to_owned(),
+            }],
+            "width": 320,
+            "height": 240,
+            "fps": 16,
+            "durationSec": 2.0,
+            "model": "wan_2_2",
+            "mode": "text_to_video",
+            "prompt": "sunlit workshop pan",
+        })
+    };
+
+    // --- Case 1: Pre-commit / last-write failure (missing staged `.poster.jpg` companion) ---
+    let job_missing_comp = create_generation_job(&state, &project_id, JobType::VideoGenerate).await;
+    let claim_missing =
+        register_and_claim(&app, &state, "worker-vid-fail", &caps, &job_missing_comp).await;
+    let media_rel = "assets/videos/gs_vid_fail/clip.mp4";
+    let poster_rel = "assets/videos/gs_vid_fail/clip.poster.jpg";
+    let (staged_mp4, mp4_sha) = stage_file(
+        &project_path,
+        &job_missing_comp,
+        &claim_missing.attempt_id,
+        "worker-vid-fail",
+        media_rel,
+        b"ftypmp4-mock-video-bytes",
+    );
+    let missing_poster_staged =
+        staged_relative_path(&job_missing_comp, &claim_missing.attempt_id, poster_rel).unwrap();
+    let receipt_fail = unavailable_receipt_for(vec![(0, vec!["vid_fail".into()], vec![mp4_sha])]);
+    let (s_fail, b_fail) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_missing_comp}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Generated video.",
+            "workerId": "worker-vid-fail",
+            ATTEMPT_ID_KEY: claim_missing.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim_missing.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-vid-missing-poster",
+            "executionClaimCapability": claim_missing.capability,
+            "executionReceipt": receipt_fail,
+            "result": {
+                "assetWrites": [make_video_fact(
+                    "vid_fail",
+                    media_rel,
+                    &staged_mp4,
+                    poster_rel,
+                    &missing_poster_staged,
+                )],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_fail, StatusCode::INTERNAL_SERVER_ERROR, "{b_fail}");
+    cleanup_attempt_staging(&project_path, &job_missing_comp, &claim_missing.attempt_id).unwrap();
+    assert_eq!(
+        count_public_files(&project_path),
+        0,
+        "missing staged .poster.jpg companion must never partially promote primary .mp4"
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+
+    // --- Case 2: Canceled video attempt (`409 cancel_requested`) -> non-publication ---
+    let job_cancel = create_generation_job(&state, &project_id, JobType::VideoGenerate).await;
+    let claim_cancel =
+        register_and_claim(&app, &state, "worker-vid-cancel", &caps, &job_cancel).await;
+    let (staged_c_mp4, c_sha) = stage_file(
+        &project_path,
+        &job_cancel,
+        &claim_cancel.attempt_id,
+        "worker-vid-cancel",
+        "assets/videos/gs_vid_cancel/clip.mp4",
+        b"canceled-video",
+    );
+    let (staged_c_poster, _) = stage_file(
+        &project_path,
+        &job_cancel,
+        &claim_cancel.attempt_id,
+        "worker-vid-cancel",
+        "assets/videos/gs_vid_cancel/clip.poster.jpg",
+        &minimal_png_bytes(11),
+    );
+    let (s_req_cancel, _) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_cancel}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(s_req_cancel, StatusCode::OK);
+    let receipt_cancel = unavailable_receipt_for(vec![(0, vec!["vid_cancel".into()], vec![c_sha])]);
+    let (s_c_commit, b_c_commit) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_cancel}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Generated video.",
+            "workerId": "worker-vid-cancel",
+            ATTEMPT_ID_KEY: claim_cancel.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim_cancel.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-vid-cancel",
+            "executionClaimCapability": claim_cancel.capability,
+            "executionReceipt": receipt_cancel,
+            "result": {
+                "assetWrites": [make_video_fact(
+                    "vid_cancel",
+                    "assets/videos/gs_vid_cancel/clip.mp4",
+                    &staged_c_mp4,
+                    "assets/videos/gs_vid_cancel/clip.poster.jpg",
+                    &staged_c_poster,
+                )],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_c_commit, StatusCode::CONFLICT, "{b_c_commit}");
+    assert_eq!(b_c_commit["code"], "attempt_superseded", "{b_c_commit}");
+    assert_eq!(
+        b_c_commit["context"]["reason"], "cancel_requested",
+        "{b_c_commit}"
+    );
+    cleanup_attempt_staging(&project_path, &job_cancel, &claim_cancel.attempt_id).unwrap();
+    // Worker acknowledges the cancel barrier with terminal Canceled (no assetWrites).
+    let (s_c_ack, b_c_ack) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_cancel}/progress"),
+        json!({
+            "status": "canceled",
+            "stage": "canceled",
+            "progress": 1.0,
+            "message": "Video generation canceled.",
+            "workerId": "worker-vid-cancel",
+            ATTEMPT_ID_KEY: claim_cancel.attempt_id,
+            ATTEMPT_TOKEN_KEY: claim_cancel.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-vid-cancel-ack",
+            "executionClaimCapability": claim_cancel.capability,
+        }),
+    )
+    .await;
+    assert_eq!(s_c_ack, StatusCode::OK, "{b_c_ack}");
+    assert_eq!(b_c_ack["status"], "canceled");
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+
+    // --- Case 3 & 4: Superseded attempt rejected (409), winning attempt commits + promotes
+    //     both `.mp4` and `.poster.jpg`, and lost-ack redelivery is idempotent with 1 SSE event ---
+    let job_win = create_generation_job(&state, &project_id, JobType::VideoGenerate).await;
+    let attempt1 = register_and_claim(&app, &state, "worker-vid-1", &caps, &job_win).await;
+    let (s1_mp4, s1_sha) = stage_file(
+        &project_path,
+        &job_win,
+        &attempt1.attempt_id,
+        "worker-vid-1",
+        "assets/videos/gs_vid_win/clip.mp4",
+        b"stale-attempt-1-mp4",
+    );
+    let (s1_poster, _) = stage_file(
+        &project_path,
+        &job_win,
+        &attempt1.attempt_id,
+        "worker-vid-1",
+        "assets/videos/gs_vid_win/clip.poster.jpg",
+        &minimal_png_bytes(1),
+    );
+    // Simulate stale worker sweep + requeue so worker-vid-2 claims attempt 2.
+    let conn = rusqlite::Connection::open(state.jobs_store.db_path()).unwrap();
+    conn.execute(
+        "update jobs set status = 'queued', stage = 'queued', worker_id = null, attempt_token = null where id = ?1",
+        rusqlite::params![job_win],
+    )
+    .unwrap();
+    conn.execute(
+        "update workers set status = 'idle', current_job_id = null where id = 'worker-vid-1'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let attempt2 = register_and_claim(&app, &state, "worker-vid-2", &caps, &job_win).await;
+    assert_ne!(attempt1.attempt_id, attempt2.attempt_id);
+
+    let win_mp4_bytes = b"winning-attempt-2-mp4-bytes";
+    let win_poster_bytes = minimal_png_bytes(99);
+    let (s2_mp4, s2_sha) = stage_file(
+        &project_path,
+        &job_win,
+        &attempt2.attempt_id,
+        "worker-vid-2",
+        "assets/videos/gs_vid_win/clip.mp4",
+        win_mp4_bytes,
+    );
+    let (s2_poster, _) = stage_file(
+        &project_path,
+        &job_win,
+        &attempt2.attempt_id,
+        "worker-vid-2",
+        "assets/videos/gs_vid_win/clip.poster.jpg",
+        &win_poster_bytes,
+    );
+
+    // Stale attempt 1 tries to commit -> 409 attempt_superseded; winning staging stays intact!
+    let r1 = unavailable_receipt_for(vec![(0, vec!["vid_loser".into()], vec![s1_sha])]);
+    let (s_sup, b_sup) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_win}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Generated video.",
+            "workerId": "worker-vid-1",
+            ATTEMPT_ID_KEY: attempt1.attempt_id,
+            ATTEMPT_TOKEN_KEY: attempt1.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-vid-loser",
+            "executionClaimCapability": attempt1.capability,
+            "executionReceipt": r1,
+            "result": {
+                "assetWrites": [make_video_fact(
+                    "vid_loser",
+                    "assets/videos/gs_vid_win/clip.mp4",
+                    &s1_mp4,
+                    "assets/videos/gs_vid_win/clip.poster.jpg",
+                    &s1_poster,
+                )],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_sup, StatusCode::CONFLICT, "{b_sup}");
+    cleanup_attempt_staging(&project_path, &job_win, &attempt1.attempt_id).unwrap();
+    assert_eq!(count_public_files(&project_path), 0);
+
+    // Subscribe to SSE outbox BEFORE winning commit.
+    let mut sse_rx = state.events.subscribe();
+    let r2 = unavailable_receipt_for(vec![(0, vec!["vid_winner".into()], vec![s2_sha])]);
+    let win_payload = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Generated video.",
+        "workerId": "worker-vid-2",
+        ATTEMPT_ID_KEY: attempt2.attempt_id,
+        ATTEMPT_TOKEN_KEY: attempt2.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-vid-winner",
+        "executionClaimCapability": attempt2.capability,
+        "executionReceipt": r2,
+        "result": {
+            "assetWrites": [make_video_fact(
+                "vid_winner",
+                "assets/videos/gs_vid_win/clip.mp4",
+                &s2_mp4,
+                "assets/videos/gs_vid_win/clip.poster.jpg",
+                &s2_poster,
+            )],
+        },
+    });
+    let (s_win, b_win) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_win}/progress"),
+        win_payload.clone(),
+    )
+    .await;
+    assert_eq!(s_win, StatusCode::OK, "{b_win}");
+    assert_eq!(b_win["status"], "completed");
+
+    // Both primary `.mp4` and companion `.poster.jpg` promoted to public `assets/videos/`.
+    assert_eq!(
+        std::fs::read(project_path.join("assets/videos/gs_vid_win/clip.mp4")).unwrap(),
+        win_mp4_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/videos/gs_vid_win/clip.poster.jpg")).unwrap(),
+        win_poster_bytes
+    );
+    // Primary `.mp4`, companion `.poster.jpg`, and generated sidecar JSON.
+    assert_eq!(count_public_files(&project_path), 3);
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+
+    let first_events = drain_event_names(&mut sse_rx).await;
+    assert!(
+        !first_events.is_empty(),
+        "winning video commit must emit post-commit SSE event"
+    );
+
+    // Lost-ack redelivery with IDENTICAL `(attemptId, attemptToken, finalizationKey)`:
+    // idempotent 200 replay, zero duplicate DB rows, zero duplicate SSE events!
+    let (s_redeliver, b_redeliver) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_win}/progress"),
+        win_payload,
+    )
+    .await;
+    assert_eq!(s_redeliver, StatusCode::OK, "{b_redeliver}");
+    assert_eq!(b_redeliver["status"], "completed");
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+    let replay_events = drain_event_names(&mut sse_rx).await;
+    assert!(
+        replay_events.is_empty(),
+        "idempotent redelivery must not emit duplicate SSE events: {replay_events:?}"
+    );
+}
+
+/// SW-7063 (`M11` / `APP-6`): end-to-end API staged publication for:
+/// 1. `JobType::AudioGenerate` mix + source-separated stems (3 WAVs promoted atomically on
+///    `Completed`, 0 public files while `Running`, idempotent redelivery with 0 duplicate DB rows
+///    or SSE events, and fail-closed refusal when a stem WAV is missing).
+/// 2. `JobType::ImageDepth` `.npy` primary + `.preview.png` companion (missing companion refuses
+///    with 0 public files; complete pair promotes both atomically).
+#[tokio::test]
+async fn sw7063_m11_audio_stems_and_depth_companion_staged_commit_and_redelivery() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "SW7063 Audio+Depth").await;
+
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+
+    // --- Part A: AudioGenerate with mix + vocals + instrumental stems ---
+    let audio_job_id = create_generation_job(&state, &project_id, JobType::AudioGenerate).await;
+    let audio_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-audio-sw7063",
+        &["audio_generate", "gpu", backend],
+        &audio_job_id,
+    )
+    .await;
+
+    let mix_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt mix".to_vec();
+    let vox_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt vox".to_vec();
+    let inst_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt ins".to_vec();
+    let (s_mix, sha_mix) = stage_file(
+        &project_path,
+        &audio_job_id,
+        &audio_claim.attempt_id,
+        "worker-audio-sw7063",
+        "assets/audios/gs_aud/mix.wav",
+        &mix_bytes,
+    );
+    let (s_vox, sha_vox) = stage_file(
+        &project_path,
+        &audio_job_id,
+        &audio_claim.attempt_id,
+        "worker-audio-sw7063",
+        "assets/audios/gs_aud/mix_vocals.wav",
+        &vox_bytes,
+    );
+    let (s_inst, sha_inst) = stage_file(
+        &project_path,
+        &audio_job_id,
+        &audio_claim.attempt_id,
+        "worker-audio-sw7063",
+        "assets/audios/gs_aud/mix_instrumental.wav",
+        &inst_bytes,
+    );
+
+    // Zero public files before terminal commit.
+    assert_eq!(count_public_files(&project_path), 0);
+    assert_eq!(project_db_asset_count(&state, &project_id), 0);
+
+    let make_audio_fact = |id: &str, target: &str, staged: &str| {
+        json!({
+            "type": "audio",
+            "assetId": id,
+            "mediaPath": target,
+            STAGED_MEDIA_PATH_KEY: staged,
+            "mimeType": "audio/wav",
+            "duration": 1.0,
+            "sampleRate": 44100,
+            "channels": 2,
+            "displayName": id,
+            "createdAt": "2026-12-06T00:00:00Z",
+            "mode": "audio_generate",
+            "model": "yue_en_cot",
+            "adapter": "yue",
+            "prompt": "test song",
+        })
+    };
+
+    let audio_receipt = unavailable_receipt_for(vec![
+        (0, vec!["aud_mix".into()], vec![sha_mix]),
+        (1, vec!["aud_vox".into()], vec![sha_vox]),
+        (2, vec!["aud_inst".into()], vec![sha_inst]),
+    ]);
+    let mut sse_rx = state.events.subscribe();
+    let audio_payload = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Generated audio.",
+        "workerId": "worker-audio-sw7063",
+        ATTEMPT_ID_KEY: audio_claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: audio_claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-audio-sw7063",
+        "executionClaimCapability": audio_claim.capability,
+        "executionReceipt": audio_receipt,
+        "result": {
+            "generationSetId": "gs_aud",
+            "expectedCount": 3,
+            "assetWrites": [
+                make_audio_fact("aud_mix", "assets/audios/gs_aud/mix.wav", &s_mix),
+                make_audio_fact("aud_vox", "assets/audios/gs_aud/mix_vocals.wav", &s_vox),
+                make_audio_fact("aud_inst", "assets/audios/gs_aud/mix_instrumental.wav", &s_inst),
+            ],
+        },
+    });
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{audio_job_id}/progress"),
+        audio_payload.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed");
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs_aud/mix.wav")).unwrap(),
+        mix_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs_aud/mix_vocals.wav")).unwrap(),
+        vox_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/audios/gs_aud/mix_instrumental.wav")).unwrap(),
+        inst_bytes
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+    let first_events = drain_event_names(&mut sse_rx).await;
+    assert!(!first_events.is_empty());
+
+    // Idempotent redelivery: 200 OK, zero duplicate DB rows, zero duplicate SSE events.
+    let (s_redeliver, b_redeliver) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{audio_job_id}/progress"),
+        audio_payload,
+    )
+    .await;
+    assert_eq!(s_redeliver, StatusCode::OK, "{b_redeliver}");
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+    assert!(drain_event_names(&mut sse_rx).await.is_empty());
+
+    // --- Part B: ImageDepth `.npy` primary + `.preview.png` companion ---
+    let depth_job_id = create_generation_job(&state, &project_id, JobType::ImageDepth).await;
+    let depth_claim = register_and_claim(
+        &app,
+        &state,
+        "worker-depth-sw7063",
+        &["image_depth", "gpu", backend],
+        &depth_job_id,
+    )
+    .await;
+
+    let npy_bytes = b"\x93NUMPY\x01\x00depth-payload".to_vec();
+    let preview_bytes = minimal_png_bytes(42);
+    let (s_npy, sha_npy) = stage_file(
+        &project_path,
+        &depth_job_id,
+        &depth_claim.attempt_id,
+        "worker-depth-sw7063",
+        "assets/depth/gs_dep/map.npy",
+        &npy_bytes,
+    );
+    let missing_preview_staged = format!(
+        ".staging/attempts/{}/{}/assets/depth/gs_dep/map.preview.png",
+        depth_job_id, depth_claim.attempt_id
+    );
+    let depth_receipt = unavailable_receipt_for(vec![(0, vec!["dep_1".into()], vec![sha_npy])]);
+
+    // Missing companion preview must fail closed WITHOUT promoting `.npy`!
+    let (s_bad, b_bad) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{depth_job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Depth map ready.",
+            "workerId": "worker-depth-sw7063",
+            ATTEMPT_ID_KEY: depth_claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: depth_claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-depth-missing-comp",
+            "executionClaimCapability": depth_claim.capability,
+            "executionReceipt": depth_receipt,
+            "result": {
+                "generationSetId": "gs_dep",
+                "expectedCount": 1,
+                "assetWrites": [{
+                    "type": "depth",
+                    "assetId": "dep_1",
+                    "mediaPath": "assets/depth/gs_dep/map.npy",
+                    STAGED_MEDIA_PATH_KEY: s_npy,
+                    STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+                        staged_path: missing_preview_staged,
+                        target_path: "assets/depth/gs_dep/map.preview.png".into(),
+                    }],
+                    "mimeType": "application/x-npy",
+                    "width": 4,
+                    "height": 4,
+                    "displayName": "Depth",
+                    "createdAt": "2026-12-06T00:00:00Z",
+                    "mode": "image_depth",
+                    "model": "iris_3b_depth",
+                    "adapter": "mlx",
+                    "preview": { "path": "assets/depth/gs_dep/map.preview.png", "mimeType": "image/png" },
+                }],
+            },
+        }),
+    )
+    .await;
+    assert_ne!(
+        s_bad,
+        StatusCode::OK,
+        "missing companion must fail: {b_bad}"
+    );
+    assert!(
+        !project_path.join("assets/depth/gs_dep/map.npy").exists(),
+        "failed companion check must never partially promote .npy"
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 3);
+
+    // Now stage the missing preview companion and redeliver with the IDENTICAL finalizationKey:
+    // server recovery idempotently promotes BOTH `.npy` and `.preview.png` cleanly!
+    let (s_prev, _) = stage_file(
+        &project_path,
+        &depth_job_id,
+        &depth_claim.attempt_id,
+        "worker-depth-sw7063",
+        "assets/depth/gs_dep/map.preview.png",
+        &preview_bytes,
+    );
+    let (s_ok, b_ok) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{depth_job_id}/progress"),
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1.0,
+            "message": "Depth map ready.",
+            "workerId": "worker-depth-sw7063",
+            ATTEMPT_ID_KEY: depth_claim.attempt_id,
+            ATTEMPT_TOKEN_KEY: depth_claim.attempt_token,
+            FINALIZATION_KEY_KEY: "fin-depth-missing-comp",
+            "executionClaimCapability": depth_claim.capability,
+            "executionReceipt": depth_receipt,
+            "result": {
+                "generationSetId": "gs_dep",
+                "expectedCount": 1,
+                "assetWrites": [{
+                    "type": "depth",
+                    "assetId": "dep_1",
+                    "mediaPath": "assets/depth/gs_dep/map.npy",
+                    STAGED_MEDIA_PATH_KEY: s_npy,
+                    STAGED_COMPANIONS_KEY: [StagedCompanionFile {
+                        staged_path: s_prev,
+                        target_path: "assets/depth/gs_dep/map.preview.png".into(),
+                    }],
+                    "mimeType": "application/x-npy",
+                    "width": 4,
+                    "height": 4,
+                    "displayName": "Depth",
+                    "createdAt": "2026-12-06T00:00:00Z",
+                    "mode": "image_depth",
+                    "model": "iris_3b_depth",
+                    "adapter": "mlx",
+                    "preview": { "path": "assets/depth/gs_dep/map.preview.png", "mimeType": "image/png" },
+                }],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(s_ok, StatusCode::OK, "{b_ok}");
+    assert_eq!(
+        std::fs::read(project_path.join("assets/depth/gs_dep/map.npy")).unwrap(),
+        npy_bytes
+    );
+    assert_eq!(
+        std::fs::read(project_path.join("assets/depth/gs_dep/map.preview.png")).unwrap(),
+        preview_bytes
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 4);
 }

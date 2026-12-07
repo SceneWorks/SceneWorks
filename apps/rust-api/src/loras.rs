@@ -240,7 +240,13 @@ pub(crate) async fn delete_lora(
                     .join("manifests")
                     .join("user.loras.jsonc"),
             ),
-            vec![state.settings.data_dir.join("loras")],
+            vec![
+                state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
+            ],
             state.settings.data_dir.clone(),
         ),
         "project" => {
@@ -1166,6 +1172,10 @@ pub(crate) async fn queue_lora_import_job(
             None,
             vec![
                 state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
                 project_path.join("loras"),
             ],
         )
@@ -1180,8 +1190,20 @@ pub(crate) async fn queue_lora_import_job(
             "loras".to_owned(),
             None,
             None,
-            vec![state.settings.data_dir.join("loras")],
+            vec![
+                state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
+            ],
         )
+    };
+    let _workspace_guard = match project_id.as_deref() {
+        Some(project_id) => {
+            Some(crate::scope_transfers::lock_training_workspace(&state, project_id).await?)
+        }
+        None => None,
     };
     // Resolve the family before the id: a local file's architecture is detected from
     // its safetensors header and reconciled against any user-declared family so the id
@@ -1230,6 +1252,9 @@ pub(crate) async fn queue_lora_import_job(
     // Mint the id (see `derive_lora_id`): explicit caller id wins, else a
     // family-scoped `<family>_<slug>` so folders never collide across families.
     let lora_id = derive_lora_id(payload.lora_id.as_deref(), &name, payload.family.as_deref());
+    if project_id.is_some() {
+        crate::scope_transfers::ensure_lora_not_promoted(&state, &lora_id).await?;
+    }
     let target_name = safe_download_dir(&lora_id);
     let target_dir = loras_base_dir.join(&target_name);
     let source_path = format!("{path_prefix}/{target_name}");

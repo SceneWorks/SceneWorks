@@ -27,6 +27,7 @@ type DynamicHfRevisionFixture = fn(&str, &str) -> Option<&'static str>;
 
 #[derive(Default)]
 pub(crate) struct TestHooks {
+    pub(crate) lora_promotion_copy_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) parquet_finalize_before_validation_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) sidecar_before_store_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) sidecar_before_rename_once: Mutex<Option<Arc<BlockingIoTestHook>>>,

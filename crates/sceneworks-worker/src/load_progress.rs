@@ -29,6 +29,7 @@ struct Latest {
 
 pub(crate) struct Session {
     job_id: String,
+    model_keys: Vec<String>,
     state: Mutex<Latest>,
     changed: watch::Sender<u64>,
     post_order: AsyncMutex<()>,
@@ -239,6 +240,10 @@ fn current_session() -> Option<Arc<Session>> {
 
 pub(crate) fn current(job_id: &str) -> Option<Arc<Session>> {
     current_session().filter(|session| session.job_id == job_id)
+}
+
+pub(crate) fn model_affinity_keys() -> Vec<String> {
+    current_session().map_or_else(Vec::new, |session| session.model_keys.clone())
 }
 
 #[cfg(any(native_lane, test))]
@@ -458,11 +463,7 @@ impl Context {
             }
         }
         let quantization = self.quantization.install();
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        let runtime_weights =
-            runtime_cuda::media::quantization_cache::install_runtime_cache_context();
-        #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
-        let runtime_weights = ();
+        let runtime_weights = crate::inference_runtime::install_quantization_cache_context();
         Guard {
             previous: THREAD_JOB.with(|slot| slot.replace(self.session.clone())),
             _attempt: crate::progress::install_thread_active_attempt(self.attempt.clone()),
@@ -559,9 +560,19 @@ fn note_saved_quantizations(
 }
 
 /// Covers route preparation and dispatch with one progress observer and a fresh cache scope.
+#[cfg(test)]
 pub(crate) fn with_job<F: Future>(
     api: &ApiClient,
     job_id: &str,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    with_job_model_keys(api, job_id, Vec::new(), future)
+}
+
+pub(crate) fn with_job_model_keys<F: Future>(
+    api: &ApiClient,
+    job_id: &str,
+    model_keys: Vec<String>,
     future: F,
 ) -> impl Future<Output = F::Output> {
     // The handler contains the platform's complete job dispatch. Heap-own it before constructing
@@ -574,6 +585,7 @@ pub(crate) fn with_job<F: Future>(
         let attempt = crate::progress::current_attempt_context();
         let session = Arc::new(Session {
             job_id,
+            model_keys,
             state: Mutex::new(Latest::default()),
             changed,
             post_order: AsyncMutex::new(()),
@@ -869,6 +881,22 @@ mod tests {
             None,
             None,
         )
+    }
+
+    #[tokio::test]
+    async fn model_affinity_context_reaches_async_and_blocking_cache_owners() {
+        let (api, _, server) = api().await;
+        let keys = vec!["llm:requested-tier".to_owned()];
+        with_job_model_keys(&api, "affinity-job", keys.clone(), async {
+            assert_eq!(model_affinity_keys(), keys);
+            let on_async = spawn(async { spawn_blocking(model_affinity_keys).await.unwrap() })
+                .await
+                .unwrap();
+            assert_eq!(on_async, keys);
+        })
+        .await;
+        assert!(model_affinity_keys().is_empty());
+        server.abort();
     }
 
     #[tokio::test]

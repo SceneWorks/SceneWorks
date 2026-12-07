@@ -21,27 +21,14 @@ use sceneworks_core::contracts::GenerationMetrics;
 use crate::api_client::ApiClient;
 use crate::gpu::{gpu_utilization, is_cpu_worker};
 
-/// Reset the MLX peak-memory high-water mark at job start (macOS/MLX only). The
-/// counter is process-global, so this scopes the subsequent `get_peak_memory`
-/// read to this job. Matches the `generator_cache::write_gpu_telemetry` gating —
-/// tests never touch real MLX.
-#[cfg(all(target_os = "macos", not(test)))]
+/// Reset the backend peak-memory high-water mark at job start (macOS/MLX production only).
 fn reset_peak_memory() {
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::reset_backend_peak_memory_for_production();
 }
-#[cfg(any(not(target_os = "macos"), test))]
-fn reset_peak_memory() {}
 
-/// Read the MLX peak-memory high-water mark in bytes (macOS/MLX only). `None` on
-/// other backends, where peak memory is derived from the sampled `memory.used`
-/// high-water mark instead.
-#[cfg(all(target_os = "macos", not(test)))]
+/// Read the backend peak-memory high-water mark in bytes (macOS/MLX production only).
 fn mlx_peak_memory_bytes() -> Option<u64> {
-    Some(mlx_rs::memory::get_peak_memory() as u64)
-}
-#[cfg(any(not(target_os = "macos"), test))]
-fn mlx_peak_memory_bytes() -> Option<u64> {
-    None
+    crate::inference_runtime::backend_peak_memory_bytes_for_production()
 }
 
 /// Total device memory in bytes for the pct denominator. macOS reads the cached

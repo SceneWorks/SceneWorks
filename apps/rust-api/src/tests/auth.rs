@@ -4,6 +4,7 @@ use super::support::*;
 /// An embedded test worker resolves the same directories as the API under test, inside the test's
 /// temp dir, so the proof key it derives comes from the master that API created and never from the
 /// developer's OS app-config directory.
+#[cfg(feature = "worker")]
 #[test]
 fn embedded_test_worker_shares_the_api_config_and_credential_store() {
     let temp = tempfile::tempdir().unwrap();

@@ -110,6 +110,16 @@ pub(crate) struct DetectResult {
 #[cfg(target_os = "macos")]
 static DETECTOR: OnceLock<Mutex<Option<Yolo>>> = OnceLock::new();
 
+/// Evict the resident YOLO person detector session (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_detector() -> bool {
+    let Some(cell) = DETECTOR.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
+
 /// Blocking person detection on a single rendered frame (macOS native-MLX backend). The
 /// model is loaded once and cached process-wide (like Python's lazy model load); invoke
 /// via `spawn_blocking`.

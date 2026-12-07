@@ -310,8 +310,7 @@ fn convert_flux3_ggml(
             return Err("an MLX affine conversion is not a GGML pack".to_owned())
         }
     };
-    runtime_cuda::converters::flux3::convert::convert_ggml(source, storage, out_dir, cancel)
-        .map_err(|error| error.to_string())
+    crate::inference_runtime::cuda::convert_flux3_ggml(source, storage, out_dir, cancel)
 }
 
 /// A build without the Candle bundle cannot produce Candle's GGML blocks; it refuses rather than
@@ -1025,10 +1024,10 @@ mod tests {
                 conversion,
                 Flux3Conversion::CandleGgmlQ4_1 | Flux3Conversion::CandleGgmlQ8_0
             ) {
-                use gen_core_flux3::artifacts::NativeDitStorage;
-                use runtime_cuda::memory_helpers::flux3::memory_strategy::{
+                use crate::inference_runtime::cuda::memory_helpers::flux3::memory_strategy::{
                     dit_bytes, native_dit_bytes,
                 };
+                use gen_core_flux3::artifacts::NativeDitStorage;
                 let config = gen_core_flux3::resolve_checkpoint(&dir).unwrap();
                 let storage = NativeDitStorage::from_package(&dir).unwrap();
                 let dense = dit_bytes(

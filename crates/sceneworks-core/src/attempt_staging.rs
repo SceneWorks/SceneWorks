@@ -433,8 +433,20 @@ pub fn promote_asset_write_staged_files(
         planned_promotions.push((companion.staged_path.clone(), companion.target_path.clone()));
     }
 
-    // All staged sources and generated-output targets have been validated above; only now begin
-    // moving files so an invalid companion target can never partially promote the primary file.
+    // All staged sources and generated-output targets have been validated above; verify every
+    // planned file exists (either in staging or already promoted for crash-recovery idempotency)
+    // BEFORE moving any file, so a missing companion (e.g., `.poster.jpg`) can never partially
+    // promote the primary asset (`.mp4`).
+    for (staged_rel, target_rel) in &planned_promotions {
+        let staged_abs = confine_under(project_path, staged_rel, Confinement::SymlinkSafe)?;
+        let target_abs = confine_under(project_path, target_rel, Confinement::SymlinkSafe)?;
+        if !staged_abs.is_file() && !target_abs.is_file() {
+            return Err(AttemptStagingError::MissingStagedFile {
+                staged_path: staged_rel.clone(),
+                target_path: target_rel.clone(),
+            });
+        }
+    }
     let mut promoted_attempt: Option<String> = None;
     for (staged_rel, target_rel) in &planned_promotions {
         let (_, attempt_id) = promote_staged_file(
