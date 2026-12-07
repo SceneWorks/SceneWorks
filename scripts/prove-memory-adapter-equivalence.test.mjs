@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url";
 import { fileSha256 } from "./lib/file-sha256.mjs";
 import { ANCHOR_PLAN_PATH, planAnchor } from "./memory-calibration-harness.mjs";
 import {
+  CUDA_VRAM_SETTLE_INTERVAL_MS,
+  CUDA_VRAM_SETTLE_MAX_DRIFT_MIB,
+  CUDA_VRAM_SETTLE_MAX_SPREAD_MIB,
+  CUDA_VRAM_SETTLE_SAMPLES,
+  CUDA_VRAM_SETTLE_TIMEOUT_MS,
   DEFAULT_PROOF_ROUTE_ID,
   PROOF_ROUTE_SPECS,
   adapterBuildArgs,
@@ -22,11 +27,16 @@ import {
   compareProbeResponses,
   compareRefusalResults,
   compareRunFragments,
+  executePairedProof,
   main,
   renderEquivalenceSummary,
+  resolveCudaTargetGpu,
   resolveEquivalenceConfig,
   resolveProofPlan,
+  sampleCudaVramWindow,
   stageProofModel,
+  summarizeVramWindow,
+  waitForCudaVramSettle,
 } from "./prove-memory-adapter-equivalence.mjs";
 import {
   MEMORY_ADAPTER_EQUIVALENCE_SUITE,
@@ -781,4 +791,338 @@ test("compareMemoryMetric computes exact byte/percentage deltas and catches non-
     maxAbsoluteDeltaBytes: 512 * MIB,
   });
   assert.equal(zero.passed, false);
+});
+
+test("resolveCudaTargetGpu and sampleCudaVramWindow resolve GPU/nvidia-smi path and sample 5x200 ms windows", async () => {
+  assert.equal(resolveCudaTargetGpu({ CUDA_VISIBLE_DEVICES: "0" }), "0");
+  assert.equal(resolveCudaTargetGpu({ CUDA_VISIBLE_DEVICES: "0", TIER2_AB_PHYSICAL_GPU: "1" }), "1");
+  assert.equal(resolveCudaTargetGpu({ CUDA_VISIBLE_DEVICES: "0" }, { physicalGpu: "1" }), "1");
+  assert.equal(resolveCudaTargetGpu({}), "1");
+
+  assert.equal(CUDA_VRAM_SETTLE_SAMPLES, 5);
+  assert.equal(CUDA_VRAM_SETTLE_INTERVAL_MS, 200);
+  assert.equal(CUDA_VRAM_SETTLE_MAX_SPREAD_MIB, 64);
+  assert.equal(CUDA_VRAM_SETTLE_MAX_DRIFT_MIB, 64);
+  assert.equal(CUDA_VRAM_SETTLE_TIMEOUT_MS, 60_000);
+
+  const sleeps = [];
+  const queries = [];
+  const readings = [1004, 1008, 1002, 1010, 1006];
+  const win = await sampleCudaVramWindow({
+    env: { CUDA_VISIBLE_DEVICES: "1", SystemRoot: "C:\\Windows" },
+    platform: "win32",
+    sleep: async (ms) => { sleeps.push(ms); },
+    queryUsedMib: async ({ smiPath, gpu }) => {
+      queries.push({ smiPath, gpu });
+      return readings.shift();
+    },
+  });
+  assert.deepEqual(sleeps, [200, 200, 200, 200]);
+  assert.equal(queries.length, 5);
+  assert.equal(queries[0].gpu, "1");
+  assert.equal(queries[0].smiPath, "C:\\Windows\\System32\\nvidia-smi.exe");
+  assert.equal(win.minMib, 1002);
+  assert.equal(win.maxMib, 1010);
+  assert.equal(win.medianMib, 1006);
+  assert.equal(win.spreadMib, 8);
+});
+
+test("waitForCudaVramSettle passes immediately when stable within 64 MiB", async () => {
+  const baseline = summarizeVramWindow([1000, 1002, 1004, 1001, 1003]);
+  let now = 50_000;
+  const sleepCalls = [];
+  const postReadings = [1010, 1012, 1015, 1011, 1014];
+  const settle = await waitForCudaVramSettle({
+    baseline,
+    gpu: "1",
+    clock: () => now,
+    sleep: async (ms) => {
+      sleepCalls.push(ms);
+      now += ms;
+    },
+    queryUsedMib: async () => postReadings.shift(),
+    onProgress: () => {},
+  });
+
+  assert.equal(settle.settled, true);
+  assert.equal(settle.gpu, "1");
+  assert.equal(settle.attempts, 1);
+  assert.equal(settle.elapsedMs, 800);
+  assert.equal(settle.preBaseBaselineMib, 1002);
+  assert.equal(settle.postBaseSettledMib, 1012);
+  assert.equal(settle.postBaseSettled.spreadMib, 5);
+  assert.deepEqual(sleepCalls, [200, 200, 200, 200]);
+});
+
+test("waitForCudaVramSettle retries through transient WDDM drain and elevated plateaus before settling", async () => {
+  const baseline = summarizeVramWindow([1000, 1000, 1000, 1000, 1000]);
+  let now = 10_000;
+  // Attempt 1: active WDDM drain (spread 2700 > 64, elevated above baseline)
+  // Attempt 2: flat plateau still elevated > 64 MiB above baseline (spread 20 <= 64, median 1210)
+  // Attempt 3: drained back within <= 64 MiB spread AND <= 64 MiB of pre-base baseline
+  const windows = [
+    [4200, 3600, 2900, 2200, 1500],
+    [1220, 1215, 1210, 1205, 1200],
+    [1040, 1030, 1020, 1015, 1010],
+  ];
+  const events = [];
+  const flatSamples = windows.flat();
+  const settle = await waitForCudaVramSettle({
+    baseline,
+    gpu: "1",
+    clock: () => now,
+    sleep: async (ms) => { now += ms; },
+    queryUsedMib: async () => flatSamples.shift(),
+    onProgress: (ev) => events.push(ev),
+  });
+
+  assert.equal(settle.settled, true);
+  assert.equal(settle.attempts, 3);
+  assert.equal(settle.preBaseBaselineMib, 1000);
+  assert.equal(settle.postBaseSettledMib, 1020);
+  assert.equal(settle.postBaseSettled.maxMib, 1040);
+  assert.equal(settle.postBaseSettled.spreadMib, 30);
+  assert.equal(settle.deltasMib.median, 20);
+  assert.equal(settle.deltasMib.max, 40);
+  assert.ok(settle.elapsedMs > 0);
+  assert.equal(events.filter((e) => e.phase === "cuda_vram_settling").length, 2);
+  assert.equal(events.filter((e) => e.phase === "cuda_vram_settled").length, 1);
+});
+
+test("waitForCudaVramSettle fails closed with exact telemetry when VRAM never settles within bounded timeout", async () => {
+  const baseline = summarizeVramWindow([1000, 1000, 1000, 1000, 1000]);
+
+  // Case A: spread never drops <= 64 MiB within timeoutMs.
+  let nowA = 0;
+  let caughtA = null;
+  try {
+    await waitForCudaVramSettle({
+      baseline,
+      gpu: "1",
+      timeoutMs: 3_000,
+      retryDelayMs: 500,
+      clock: () => nowA,
+      sleep: async (ms) => { nowA += ms; },
+      queryUsedMib: async () => {
+        const idx = Math.floor(nowA / 200) % 5;
+        return idx === 0 ? 1200 : 1000;
+      },
+      onProgress: () => {},
+    });
+  } catch (error) {
+    caughtA = error;
+  }
+  assert.ok(caughtA, "expected fail-closed error when spread never stabilizes");
+  assert.match(caughtA.message, /did not settle within 3000 ms/);
+  assert.match(caughtA.message, /preBase=\{median=1000 MiB/);
+  assert.match(caughtA.message, /lastWindow=\{/);
+  assert.equal(caughtA.cudaVramSettle.settled, false);
+  assert.equal(caughtA.cudaVramSettle.preBaseBaselineMib, 1000);
+  assert.equal(caughtA.cudaVramSettle.postBaseSettledMib, null);
+  assert.equal(caughtA.cudaVramSettle.lastWindow.spreadMib, 200);
+  assert.ok(caughtA.cudaVramSettle.attempts >= 2);
+  assert.ok(caughtA.cudaVramSettle.elapsedMs >= 3_000);
+
+  // Case B: spread is 0 MiB, but VRAM remains > 64 MiB above pre-base baseline past timeout.
+  let nowB = 0;
+  let caughtB = null;
+  try {
+    await waitForCudaVramSettle({
+      baseline,
+      gpu: "1",
+      timeoutMs: 2_500,
+      retryDelayMs: 500,
+      clock: () => nowB,
+      sleep: async (ms) => { nowB += ms; },
+      queryUsedMib: async () => 1150,
+      onProgress: () => {},
+    });
+  } catch (error) {
+    caughtB = error;
+  }
+  assert.ok(caughtB, "expected fail-closed error when VRAM stays elevated above baseline");
+  assert.equal(caughtB.cudaVramSettle.settled, false);
+  assert.equal(caughtB.cudaVramSettle.lastWindow.spreadMib, 0);
+  assert.equal(caughtB.cudaVramSettle.lastWindow.medianMib, 1150);
+  assert.equal(caughtB.cudaVramSettle.deltasMib.median, 150);
+});
+
+test("executePairedProof on cuda samples pre-base baseline, waits for VRAM settle before headRunExec, and fails closed on timeout", async (t) => {
+  if (process.platform === "win32") return; // POSIX stub script test
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sw-7071-cuda-settle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const baseRepo = path.join(dir, "base");
+  const headRepo = path.join(dir, "head");
+  const work = path.join(dir, "work");
+  const scratch = path.join(work, "scratch");
+  await mkdir(path.join(scratch, "bin", "base"), { recursive: true });
+  await mkdir(path.join(scratch, "bin", "head"), { recursive: true });
+  await mkdir(baseRepo, { recursive: true });
+  await mkdir(headRepo, { recursive: true });
+
+  const hub = path.join(dir, "hub");
+  const snap = snapshotDir(hub, "SceneWorks/z-image-turbo-mlx", "bb2bc9893b3c49ae96c813350775f791a2e8bc80");
+  const evidenceJson = JSON.parse(await readFile(path.join(ROOT, "config/download-pattern-evidence.json"), "utf8"));
+  const q4Files = evidenceJson.repos
+    .find((r) => r.key === "SceneWorks/z-image-turbo-mlx@bb2bc9893b3c49ae96c813350775f791a2e8bc80")
+    .files.filter((f) => f.startsWith("q4/"));
+  for (const rel of q4Files) {
+    const file = path.join(snap, rel);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "stub-weight-bytes", "utf8");
+  }
+
+  const planFile = JSON.parse(await readFile(path.join(ROOT, ANCHOR_PLAN_PATH), "utf8"));
+  const planned = planAnchor(planFile, "z_image_turbo:q4:candle");
+  const trace = [];
+  const traceFile = path.join(dir, "trace.log");
+
+  const writeCudaStub = async (side, status) => {
+    const binPath = path.join(scratch, "bin", side, "memory-candle-adapter");
+    const frag = sampleFragment({ status, workflowBackend: "cuda", planned });
+    const script = `#!/usr/bin/env node
+const fs = require("node:fs");
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+if (input.action === "probe") {
+  const hw = ${JSON.stringify(sampleHardware("cuda"))};
+  const out = ${side === "head" ? `{ hardware: hw, registeredRoutes: [{ routeId: "z_image_turbo", backend: "candle", modality: "image", capturable: true }] }` : `{ hardware: hw }`};
+  process.stdout.write(JSON.stringify(out));
+  process.exit(0);
+}
+if (input.planned?.target?.provider === "unsupported_sw7071_provider" || input.planned?.target?.tier === "unsupported_tier_sw7071") {
+  process.stderr.write("${side} refused unsupported target\\n");
+  process.exit(1);
+}
+fs.appendFileSync(${JSON.stringify(traceFile)}, "${side}_run\\n", "utf8");
+process.stdout.write(${JSON.stringify(JSON.stringify(frag))});
+`;
+    await writeFile(binPath, script, "utf8");
+    await chmod(binPath, 0o755);
+    return { binary: binPath, binarySha256: await fileSha256(binPath), metallib: null, buildSeconds: 0.1 };
+  };
+
+  const built = {
+    base: await writeCudaStub("base", "gated"),
+    head: await writeCudaStub("head", "runtime_complete"),
+  };
+  await writeFile(
+    path.join(scratch, "adapter-build.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      suite: MEMORY_ADAPTER_EQUIVALENCE_SUITE,
+      baseSha: BASE,
+      headSha: HEAD,
+      inferencePin: PIN,
+      backend: "cuda",
+      built,
+    }),
+    "utf8",
+  );
+
+  const cudaCfg = {
+    suite: MEMORY_ADAPTER_EQUIVALENCE_SUITE,
+    backend: "cuda",
+    adapterBackend: "candle",
+    physicalGpu: "1",
+    baseSha: BASE,
+    headSha: HEAD,
+    inferenceSha: PIN,
+    baseDir: baseRepo,
+    headDir: headRepo,
+    work,
+    routeId: DEFAULT_PROOF_ROUTE_ID,
+    route: PROOF_ROUTE_SPECS[DEFAULT_PROOF_ROUTE_ID],
+    hubs: [hub],
+  };
+  const info = {
+    inferencePin: PIN,
+    device: { runnerName: "cuda-windows", platform: "win32", arch: "x64", totalMemoryBytes: 128 * GIB, physicalGpu: "1", nvidiaSmi: "580.1" },
+    plan: {
+      planned,
+      rows: {
+        required: [{ repo: "SceneWorks/z-image-turbo-mlx", revision: "bb2bc9893b3c49ae96c813350775f791a2e8bc80" }],
+        optional: [],
+      },
+      weightsPresent: true,
+      artifact: {
+        repository: "SceneWorks/z-image-turbo-mlx",
+        resolvedRevision: "bb2bc9893b3c49ae96c813350775f791a2e8bc80",
+        variant: "q4",
+        hubRoot: hub,
+        hubSnapshotPath: snap,
+        weightsRoot: path.join(snap, "q4"),
+      },
+    },
+  };
+  const cudaEnv = {
+    ...process.env,
+    CUDA_DEVICE_ORDER: "PCI_BUS_ID",
+    CUDA_VISIBLE_DEVICES: "1",
+    NVIDIA_VISIBLE_DEVICES: "1",
+    SCENEWORKS_GPU_ID: "1",
+    TIER2_AB_PHYSICAL_GPU: "1",
+  };
+  delete cudaEnv.GITHUB_ACTIONS;
+
+  const result = await executePairedProof(cudaEnv, cudaCfg, info, null, {
+    sampleCudaVramWindow: async ({ gpu }) => {
+      trace.push(`baseline:${gpu}`);
+      await writeFile(traceFile, (await readFile(traceFile, "utf8").catch(() => "")) + `baseline:${gpu}\n`, "utf8");
+      return summarizeVramWindow([1020, 1020, 1020, 1020, 1020]);
+    },
+    waitForCudaVramSettle: async ({ baseline, gpu }) => {
+      await writeFile(traceFile, (await readFile(traceFile, "utf8")) + `settle:${gpu}\n`, "utf8");
+      return {
+        settled: true,
+        gpu,
+        attempts: 2,
+        elapsedMs: 1_900,
+        preBaseBaselineMib: baseline.medianMib,
+        postBaseSettledMib: 1036,
+        preBaseBaseline: { ...baseline, samplesMib: baseline.samples },
+        postBaseSettled: { samplesMib: [1040, 1038, 1036, 1034, 1032], minMib: 1032, maxMib: 1040, medianMib: 1036, spreadMib: 8 },
+        deltasMib: { median: 16, max: 20 },
+        thresholdsMib: { maxSpreadMib: 64, maxDriftMib: 64, timeoutMs: 60_000 },
+      };
+    },
+  });
+
+  assert.equal(result.failures.length, 0, result.failures.join("; "));
+  assert.equal(result.cudaVramSettle.settled, true);
+  assert.equal(result.cudaVramSettle.preBaseBaselineMib, 1020);
+  assert.equal(result.cudaVramSettle.postBaseSettledMib, 1036);
+  assert.equal(result.cudaVramSettle.attempts, 2);
+  assert.equal(result.cudaVramSettle.elapsedMs, 1_900);
+  assert.deepEqual((await readFile(traceFile, "utf8")).trim().split("\n"), ["baseline:1", "base_run", "settle:1", "head_run"]);
+
+  const md = renderEquivalenceSummary({
+    ...result,
+    status: "passed",
+    exitCode: 0,
+    startedAt: "2026-12-06T20:00:00Z",
+    finishedAt: "2026-12-06T20:05:00Z",
+  });
+  assert.match(md, /## CUDA WDDM VRAM Settle/);
+  assert.match(md, /pre-base baseline: median=1020 MiB/);
+  assert.match(md, /post-base window: median=1036 MiB/);
+
+  // Fail-closed path must prevent head_run from ever executing.
+  await writeFile(traceFile, "", "utf8");
+  await assert.rejects(
+    executePairedProof(cudaEnv, cudaCfg, info, null, {
+      sampleCudaVramWindow: async () => {
+        await writeFile(traceFile, "baseline\n", "utf8");
+        return summarizeVramWindow([1000, 1000, 1000, 1000, 1000]);
+      },
+      waitForCudaVramSettle: async () => {
+        await writeFile(traceFile, (await readFile(traceFile, "utf8")) + "settle_fail\n", "utf8");
+        const err = new Error("CUDA GPU1 WDDM VRAM did not settle within 60000 ms");
+        err.cudaVramSettle = { settled: false, gpu: "1", attempts: 40, elapsedMs: 60_000, preBaseBaselineMib: 1000, postBaseSettledMib: null };
+        throw err;
+      },
+    }),
+    /did not settle/,
+  );
+  assert.deepEqual((await readFile(traceFile, "utf8")).trim().split("\n"), ["baseline", "base_run", "settle_fail"]);
 });

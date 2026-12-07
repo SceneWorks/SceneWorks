@@ -82,6 +82,14 @@ export const PROOF_DECISION = "DEC-18";
 export const PROOF_SCHEMA_VERSION = 1;
 export const DEFAULT_PROOF_ROUTE_ID = MEMORY_ADAPTER_EQUIVALENCE_ROUTE_IDS[0];
 
+export const CUDA_VRAM_SETTLE_SAMPLES = 5;
+export const CUDA_VRAM_SETTLE_INTERVAL_MS = 200;
+export const CUDA_VRAM_SETTLE_MAX_SPREAD_MIB = 64;
+export const CUDA_VRAM_SETTLE_MAX_DRIFT_MIB = 64;
+export const CUDA_VRAM_SETTLE_TIMEOUT_MS = 60_000;
+const CUDA_VRAM_SETTLE_RETRY_MS = 500;
+const NVIDIA_SMI_QUERY_TIMEOUT_MS = 10_000;
+
 // Manifest-pinned, public, zero-co-requisite image route supported by both the pre-SW-7068
 // baseline adapter (`1c6a48fb28`) and the SW-7068/SW-7069 registered-route generic adapter on
 // BOTH macOS MLX and Windows CUDA with identical weights-free/production calibration fingerprints.
@@ -857,6 +865,19 @@ export function renderEquivalenceSummary(receipt) {
       "",
     );
   }
+  if (receipt.cudaVramSettle) {
+    const s = receipt.cudaVramSettle;
+    const post = s.postBaseSettled ?? s.lastWindow ?? null;
+    lines.push(
+      "## CUDA WDDM VRAM Settle",
+      "",
+      `- gpu: \`GPU${s.gpu}\``,
+      `- settled: **${s.settled}** (attempts=${s.attempts}, elapsedMs=${s.elapsedMs})`,
+      `- pre-base baseline: median=${s.preBaseBaseline?.medianMib ?? s.preBaseBaselineMib ?? "–"} MiB, max=${s.preBaseBaseline?.maxMib ?? "–"} MiB`,
+      `- post-base window: median=${post?.medianMib ?? s.postBaseSettledMib ?? "–"} MiB, max=${post?.maxMib ?? "–"} MiB, spread=${post?.spreadMib ?? "–"} MiB`,
+      "",
+    );
+  }
   if (receipt.refusals) {
     lines.push("## Refusal Parity", "");
     for (const probe of receipt.refusals.probes) {
@@ -1017,6 +1038,251 @@ export async function invokeAdapterBinary({
     child.once("error", (error) => finish(-1, null, error.message));
     child.once("close", (code, sig) => finish(code, sig));
   });
+}
+
+// ---- CUDA WDDM VRAM settle helpers --------------------------------------------------------------
+function defaultSleep(ms, signal = null) {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("aborted"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error("aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Resolve the physical CUDA GPU index to query with `nvidia-smi -i`.
+ * Uses `cfg.physicalGpu`, `TIER2_AB_PHYSICAL_GPU`, single-index `CUDA_VISIBLE_DEVICES`, or `CUDA_PHYSICAL_GPU`.
+ */
+export function resolveCudaTargetGpu(env = process.env, cfg = null) {
+  const cudaVisible = String(env?.CUDA_VISIBLE_DEVICES ?? "").trim();
+  const physical = String(cfg?.physicalGpu ?? env?.TIER2_AB_PHYSICAL_GPU ?? "").trim();
+  const candidate = physical || (/^\d+$/.test(cudaVisible) ? cudaVisible : "") || CUDA_PHYSICAL_GPU;
+  fact(/^\d+$/.test(candidate), `CUDA target GPU must be a non-negative integer index, got ${JSON.stringify(candidate)}`);
+  return candidate;
+}
+
+/**
+ * Summarize a window of `nvidia-smi memory.used` samples (MiB) into min, max, median, and spread.
+ */
+export function summarizeVramWindow(samples) {
+  fact(Array.isArray(samples) && samples.length > 0, "VRAM window requires at least one sample");
+  for (const value of samples) {
+    fact(Number.isFinite(value) && value >= 0, `invalid VRAM sample MiB: ${value}`);
+  }
+  const sorted = [...samples].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const medianMib = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const minMib = sorted[0];
+  const maxMib = sorted[sorted.length - 1];
+  return {
+    samples: [...samples],
+    minMib,
+    maxMib,
+    medianMib,
+    spreadMib: maxMib - minMib,
+  };
+}
+
+async function defaultQueryNvidiaSmiUsedMib({ smiPath, gpu, env, signal = null }) {
+  const { stdout } = await execFile(
+    smiPath,
+    ["-i", gpu, "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+    { env, timeout: NVIDIA_SMI_QUERY_TIMEOUT_MS, windowsHide: true, signal },
+  );
+  const trimmed = String(stdout).trim();
+  const value = trimmed.length > 0 ? Number(trimmed) : NaN;
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`unreadable nvidia-smi memory.used for GPU ${gpu}: ${JSON.stringify(trimmed)}`);
+  }
+  return value;
+}
+
+/**
+ * Sample a 5x200 ms `nvidia-smi memory.used` window on the target CUDA GPU.
+ */
+export async function sampleCudaVramWindow({
+  gpu,
+  env = process.env,
+  platform = process.platform,
+  smiPath = nvidiaSmiPath(env, platform),
+  samplesCount = CUDA_VRAM_SETTLE_SAMPLES,
+  intervalMs = CUDA_VRAM_SETTLE_INTERVAL_MS,
+  queryUsedMib = defaultQueryNvidiaSmiUsedMib,
+  sleep = defaultSleep,
+  signal = null,
+} = {}) {
+  const targetGpu = gpu ?? resolveCudaTargetGpu(env);
+  const samples = [];
+  for (let i = 0; i < samplesCount; i += 1) {
+    if (signal?.aborted) throw signal.reason ?? new Error("aborted during CUDA VRAM sampling");
+    if (i > 0 && intervalMs > 0) await sleep(intervalMs, signal);
+    samples.push(await queryUsedMib({ smiPath, gpu: targetGpu, env, signal }));
+  }
+  return {
+    gpu: targetGpu,
+    smiPath,
+    ...summarizeVramWindow(samples),
+    sampledAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Bounded WDDM VRAM settle wait between base and head `memory-candle-adapter.exe` invocations.
+ * Requires `memory.used` spread <= 64 MiB AND window median/max within <= 64 MiB of the pre-base
+ * baseline so `VramProbe::start_rendered().assert_stable_idle` on head does not panic on WDDM drain.
+ * Fails closed with exact telemetry if the GPU does not settle within `timeoutMs`.
+ */
+export async function waitForCudaVramSettle({
+  baseline,
+  gpu,
+  env = process.env,
+  platform = process.platform,
+  smiPath = nvidiaSmiPath(env, platform),
+  samplesCount = CUDA_VRAM_SETTLE_SAMPLES,
+  intervalMs = CUDA_VRAM_SETTLE_INTERVAL_MS,
+  maxSpreadMib = CUDA_VRAM_SETTLE_MAX_SPREAD_MIB,
+  maxDriftMib = CUDA_VRAM_SETTLE_MAX_DRIFT_MIB,
+  timeoutMs = CUDA_VRAM_SETTLE_TIMEOUT_MS,
+  retryDelayMs = CUDA_VRAM_SETTLE_RETRY_MS,
+  sampleWindow = null,
+  queryUsedMib = defaultQueryNvidiaSmiUsedMib,
+  clock = Date.now,
+  sleep = defaultSleep,
+  signal = null,
+  onProgress = progress,
+} = {}) {
+  fact(
+    baseline && Number.isFinite(baseline.medianMib) && Number.isFinite(baseline.maxMib),
+    "CUDA VRAM settle wait requires a sampled pre-base baseline with finite medianMib and maxMib",
+  );
+  const targetGpu = gpu ?? baseline.gpu ?? resolveCudaTargetGpu(env);
+  const readWindow = sampleWindow
+    ?? (() => sampleCudaVramWindow({
+      gpu: targetGpu,
+      env,
+      platform,
+      smiPath,
+      samplesCount,
+      intervalMs,
+      queryUsedMib,
+      sleep,
+      signal,
+    }));
+  const preBaseBaseline = {
+    samplesMib: Array.isArray(baseline.samples) ? [...baseline.samples] : null,
+    minMib: Number.isFinite(baseline.minMib) ? baseline.minMib : null,
+    maxMib: baseline.maxMib,
+    medianMib: baseline.medianMib,
+    spreadMib: Number.isFinite(baseline.spreadMib) ? baseline.spreadMib : null,
+  };
+  const started = clock();
+  let attempts = 0;
+
+  for (;;) {
+    if (signal?.aborted) throw signal.reason ?? new Error("aborted waiting for CUDA VRAM settle");
+    attempts += 1;
+    const window = await readWindow({ attempt: attempts, gpu: targetGpu, env, smiPath, signal });
+    const elapsedMs = Math.max(0, clock() - started);
+    const medianDeltaMib = window.medianMib - baseline.medianMib;
+    const maxDeltaMib = window.maxMib - baseline.medianMib;
+    const settled = window.spreadMib <= maxSpreadMib
+      && Math.abs(medianDeltaMib) <= maxDriftMib
+      && Math.abs(maxDeltaMib) <= maxDriftMib;
+
+    if (settled) {
+      onProgress?.({
+        phase: "cuda_vram_settled",
+        gpu: targetGpu,
+        attempts,
+        elapsed_ms: elapsedMs,
+        baseline_median_mib: baseline.medianMib,
+        settled_median_mib: window.medianMib,
+        settled_max_mib: window.maxMib,
+        spread_mib: window.spreadMib,
+      });
+      return {
+        settled: true,
+        gpu: targetGpu,
+        attempts,
+        elapsedMs,
+        preBaseBaselineMib: baseline.medianMib,
+        postBaseSettledMib: window.medianMib,
+        preBaseBaseline,
+        postBaseSettled: {
+          samplesMib: window.samples,
+          minMib: window.minMib,
+          maxMib: window.maxMib,
+          medianMib: window.medianMib,
+          spreadMib: window.spreadMib,
+        },
+        deltasMib: {
+          median: medianDeltaMib,
+          max: maxDeltaMib,
+        },
+        thresholdsMib: {
+          maxSpreadMib,
+          maxDriftMib,
+          timeoutMs,
+        },
+      };
+    }
+
+    if (elapsedMs >= timeoutMs) {
+      const failureTelemetry = {
+        settled: false,
+        gpu: targetGpu,
+        attempts,
+        elapsedMs,
+        preBaseBaselineMib: baseline.medianMib,
+        postBaseSettledMib: null,
+        preBaseBaseline,
+        lastWindow: {
+          samplesMib: window.samples,
+          minMib: window.minMib,
+          maxMib: window.maxMib,
+          medianMib: window.medianMib,
+          spreadMib: window.spreadMib,
+        },
+        deltasMib: {
+          median: medianDeltaMib,
+          max: maxDeltaMib,
+        },
+        thresholdsMib: {
+          maxSpreadMib,
+          maxDriftMib,
+          timeoutMs,
+        },
+      };
+      const error = new Error(
+        `CUDA GPU${targetGpu} WDDM VRAM did not settle within ${timeoutMs} ms after ${attempts} attempt(s) `
+        + `(elapsed=${elapsedMs} ms): preBase={median=${baseline.medianMib} MiB, max=${baseline.maxMib} MiB, samples=${JSON.stringify(baseline.samples ?? [])}}, `
+        + `lastWindow={median=${window.medianMib} MiB, max=${window.maxMib} MiB, spread=${window.spreadMib} MiB, samples=${JSON.stringify(window.samples)}}, `
+        + `limits={maxSpreadMib=${maxSpreadMib}, maxDriftMib=${maxDriftMib}}`,
+      );
+      error.cudaVramSettle = failureTelemetry;
+      throw error;
+    }
+
+    onProgress?.({
+      phase: "cuda_vram_settling",
+      gpu: targetGpu,
+      attempt: attempts,
+      elapsed_ms: elapsedMs,
+      median_mib: window.medianMib,
+      max_mib: window.maxMib,
+      spread_mib: window.spreadMib,
+      baseline_median_mib: baseline.medianMib,
+    });
+    await sleep(Math.min(retryDelayMs, timeoutMs - elapsedMs), signal);
+  }
 }
 
 // ---- planning & staging -------------------------------------------------------------------------
@@ -1355,7 +1621,7 @@ async function buildAdapters(env, cfg, info) {
   return manifest;
 }
 
-async function executePairedProof(env, cfg, info, signal) {
+export async function executePairedProof(env, cfg, info, signal, deps = {}) {
   const scratch = path.join(cfg.work, "scratch");
   const evidence = path.join(cfg.work, "evidence");
   const logsDir = path.join(evidence, "logs");
@@ -1474,6 +1740,26 @@ async function executePairedProof(env, cfg, info, signal) {
   });
 
   // Step 3: Run BOTH base then head with the EXACT SAME frozen stdin JSON.
+  // On Windows CUDA, sample the pre-base GPU baseline before `baseRunExec` and wait for WDDM
+  // VRAM to drain and settle within <= 64 MiB spread and <= 64 MiB of baseline before starting
+  // `headRunExec` (whose `VramProbe::assert_stable_idle` panics if max - min > 64 MiB).
+  const sampleVram = deps.sampleCudaVramWindow ?? sampleCudaVramWindow;
+  const waitVramSettle = deps.waitForCudaVramSettle ?? waitForCudaVramSettle;
+  const cudaTargetGpu = cfg.backend === "cuda" ? resolveCudaTargetGpu(env, cfg) : null;
+  let preBaseVram = null;
+  let cudaVramSettle = null;
+  if (cfg.backend === "cuda") {
+    progress({ phase: "cuda_vram_baseline_start", gpu: cudaTargetGpu });
+    preBaseVram = await sampleVram({ gpu: cudaTargetGpu, env, signal });
+    progress({
+      phase: "cuda_vram_baseline_done",
+      gpu: cudaTargetGpu,
+      median_mib: preBaseVram.medianMib,
+      max_mib: preBaseVram.maxMib,
+      spread_mib: preBaseVram.spreadMib,
+    });
+  }
+
   const timeoutMs = cfg.route.perArmTimeoutMinutes[cfg.backend] * 60_000;
   progress({ phase: "run_base_start", timeout_min: cfg.route.perArmTimeoutMinutes[cfg.backend] });
   const baseRunExec = await invokeAdapterBinary({
@@ -1489,6 +1775,27 @@ async function executePairedProof(env, cfg, info, signal) {
     writeFile(path.join(logsDir, "base-run.stderr.log"), baseRunExec.stderr, "utf8"),
   ]);
   progress({ phase: "run_base_done", exit: baseRunExec.exitCode, seconds: baseRunExec.durationSeconds.toFixed(1) });
+
+  if (cfg.backend === "cuda") {
+    progress({
+      phase: "cuda_vram_settle_wait_start",
+      gpu: cudaTargetGpu,
+      baseline_median_mib: preBaseVram.medianMib,
+      baseline_max_mib: preBaseVram.maxMib,
+    });
+    try {
+      cudaVramSettle = await waitVramSettle({
+        baseline: preBaseVram,
+        gpu: cudaTargetGpu,
+        env,
+        signal,
+      });
+    } catch (error) {
+      error.contract ??= contract;
+      error.probe ??= probeComparison;
+      throw error;
+    }
+  }
 
   progress({ phase: "run_head_start", timeout_min: cfg.route.perArmTimeoutMinutes[cfg.backend] });
   const headRunExec = await invokeAdapterBinary({
@@ -1578,6 +1885,7 @@ async function executePairedProof(env, cfg, info, signal) {
   return {
     contract,
     probe: probeComparison,
+    cudaVramSettle,
     runs: {
       base: {
         exitCode: baseRunExec.exitCode,
@@ -1616,7 +1924,7 @@ async function cleanup(env, cfg) {
   return failed ? 1 : 0;
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
+export async function main(argv = process.argv.slice(2), env = process.env, deps = {}) {
   const modes = {
     "--preflight-only": "preflight",
     "--stage-model": "stage-model",
@@ -1727,13 +2035,16 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       return 0;
     }
 
-    const result = await executePairedProof(env, cfg, info, controller.signal);
+    const result = await executePairedProof(env, cfg, info, controller.signal, deps);
     Object.assign(receipt, result);
     receipt.status = result.failures.length === 0 ? "passed" : "failed";
     receipt.exitCode = result.failures.length === 0 ? 0 : 1;
   } catch (error) {
     receipt.status = "failed";
     receipt.fatal = error.message;
+    if (error.contract) receipt.contract = error.contract;
+    if (error.probe) receipt.probe = error.probe;
+    if (error.cudaVramSettle) receipt.cudaVramSettle = error.cudaVramSettle;
     receipt.failures = [...(receipt.failures ?? []), error.message];
     receipt.exitCode = 1;
   } finally {
