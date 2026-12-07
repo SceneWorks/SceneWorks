@@ -686,17 +686,22 @@ pub(crate) async fn update_training_dataset(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<TrainingDatasetUpdateInput>,
 ) -> Result<Json<TrainingDataset>, ApiError> {
-    use sceneworks_core::training_store::is_catalog_video_dataset;
+    use sceneworks_core::training_store::{
+        has_pending_catalog_video_removals, is_catalog_video_dataset,
+    };
 
-    let current = project_call(state.clone(), {
+    let load_dataset = || {
         let project_id = project_id.clone();
         let dataset_id = dataset_id.clone();
-        move |store| store.get_training_dataset(&project_id, &dataset_id)
-    })
-    .await?;
-    let catalog_video = is_catalog_video_dataset(&current);
-    let removes_clips = catalog_video
-        && payload.items.as_ref().is_some_and(|items| {
+        project_call(state.clone(), move |store| {
+            store.get_training_dataset(&project_id, &dataset_id)
+        })
+    };
+    let catalog_video = is_catalog_video_dataset(&load_dataset().await?);
+    let submission_guard = if catalog_video {
+        let guard = crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
+        let current = load_dataset().await?;
+        let removes_clips = payload.items.as_ref().is_some_and(|items| {
             let retained = items
                 .iter()
                 .filter_map(|item| item.id.as_deref())
@@ -706,10 +711,9 @@ pub(crate) async fn update_training_dataset(
                 .iter()
                 .any(|item| !retained.contains(item.id.as_str()))
         });
-    let _submission_guard = if removes_clips {
-        let guard = crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
-        if crate::scope_transfers::dataset_has_unfinished_jobs(&state, &project_id, &dataset_id)
-            .await?
+        if (removes_clips || has_pending_catalog_video_removals(&current))
+            && crate::scope_transfers::dataset_has_unfinished_jobs(&state, &project_id, &dataset_id)
+                .await?
         {
             return Err(ApiError::conflict("Wait for this dataset's queued or running jobs to finish before removing video clips."));
         }
@@ -718,8 +722,18 @@ pub(crate) async fn update_training_dataset(
         None
     };
     let config = state.settings.config_dir.clone();
+    #[cfg(test)]
+    let update_hook = state
+        .test_hooks
+        .catalog_video_before_dataset_update_once
+        .lock()
+        .take();
     Ok(Json(
         project_call(state, move |store| {
+            // The blocking mutation can outlive the request that started it.
+            let _submission_guard = submission_guard;
+            #[cfg(test)]
+            let _test_scope = update_hook.map(|hook| hook.pause());
             if catalog_video {
                 crate::catalogs::update_catalog_video_dataset(
                     &config,
@@ -2646,12 +2660,12 @@ pub(crate) async fn create_training_job(
     Path(project_id): Path<String>,
     ApiJson(payload): ApiJson<LoraTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
-    let _dataset_guard =
+    let dataset_guard =
         crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let validated = validate_training_submission(&payload)?;
     let prepared =
         prepare_training_submission(state.clone(), project_id, payload, validated).await?;
-    enqueue_training_submission(state, prepared).await
+    enqueue_training_submission(state, prepared, Some(dataset_guard)).await
 }
 struct ValidatedTrainingSubmission {
     target: TrainingTarget,
@@ -3367,6 +3381,7 @@ async fn prepare_training_submission(
 async fn enqueue_training_submission(
     state: AppState,
     prepared: PreparedTrainingSubmission,
+    dataset_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let PreparedTrainingSubmission {
         job_id,
@@ -3380,6 +3395,7 @@ async fn enqueue_training_submission(
     let portable_binding =
         portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _dataset_guard = dataset_guard;
         store.create_job_with_id_and_portable_binding(
             job_id,
             CreateJob {

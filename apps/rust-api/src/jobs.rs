@@ -317,7 +317,7 @@ pub(crate) async fn create_job(
         )
         .await?;
     }
-    let _scope_guard = crate::scope_transfers::lock_job_payload(
+    let scope_guard = crate::scope_transfers::lock_job_payload(
         &state,
         &payload.job_type,
         payload.project_id.as_deref(),
@@ -354,6 +354,7 @@ pub(crate) async fn create_job(
     })
     .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type: payload.job_type,
@@ -1130,7 +1131,7 @@ pub(crate) async fn retry_job(
     request: AxumRequest,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
-    let _scope_guard =
+    let scope_guard =
         crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
     // SW-6061, SW-6062: a replay that creates or renders RefMods checks them and enqueues under one
@@ -1168,6 +1169,7 @@ pub(crate) async fn retry_job(
     crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
         .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         store.retry_job_with_portable_binding(
             &job_id,
             RetryJob {
@@ -1424,7 +1426,7 @@ pub(crate) async fn duplicate_job(
     ApiJson(mut payload): ApiJson<DuplicateJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let fresh_output = guard_iris_training_rerun(&state, &job_id, true).await?;
-    let _scope_guard =
+    let scope_guard =
         crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     // SW-6062: as for a retry.
     let _refmod_lock =
@@ -1478,6 +1480,7 @@ pub(crate) async fn duplicate_job(
     crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
         .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         // Both halves: main's preallocated id for a freshened FLUX.3 training duplicate, and the
         // feature's canonical-admission source provenance (never read from payload metadata).
         store.duplicate_job_with_portable_binding(
@@ -2511,7 +2514,10 @@ async fn validate_and_canonicalize_merged_generation_payload(
     ))
 }
 
-fn validate_ltx_clip_replay(persisted: &JsonObject, changes: &JsonObject) -> Result<(), ApiError> {
+pub(crate) fn validate_ltx_clip_replay(
+    persisted: &JsonObject,
+    changes: &JsonObject,
+) -> Result<(), ApiError> {
     let key = sceneworks_core::training::ltx_clip::PREPARATION_KEY;
     if changes.contains_key(key) {
         return Err(ApiError::bad_request(
