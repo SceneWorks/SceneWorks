@@ -1586,7 +1586,9 @@ export function ImageStudio() {
     snapKey: resolutionSnapKey,
     enabled: img2imgSnapEligible,
   });
-  const editAspectScope = JSON.stringify([activeProject?.id, model, launchRequest?.id]);
+  // Model changes are already keyed by resolutionSnapKey, including a launch that sets
+  // its target model and source together. Keep the request valid while that model settles.
+  const editAspectScope = JSON.stringify([activeProject?.id, launchRequest?.id]);
   const firstEditImageId = (mossEdit || multiReference ? referenceAssetIds[0] : sourceAssetId) ?? "";
   const onEditImageLoaded = useCallback((referenceWidth, referenceHeight) => {
     if (onReferenceImageLoaded(referenceWidth, referenceHeight)) {
@@ -2281,13 +2283,16 @@ export function ImageStudio() {
   const orderedCharacterActive = flux3LayoutAvailable && mode === "character_image" && orderedCharacterReferences;
   const characterReferenceError = orderedCharacterActive && !referenceAssetIds.length
     ? "Select at least one reference image for this character request." : null;
+  const requestChangedFirstEditReference = (ids) => {
+    if ((ids[0] ?? "") !== (referenceAssetIds[0] ?? "")) requestEditAspectSnap(ids[0] ?? "");
+  };
   const changeReferenceAssetIds = (ids) => {
     if (flux3LayoutAvailable) {
       setFlux3Layout(bindLayoutReferenceIds(flux3Layout, layoutReferences));
       setFlux3ReferenceSlots(reconcileLayoutReferences(layoutReferences, ids));
     }
     setReferenceAssetIds(ids);
-    requestEditAspectSnap(ids[0] ?? "");
+    requestChangedFirstEditReference(ids);
     if (flux3LayoutAvailable && mode === "character_image") {
       setOrderedCharacterReferences(true);
       setReferenceAssetId(ids[0] ?? "");
@@ -2298,7 +2303,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(moveLayoutReference(layoutReferences, from, to));
     const ids = moveLayoutReference(referenceAssetIds, from, to);
     setReferenceAssetIds(ids);
-    requestEditAspectSnap(ids[0] ?? "");
+    requestChangedFirstEditReference(ids);
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const removeFlux3Reference = (index) => {
@@ -2306,7 +2311,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(layoutReferences.filter((_, slotIndex) => slotIndex !== index));
     const ids = referenceAssetIds.filter((_, slotIndex) => slotIndex !== index);
     setReferenceAssetIds(ids);
-    requestEditAspectSnap(ids[0] ?? "");
+    requestChangedFirstEditReference(ids);
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const flux3ReferenceRequest = isFlux3ReferenceRequest(selectedModel, Object.values(jobReferences).flat());
@@ -3576,7 +3581,7 @@ export function ImageStudio() {
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
                 {datasetBatchMode ? null : mossEdit ? <>
-                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} max={maxStudioReferences} /></div>
+                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} /></div>
                   <GeneratedOptionControl
                     binding={{
                       className: "span-full",

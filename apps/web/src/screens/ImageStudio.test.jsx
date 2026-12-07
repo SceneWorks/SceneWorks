@@ -3171,6 +3171,47 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       } finally { restore(); }
     });
 
+    it.each(["multiple", "flux3", "moss"])("preserves restored geometry when only later references change (%s)", async (kind) => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = { ...editModel(true), ...(kind === "flux3" ? { id: "flux3_klein", family: "flux3" }
+        : kind === "moss" ? { id: "moss_image_base", family: "moss_image" } : {}) };
+      saveEdit({ model: model.id, resolution: "1536x1024", widthOverride: "1280", heightOverride: "768",
+        referenceAssetIds: kind === "moss" ? [portrait.id, landscape.id] : [portrait.id],
+      });
+      try {
+        await render(editContext(model));
+        if (kind === "moss") {
+          await pick("Image 2", "Edit portrait");
+          await click(anyButton("Remove image 2"));
+        } else {
+          await pick("Reference images", "Edit landscape");
+          await click(container.querySelector('button[aria-label="Remove image 2"]'));
+        }
+        expect(probes).toHaveLength(0);
+        expect(imageSize(container)).toBe("1536x1024");
+        expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")))
+          .toMatchObject({ widthOverride: "1280", heightOverride: "768" });
+      } finally { restore(); }
+    });
+
+    it.each(["text_to_image", "edit_image"])("sizes a new Edit launch using its target model from %s", async (initialMode) => {
+      const { probes, restore } = installFakeImageProbes();
+      const from = editModel();
+      const target = { ...editModel(), id: "target_edit" };
+      const context = { ...editContext(from), imageModels: [from, target], models: [from, target] };
+      saveEdit({ mode: initialMode, resolution: "1536x1024", sourceAssetId: landscape.id });
+      try {
+        await render(context);
+        await render({ ...context, selectedAsset: portrait, studioLaunch: {
+          id: "new-edit-target", view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
+        } });
+        const active = probes.filter((probe) => typeof probe.onload === "function");
+        expect(active).toHaveLength(1);
+        await finishProbe(active[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+
     it("cancels a pending selection probe when a recipe supplies its own size", async () => {
       const { probes, restore } = installFakeImageProbes();
       const model = editModel();
