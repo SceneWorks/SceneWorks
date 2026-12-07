@@ -295,23 +295,20 @@ export function leadingResolutionTemplate(prompt) {
 const RESOLUTION_DIRECTIVE = /^\s*\[\s*(\d{2,5})\s*[x×X]\s*(\d{2,5})\s*\]\s*/;
 const RATIO_DIRECTIVE = /^\s*\[\s*([1-9]\d{0,4})\s*:\s*([1-9]\d{0,4})\s*\]\s*/;
 
-// Prefer the largest bucket within a 10% multiplicative aspect-ratio tolerance.
-// Log distance treats portrait and landscape symmetrically. If no bucket is close
-// enough, use the closest aspect, preferring more pixels on ties. Use the Studio's
-// effective options so model and device limits remain authoritative.
-const RATIO_ASPECT_TOLERANCE = Math.log(1.1);
-
-function resolutionForRatio(width, height, options) {
+// Shared by prompt-ratio directives and dataset image edits. Prefer the largest supported
+// pixel area within 10% of the source ratio; otherwise the closest ratio, with area breaking ties.
+// Log distance treats portrait and landscape symmetrically. Use the effective, memory-gated sizes.
+export function largestResolutionForRatio(width, height, options = []) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   const target = Math.log(width / height);
+  const tolerance = Math.log(1.1);
   let best = null;
   let distance = Infinity;
   let pixels = 0;
   for (const option of options) {
     const dims = parseResolution(option);
     if (!dims) continue;
-    const aspectDistance = Math.abs(Math.log(dims.width / dims.height) - target);
-    // All close-enough aspects share rank zero, so pixel count decides among them.
-    const nextDistance = Math.max(0, aspectDistance - RATIO_ASPECT_TOLERANCE);
+    const nextDistance = Math.max(0, Math.abs(Math.log(dims.width / dims.height) - target) - tolerance);
     const nextPixels = dims.width * dims.height;
     if (nextDistance < distance - 1e-12 ||
         (Math.abs(nextDistance - distance) <= 1e-12 && nextPixels > pixels)) {
@@ -342,7 +339,7 @@ export function parsePromptResolution(text, resolutionOptions = [], envelope = n
     return {
       prompt: text.slice(ratio[0].length),
       resolution: envelopeResolutionForRatio(width, height, envelope)
-        ?? resolutionForRatio(width, height, resolutionOptions),
+        ?? largestResolutionForRatio(width, height, resolutionOptions),
     };
   }
   return {

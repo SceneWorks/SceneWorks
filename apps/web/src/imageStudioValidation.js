@@ -212,7 +212,7 @@ function structuredBatchIssues(blocked) {
 export function imageDatasetBatchValidation({ generateDraft, datasetId, total, loading, error, tensorConditioning, batchStructuredExpandBlocked }) {
   // The visible field is always an instruction. Structured models expand it at run time;
   // their hidden caption builder and its style budget do not participate in admission.
-  const issues = imageGenerateValidation({ ...generateDraft, structuredActive: false,
+  const issues = imageGenerateValidation({ ...generateDraft, structuredActive: false, dimensionAdvice: null,
     styleActive: generateDraft.structuredActive ? false : generateDraft.styleActive });
   issues.push(...structuredBatchIssues(batchStructuredExpandBlocked));
   if (!datasetId || !total) issues.push(issue.requirement("dataset", "Select a dataset containing images."));

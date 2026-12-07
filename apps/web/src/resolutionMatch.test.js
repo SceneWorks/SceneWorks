@@ -1,5 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { parseResolution, pickClosestResolution } from "./resolutionMatch.js";
+import { largestResolutionForRatio } from "./promptBatch.js";
+
+describe("largest supported resolution near an input ratio", () => {
+  it("prioritizes area over an exact ratio or source pixel count inside the 10% band", () => {
+    expect(largestResolutionForRatio(300, 200, ["1536x1024", "1664x1152", "2048x1024"]))
+      .toEqual({ width: 1664, height: 1152 });
+  });
+  it("includes the 10% boundary and rejects a larger size outside it", () => {
+    expect(largestResolutionForRatio(100, 100, ["1024x1024", "2200x2000", "2240x2000"]))
+      .toEqual({ width: 2200, height: 2000 });
+  });
+  it("falls back to the closest ratio, using largest area for ties", () => {
+    expect(largestResolutionForRatio(4000, 1000, ["1024x1024", "1536x1024", "1920x1280"]))
+      .toEqual({ width: 1920, height: 1280 });
+  });
+  it("only selects from the offered sizes, including fixed-size models", () => {
+    expect(largestResolutionForRatio(300, 200, ["1536x1024"]))
+      .toEqual({ width: 1536, height: 1024 });
+  });
+  it("rejects missing dimensions and malformed or empty options", () => {
+    expect(largestResolutionForRatio(0, 200, ["1024x1024"])).toBeNull();
+    expect(largestResolutionForRatio(Infinity, 200, ["1024x1024"])).toBeNull();
+    expect(largestResolutionForRatio(300, 200, ["bad"])).toBeNull();
+    expect(largestResolutionForRatio(300, 200, [])).toBeNull();
+  });
+});
 
 describe("parseResolution", () => {
   it("parses WxH strings", () => {

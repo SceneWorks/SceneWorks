@@ -130,6 +130,7 @@ export function ImageModelSettings({
     },
     {
       id: "advanced.resolution",
+      visible: !datasetBatchMode,
       skipPredicate: true,
       binding: {
         value: resolution,

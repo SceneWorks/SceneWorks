@@ -43,7 +43,7 @@ import { Icon } from "../components/Icons.jsx";
 import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 
-import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution } from "../promptBatch.js";
+import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution, largestResolutionForRatio } from "../promptBatch.js";
 import {
   evaluateModelDimensions,
   dimensionConstraintMessage,
@@ -2971,11 +2971,13 @@ export function ImageStudio() {
       restorePlanBodyForRenders({
         width,
         height,
-        resolutions: batchMode && !datasetBatchMode
+        resolutions: datasetBatchMode
+          ? datasetBatchState.items.map((item) => largestResolutionForRatio(Number(item.width), Number(item.height), resolutionOptions))
+          : batchMode
           ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope).resolution)
           : [],
       }),
-    [batchMode, datasetBatchMode, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
+    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
   );
   const batchMissingKeys = missingKeys(batchPrompts, batchVariables);
   const batchGroupIssues = linkedGroupIssues(batchPrompts);
@@ -3362,6 +3364,7 @@ export function ImageStudio() {
   );
 
   const settingsSummaries = imageSettingsTabSummaries({
+    datasetBatchMode,
     selectedModel,
     width,
     height,
@@ -4037,6 +4040,7 @@ export function ImageStudio() {
                 changed: settingsSummaries.samplingChanged,
                 content: (
                   <ImageSamplingSettings
+                    datasetBatchMode={datasetBatchMode}
                     mossEdit={mossEdit}
                     mossImageAdvanced={mossImageAdvanced}
                     setSeed={setSeed}

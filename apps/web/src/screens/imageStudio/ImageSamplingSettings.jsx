@@ -18,6 +18,7 @@ const MOSS_EIGHT_STEP_SAMPLER_LABELS = { ...SAMPLER_LABELS, default: "Original 8
 // MiniMax-H3-Image's sampler, Krea 2's multi-phase denoise). Each keeps the availability
 // condition it had in Advanced; the group heading drops out when none apply.
 export function ImageSamplingSettings({
+  datasetBatchMode = false,
   mossEdit,
   mossImageAdvanced,
   setSeed,
@@ -313,6 +314,7 @@ export function ImageSamplingSettings({
     },
     {
       id: "image.width",
+      visible: !datasetBatchMode,
       skipPredicate: true,
       binding: {
         min: dimensionConstraints.min,
@@ -328,6 +330,7 @@ export function ImageSamplingSettings({
     },
     {
       id: "image.height",
+      visible: !datasetBatchMode,
       skipPredicate: true,
       binding: {
         min: dimensionConstraints.min,
