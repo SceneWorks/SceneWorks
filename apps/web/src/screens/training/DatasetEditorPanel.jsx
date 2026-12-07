@@ -14,7 +14,7 @@ import { Icon } from "../../components/Icons.jsx";
 import { OverflowMenu } from "../../components/OverflowMenu.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { ValidationSummary } from "../../validation/Validation.jsx";
-import { IrisSidecarPanel } from "./IrisSidecarPanel.jsx";
+import { DatasetTrainingExtras } from "./DatasetTrainingExtras.jsx";
 import {
   DatasetDoctorDistributions,
   DatasetDoctorReadout,
@@ -98,6 +98,10 @@ function DatasetHealthTiles({ tiles, active, onSelect, valid, video }) {
 // hairline; a toolbar of four entry points (Add images ▾, Caption ▾, Subject masks,
 // Tools ▾); health tiles that double as the grid filters; and the Dataset Doctor
 // collapsed to one summary line that expands to the full readout.
+//
+// SW-7468 splits the results zone into two tabs: the image grid (simplified cards) and Training
+// extras, the per-item table that took over the cards' Holdout / subject-mask / LTX controls and the
+// old Iris sidecars disclosure.
 export function DatasetEditorPanel({
   datasetSession,
   captionSession,
@@ -164,13 +168,16 @@ export function DatasetEditorPanel({
   const [promptBatchDialogOpen, setPromptBatchDialogOpen] = React.useState(false);
   const [parquetImporting, setParquetImporting] = React.useState(false);
   const [parquetError, setParquetError] = React.useState("");
-  const [preparedUploadingId, setPreparedUploadingId] = React.useState("");
-  // Subject masks (sc-2126): overlay toggle, the card whose replacement mask is uploading, and the
-  // per-card upload error (field-level: shown on the card that owns the upload).
+  // SW-7468: the results zone shows either the image grid or the Training extras table. The table
+  // mounts on its first visit and then stays mounted (hidden) for that dataset, so a bulk attach keeps
+  // running and the turned-on columns stay on while the user looks at the grid.
+  const [resultsTab, setResultsTab] = React.useState("grid");
+  const [extrasVisitedFor, setExtrasVisitedFor] = React.useState(null);
+  // Subject masks (sc-2126): the overlay toggle. Replacement uploads live in the Training extras tab.
   const { projectId: maskProjectId, report: maskReport, onGenerateMasks, onUploadMask } = maskSession;
   const [showMaskOverlay, setShowMaskOverlay] = React.useState(false);
-  const [maskUploadingId, setMaskUploadingId] = React.useState("");
-  const [maskUploadErrors, setMaskUploadErrors] = React.useState({});
+  // A replacement mask uploaded in Training extras turns the grid's overlay on, as the card's did.
+  const revealMasks = React.useCallback(() => setShowMaskOverlay(true), []);
   // Only trust a report for the dataset on screen — item ids repeat across datasets.
   const activeMaskReport = maskReport && maskReport.datasetId === activeDataset?.id ? maskReport : null;
   const maskStatusByItemId = React.useMemo(() => subjectMaskStatusByItemId(activeMaskReport), [activeMaskReport]);
@@ -266,33 +273,6 @@ export function DatasetEditorPanel({
   const doctorKey = activeDataset?.id ?? "draft";
   const doctorExpanded = doctorExpandedFor === doctorKey;
 
-  async function uploadMask(asset, file) {
-    if (!file || typeof onUploadMask !== "function") return;
-    setMaskUploadingId(asset.id);
-    setMaskUploadErrors((errors) => ({ ...errors, [asset.id]: "" }));
-    try {
-      await onUploadMask(asset, file);
-      setShowMaskOverlay(true);
-    } catch (error) {
-      setMaskUploadErrors((errors) => ({
-        ...errors,
-        [asset.id]: errorMessage(error, "Could not upload the subject mask."),
-      }));
-    } finally {
-      setMaskUploadingId("");
-    }
-  }
-
-  async function uploadPrepared(asset, file) {
-    if (!file || typeof onUploadPreparedBundle !== "function") return;
-    setPreparedUploadingId(asset.id);
-    try {
-      await onUploadPreparedBundle(asset, file);
-    } finally {
-      setPreparedUploadingId("");
-    }
-  }
-
   // SW-7466: the large viewer opens in dataset mode, bound to this dataset's live drafts and actions.
   const previewController = useDatasetPreviewController(activeDataset, savedDraft);
   const cardHandlers = useLatestHandlers({
@@ -302,8 +282,6 @@ export function DatasetEditorPanel({
     setItemReferences,
     updateCaption,
     toggleHoldout: onToggleHoldout,
-    uploadPrepared,
-    uploadMask,
     removeAsset: removeUnavailableAsset,
     recaption: (asset) => setCaptionDialog({ type: "item", member: asset }),
   });
@@ -651,18 +629,32 @@ export function DatasetEditorPanel({
         </div>
       ) : null}
 
-      {!video && activeDataset?.items?.length ? (
-        <IrisSidecarPanel items={activeDataset.items} onSidecar={onIrisSidecar} />
-      ) : null}
-
       <section className="dataset-results">
         <div className="dataset-results-head">
-          <div className="section-heading">
-            <p className="eyebrow">Results</p>
-            <h2>{video ? "Clips & captions" : "Images & captions"}</h2>
+          <div aria-label="Dataset results" className="dataset-results-tabs" role="tablist">
+            {[
+              ["grid", video ? "Clips & captions" : "Images & captions"],
+              ["extras", "Training extras"],
+            ].map(([id, label]) => (
+              <button
+                aria-controls={`dataset-results-${id}`}
+                aria-selected={resultsTab === id}
+                className={resultsTab === id ? "active" : ""}
+                id={`dataset-results-tab-${id}`}
+                key={id}
+                onClick={() => {
+                  setResultsTab(id);
+                  if (id === "extras") setExtrasVisitedFor(doctorKey);
+                }}
+                role="tab"
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
           </div>
           <span className="dataset-count">
-            {visibleFilter !== "all" ? `${visibleAssets.length} shown · ` : ""}
+            {resultsTab === "grid" && visibleFilter !== "all" ? `${visibleAssets.length} shown · ` : ""}
             {health.itemCount} {video ? "clip" : "image"}{health.itemCount === 1 ? "" : "s"} · {captionedCount} captioned
             {activeMaskReport ? (
               <>
@@ -676,7 +668,7 @@ export function DatasetEditorPanel({
               </>
             ) : null}
           </span>
-          {activeMaskReport?.masked ? (
+          {resultsTab === "grid" && activeMaskReport?.masked ? (
             <button
               aria-pressed={showMaskOverlay}
               className={["secondary-action", showMaskOverlay ? "active" : ""].filter(Boolean).join(" ")}
@@ -688,59 +680,78 @@ export function DatasetEditorPanel({
           ) : null}
         </div>
 
-        <div
-          className="training-caption-results"
-          aria-label={video ? "Dataset clips and captions" : "Dataset images and captions"}
-          onFocusCapture={(event) => setCaptionFocus({ datasetId: activeDataset?.id, assetId: event.target.closest("[data-caption-id]")?.dataset.captionId })}
-          onBlurCapture={(event) => {
-            const nextId = event.relatedTarget?.closest?.("[data-caption-id]")?.dataset.captionId;
-            if (!event.currentTarget.contains(event.relatedTarget) || !nextId) setCaptionFocus(null);
-          }}
-        >
-          {!memberAssets.length ? (
-            <div className="empty-panel compact-panel">
-              {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}
-            </div>
-          ) : !visibleAssets.length ? (
-            <div className="empty-panel compact-panel">
-              {{
-                missing: `Every ${unit} has a caption.`,
-                flagged: "No images carry an unresolved quality finding.",
-                duplicates: `No two ${unit}s share a filename.`,
-                holdout: `No ${unit}s are held out.`,
-              }[visibleFilter]}
-            </div>
-          ) : (
-            <DatasetCaptionWindow key={activeDataset?.id ?? "draft"} assets={visibleAssets} renderItem={(asset) => {
-              const savedItem = savedItemBySelection.get(asset.id);
-              const maskStatus = savedItem ? maskStatusByItemId.get(savedItem.id) : undefined;
-              return <DatasetCaptionCard
-                key={asset.id}
-                asset={asset}
-                captionDraft={captionDraftById[asset.id]}
-                namedCaptionDraft={namedCaptionsById[asset.id]}
-                savedItem={savedItem}
-                readinessEntry={readinessByKey?.get(asset.id)}
-                readinessPending={readinessLoading && !readiness}
-                maskStatus={maskStatus}
-                maskSrc={showMaskOverlay && maskStatus?.hasMask ? subjectMaskUrl(maskProjectId, maskStatus) : ""}
-                maskError={maskUploadErrors[asset.id]}
-                showEditPairs={showEditPairs}
-                assetsById={assetsById}
-                referenceCap={referenceCap}
-                referenceIds={referenceDraftById[asset.id]}
-                holdout={itemSplit(holdoutById, asset.id, savedItem) === "holdout"}
-                canToggleHoldout={!video && typeof onToggleHoldout === "function"}
-                canToggleItemAck={typeof onToggleItemAck === "function"}
-                canUploadMask={!video && typeof onUploadMask === "function"}
-                preparedUploading={preparedUploadingId === asset.id}
-                maskUploading={maskUploadingId === asset.id}
-                captioning={captioning}
-                handlers={cardHandlers}
-              />;
-            }} />
-          )}
-        </div>
+        {resultsTab === "extras" || extrasVisitedFor === doctorKey ? (
+          <div
+            aria-labelledby="dataset-results-tab-extras"
+            hidden={resultsTab !== "extras"}
+            id="dataset-results-extras"
+            role="tabpanel"
+          >
+            <DatasetTrainingExtras
+              canToggleHoldout={canToggleHoldout}
+              holdoutById={holdoutById}
+              key={doctorKey}
+              maskStatusByItemId={maskStatusByItemId}
+              onIrisSidecar={onIrisSidecar}
+              onMaskUploaded={revealMasks}
+              onToggleHoldout={onToggleHoldout}
+              onUploadMask={onUploadMask}
+              onUploadPreparedBundle={onUploadPreparedBundle}
+              rows={memberAssets}
+              savedItemBySelection={savedItemBySelection}
+              video={video}
+            />
+          </div>
+        ) : null}
+        {resultsTab === "grid" ? (
+          <div
+            aria-labelledby="dataset-results-tab-grid"
+            className="training-caption-results"
+            id="dataset-results-grid"
+            role="tabpanel"
+            onFocusCapture={(event) => setCaptionFocus({ datasetId: activeDataset?.id, assetId: event.target.closest("[data-caption-id]")?.dataset.captionId })}
+            onBlurCapture={(event) => {
+              const nextId = event.relatedTarget?.closest?.("[data-caption-id]")?.dataset.captionId;
+              if (!event.currentTarget.contains(event.relatedTarget) || !nextId) setCaptionFocus(null);
+            }}
+          >
+            {!memberAssets.length ? (
+              <div className="empty-panel compact-panel">
+                {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}
+              </div>
+            ) : !visibleAssets.length ? (
+              <div className="empty-panel compact-panel">
+                {{
+                  missing: `Every ${unit} has a caption.`,
+                  flagged: "No images carry an unresolved quality finding.",
+                  duplicates: `No two ${unit}s share a filename.`,
+                  holdout: `No ${unit}s are held out.`,
+                }[visibleFilter]}
+              </div>
+            ) : (
+              <DatasetCaptionWindow key={activeDataset?.id ?? "draft"} assets={visibleAssets} renderItem={(asset) => {
+                const savedItem = savedItemBySelection.get(asset.id);
+                const maskStatus = savedItem ? maskStatusByItemId.get(savedItem.id) : undefined;
+                return <DatasetCaptionCard
+                  key={asset.id}
+                  asset={asset}
+                  captionDraft={captionDraftById[asset.id]}
+                  namedCaptionDraft={namedCaptionsById[asset.id]}
+                  savedItem={savedItem}
+                  readinessEntry={readinessByKey?.get(asset.id)}
+                  readinessPending={readinessLoading && !readiness}
+                  maskSrc={showMaskOverlay && maskStatus?.hasMask ? subjectMaskUrl(maskProjectId, maskStatus) : ""}
+                  showEditPairs={showEditPairs}
+                  assetsById={assetsById}
+                  referenceCap={referenceCap}
+                  referenceIds={referenceDraftById[asset.id]}
+                  captioning={captioning}
+                  handlers={cardHandlers}
+                />;
+              }} />
+            )}
+          </div>
+        ) : null}
       </section>
 
       {addDialogOpen ? (

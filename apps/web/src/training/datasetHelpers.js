@@ -27,6 +27,18 @@ export function datasetItemSelectionKey(dataset, item, index = 0) {
   return item?.assetId || `dataset-item:${dataset?.id ?? "draft"}:${item?.id ?? index}`;
 }
 
+// Human label for a caption draft's source (sc-2025), shared by the caption card and the large
+// viewer's dataset panel so the two never disagree. An auto caption made in a non-default mode
+// (sc-24829) names that mode. It lives here because both already import this module: a separate
+// module would become its own chunk and grow the initial bundle's preload map.
+const captionModeLabels = { subjectOnly: "subject only", triggerOnly: "trigger words" };
+
+export function captionSourceLabel(source, mode) {
+  if (source === "imported") return "Imported";
+  if (source === "auto") return captionModeLabels[mode] ? `Auto · ${captionModeLabels[mode]}` : "Auto";
+  return "Manual";
+}
+
 // Caption edit state keyed by selection id (sc-2025): the single source of
 // truth for the unified caption cards, seeded from the saved dataset items and
 // updated as the user edits or imports captions.

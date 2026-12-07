@@ -1382,6 +1382,10 @@ describe("SceneWorks app shell", () => {
 
     expect(loadSubjectMasks).toHaveBeenCalledWith("dataset-a", "project-a", expect.anything());
     expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("1/1 masked");
+    // SW-7468: per-item mask state and the replacement upload live in the Training extras tab.
+    await act(async () => {
+      [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click();
+    });
     expect(container.textContent).toContain("No subject in mask");
 
     await act(async () => {
@@ -1410,7 +1414,7 @@ describe("SceneWorks app shell", () => {
     const mask = new File([new Uint8Array([1])], "mask.png", { type: "image/png" });
     await choose(mask);
     expect(uploadSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001", mask);
-    expect(container.textContent).toContain("Mask uploaded");
+    expect(container.querySelector('table[aria-label="Training extras"]').textContent).toContain("Uploaded");
     expect(container.textContent).not.toContain("No subject in mask");
   });
 
@@ -1433,7 +1437,7 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Re-Caption").click();
+      document.body.querySelector('.training-caption-card button[aria-label^="Re-caption"]').click();
     });
     await act(async () => {
       [...document.body.querySelectorAll(".dataset-caption-footer button")].find((button) => button.textContent.startsWith("Re-caption")).click();

@@ -4,6 +4,7 @@ import { summarize } from "../validation/issues.js";
 import {
   appendReferences,
   captionDraftsFromDataset,
+  captionSourceLabel,
   datasetOwnedAssets,
   datasetPickerAssets,
   datasetPayload,
@@ -19,6 +20,20 @@ import {
   selectionAfterDuplicateRemoval,
   trainingTargetReferenceCap,
 } from "./datasetHelpers.js";
+
+// SW-7468: one label source for the caption card and the large viewer.
+describe("captionSourceLabel", () => {
+  it.each([
+    ["manual", undefined, "Manual"],
+    [undefined, undefined, "Manual"],
+    ["imported", undefined, "Imported"],
+    ["auto", undefined, "Auto"],
+    ["auto", "subjectOnly", "Auto · subject only"],
+    ["auto", "triggerOnly", "Auto · trigger words"],
+  ])("labels source %s (mode %s) as %s", (source, mode, label) => {
+    expect(captionSourceLabel(source, mode)).toBe(label);
+  });
+});
 
 describe("duplicate filenames", () => {
   const image = (id, path) => ({ id, type: "image", file: { path } });

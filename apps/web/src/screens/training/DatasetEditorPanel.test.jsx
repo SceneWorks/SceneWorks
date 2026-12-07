@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DatasetEditorPanel } from "./DatasetEditorPanel.jsx";
-import { chooseMenuItem, click, openMenu, setInput, setSelect } from "../../testUtils/dom.js";
+import { chooseMenuItem, click, openMenu, setFileInput, setInput, setSelect } from "../../testUtils/dom.js";
 
 // The prompt-batch dialog talks to the app context and API; here it only needs to prove it opened
 // for the open dataset.
@@ -307,16 +309,23 @@ describe("DatasetEditorPanel subject masks", () => {
 
   const button = (text) => [...container.querySelectorAll("button")].find((node) => node.textContent.includes(text));
   const overlays = () => [...container.querySelectorAll("img.training-subject-mask-overlay")];
+  const openTab = (label) => act(async () => [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === label).click());
+  const extrasRows = () => [...container.querySelectorAll('table[aria-label="Training extras"] tbody tr')].slice(1);
 
-  it("reports coverage, flags the empty mask, and runs Subject masks", async () => {
+  it("reports coverage, flags the empty mask in Training extras, and runs Subject masks", async () => {
     const props = maskProps();
     await act(async () => root.render(<DatasetEditorPanel {...props} />));
 
     expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("2/2 masked");
     expect(container.textContent).toContain("1 with no subject");
-    const cards = [...container.querySelectorAll(".training-caption-card")];
-    expect(cards[0].textContent).not.toContain("No subject in mask");
-    expect(cards[1].textContent).toContain("No subject in mask");
+    // SW-7468: the card no longer carries mask state; the Subject mask column does.
+    expect(container.querySelector(".training-caption-card").textContent).not.toContain("No subject in mask");
+    await openTab("Training extras");
+    const rows = extrasRows();
+    expect(rows[0].textContent).not.toContain("No subject in mask");
+    expect(rows[1].textContent).toContain("No subject in mask");
+    expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("2/2 masked");
+    await openTab("Images & captions");
 
     const generate = button("Subject masks");
     expect(generate.className).toContain("ai-action");
@@ -347,13 +356,15 @@ describe("DatasetEditorPanel subject masks", () => {
     expect(container.textContent).not.toContain("No subject in mask");
   });
 
-  it("uploads a replacement mask and shows the server's field error on that card", async () => {
+  it("uploads a replacement mask from Training extras and shows the server's field error in that row", async () => {
     const onUploadMask = vi
       .fn()
       .mockResolvedValueOnce({})
       .mockRejectedValueOnce(new Error("Subject mask is 8x8 but the image is 16x8"));
     const props = maskProps({ onUploadMask });
     await act(async () => root.render(<DatasetEditorPanel {...props} />));
+    expect(container.querySelector('input[aria-label="Upload subject mask for b.png"]'), "no upload on the card").toBeNull();
+    await openTab("Training extras");
 
     const input = container.querySelector('input[aria-label="Upload subject mask for b.png"]');
     expect(input.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
@@ -368,13 +379,16 @@ describe("DatasetEditorPanel subject masks", () => {
 
     await choose();
     expect(onUploadMask).toHaveBeenCalledWith(members[1], file);
-    expect(overlays()).toHaveLength(2); // a successful upload reveals the overlay
     expect(container.querySelector('[role="alert"]')).toBeNull();
 
     await choose();
-    const cards = [...container.querySelectorAll(".training-caption-card")];
-    expect(cards[1].querySelector('[role="alert"]').textContent).toContain("8x8 but the image is 16x8");
-    expect(cards[0].querySelector('[role="alert"]')).toBeNull();
+    const rows = extrasRows();
+    expect(rows[1].querySelector('[role="alert"]').textContent).toContain("8x8 but the image is 16x8");
+    expect(rows[0].querySelector('[role="alert"]')).toBeNull();
+
+    // The first, successful upload revealed the overlay on the grid.
+    await openTab("Images & captions");
+    expect(overlays()).toHaveLength(2);
   });
 });
 
@@ -470,9 +484,15 @@ describe("DatasetEditorPanel edit-pair references (sc-24161)", () => {
     await act(async () => root.render(<Harness members={members} allowHoldout referenceCap={10}
       initial={{ target: ["ref-a", "ref-b", "ref-c"] }} onReferencesChange={onReferencesChange} />));
     await act(async () => button("Move Image 1 later").click());
-    const holdout = container.querySelector('.training-caption-card input[type="checkbox"]');
-    await act(async () => holdout.click());
-    expect(holdout.checked).toBe(true);
+    // SW-7468: Holdout is set in the Training extras tab; the draft lives with the owner, so it
+    // survives leaving the tab and the grid's windowing.
+    const tab = (label) => [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === label);
+    await act(async () => tab("Training extras").click());
+    await act(async () => [...container.querySelectorAll(".dataset-extras-toggle")].find((node) => node.textContent === "Holdout · Iris").click());
+    const holdout = () => container.querySelector('input[aria-label="Holdout for target.png"]');
+    await act(async () => holdout().click());
+    expect(holdout().checked).toBe(true);
+    await act(async () => tab("Images & captions").click());
     const viewport = container.querySelector(".training-caption-window");
     const scroll = async (top) => act(async () => {
       viewport.scrollTop = top;
@@ -481,9 +501,10 @@ describe("DatasetEditorPanel edit-pair references (sc-24161)", () => {
     await scroll(352 * 50);
     expect(container.querySelector('textarea[aria-label="Caption for target.png"]')).toBeNull();
     await scroll(0);
-    expect(container.querySelector('.training-caption-card input[type="checkbox"]').checked).toBe(true);
     await act(async () => button("Remove Image 1").click());
     expect(onReferencesChange).toHaveBeenLastCalledWith("target", ["ref-a", "ref-c"]);
+    await act(async () => tab("Training extras").click());
+    expect(holdout().checked).toBe(true);
   });
 
   it("disables Add at the model's reference cap", async () => {
@@ -712,7 +733,7 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
     expect(props.datasetSession.setAddDialogOpen).toHaveBeenLastCalledWith(true);
     props.captionSession.addDialogOpen = true;
     await render(props);
-    const selectedTab = () => document.body.querySelector('[role="tab"][aria-selected="true"]').textContent;
+    const selectedTab = () => document.body.querySelector('.dataset-add-modal [role="tab"][aria-selected="true"]').textContent;
     expect(selectedTab()).toBe("Asset Library");
 
     props.captionSession.addDialogOpen = false;
@@ -952,5 +973,172 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
       .toEqual(["All", "Missing caption", "Duplicate names"]);
     expect((await menuItem("Dataset options", "Delete dataset…")).title).toBe("Permanently delete this dataset and all its clips and captions");
     expect(container.querySelector('[aria-label="Dataset Doctor summary"]')).toBeNull();
+  });
+});
+
+// SW-7468: the simplified card and the Training extras tab that took over its file controls.
+describe("DatasetEditorPanel image card and Training extras tab (SW-7468)", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  const items = [
+    { id: "item_a", assetId: "asset-a", displayName: "a.png", path: "images/a.png", caption: { text: "a", source: "auto" } },
+    { id: "item_b", assetId: "asset-b", displayName: "b.png", path: "images/b.png" },
+  ];
+  const members = [
+    { id: "asset-a", projectId: "proj-1", type: "image", displayName: "a.png", file: { path: "a.png" } },
+    { id: "asset-b", projectId: "proj-1", type: "image", displayName: "b.png", file: { path: "b.png" } },
+  ];
+
+  function populated({ modality = "image" } = {}) {
+    const activeDataset = { id: "ds-1", name: "Kelsie", version: 2, projectId: "proj-1", modality, items };
+    const { props } = makeSessions({ activeDataset });
+    const assets = modality === "video" ? members.map((member) => ({ ...member, type: "video" })) : members;
+    props.datasetSession.memberAssets = assets;
+    props.datasetSession.health = { itemCount: 2, missingCaptions: 1, duplicateFilenames: 0, valid: true };
+    props.captionSession.captionDraftById = { "asset-a": { text: "a", source: "auto" } };
+    props.captionSession.holdoutById = {};
+    props.captionSession.onToggleHoldout = vi.fn();
+    props.config.imageAssets = assets;
+    props.config.onUploadPreparedBundle = vi.fn();
+    props.config.onIrisSidecar = vi.fn();
+    props.maskSession = { projectId: "proj-1", report: null, onGenerateMasks: vi.fn(), onUploadMask: vi.fn() };
+    // A finding on asset-a: the card shows the thumbnail badge, never the finding's details.
+    const entry = { itemId: "item_a", flags: [{ check: "blur", severity: "warn", value: 1, threshold: 2 }] };
+    props.doctorSession = {
+      datasetDoctor: { report: { gate: "needs_attention", itemCount: 2, counts: { info: 0, warn: 1, fatal: 0 }, items: [entry] }, loading: false },
+      readinessByKey: new Map([["asset-a", entry]]),
+      onToggleItemAck: vi.fn(),
+    };
+    return props;
+  }
+
+  const render = (props) => act(async () => root.render(<DatasetEditorPanel {...props} />));
+  const cards = () => [...container.querySelectorAll(".training-caption-card")];
+  const tab = (label) => [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === label);
+
+  it("gives an image card only the thumbnail, name, caption source, caption, and Re-caption and Remove icons", async () => {
+    const props = populated();
+    await render(props);
+    const card = cards()[0];
+    const thumb = card.querySelector(".training-caption-card-thumb");
+    expect(thumb.getAttribute("aria-label")).toBe("Open a.png in the viewer");
+    expect(card.querySelector(".training-caption-card-meta strong").textContent).toBe("a.png");
+    expect(card.querySelector(".training-caption-source").textContent).toBe("Auto");
+    expect(card.querySelector('textarea[aria-label="Caption for a.png"]').value).toBe("a");
+    // No upload, holdout or file control, and no finding details (those live in the viewer).
+    expect(card.querySelectorAll("input, label, select")).toHaveLength(0);
+    expect(card.querySelector(".dataset-doctor-flags")).toBeNull();
+    expect(card.querySelector(".dataset-doctor-badge")).not.toBeNull();
+    expect(card.textContent).not.toMatch(/Holdout|LTX|Upload|mask/);
+
+    const actions = card.querySelector(".training-caption-card-actions");
+    expect(card.lastElementChild).toBe(actions);
+    expect([...actions.querySelectorAll("button")].map((node) => [node.getAttribute("aria-label"), node.textContent]))
+      .toEqual([["Re-caption a.png", ""], ["Remove a.png", ""]]);
+
+    await click(thumb);
+    expect(props.captionSession.onPreview).toHaveBeenCalledWith(members[0], members, expect.objectContaining({ datasetKey: expect.any(String) }));
+    await click(actions.querySelector('[aria-label="Re-caption a.png"]'));
+    expect(props.datasetSession.setCaptionDialog).toHaveBeenCalledWith({ type: "item", member: members[0] });
+    await click(actions.querySelector('[aria-label="Remove a.png"]'));
+    expect(props.datasetSession.removeUnavailableAsset).toHaveBeenCalledWith("asset-a");
+  });
+
+  it("shows the card's icon actions on hover and on keyboard focus", async () => {
+    await render(populated());
+    const card = cards()[0];
+    const remove = card.querySelector('[aria-label="Remove a.png"]');
+    await act(async () => remove.focus());
+    expect(document.activeElement).toBe(remove);
+    expect(card.matches(":focus-within")).toBe(true);
+
+    // vitest never loads styles.css, so read the rules that reveal the actions.
+    const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    const rule = (selector) => css.match(new RegExp(`^${selector.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}\\s*\\{([^}]*)\\}`, "m"))?.[1];
+    expect(rule(".training-caption-card-actions")).toMatch(/opacity:\s*0;/);
+    expect(rule(".training-caption-card:hover .training-caption-card-actions,\n.training-caption-card:focus-within .training-caption-card-actions"))
+      .toMatch(/opacity:\s*1;/);
+  });
+
+  it("opens the viewer from a clip card's thumbnail and keeps only Remove", async () => {
+    const props = populated({ modality: "video" });
+    await render(props);
+    const card = cards()[0];
+    const thumb = card.querySelector("button.training-caption-card-thumb");
+    expect(thumb.querySelector("video")).not.toBeNull();
+    expect(thumb.querySelector("video").hasAttribute("controls")).toBe(false);
+    await click(thumb);
+    const clips = props.datasetSession.memberAssets;
+    expect(props.captionSession.onPreview).toHaveBeenCalledWith(clips[0], clips, expect.objectContaining({ datasetKey: expect.any(String) }));
+    expect([...card.querySelectorAll(".training-caption-card-actions button")].map((node) => node.getAttribute("aria-label")))
+      .toEqual(["Remove a.png"]);
+    expect(card.querySelectorAll("input, label")).toHaveLength(0);
+  });
+
+  it("replaces the Iris sidecar disclosure with a Training extras tab listing every item", async () => {
+    const props = populated();
+    await render(props);
+    expect(container.querySelector("details.training-iris-options")).toBeNull();
+    expect(container.textContent).not.toContain("Iris sidecars");
+    expect(tab("Images & captions").getAttribute("aria-selected")).toBe("true");
+
+    await click(tab("Training extras"));
+    expect(tab("Training extras").getAttribute("aria-selected")).toBe("true");
+    expect(cards()).toHaveLength(0);
+    const table = container.querySelector('[role="tabpanel"] table[aria-label="Training extras"]');
+    expect([...table.querySelectorAll(".dataset-extras-name")].map((node) => node.textContent)).toEqual(["a.png", "b.png"]);
+    expect([...container.querySelectorAll(".dataset-extras-toggle")].map((node) => node.textContent)).toEqual([
+      "Holdout · Iris", "Subject mask", "Depth map · Iris depth", "Valid mask · Iris depth",
+      "Degraded input · Iris restoration", "LTX prepared bundle",
+    ]);
+    await click([...container.querySelectorAll(".dataset-extras-toggle")][0]);
+    await click(container.querySelector('input[aria-label="Holdout for b.png"]'));
+    expect(props.captionSession.onToggleHoldout).toHaveBeenCalledWith("asset-b", true);
+  });
+
+  it("keeps a bulk attach running and the turned-on columns on while the user looks at the grid", async () => {
+    const props = populated();
+    const pending = [];
+    props.config.onIrisSidecar = vi.fn(() => new Promise((resolve) => pending.push(resolve)));
+    await render(props);
+    await click(tab("Training extras"));
+    const toggle = (label) => [...container.querySelectorAll(".dataset-extras-toggle")].find((node) => node.textContent === label);
+    await click(toggle("Valid mask · Iris depth"));
+    await click([...container.querySelectorAll("button")].find((node) => node.textContent === "Depth maps…"));
+    const input = document.body.querySelector('input[aria-label="Attach depth maps by filename"]');
+    await act(async () => setFileInput(input, [new File(["a"], "a.npy"), new File(["b"], "b.npy")]));
+    expect(props.config.onIrisSidecar).toHaveBeenCalledTimes(1);
+    await click([...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent === "Done"));
+
+    await click(tab("Images & captions"));
+    await act(async () => pending[0]({}));
+    expect(props.config.onIrisSidecar).toHaveBeenCalledTimes(2);
+    expect(props.config.onIrisSidecar.mock.calls.map(([item, kind]) => [item.id, kind])).toEqual([["item_a", "depth"], ["item_b", "depth"]]);
+    await act(async () => pending[1]({}));
+
+    await click(tab("Training extras"));
+    expect(toggle("Valid mask · Iris depth").getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("#dataset-results-extras").textContent).toContain("2 sidecar changes applied.");
+  });
+
+  it("shows the LTX column by default on a video dataset's Training extras tab", async () => {
+    await render(populated({ modality: "video" }));
+    await click(tab("Training extras"));
+    expect([...container.querySelectorAll(".dataset-extras-table thead th")].map((node) => node.textContent))
+      .toEqual(["Clip", "LTX prepared bundle"]);
+    expect(container.querySelector('input[aria-label="Upload LTX prepared bundle for a.png"]').disabled).toBe(false);
   });
 });
