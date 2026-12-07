@@ -1033,9 +1033,11 @@ export function App() {
   );
   foldedPreviewAssetsRef.current = foldedPreviewAssets;
   catalogAssetIdsRef.current = useMemo(() => new Set(assets.map((asset) => asset.id)), [assets]);
+  // SW-7466: dataset mode never folds — the viewer shows the exact member asked for, so an original
+  // whose upscale is in the catalog stays the original.
   const previewedAsset = useMemo(
-    () => (previewAsset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : null),
-    [foldedPreviewAssets, previewAsset],
+    () => (previewAsset && !previewDataset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : previewAsset),
+    [foldedPreviewAssets, previewAsset, previewDataset],
   );
   // The catalog holds summary listings; the asset open in the detail panel or the fullscreen
   // viewer is upgraded in place to its full envelope (recipe, generation set, adapter settings).

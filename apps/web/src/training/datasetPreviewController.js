@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 // SW-7466: the bridge between the dataset editor and the App-level large viewer.
 //
@@ -55,10 +55,21 @@ export function createDatasetPreviewController(datasetKey) {
   };
 }
 
-// One controller per dataset on screen: opening another dataset (or a new draft) hands out a new
-// controller and detaches the old one, which closes a viewer still bound to it.
-export function useDatasetPreviewController(datasetKey) {
-  const controller = useMemo(() => createDatasetPreviewController(datasetKey), [datasetKey]);
+// One controller per dataset the user opens: opening another dataset (or starting a new draft)
+// hands out a new controller and detaches the old one, which closes a viewer still bound to it.
+// A draft's first save is not opening another dataset — the same draft just gains an id — so the
+// controller, and a viewer open on it, carry over. `savedDraft` is the dataset object that first
+// save returned; a dataset loaded from the selector is a different object even when the ids match.
+export function useDatasetPreviewController(activeDataset, savedDraft) {
+  const datasetId = activeDataset?.id ?? null;
+  const [bound, setBound] = useState(() => ({ datasetId, controller: createDatasetPreviewController(datasetId ?? "draft") }));
+  let current = bound;
+  if (bound.datasetId !== datasetId) {
+    const firstSave = bound.datasetId === null && activeDataset === savedDraft;
+    current = { datasetId, controller: firstSave ? bound.controller : createDatasetPreviewController(datasetId ?? "draft") };
+    setBound(current);
+  }
+  const { controller } = current;
   useEffect(() => {
     controller.attach();
     return () => controller.detach();

@@ -100,7 +100,7 @@ export function DatasetEditorPanel({
     applyOrderedNames, setCaptionDialog, health, canSave, saveValidity, saveDataset,
     savingDataset, unavailableAssetIds, removeUnavailableAsset,
     onImportParquet, onDeleteDataset, deletingDataset,
-    onMoveDataset, movingDataset = false, destinationWorkspaces = [],
+    onMoveDataset, movingDataset = false, destinationWorkspaces = [], savedDraft,
   } = datasetSession;
   const {
     captionDraftById, namedCaptionsById = {}, holdoutById = {}, onToggleHoldout, onPreview, updateCaption, captioning, addDialogOpen,
@@ -250,7 +250,7 @@ export function DatasetEditorPanel({
   }
 
   // SW-7466: the large viewer opens in dataset mode, bound to this dataset's live drafts and actions.
-  const previewController = useDatasetPreviewController(activeDataset?.id ?? "draft");
+  const previewController = useDatasetPreviewController(activeDataset, savedDraft);
   const cardHandlers = useLatestHandlers({
     preview: (asset) => onPreview(asset, visibleAssets, previewController.open(visibleAssets)),
     toggleItemAck: onToggleItemAck,

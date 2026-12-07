@@ -1054,7 +1054,7 @@ const noDatasetSubscribe = () => () => {};
 const noDatasetSnapshot = () => null;
 
 function FullscreenPreviewComponent({
-  asset,
+  asset: requestedAsset,
   dataset = null,
   deleteAsset,
   nextAsset,
@@ -1079,9 +1079,15 @@ function FullscreenPreviewComponent({
     dataset ? dataset.getSnapshot : noDatasetSnapshot,
   );
   const datasetMode = Boolean(dataset && datasetState);
+  // The dataset is the source of truth in dataset mode: the shown item is the live member with the
+  // id asked for — never a Library fold of it — so the image, caption, holdout, findings and Remove
+  // all act on that member. One that is no longer a member (a draft's uploads are re-keyed when it
+  // is first saved) closes the viewer rather than edit captions nobody can see.
+  const asset = (datasetMode && datasetState.memberById.get(requestedAsset.id)) || requestedAsset;
+  const memberMissing = datasetMode && !datasetState.memberById.has(requestedAsset.id);
   React.useEffect(() => {
-    if (dataset && !datasetState) onClose();
-  }, [dataset, datasetState, onClose]);
+    if (dataset && (!datasetState || memberMissing)) onClose();
+  }, [dataset, datasetState, memberMissing, onClose]);
   // Dataset mode steps through the grid's items as they were at open, in grid order, resolved
   // against the live members: an item removed from the dataset (or purged from the catalog) drops
   // out of the counter, the strip and next/previous at once.

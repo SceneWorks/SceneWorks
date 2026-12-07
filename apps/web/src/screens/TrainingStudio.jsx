@@ -530,6 +530,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
     removeUnavailableAsset, clearDatasetDraft, discardDraft, setItemReferences, updateCaption
   } = useDatasetDraft({ activeProject, assets });
   const [movingDataset, setMovingDataset] = useState(false);
+  // SW-7466: the dataset a draft's first save created. The editor keeps its large-viewer controller
+  // (and an open viewer) across that save, since the user did not open another dataset.
+  const [savedDraft, setSavedDraft] = useState(null);
   const moveDatasetGuardRef = useRef(false);
   const destinationWorkspaces = useMemo(() => projects.filter((project) => project.id !== activeProject?.id), [projects, activeProject?.id]);
   const [importingAssets, setImportingAssets] = useState(false);
@@ -2052,6 +2055,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
       ? await updateDataset(base.id, preserveUneditedDatasetCaptions(payload, activeDataset ?? base))
       : await createDataset(payload);
     if (dataset) {
+      if (!base) setSavedDraft(dataset);
       setActiveDataset(dataset);
       setDraftName(dataset.name ?? draftName.trim());
       setUploadedDatasetAssets([]);
@@ -2532,10 +2536,10 @@ export function TrainingStudio({ mode = "training" } = {}) {
     renaming, memberAssets, applyOrderedNames: sessionHandlers.applyOrderedNames, setCaptionDialog: sessionHandlers.setCaptionDialog, health,
     canSave, saveValidity, saveDataset: sessionHandlers.saveDataset, savingDataset, unavailableAssetIds, removeUnavailableAsset: sessionHandlers.removeUnavailableAsset, onImportParquet: sessionHandlers.importParquetDataset,
     onDeleteDataset: sessionHandlers.handleDeleteDataset, deletingDataset,
-    onMoveDataset: moveTrainingDataset ? sessionHandlers.handleMoveDataset : undefined, movingDataset, destinationWorkspaces,
+    onMoveDataset: moveTrainingDataset ? sessionHandlers.handleMoveDataset : undefined, movingDataset, destinationWorkspaces, savedDraft,
   }), [loadingDatasets, sessionHandlers, busyDatasetId, datasetThumbAsset, datasets, activeDataset, selectedDatasetId,
   datasetsError, datasetError, datasetMessage, draftName, dirty, renamePrefix, renaming, memberAssets, health,
-  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset, moveTrainingDataset, movingDataset, destinationWorkspaces]);
+  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset, moveTrainingDataset, movingDataset, destinationWorkspaces, savedDraft]);
   const editPairSession = useMemo(() => ({
     referenceCap: datasetReferenceLimit, referenceDraftById, setItemReferences: sessionHandlers.setItemReferences, addItemReferences: sessionHandlers.addItemReferences, importItemReferences: sessionHandlers.importItemReferences, editPairsMode, setEditPairsMode: sessionHandlers.setEditPairsMode,
   }), [datasetReferenceLimit, referenceDraftById, sessionHandlers, editPairsMode]);

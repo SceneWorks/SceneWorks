@@ -138,6 +138,22 @@ describe("FullscreenPreview — dataset mode", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("shows the live member asked for, and closes once that item leaves the dataset", async () => {
+    const items = [item(1), item(2)];
+    const onClose = vi.fn();
+    const { controller, handlers } = makeController(items);
+    // The requested object is a stale copy; the viewer shows the live member with that id.
+    await render({ asset: { ...items[0], displayName: "stale.png" }, dataset: controller, onClose });
+    expect(document.body.querySelector(".preview-dataset-meta strong").textContent).toBe("Item 1.png");
+    expect(document.body.querySelector(".preview-dataset-meta span").textContent).toBe("1 of 2 · All filter · Set");
+    expect(onClose).not.toHaveBeenCalled();
+
+    // e.g. a draft's uploaded item, re-keyed by the draft's first save.
+    await act(async () => controller.publish({ ...controller.getSnapshot(), memberById: new Map([[items[1].id, items[1]]]) }));
+    expect(onClose).toHaveBeenCalled();
+    expect(handlers.updateCaption).not.toHaveBeenCalled();
+  });
+
   it("keeps the Library action set when opened without a dataset", async () => {
     await render({ asset: item(1) });
     const labels = buttonLabels();

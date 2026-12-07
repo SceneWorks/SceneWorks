@@ -13,6 +13,8 @@ const libraryAsset = (id, name) => ({
   file: { path: `assets/${id}.png`, mimeType: "image/png" },
 });
 const baseCatalog = [libraryAsset("asset-a", "A.png"), libraryAsset("asset-c", "C.png")];
+// An upscale of asset-a: the Library folds it over its original, a dataset must not.
+const upscaleOfA = { ...libraryAsset("asset-a-up", "A_up.png"), extra: { isUpscaled: true, upscaledFromAssetId: "asset-a" } };
 const dataset = {
   id: "dataset-a", name: "Mixed Set", version: 1, modality: "image",
   items: [
@@ -31,6 +33,8 @@ const OWNED_B = "dataset-item:dataset-a:owned-b";
 describe("dataset-mode large viewer", () => {
   let container;
   let root;
+  let catalog;
+  let datasetA;
 
   beforeEach(() => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,18 +44,29 @@ describe("dataset-mode large viewer", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    global.fetch = vi.fn(async (url) => {
+    catalog = baseCatalog;
+    datasetA = dataset;
+    global.fetch = vi.fn(async (url, init) => {
       const path = new URL(url).pathname;
+      const method = init?.method ?? "GET";
       if (path.endsWith("/health")) return response({ status: "ok", authRequired: false });
       if (path.endsWith("/access")) return response({ authRequired: false });
       if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "t" });
       if (path.endsWith("/projects")) return response([{ id: "project-a", name: "Project A" }]);
       if (path.endsWith("/projects/project-a/assets")) {
-        return response({ cursor: "epoch.1", reset: true, assets: baseCatalog, removedIds: [] });
+        return response({ cursor: "epoch.1", reset: true, assets: catalog, removedIds: [] });
       }
       if (path.endsWith("/quality-ack")) return response({ ok: true });
       if (path.endsWith("/training/datasets/dataset-a/readiness")) return response(readiness);
-      if (path.endsWith("/training/datasets/dataset-a")) return response(dataset);
+      if (path.endsWith("/training/datasets/dataset-a")) return response(datasetA);
+      if (path.endsWith("/training/datasets/dataset-new/readiness")) return response({ ...readiness, items: [] });
+      if (path.endsWith("/training/datasets") && method === "POST") {
+        const payload = JSON.parse(init.body);
+        return response({
+          id: "dataset-new", name: payload.name, version: 1, modality: "image",
+          items: payload.items.map((item, index) => ({ ...item, id: `new-${index}`, caption: { text: "", triggerWords: [] } })),
+        });
+      }
       if (path.endsWith("/training/datasets/dataset-b")) {
         return response({ id: "dataset-b", name: "Other Set", version: 1, modality: "image", items: [] });
       }
@@ -211,6 +226,96 @@ describe("dataset-mode large viewer", () => {
     await settle();
     expect(viewer()).toBeNull();
     expect(document.body.querySelectorAll(".training-caption-card")).toHaveLength(0);
+  });
+
+  const viewerImageSrc = () => viewer().querySelector("img")?.getAttribute("src") ?? "";
+
+  it("shows an original whose upscale is in the Library as itself, and removes that original", async () => {
+    catalog = [...baseCatalog, upscaleOfA];
+    await openDataset();
+    await openCard("asset-a");
+
+    expect(viewerTitle()).toBe("A.png");
+    expect(counter()).toBe("1 of 4 · All filter · Mixed Set");
+    expect(viewerImageSrc()).toContain("asset-a.png");
+    expect(viewerImageSrc()).not.toContain("asset-a-up");
+    expect(viewer().querySelector('nav[aria-label="Dataset items"] [aria-current="true"]').getAttribute("aria-label")).toBe("Show A.png");
+    expect(viewerCaption().value).toBe("a caption");
+
+    await changeField(viewerCaption(), "a caption, edited");
+    expect(cardCaption("asset-a").value).toBe("a caption, edited");
+
+    await act(async () => viewerButton("Remove from dataset").click());
+    await settle();
+    expect(document.body.querySelector('.training-caption-card[data-caption-id="asset-a"]')).toBeNull();
+    expect(viewerTitle()).toBe("B.png");
+    expect(counter()).toBe("1 of 3 · All filter · Mixed Set");
+  });
+
+  it("opens an original and its upscale, both members, each with its own image and data", async () => {
+    catalog = [...baseCatalog, upscaleOfA];
+    datasetA = {
+      ...dataset,
+      items: [
+        dataset.items[0],
+        { id: "item-a-up", assetId: "asset-a-up", displayName: "A_up.png", contentHash: "hash-a-up", caption: { text: "upscale caption", triggerWords: [] } },
+        ...dataset.items.slice(1),
+      ],
+    };
+    await openDataset();
+
+    await openCard("asset-a");
+    expect(viewerTitle()).toBe("A.png");
+    expect(counter()).toBe("1 of 5 · All filter · Mixed Set");
+    expect(viewerImageSrc()).not.toContain("asset-a-up");
+    expect(viewerCaption().value).toBe("a caption");
+    await act(async () => viewer().querySelector(".preview-nav-button.next").click());
+    expect(viewerTitle()).toBe("A_up.png");
+    expect(counter()).toBe("2 of 5 · All filter · Mixed Set");
+    expect(viewerImageSrc()).toContain("asset-a-up.png");
+    expect(viewerCaption().value).toBe("upscale caption");
+    await act(async () => viewer().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await settle();
+    expect(viewer()).toBeNull();
+
+    await openCard("asset-a-up");
+    expect(viewerTitle()).toBe("A_up.png");
+    expect(viewerCaption().value).toBe("upscale caption");
+    await changeField(viewerCaption(), "upscale, edited");
+    expect(cardCaption("asset-a-up").value).toBe("upscale, edited");
+    expect(cardCaption("asset-a").value).toBe("a caption");
+  });
+
+  it("stays open on the same item when a never-saved draft is first saved by Re-caption", async () => {
+    catalog = [libraryAsset("asset-a", "A.png")];
+    await act(async () => root.render(<App />));
+    await settle();
+    await act(async () => {
+      [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Data Sets").click();
+    });
+    await settle();
+    await changeField(document.body.querySelector('[aria-label="Dataset name"]'), "Fresh Set");
+    await act(async () => [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Add images").click());
+    await act(async () => [...document.body.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Asset Library").click());
+    await act(async () => document.body.querySelector(".dataset-add-card").click());
+    await act(async () => document.body.querySelector(".dataset-add-footer button.primary-action").click());
+    await settle();
+    await openCard("asset-a");
+    expect(viewerTitle()).toBe("A.png");
+
+    // Re-caption saves the draft first (its first save: the dataset gets an id) and then queues
+    // the job; the viewer must not close under it.
+    await act(async () => viewer().querySelector("button.preview-dataset-recaption").click());
+    await settle();
+    const captionDialog = [...document.body.querySelectorAll('[role="dialog"]')].find((d) => d.textContent.includes("Re-caption A.png"));
+    await act(async () => captionDialog.querySelector("button.primary-action").click());
+    await settle();
+
+    expect(global.fetch.mock.calls.some(([u, init]) => new URL(u).pathname.endsWith("/training/datasets") && init?.method === "POST")).toBe(true);
+    expect(viewer()).not.toBeNull();
+    expect(viewerTitle()).toBe("A.png");
+    expect(counter()).toBe("1 of 1 · All filter · Fresh Set");
+    expect(viewerCaption()).toBeTruthy();
   });
 
   it("closes instead of lingering in dataset mode when another dataset opens", async () => {
