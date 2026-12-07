@@ -1627,6 +1627,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/minimax-h3-ref-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q4-candle-evidence.json"),
     ),
