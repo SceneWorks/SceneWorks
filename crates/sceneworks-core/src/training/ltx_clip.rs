@@ -56,12 +56,7 @@ impl ClipPreparation {
         if self.items.is_empty()
             || plan.target.base_model != "ltx_2_5"
             || !matches!(self.workflow.as_str(), "t2v_lora" | "i2v_lora")
-            || plan
-                .config
-                .advanced
-                .get("ltxWorkflow")
-                .and_then(Value::as_str)
-                != Some(self.workflow.as_str())
+            || plan.config.ltx_clip_options().workflow != Some(self.workflow.as_str())
         {
             return Err("Saved clip preparation does not match the frozen training plan.".into());
         }
@@ -123,22 +118,11 @@ pub fn for_saved_dataset(
     if missing.is_empty() {
         return Ok(None);
     }
-    let workflow = plan.config.advanced.get("ltxWorkflow").and_then(Value::as_str)
+    let options = plan.config.ltx_clip_options();
+    let workflow = options.workflow
         .filter(|workflow| matches!(*workflow, "t2v_lora" | "i2v_lora"))
         .ok_or("Automatic clip preparation supports text-to-video and image-to-video. Attach a prepared bundle to each clip for the selected workflow.")?;
-    if ["ltxVideo", "ltxAudio"].into_iter().any(|key| {
-        plan.config
-            .advanced
-            .get(key)
-            .and_then(|modality| modality["conditions"].as_array())
-            .is_some_and(|conditions| {
-                conditions.iter().any(|condition| {
-                    condition["tensorKey"]
-                        .as_str()
-                        .is_some_and(|key| !key.trim().is_empty())
-                })
-            })
-    }) {
+    if options.has_custom_conditioning_tensor {
         return Err(
             "Attach prepared bundles for a workflow with a custom conditioning tensor.".into(),
         );
@@ -271,6 +255,27 @@ mod tests {
         })
         .unwrap();
         let result = for_saved_dataset(&dataset, &plan).unwrap().unwrap();
+        let execution = crate::resolved_options::TrainingExecutionOptions::for_config(
+            &plan.config,
+            &plan.target.kernel,
+            &plan.target.base_model,
+        )
+        .unwrap();
+        assert_eq!(result.workflow, "t2v_lora");
+        assert_eq!(execution.ltx_workflow.unwrap().value, result.workflow);
+        assert!(
+            !plan
+                .config
+                .ltx_clip_options()
+                .has_custom_conditioning_tensor
+        );
+        for key in ["ltxVideo", "ltxAudio"] {
+            assert_eq!(
+                execution.model_options_wire.as_json_for_engine()[key]["conditions"],
+                json!([])
+            );
+        }
+        result.validate_for_plan(&plan).unwrap();
         assert_eq!(result.items.len(), 1);
         assert_eq!(result.items[0].media_sha256, hash);
         assert_eq!(result.items[0].geometry.frames, 9);
@@ -287,8 +292,34 @@ mod tests {
                 .workflow,
             "i2v_lora"
         );
+        result.validate_for_plan(&plan).unwrap_err();
+        for key in ["ltxVideo", "ltxAudio"] {
+            let previous = plan.config.advanced[key].clone();
+            plan.config.advanced.insert(
+                key.to_owned(),
+                json!({
+                    "conditions": [{"type":"firstFrame"}, {"tensorKey":" \t"}]
+                }),
+            );
+            assert!(for_saved_dataset(&dataset, &plan).unwrap().is_some());
+            plan.config.advanced.insert(
+                key.to_owned(),
+                json!({
+                    "conditions": [{"tensorKey":"custom_condition"}]
+                }),
+            );
+            assert!(for_saved_dataset(&dataset, &plan)
+                .unwrap_err()
+                .contains("custom conditioning tensor"));
+            plan.config.advanced.insert(key.to_owned(), previous);
+        }
         dataset.items[0].extra.get_mut("videoSource").unwrap()["hasAudio"] = json!(false);
         assert!(for_saved_dataset(&dataset, &plan).is_err());
+        dataset.items.remove(0);
+        plan.config
+            .advanced
+            .insert("ltxWorkflow".into(), json!("a2a_ic_lora"));
+        assert!(for_saved_dataset(&dataset, &plan).unwrap().is_none());
         dataset.extra.clear();
         assert!(for_saved_dataset(&dataset, &plan).unwrap().is_none());
     }

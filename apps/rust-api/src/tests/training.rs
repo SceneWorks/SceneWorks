@@ -9020,15 +9020,27 @@ async fn saved_ltx_clip_dry_run_freezes_catalog_inputs_without_an_encoder_instal
     let (status, canceled) = cancel(job_id.to_owned()).await;
     assert_eq!(status, StatusCode::OK, "{canceled}");
     for action in ["retry", "duplicate"] {
+        let body = if action == "retry" {
+            json!({"resume": false})
+        } else {
+            json!({"payloadChanges": {}})
+        };
         let (status, replay) = request(
             app.clone(),
             "POST",
             &format!("/api/v1/jobs/{job_id}/{action}"),
-            json!({"payloadChanges": {}}),
+            body,
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{action}: {replay}");
-        let (status, canceled) = cancel(replay["id"].as_str().unwrap().to_owned()).await;
+        let replay_id = replay["id"].as_str().unwrap();
+        if action == "retry" {
+            let retried = private_training_payload(&settings.data_dir, replay_id);
+            assert_eq!(retried["plan"]["config"]["advanced"]["resume"], false);
+            assert_eq!(retried["ltxClipPreparation"], payload["ltxClipPreparation"]);
+            assert_eq!(retried["plan"]["dataset"], payload["plan"]["dataset"]);
+        }
+        let (status, canceled) = cancel(replay_id.to_owned()).await;
         assert_eq!(status, StatusCode::OK, "{canceled}");
     }
 

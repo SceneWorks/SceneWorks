@@ -2537,17 +2537,9 @@ pub(crate) fn validate_ltx_clip_replay(
         }
         if let Some(plan) = changes.get("plan") {
             // The normal retry route may change only the resume switch on the frozen plan.
-            let frozen = |value: &Value| {
-                let mut value = value.clone();
-                if let Some(advanced) = value
-                    .pointer_mut("/config/advanced")
-                    .and_then(Value::as_object_mut)
-                {
-                    advanced.remove("resume");
-                }
-                value
-            };
-            if persisted.get("plan").map(frozen) != Some(frozen(plan)) {
+            if !persisted.get("plan").is_some_and(|saved| {
+                sceneworks_core::training::same_training_plan_except_resume(saved, plan)
+            }) {
                 return Err(ApiError::bad_request("Start a new Training Studio job to change the saved clips or training settings."));
             }
         }
@@ -2570,6 +2562,21 @@ mod ltx_clip_replay_tests {
         assert!(
             validate_ltx_clip_replay(&persisted, json!({"plan":plan}).as_object().unwrap()).is_ok()
         );
+        let mut other_controls = plan.clone();
+        other_controls["config"]["advanced"]["ltxVideo"] =
+            json!({"conditions":[{"type":"firstFrame"}]});
+        assert!(validate_ltx_clip_replay(
+            &persisted,
+            json!({"plan":other_controls}).as_object().unwrap()
+        )
+        .is_err());
+        let mut changed_shape = plan.clone();
+        changed_shape["config"]["advanced"] = Value::Null;
+        assert!(validate_ltx_clip_replay(
+            &persisted,
+            json!({"plan":changed_shape}).as_object().unwrap()
+        )
+        .is_err());
         plan["dataset"]["items"][0]["caption"] = json!("changed");
         for change in [
             json!({"plan":plan}),
