@@ -94,6 +94,14 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
+/// How many more times a Vision Captioner-class image is described when its reply fails
+/// [`parse_described_fields`] (for example, an all-empty JSON object permitted by the schema for
+/// excluded/inapplicable fields, or a malformed reply in unconstrained Thorough mode). The path
+/// samples at temperature 0.4 with a fresh seed per call, and pays zero overhead when attempt 0
+/// parses cleanly.
+#[cfg(native_lane)]
+pub(crate) const VISION_CAPTIONER_PARSE_RETRIES: usize = 2;
+
 /// Longest error kept on a failed item (an engine error can embed a long backtrace).
 #[cfg(native_lane)]
 const MAX_ITEM_ERROR_CHARS: usize = 1_000;
@@ -1306,8 +1314,8 @@ pub(crate) trait BatchDescriber: Send + Sync {
     }
 
     /// How many more times an image is described when its reply does not [`Self::parse`]. A
-    /// generation error is never retried. The constrained Vision Captioner's reply always has the
-    /// object's shape, so it is not retried.
+    /// generation error is never retried. Concrete describers override this when stochastic
+    /// sampling can recover from an empty or unparseable reply.
     fn parse_retries(&self) -> usize {
         0
     }
@@ -2150,6 +2158,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     .collect())
             },
         ))
+    }
+
+    fn parse_retries(&self) -> usize {
+        VISION_CAPTIONER_PARSE_RETRIES
     }
 
     fn condenses(&self) -> bool {

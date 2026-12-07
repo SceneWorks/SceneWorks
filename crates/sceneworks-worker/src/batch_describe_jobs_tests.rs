@@ -5855,3 +5855,62 @@ fn gemma4_describe_requests_carry_560_soft_token_budget_and_review_modes() {
         assert_eq!(req.image_soft_token_budget, None, "{other:?}");
     }
 }
+
+#[tokio::test]
+async fn vision_captioner_describer_retries_an_all_empty_json_reply() {
+    use sceneworks_core::dataset_batch_describe::GEMMA4_26B_A4B_DESCRIBER;
+    let real_describer = VisionCaptionerDescriber {
+        model: DescribeModel::Tiered(&GEMMA4_26B_A4B_DESCRIBER),
+        weights_dir: PathBuf::from("/tmp/unused"),
+        job_id: "job-empty-retry".to_owned(),
+        block_draft: None,
+        mtp_head_source: None,
+        decode: Default::default(),
+    };
+    assert_eq!(
+        real_describer.parse_retries(),
+        VISION_CAPTIONER_PARSE_RETRIES
+    );
+
+    struct RetryingStrictStub {
+        inner: StubDescriber,
+    }
+    impl BatchDescriber for RetryingStrictStub {
+        fn describe(
+            &self,
+            image: image::DynamicImage,
+            prompt: &DescribePrompt,
+            cancel: CancelFlag,
+        ) -> DescribeFuture {
+            self.inner.describe(image, prompt, cancel)
+        }
+        fn parse_retries(&self) -> usize {
+            VISION_CAPTIONER_PARSE_RETRIES
+        }
+    }
+
+    let (url, api) = spawn_stub_api().await;
+    let stage = stage(url);
+    let empty_object = r#"{"description":"","style":"","camera":"","composition":"","lighting":"","environment":"","pose":[]}"#;
+    let two_fields = r#"{"description":"","style":"minimalist digital graphic","camera":"","composition":"a blue square centered in the frame","lighting":"","environment":"","pose":[]}"#;
+    let describer = RetryingStrictStub {
+        inner: StubDescriber::new(vec![
+            Ok(Ok(empty_object.to_owned())),
+            Ok(Ok(two_fields.to_owned())),
+        ]),
+    };
+    run_job(
+        &stage,
+        one_image_payload(&stage, VISION_CAPTIONER_REPO),
+        &describer,
+    )
+    .await
+    .expect("completes after retry");
+    assert_eq!(describer.inner.calls.lock().unwrap().len(), 2, "one retry");
+    let completed = terminal(&api, "completed");
+    assert_eq!(completed["message"], "Described 1 image(s).");
+    let item = &stored_items(&api)[0];
+    assert_eq!(item["failed"], false);
+    assert_eq!(item["style"], "minimalist digital graphic");
+    assert_eq!(item["composition"], "a blue square centered in the frame");
+}
