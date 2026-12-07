@@ -6,10 +6,6 @@ use super::wan::{generate_video_using, resolved_video_f32, resolved_video_u32, V
 pub(crate) use crate::ref_mod_conditioning::{
     load_minimax_h3_ref_mods, minimax_h3_ref_mod_composition,
 };
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda as platform_runtime;
-#[cfg(target_os = "macos")]
-use runtime_macos as platform_runtime;
 
 /// Catalog-only optional component staging shared by both native H3 routes. Never fetches.
 #[cfg(native_lane)]
@@ -31,34 +27,7 @@ pub(super) fn resolve_veda_predictor_offline(settings: &Settings) -> Option<Weig
 /// Opt-in validation observes the allocator's continuous high-water counters, including errors.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn record_cuda_proof_pool(job_id: &str, stage: &str) -> WorkerResult<()> {
-    let snapshot = runtime_cuda::media::candle_core::cuda_backend::proof_pool::snapshot(0)
-        .map_err(|error| WorkerError::Engine(format!("H3 CUDA proof pool: {error}")))?;
-    if let Some(pool) = snapshot {
-        let (free, total) =
-            runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-                .map_err(|error| {
-                    WorkerError::Engine(format!("H3 CUDA device memory observation: {error}"))
-                })?;
-        let device_used_bytes = total.checked_sub(free).ok_or_else(|| {
-            WorkerError::Engine(
-                "H3 CUDA device memory observation returned free above total".into(),
-            )
-        })? as u64;
-        tracing::info!(
-            event = "h3_cuda_proof_pool_snapshot",
-            jobId = job_id,
-            stage,
-            logical_ordinal = pool.logical_ordinal,
-            cap_bytes = pool.cap_bytes,
-            device_used_bytes,
-            used_bytes = pool.used_bytes,
-            used_high_bytes = pool.used_high_bytes,
-            reserved_bytes = pool.reserved_bytes,
-            reserved_high_bytes = pool.reserved_high_bytes,
-            "observed the bounded CUDA allocator"
-        );
-    }
-    Ok(())
+    crate::inference_runtime::cuda::record_h3_proof_pool(job_id, stage)
 }
 
 // ---------------------------------------------------------------------------
@@ -2473,43 +2442,118 @@ pub(super) fn h3_preparation_checkpoint(cancel: &gen_core::CancelFlag) -> std::i
 
 /// CPU preparation is cooperative, not an abortable GPU operation. The blocking closure owns
 /// every source/derivative lease; even an abandoned async owner cannot release a reader's leases.
+/// Supervised via the shared [`crate::stream_supervision::StreamSupervisor`] (`SW-7062` / `LANE-4`)
+/// with bounded teardown (`CANCEL_JOIN_GRACE` + `abort()` + `CANCEL_JOIN_ABANDON`) when cancel or
+/// shutdown arrives while preparation is blocked in filesystem I/O.
 #[cfg(native_lane)]
 pub(super) async fn supervise_h3_preparation<R, P, F>(
     cancel: gen_core::CancelFlag,
     task: tokio::task::JoinHandle<WorkerResult<R>>,
     poll_period: Duration,
-    mut poll: P,
+    poll: P,
 ) -> WorkerResult<R>
 where
     R: Send + 'static,
-    P: FnMut() -> F,
-    F: std::future::Future<Output = WorkerResult<bool>>,
+    P: FnMut() -> F + Send,
+    F: std::future::Future<Output = WorkerResult<bool>> + Send,
 {
-    let mut guard = CancelJoinGuard::new(cancel.clone(), task);
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + poll_period, poll_period);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            result = &mut *guard.handle_mut() => {
-                guard.disarm();
-                return result.map_err(|error| task_join_error("H3 checkpoint preparation", error))?;
-            }
-            _ = tick.tick() => {
-                match poll().await {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        cancel.cancel();
-                        guard.cancel_and_join().await;
-                        return Err(WorkerError::Canceled(H3_PREPARATION_CANCELED.into()));
-                    }
-                    Err(error) => {
-                        guard.cancel_and_join().await;
-                        return Err(error);
-                    }
+    supervise_h3_preparation_with_deadlines(
+        cancel,
+        task,
+        poll_period,
+        crate::progress::CANCEL_JOIN_GRACE,
+        crate::progress::CANCEL_JOIN_ABANDON,
+        poll,
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+pub(super) async fn supervise_h3_preparation_with_deadlines<R, P, F>(
+    cancel: gen_core::CancelFlag,
+    task: tokio::task::JoinHandle<WorkerResult<R>>,
+    poll_period: Duration,
+    join_grace: Duration,
+    join_abandon: Duration,
+    poll: P,
+) -> WorkerResult<R>
+where
+    R: Send + 'static,
+    P: FnMut() -> F + Send,
+    F: std::future::Future<Output = WorkerResult<bool>> + Send,
+{
+    struct H3PrepControl<P> {
+        poll: P,
+        first_tick: bool,
+        canceled_by_poll: bool,
+    }
+
+    impl<P, F> crate::stream_supervision::StreamControl for H3PrepControl<P>
+    where
+        P: FnMut() -> F + Send,
+        F: std::future::Future<Output = WorkerResult<bool>> + Send,
+    {
+        fn heartbeat(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = WorkerResult<()>> + Send + '_>>
+        {
+            Box::pin(async move {
+                if self.first_tick {
+                    self.first_tick = false;
+                    return Ok(());
                 }
-            }
+                if (self.poll)().await? {
+                    self.canceled_by_poll = true;
+                }
+                Ok(())
+            })
+        }
+
+        fn cancel_requested(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+            let requested = self.canceled_by_poll;
+            Box::pin(async move { requested })
         }
     }
+
+    let mut supervisor =
+        crate::stream_supervision::StreamSupervisor::new(cancel, task, poll_period, None)
+            .with_error_join_deadlines(join_grace, join_abandon);
+    let mut control = H3PrepControl {
+        poll,
+        first_tick: true,
+        canceled_by_poll: false,
+    };
+    let handling: WorkerResult<()> = async {
+        loop {
+            match supervisor
+                .next_with_control::<(), _>(None, &mut control)
+                .await?
+            {
+                crate::stream_supervision::StreamSignal::Finished => break,
+                crate::stream_supervision::StreamSignal::CancelRequested => {
+                    return Err(WorkerError::Canceled(H3_PREPARATION_CANCELED.into()));
+                }
+                crate::stream_supervision::StreamSignal::ProgressTick
+                | crate::stream_supervision::StreamSignal::Event(()) => {}
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let crate::stream_supervision::StreamFinishOutcome {
+        joined, handling, ..
+    } = supervisor.finish_with_output(handling).await;
+    if let Err(error) = handling {
+        if let Some(Ok(Err(fatal @ WorkerError::ProcessPoisoned(_)))) = joined {
+            return Err(fatal);
+        }
+        return Err(error);
+    }
+    joined
+        .expect("happy path awaits H3 checkpoint preparation task to completion")
+        .map_err(|error| task_join_error("H3 checkpoint preparation", error))?
 }
 
 #[cfg(native_lane)]
@@ -3099,7 +3143,7 @@ const IMPORTED_MINIMAX_H3_TIER: &str = "imported";
 /// Validate shared components with the pinned provider's parsers before provider loading.
 #[cfg(native_lane)]
 fn validate_imported_minimax_h3_shared(root: &Path, encoder: &Path) -> WorkerResult<()> {
-    use platform_runtime::memory_helpers::minimax_h3 as engine;
+    use crate::inference_runtime::memory_helpers::minimax_h3 as engine;
     let refuse = |reason: String| {
         WorkerError::InvalidPayload(format!("[checkpoint-plan:incompatible-component] {reason}"))
     };

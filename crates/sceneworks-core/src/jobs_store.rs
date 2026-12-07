@@ -614,7 +614,8 @@ pub struct PlatformReachabilitySweepStats {
 // SW-7102: version 4 adds `requires_nvfp4` (an NVFP4-frozen MiniMax-H3-Image expansion).
 // SW-7190: version 5 routes by the top-level `variant` (bound over quantTier, mlxQuantize
 // and convRot), so a persisted pre-variant projection must be recomputed.
-const CLAIM_ROUTING_FACTS_VERSION: i64 = 6;
+// Version 7 gives LLM model/tier affinity its own key, including already queued requests.
+const CLAIM_ROUTING_FACTS_VERSION: i64 = 7;
 
 /// Payload-derived facts needed by worker compatibility and affinity scoring.
 ///
@@ -8016,7 +8017,7 @@ impl ClaimRoutingFacts {
             required_capability: required_capability(job).to_owned(),
             real_training: is_real_training_job(job),
             requires_nvfp4: prompt_expansion_needs_nvfp4(job),
-            model_keys: desired_model_keys(&job.payload),
+            model_keys: desired_model_keys(&job.job_type, &job.payload),
         }
     }
 
@@ -8457,6 +8458,7 @@ struct DispatchScore {
     memory_usage_percent: f64,
     gpu_load_percent: f64,
     warm_model: bool,
+    warm_llm: bool,
 }
 
 fn dispatch_score(job: &JobSnapshot, worker: &WorkerSnapshot) -> DispatchScore {
@@ -8485,18 +8487,31 @@ fn dispatch_score(job: &JobSnapshot, worker: &WorkerSnapshot) -> DispatchScore {
         (Some(total), Some(used)) if total > 0 => used as f64 / total as f64 * 100.0,
         _ => 0.0,
     };
+    let warm_model = job_matches_loaded_model(job, worker);
     DispatchScore {
         has_utilization: free.is_some() || gpu_load.is_some() || total.is_some(),
         free_memory_mb: free.unwrap_or(0) as f64,
         memory_usage_percent,
         gpu_load_percent: gpu_load.unwrap_or(0.0),
-        warm_model: job_matches_loaded_model(job, worker),
+        warm_model,
+        warm_llm: warm_model && !llm_model_affinity_keys(&job.job_type, &job.payload).is_empty(),
     }
 }
 
 fn dispatch_score_is_better(candidate: DispatchScore, current: DispatchScore) -> bool {
     if !candidate.has_utilization || !current.has_utilization {
         return false;
+    }
+
+    // A resident LLM accounts for most of its GPU's used memory. Comparing free VRAM first
+    // would send the next request to an empty GPU and load another copy. Preserve healthy warm
+    // residency ahead of memory relief; still allow another worker when that GPU is under load.
+    let candidate_warm =
+        candidate.warm_llm && candidate.gpu_load_percent < DISPATCH_HIGH_LOAD_THRESHOLD_PERCENT;
+    let current_warm =
+        current.warm_llm && current.gpu_load_percent < DISPATCH_HIGH_LOAD_THRESHOLD_PERCENT;
+    if candidate_warm != current_warm {
+        return candidate_warm;
     }
 
     let free_delta = candidate.free_memory_mb - current.free_memory_mb;
@@ -8725,7 +8740,7 @@ fn job_matches_loaded_model(job: &JobSnapshot, worker: &WorkerSnapshot) -> bool 
     {
         return false;
     }
-    routing_model_keys_match_loaded(&desired_model_keys(&job.payload), worker)
+    routing_model_keys_match_loaded(&desired_model_keys(&job.job_type, &job.payload), worker)
 }
 
 fn routing_model_keys_match_loaded(keys: &[String], worker: &WorkerSnapshot) -> bool {
@@ -8738,7 +8753,62 @@ fn routing_model_keys_match_loaded(keys: &[String], worker: &WorkerSnapshot) -> 
         .any(|loaded_model| keys.iter().any(|key| key == loaded_model))
 }
 
-fn desired_model_keys(payload: &Map<String, Value>) -> Vec<String> {
+/// Scheduling hints for LLM jobs, shared by persisted claim headers and native cache heartbeats.
+/// These never bypass the cache's exact load-key/source validation or request memory admission.
+pub fn llm_model_affinity_keys(job_type: &JobType, payload: &Map<String, Value>) -> Vec<String> {
+    if !matches!(
+        job_type,
+        JobType::PromptRefine
+            | JobType::DatasetBatchDescribe
+            | JobType::TrainingCaption
+            | JobType::ImageVqa
+            | JobType::ImageInterleave
+            | JobType::VectorGenerate
+            | JobType::CatalogAnalysis
+    ) || crate::model_artifacts::portable_binding::model_free_job(job_type, payload)
+    {
+        return Vec::new();
+    }
+    let Some(model) = payload.get("model").and_then(Value::as_str).map(str::trim) else {
+        return Vec::new();
+    };
+    if model.is_empty() {
+        return Vec::new();
+    }
+    let variant = match payload.get("variant") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(value.trim()),
+        _ => return Vec::new(),
+    };
+    let describer = crate::dataset_batch_describe::tiered_describer(Some(model))
+        .or_else(|| crate::dataset_batch_describe::tiered_describer_by_id(model));
+    let (model, tier) = if let Some(describer) = describer {
+        let Ok(tier) = describer.resolve_tier(variant) else {
+            return Vec::new();
+        };
+        (describer.model_id, tier)
+    } else if model == crate::loop_utility::MODEL_REPO {
+        let Ok(tier) = crate::loop_utility::tier(variant) else {
+            return Vec::new();
+        };
+        (model, tier)
+    } else {
+        (model, variant.unwrap_or_default())
+    };
+    // A model selector may be a local path. Keep heartbeat metadata bounded and avoid publishing
+    // that path through the public worker inventory; matching needs only a stable equality key.
+    let identity = serde_json::json!([model, tier]).to_string();
+    vec![format!(
+        "llm:{}",
+        crate::hashing::sha256_bytes(identity.as_bytes())
+    )]
+}
+
+fn desired_model_keys(job_type: &JobType, payload: &Map<String, Value>) -> Vec<String> {
+    let llm_keys = llm_model_affinity_keys(job_type, payload);
+    if !llm_keys.is_empty() {
+        return llm_keys;
+    }
     let mut keys = Vec::new();
     push_string_value(&mut keys, payload.get("model"));
     push_string_value(&mut keys, payload.get("repo"));

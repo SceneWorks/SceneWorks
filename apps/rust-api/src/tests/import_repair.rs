@@ -2,7 +2,7 @@
 //! Synthetic headers/components only; no native model execution or external download endpoint.
 use super::support::*;
 use sceneworks_core::jobs_store::{CreateJob, JobsStore, RegisterWorker};
-use sceneworks_worker::minimax_h3_import_fixture as fixture;
+use sceneworks_core::minimax_h3_import_fixture as fixture;
 
 /// Remote sources have no header at admission. Exercise their accepted terminal handoff with
 /// the worker's detected family, an empty cache, and a crash after child enqueue but before CAS.

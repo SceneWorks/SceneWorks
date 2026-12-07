@@ -116,11 +116,11 @@ pub(crate) async fn create_model_convert_job(
         .join("models")
         .join("mlx")
         .join(&model_id);
-    sceneworks_worker::resolve_model_convert_output(
+    sceneworks_core::training_paths::resolve_model_convert_output(
         &state.settings.data_dir,
         &output_dir.display().to_string(),
     )
-    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    .map_err(ApiError::bad_request)?;
 
     let model = require_model_by_id(&state, &model_id).await?;
     ensure_model_not_cleanup_only(&model)?;
@@ -185,18 +185,18 @@ pub(crate) async fn create_model_convert_job(
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
         {
-            match sceneworks_worker::convert_source_state(
+            match sceneworks_core::hf_snapshot::convert_source_state(
                 &state.settings.data_dir,
                 &source_repo,
                 source_file,
             ) {
-                sceneworks_worker::ConvertSourceState::Ready => {}
-                sceneworks_worker::ConvertSourceState::RepoNotCached => {
+                sceneworks_core::hf_snapshot::ConvertSourceState::Ready => {}
+                sceneworks_core::hf_snapshot::ConvertSourceState::RepoNotCached => {
                     return Err(ApiError::conflict(format!(
                         "{source_repo} is not downloaded yet. Download it before converting."
                     )));
                 }
-                sceneworks_worker::ConvertSourceState::FileMissing => {
+                sceneworks_core::hf_snapshot::ConvertSourceState::FileMissing => {
                     return Err(ApiError::conflict(format!(
                         "{source_file} has not finished downloading from {source_repo}. Wait for \
                          the download to complete, then convert."

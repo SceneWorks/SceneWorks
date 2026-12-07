@@ -6971,7 +6971,7 @@ fn sensenova_fast_batch_releases_cache_between_images() {
     let conditioning = build_edit_conditioning(std::slice::from_ref(&reference));
     let cancel = gen_core::CancelFlag::new();
 
-    let gib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let gib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let gen_one = |seed: i64| {
         sensenova_edit_generate_one(
             generator.as_ref(),
@@ -6991,7 +6991,7 @@ fn sensenova_fast_batch_releases_cache_between_images() {
         .unwrap()
     };
 
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::mlx::reset_peak_memory();
 
     // Image 0 — succeeds today (the bug was image 1).
     let (w0, h0, px0, _) = gen_one(42);
@@ -7000,21 +7000,21 @@ fn sensenova_fast_batch_releases_cache_between_images() {
 
     // After image 0 returns, its transient arrays are dropped → they sit in MLX's
     // freed-buffer cache; the only live arrays are the model weights.
-    let cache_before = mlx_rs::memory::get_cache_memory();
-    let active_before = mlx_rs::memory::get_active_memory();
+    let cache_before = crate::inference_runtime::mlx::cache_memory_bytes();
+    let active_before = crate::inference_runtime::mlx::active_memory_bytes();
 
     // The production between-images release (the fix).
     release_gen_cache_between_items();
 
-    let cache_after = mlx_rs::memory::get_cache_memory();
-    let active_after = mlx_rs::memory::get_active_memory();
+    let cache_after = crate::inference_runtime::mlx::cache_memory_bytes();
+    let active_after = crate::inference_runtime::mlx::active_memory_bytes();
     eprintln!(
         "sc-5567 release: cache {:.2}->{:.2} GiB, active {:.2}->{:.2} GiB, peak {:.2} GiB",
         gib(cache_before),
         gib(cache_after),
         gib(active_before),
         gib(active_after),
-        gib(mlx_rs::memory::get_peak_memory()),
+        gib(crate::inference_runtime::mlx::peak_memory_bytes()),
     );
 
     // The seam returns retained buffers to the OS...
@@ -7036,7 +7036,7 @@ fn sensenova_fast_batch_releases_cache_between_images() {
     assert!(px1.windows(2).any(|w| w[0] != w[1]));
     eprintln!(
         "sc-5567 count=2 OK: peak footprint {:.2} GiB",
-        gib(mlx_rs::memory::get_peak_memory())
+        gib(crate::inference_runtime::mlx::peak_memory_bytes())
     );
 }
 
@@ -7694,7 +7694,7 @@ fn pulid_flux_real_weights_holds_identity() {
     };
 
     // Reference ArcFace embedding (native face stack — detection + embedder only, no parser).
-    let face = runtime_macos::utilities::face::FaceAnalysis::load(
+    let face = crate::inference_runtime::mlx::utilities::face::FaceAnalysis::load(
         &Weights::from_file(&scrfd).unwrap(),
         &Weights::from_file(&arcface).unwrap(),
     )
@@ -22746,10 +22746,10 @@ fn krea_imported_mlx_gpu_smoke() {
     struct RealRun {
         image: Image,
         pixel_sha256: String,
-        request_peak: usize,
-        first_step_peak: usize,
-        remaining_denoise_peak: usize,
-        decode_peak: usize,
+        request_peak: u64,
+        first_step_peak: u64,
+        remaining_denoise_peak: u64,
+        decode_peak: u64,
     }
 
     fn render_real_krea(
@@ -22761,12 +22761,12 @@ fn krea_imported_mlx_gpu_smoke() {
     ) -> RealRun {
         use sha2::{Digest, Sha256};
 
-        mlx_rs::memory::clear_cache();
-        mlx_rs::memory::reset_peak_memory();
+        crate::inference_runtime::mlx::clear_cache();
+        crate::inference_runtime::mlx::reset_peak_memory();
         let started = std::time::Instant::now();
         let generator = load().unwrap_or_else(|error| panic!("[{label}] load: {error}"));
         let load_seconds = started.elapsed().as_secs_f64();
-        let active_after_load = mlx_rs::memory::get_active_memory();
+        let active_after_load = crate::inference_runtime::mlx::active_memory_bytes();
         let mut first_step_peak = None;
         let mut remaining_denoise_peak = None;
         let mut last = String::new();
@@ -22779,20 +22779,21 @@ fn krea_imported_mlx_gpu_smoke() {
                 }
                 match progress {
                     Progress::Step { current: 1, .. } if first_step_peak.is_none() => {
-                        first_step_peak = Some(mlx_rs::memory::get_peak_memory());
-                        mlx_rs::memory::reset_peak_memory();
+                        first_step_peak = Some(crate::inference_runtime::mlx::peak_memory_bytes());
+                        crate::inference_runtime::mlx::reset_peak_memory();
                     }
                     Progress::Decoding if remaining_denoise_peak.is_none() => {
-                        remaining_denoise_peak = Some(mlx_rs::memory::get_peak_memory());
-                        mlx_rs::memory::reset_peak_memory();
+                        remaining_denoise_peak =
+                            Some(crate::inference_runtime::mlx::peak_memory_bytes());
+                        crate::inference_runtime::mlx::reset_peak_memory();
                     }
                     _ => {}
                 }
             })
             .unwrap_or_else(|error| panic!("[{label}] generate: {error}"));
-        let decode_peak = mlx_rs::memory::get_peak_memory();
-        let active_after_generate = mlx_rs::memory::get_active_memory();
-        let cache_after_generate = mlx_rs::memory::get_cache_memory();
+        let decode_peak = crate::inference_runtime::mlx::peak_memory_bytes();
+        let active_after_generate = crate::inference_runtime::mlx::active_memory_bytes();
+        let cache_after_generate = crate::inference_runtime::mlx::cache_memory_bytes();
         let first_step_peak = first_step_peak.expect("generation emitted its first step");
         let remaining_denoise_peak = remaining_denoise_peak.expect("generation entered decode");
         let request_peak = first_step_peak.max(remaining_denoise_peak).max(decode_peak);
@@ -22834,7 +22835,7 @@ fn krea_imported_mlx_gpu_smoke() {
             png.display(),
         );
         drop(generator);
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         RealRun {
             image,
             pixel_sha256,
@@ -22857,16 +22858,18 @@ fn krea_imported_mlx_gpu_smoke() {
         steps,
         seed,
     );
-    runtime_macos::converters::krea::reset_block_stream_diagnostics();
+    crate::inference_runtime::mlx::converters::krea::reset_block_stream_diagnostics();
 
     // ---- 4A. LEGACY SHIM: the pre-registry entrypoint retained as a compatibility control. ----
     let legacy = render_real_krea("imported_legacy_shim", &out_dir, (w, h), make_req(), || {
-        Ok(runtime_macos::converters::krea::load_from_native_dit_file(
-            &dit,
-            &base,
-            &[],
-            runtime_macos::converters::krea::descriptor(),
-        )?)
+        Ok(
+            crate::inference_runtime::mlx::converters::krea::load_from_native_dit_file(
+                &dit,
+                &base,
+                &[],
+                crate::inference_runtime::mlx::converters::krea::descriptor(),
+            )?,
+        )
     });
 
     // ---- 4B. REGISTRY RESIDENT: File primary + named base component. ----
@@ -22907,8 +22910,8 @@ fn krea_imported_mlx_gpu_smoke() {
         "registry-vs-shim pixel hashes must match"
     );
     assert_eq!(
-        runtime_macos::converters::krea::block_stream_diagnostics(),
-        runtime_macos::converters::krea::BlockStreamDiagnostics::default(),
+        crate::inference_runtime::mlx::converters::krea::block_stream_diagnostics(),
+        crate::inference_runtime::mlx::converters::krea::BlockStreamDiagnostics::default(),
         "resident legacy/registry controls must not materialize block windows"
     );
 
@@ -22928,7 +22931,7 @@ fn krea_imported_mlx_gpu_smoke() {
         transformer_window_component: Some(gen_core::TransformerComponent::Dit),
         ..Default::default()
     });
-    runtime_macos::converters::krea::reset_block_stream_diagnostics();
+    crate::inference_runtime::mlx::converters::krea::reset_block_stream_diagnostics();
     let streamed = render_real_krea(
         "imported_registry_streamed_window1",
         &out_dir,
@@ -22937,9 +22940,11 @@ fn krea_imported_mlx_gpu_smoke() {
         || crate::inference_runtime::load("krea_2_turbo", &streamed_spec),
     );
     let stream_delta = mean_abs_frame_delta(&resident.image, &streamed.image);
-    let stream_diagnostics = runtime_macos::converters::krea::block_stream_diagnostics();
-    let expected_windows =
-        runtime_macos::converters::krea::Krea2Config::turbo().num_layers as u64 * u64::from(steps);
+    let stream_diagnostics =
+        crate::inference_runtime::mlx::converters::krea::block_stream_diagnostics();
+    let expected_windows = crate::inference_runtime::mlx::converters::krea::Krea2Config::turbo()
+        .num_layers as u64
+        * u64::from(steps);
     let stream_byte_delta = resident
         .image
         .pixels
@@ -23209,7 +23214,7 @@ fn krea_imported_control_mlx_gpu_smoke() {
 
     // ---- 4. Load the branch onto the IMPORTED DiT, then render three variants ----
     let t0 = std::time::Instant::now();
-    let model = runtime_macos::converters::krea::load_control_from_native_dit_file(
+    let model = crate::inference_runtime::mlx::converters::krea::load_control_from_native_dit_file(
         &dit,
         &base,
         &overlay,
@@ -23379,7 +23384,7 @@ fn krea_imported_control_mlx_gpu_smoke() {
     let other_pose = render("arms_up_locked", arms_up_map, control_scale);
 
     drop(model);
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 
     // ---- DIFFER 1: the branch actually contributes (vs the bit-exact scale-0 base passthrough) ----
     let branch_delta = mean_abs_frame_delta(&posed, &passthrough);
@@ -24621,6 +24626,8 @@ mod preview_stream_tests {
             GenEvent::StageProgress { .. } => "StageProgress",
             GenEvent::Warning { .. } => "Warning",
             GenEvent::TypedOutput { .. } => "TypedOutput",
+            GenEvent::PostProcessing { .. } => "PostProcessing",
+            GenEvent::OutputChunk { .. } => "OutputChunk",
         }
     }
 
@@ -24778,6 +24785,8 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
         progress_tick_interval: None,
         cancel_poll_min_interval: std::time::Duration::from_secs(60),
         stall_timeout: None,
+        load_stall_timeout: None,
+        stall_grace: None,
     };
     let config = StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, watchdog);
     let cancel = gen_core::CancelFlag::new();
@@ -24825,7 +24834,7 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
         })
         .await
         .unwrap();
-        // Completed Image clears the parked preview and posts the full (non-slim) result.
+        // Completed Image replaces the parked denoise frame with its finished thumbnail.
         tx.send(StreamEvent::Image {
             index: 0,
             seed: Some(42),
@@ -24892,15 +24901,21 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
     assert_eq!(step3_preview.current, 3);
     assert_eq!(step3_preview.total, 4);
 
-    // Image 0: FULL result post (slim_step == false) with cleared preview slot.
+    // Image 0: non-step update with the finished thumbnail, never the stale denoise frame.
     assert!(
         !sink.updates[3].slim_step,
         "the Image arm must post the FULL result (slim_step == false)"
     );
-    assert!(
-        sink.updates[3].preview.is_none(),
-        "the completed Image update must not carry a stale interim preview"
-    );
+    let finished_preview = sink.updates[3]
+        .preview
+        .as_ref()
+        .expect("the completed Image update carries its finished thumbnail");
+    assert_eq!(finished_preview.item_index, 0);
+    assert_eq!((finished_preview.current, finished_preview.total), (1, 1));
+    assert!(finished_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+    assert_ne!(finished_preview.data_url, step3_preview.data_url);
     assert_eq!(sink.asset_writes.len(), 1);
 }
 
@@ -29251,7 +29266,7 @@ async fn checkpoint_plan_route_mlx_gpu_parity() {
         let prompt_request = make_req();
         let out_dir = out_dir.clone();
         Box::pin(async move {
-            mlx_rs::memory::clear_cache();
+            crate::inference_runtime::mlx::clear_cache();
             let started = std::time::Instant::now();
             let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
                 "krea_2_turbo",
@@ -29319,7 +29334,7 @@ async fn checkpoint_plan_route_mlx_gpu_parity() {
                 started.elapsed().as_secs_f64(),
                 png.display()
             );
-            mlx_rs::memory::clear_cache();
+            crate::inference_runtime::mlx::clear_cache();
             (image, sha)
         })
     };

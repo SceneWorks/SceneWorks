@@ -8,9 +8,13 @@
 
 use super::*;
 
-use sceneworks_core::voice_store::{SavedVoiceCreateInput, DEFAULT_VOICE_DEDUP_THRESHOLD};
+#[cfg(feature = "worker")]
+use sceneworks_core::voice_store::SavedVoiceCreateInput;
+use sceneworks_core::voice_store::DEFAULT_VOICE_DEDUP_THRESHOLD;
+#[cfg(feature = "worker")]
 use sceneworks_worker::voice_register::{embed_reference_clip, VoiceEmbedError};
 
+#[cfg(feature = "worker")]
 fn map_voice_embed_error(error: VoiceEmbedError) -> ApiError {
     match error {
         // A missing install or an undecodable reference clip is client-actionable.
@@ -58,51 +62,66 @@ pub(crate) async fn create_saved_voice(
     }
     let threshold = validated_dedup_threshold(payload.dedup_threshold)?;
 
-    // 1. Resolve the reference clip to an absolute on-disk path (blocking store call).
-    let wav_path = project_call(state.clone(), {
-        let project_id = project_id.clone();
-        let asset_id = asset_id.clone();
-        move |store| store.resolve_asset_media_path(&project_id, &asset_id)
-    })
-    .await?;
-
-    // 2. Compute the Chatterbox-VE speaker embedding on a blocking thread (real inference).
-    let data_dir = state.settings.data_dir.clone();
-    let embedding = tokio::task::spawn_blocking(move || embed_reference_clip(&data_dir, &wav_path))
-        .await
-        .map_err(|error| ApiError::internal(format!("voice embed task panicked: {error}")))?
-        .map_err(map_voice_embed_error)?;
-
-    // 3. Persist + run near-duplicate detection (blocking store call).
-    let (voice, duplicate) = project_call(state, move |store| {
-        store.create_saved_voice(
-            &project_id,
-            SavedVoiceCreateInput {
-                name,
-                reference_audio_asset_id: asset_id,
-                embedding,
-            },
-            threshold,
-        )
-    })
-    .await?;
-
-    // Surface the dedup consumer's result inline so the UI can warn on register.
-    let mut body = voice;
-    if let Some(object) = body.as_object_mut() {
-        object.insert(
-            "nearDuplicate".to_owned(),
-            match duplicate {
-                Some(dup) => json!({
-                    "id": dup.id,
-                    "name": dup.name,
-                    "similarity": dup.similarity,
-                }),
-                None => Value::Null,
-            },
-        );
+    #[cfg(not(feature = "worker"))]
+    {
+        let _ = (&state, &project_id, name, asset_id, threshold);
+        Err(ApiError::typed(
+            StatusCode::NOT_IMPLEMENTED,
+            "Voice registration requires an embedded worker runtime",
+            "worker_not_embedded",
+            json!({}),
+        ))
     }
-    Ok((StatusCode::CREATED, Json(body)))
+
+    #[cfg(feature = "worker")]
+    {
+        // 1. Resolve the reference clip to an absolute on-disk path (blocking store call).
+        let wav_path = project_call(state.clone(), {
+            let project_id = project_id.clone();
+            let asset_id = asset_id.clone();
+            move |store| store.resolve_asset_media_path(&project_id, &asset_id)
+        })
+        .await?;
+
+        // 2. Compute the Chatterbox-VE speaker embedding on a blocking thread (real inference).
+        let data_dir = state.settings.data_dir.clone();
+        let embedding =
+            tokio::task::spawn_blocking(move || embed_reference_clip(&data_dir, &wav_path))
+                .await
+                .map_err(|error| ApiError::internal(format!("voice embed task panicked: {error}")))?
+                .map_err(map_voice_embed_error)?;
+
+        // 3. Persist + run near-duplicate detection (blocking store call).
+        let (voice, duplicate) = project_call(state, move |store| {
+            store.create_saved_voice(
+                &project_id,
+                SavedVoiceCreateInput {
+                    name,
+                    reference_audio_asset_id: asset_id,
+                    embedding,
+                },
+                threshold,
+            )
+        })
+        .await?;
+
+        // Surface the dedup consumer's result inline so the UI can warn on register.
+        let mut body = voice;
+        if let Some(object) = body.as_object_mut() {
+            object.insert(
+                "nearDuplicate".to_owned(),
+                match duplicate {
+                    Some(dup) => json!({
+                        "id": dup.id,
+                        "name": dup.name,
+                        "similarity": dup.similarity,
+                    }),
+                    None => Value::Null,
+                },
+            );
+        }
+        Ok((StatusCode::CREATED, Json(body)))
+    }
 }
 
 pub(crate) async fn delete_saved_voice(

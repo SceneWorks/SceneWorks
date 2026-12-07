@@ -678,10 +678,7 @@ pub fn compute_video_minimum_from_store(
 }
 
 /// Resolve a video request's [`ComputedMinimum`] from the packaged anchor store (`SW-7420`, `D4`).
-#[cfg_attr(
-    not(any(target_os = "macos", feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(native_lane), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub fn compute_video_minimum_for_request(
     model_id: &str,

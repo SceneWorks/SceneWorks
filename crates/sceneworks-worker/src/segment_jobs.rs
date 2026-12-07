@@ -31,8 +31,7 @@ use crate::person_segment_sam3::{
 use crate::person_segment_sam3_candle::{require_segmenter_weights, segment_box_blocking};
 use crate::single_child_asset::{write_single_child_asset, SingleChildAssetSpec};
 use crate::{
-    heartbeat, progress_payload, run_blocking_with_heartbeat, update_job, ApiClient, Settings,
-    WorkerError, WorkerResult,
+    heartbeat, progress_payload, update_job, ApiClient, Settings, WorkerError, WorkerResult,
 };
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JsonObject, ProgressStage, WorkerStatus};
 use sceneworks_core::project_store::ProjectStore;
@@ -270,15 +269,10 @@ pub(crate) async fn run_image_segment_job(
     // the mask so the `src_w*src_h` GrayImage can be built after.
     // Points → SAM3 tracker single-frame PVS (interactive clicks); box → SAM3 concept detector.
     //
-    // Cancel is `None` by explicit per-engine decision (sc-8908 / F-106, mirroring the kps/SCRFD note
-    // at `run_blocking_with_heartbeat`): both `segment_points_blocking` and `segment_box_blocking` run
-    // ONE bounded SAM3 forward pass on ONE image (`Sam3Tracker::segment_points` /
-    // `Sam3ImageSegmenter::segment_with_boxes` at the pinned mlx-gen rev take no cancel flag and have
-    // no per-step/per-frame loop for a flag to poll — unlike the video `propagate` path, which does
-    // thread one). A flag here could only be tripped BEFORE the compute starts, which the bounded join
-    // already covers, so passing a `Some(flag)` that the engine never reads was a no-op that merely
-    // read as if the compute were cancelable. Threading a real flag would require a new engine seam for
-    // zero cancellation benefit, so we drop the un-trippable flag instead.
+    // Supervised through `StreamSupervisor` / `consume_stream_events` (`SW-7063` / `LANE-4`):
+    // SAM3 single-frame image ops run one bounded forward pass with no engine-side cancel flag
+    // (explicit per-engine decision, sc-8908 / F-106), so supervision keeps heartbeats alive and
+    // honors user cancel at the bounded join before any output is staged or published.
     let (mask, src_w, src_h) = if let Some(points) = points {
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
         {
@@ -287,14 +281,10 @@ pub(crate) async fn run_image_segment_job(
         }
         #[cfg(target_os = "macos")]
         {
-            run_blocking_with_heartbeat(
+            supervise_segment_task(
                 api,
                 settings,
                 &job.id,
-                None,
-                "",
-                "smart-select task",
-                crate::no_cancel_ack(),
                 crate::load_progress::spawn_blocking(move || {
                     let source_image = crate::image_decode::decode_image_any(&source_path)
                         .map_err(|e| {
@@ -312,14 +302,10 @@ pub(crate) async fn run_image_segment_job(
         }
     } else {
         let box_xyxy = box_xyxy.expect("box prompt present when there are no points");
-        run_blocking_with_heartbeat(
+        supervise_segment_task(
             api,
             settings,
             &job.id,
-            None,
-            "",
-            "smart-select task",
-            crate::no_cancel_ack(),
             crate::load_progress::spawn_blocking(move || {
                 let source_image = crate::image_decode::decode_image_any(&source_path)
                     .map_err(|e| {
@@ -354,6 +340,13 @@ pub(crate) async fn run_image_segment_job(
         .map(str::to_owned)
         .or(source_display)
         .unwrap_or_else(|| "Image".to_owned());
+    let stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
     let result = write_single_child_asset(
         &project_path,
         image::DynamicImage::ImageLuma8(mask_image),
@@ -370,6 +363,7 @@ pub(crate) async fn run_image_segment_job(
             // writer encodes RGB8, so embedding would triple a mask's size and change its colour
             // type, which `writes_one_png_and_builds_the_shared_result_envelope` pins.
             workflow: None,
+            stager: Some(&stager),
         },
         |write| {
             json!({
@@ -406,21 +400,41 @@ pub(crate) async fn run_image_segment_job(
     )
     .await?;
 
-    update_job(
+    crate::generation_lane::video_adapter::commit_staged_lane_hooks_result(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Smart-select complete.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        "Smart-select segmentation canceled.",
+        "Smart-select complete.".to_owned(),
+        result,
+        stager,
     )
     .await?;
     Ok(())
+}
+
+type SegmentMaskResult = (Vec<u8>, u32, u32);
+
+/// Supervise the single-shot blocking SAM3 segmentation task through the shared
+/// `StreamSupervisor`-backed single-shot adapter (`SW-7063` / `LANE-4`).
+async fn supervise_segment_task(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    task: tokio::task::JoinHandle<WorkerResult<SegmentMaskResult>>,
+) -> WorkerResult<SegmentMaskResult> {
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_cancel_poll_min_interval(std::time::Duration::ZERO);
+    let config = crate::generation_lane::consumer::SingleShotSupervisionConfig::new(
+        "smart-select task",
+        "Smart-select segmentation canceled.",
+        "smart-select task produced no mask",
+        watchdog,
+    );
+    crate::generation_lane::consumer::supervise_single_shot_task(
+        api, settings, job_id, config, task,
+    )
+    .await
 }
 
 #[cfg(test)]

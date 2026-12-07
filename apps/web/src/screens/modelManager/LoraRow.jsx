@@ -18,6 +18,8 @@ export const LoraRow = React.memo(function LoraRow({
   onDownloadLora,
   onOpenQueue,
   onUpdateLora,
+  onPromoteLora,
+  promoting = false,
   saveEditLora,
   savingLora,
   setLoraEditDraft,
@@ -82,19 +84,26 @@ export const LoraRow = React.memo(function LoraRow({
         )}
         {unusable && isExternal ? <small className="lora-family-hint">Import a copy to choose its family.</small> : null}
         <span className="lora-row-actions">
+          {lora.scope === "project" && onPromoteLora ? (
+            <button type="button" disabled={promoting || isEditing || Boolean(downloadJob) || deletingItem === deleteKey || !installed}
+              title={installed ? "Make this LoRA available in every workspace" : "Install this LoRA before promoting it"}
+              onClick={() => onPromoteLora(lora)}>
+              {promoting ? "Promoting…" : "Promote to global"}
+            </button>
+          ) : null}
           {canDownload ? (
-            <button disabled={Boolean(downloadJob)} onClick={() => onDownloadLora(lora)} type="button">
+            <button disabled={promoting || Boolean(downloadJob)} onClick={() => onDownloadLora(lora)} type="button">
               {downloadJob ? downloadJob.status : lora.updateAvailable ? "Update" : "Download"}
             </button>
           ) : null}
           {canEdit && !isEditing ? (
-            <button onClick={() => startEditLora(lora)} type="button">
+            <button disabled={promoting} onClick={() => startEditLora(lora)} type="button">
               {canChooseFamily ? "Choose family" : "Edit"}
             </button>
           ) : null}
           <button
             className="danger-action"
-            disabled={!onDeleteLora || lora.removable === false || deletingItem === deleteKey}
+            disabled={promoting || !onDeleteLora || lora.removable === false || deletingItem === deleteKey}
             onClick={() => deleteLora(lora)}
             type="button"
           >

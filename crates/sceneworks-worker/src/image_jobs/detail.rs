@@ -226,7 +226,7 @@ impl DetailTileRefiner for dyn Generator + '_ {
 // Candle tiles through `SdxlDetail::load_admitted` so `StagedResidency`, `decode_tiling`, and
 // `enter_attention_memory` are enforced rather than dropped.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-impl DetailTileRefiner for runtime_cuda::calibration::sdxl::SdxlDetail {
+impl DetailTileRefiner for crate::inference_runtime::cuda::calibration::sdxl::SdxlDetail {
     fn refine_tile(
         &self,
         tile: Image,
@@ -237,7 +237,7 @@ impl DetailTileRefiner for runtime_cuda::calibration::sdxl::SdxlDetail {
         preview: &gen_core::PreviewSink,
         cancel: &CancelFlag,
     ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
-        let request = runtime_cuda::calibration::sdxl::SdxlDetailRequest {
+        let request = crate::inference_runtime::cuda::calibration::sdxl::SdxlDetailRequest {
             prompt: params.prompt.clone(),
             negative: params.negative.clone(),
             width: eng_w,
@@ -1026,7 +1026,7 @@ pub(crate) async fn run_image_detail_job(
         // actionable error.
         let (tokenizer_clip_l, tokenizer_clip_bigg, vae_fp16_fix) =
             resolve_candle_detail_components(&request, settings, &weights_dir)?;
-        let paths = runtime_cuda::calibration::sdxl::SdxlDetailPaths {
+        let paths = crate::inference_runtime::cuda::calibration::sdxl::SdxlDetailPaths {
             sdxl_base: weights_dir.clone(),
             tokenizer_clip_l: tokenizer_clip_l.clone(),
             tokenizer_clip_bigg: tokenizer_clip_bigg.clone(),
@@ -1201,12 +1201,13 @@ pub(crate) async fn run_image_detail_job(
             // `memory_strategy_contract()` / admitted `load_with_memory_context` to
             // `SdxlDetailGenerator`: feed the shared `StreamEvent` channel consumed by
             // `consume_stream_events` so `StagedResidency` and bounded decode stay enforced.
-            let detail = runtime_cuda::calibration::sdxl::SdxlDetail::load_admitted(
-                &candle_paths,
-                &candle_provider_spec,
-                candle_memory_context,
-            )
-            .map_err(|error| crate::generation_error("SDXL detail load failed", error))?;
+            let detail =
+                crate::inference_runtime::cuda::calibration::sdxl::SdxlDetail::load_admitted(
+                    &candle_paths,
+                    &candle_provider_spec,
+                    candle_memory_context,
+                )
+                .map_err(|error| crate::generation_error("SDXL detail load failed", error))?;
             let preview_tx = tx.clone();
             let preview = gen_core::PreviewSink::new(move |frame| {
                 let _ = preview_tx.try_send(StreamEvent::Preview { index: 0, frame });

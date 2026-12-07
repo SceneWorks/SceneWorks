@@ -596,6 +596,57 @@ async fn create_queues_a_ref_mod_create_job_with_the_full_recipe_inputs_and_vae(
     assert_eq!(payload["plan"]["excluded"].as_array().unwrap().len(), 2);
 }
 
+#[tokio::test]
+async fn dataset_moves_wait_for_single_and_batch_refmod_consumers() {
+    let fixture = fixture().await;
+    let (_, destination) = create_project(fixture.app.clone(), &"Destination").await;
+    for batch in [false, true] {
+        let (_, dataset) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{}/training/datasets", fixture.project_id),
+            json!({"name":"Source set","items":[{"assetId":"img_a"}]}),
+        )
+        .await;
+        let dataset_id = dataset["id"].as_str().unwrap();
+        let (route, body) = if batch {
+            (
+                format!(
+                    "/api/v1/projects/{}/ref-mods/batch/jobs",
+                    fixture.project_id
+                ),
+                json!({"items":[{"datasetId":dataset_id}],"recipe":{"name":"Batch"}}),
+            )
+        } else {
+            (
+                format!("/api/v1/projects/{}/ref-mods/jobs", fixture.project_id),
+                json!({"inputs":[{"kind":"dataset","datasetId":dataset_id}],"recipe":{"name":"Single"}}),
+            )
+        };
+        let (status, job) = request(fixture.app.clone(), "POST", &route, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        let move_path = format!(
+            "/api/v1/projects/{}/training/datasets/{dataset_id}/move",
+            fixture.project_id
+        );
+        let move_body = json!({"destinationProjectId":destination["id"],"expectedVersion":1});
+        let (status, refused) =
+            request(fixture.app.clone(), "POST", &move_path, move_body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        let job_id = job["id"].as_str().unwrap();
+        let (status, canceled) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/cancel"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+        let (status, moved) = request(fixture.app.clone(), "POST", &move_path, move_body).await;
+        assert_eq!(status, StatusCode::OK, "{moved}");
+    }
+}
+
 /// Datasets built in the dataset editor are a source: every item, in dataset order.
 #[tokio::test]
 async fn a_training_dataset_is_a_source_in_dataset_order() {

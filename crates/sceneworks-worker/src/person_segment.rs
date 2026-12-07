@@ -23,7 +23,7 @@ use std::sync::{Mutex, OnceLock};
 
 use gen_core::CancelFlag;
 // CARVE-OUT(epic 3720): backend-specific; absorbed by Segmenter in Phase 6.
-use runtime_macos::utilities::sam2::{Sam2ModelSize, Sam2VideoPredictor};
+use crate::inference_runtime::mlx::utilities::sam2::{Sam2ModelSize, Sam2VideoPredictor};
 
 use crate::{Settings, WorkerError, WorkerResult};
 
@@ -55,6 +55,16 @@ const SEG_REVISION: &str = "fbc86db0dceb8c744e5fc95feadc37572107be69";
 /// expensive part; the per-clip tracking state is built fresh each call). Holds `None` until
 /// the first track is propagated. Like the YOLO detector cache and Python's lazy model load.
 static PREDICTOR: OnceLock<Mutex<Option<Sam2VideoPredictor>>> = OnceLock::new();
+
+/// Evict the resident SAM2 video predictor (`SW-7063` / `LANE-3`).
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_predictor() -> bool {
+    let Some(cell) = PREDICTOR.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
 
 /// Minimum fraction of a propagated mask's foreground that must fall inside the frame's
 /// ByteTrack box for a detected frame to count as "on the person". Below this the propagation
@@ -288,7 +298,7 @@ pub(crate) fn propagate_track_blocking(
                     .map(|cb| cb as &mut dyn FnMut(usize, usize)),
             )
             .map_err(|e| match e {
-                runtime_macos::media::Error::Canceled => {
+                crate::inference_runtime::mlx::media::Error::Canceled => {
                     WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
                 }
                 e => crate::generation_error("sam2 propagate", e),

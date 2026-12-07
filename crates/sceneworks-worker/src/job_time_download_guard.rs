@@ -297,20 +297,6 @@ enum CacheRole {
 /// day one appears, this list has to say so out loud.
 const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
     // ---- crates/sceneworks-worker/src ---------------------------------------------------------
-    // Test-support private HF-layout source library; only generated synthetic fixture bytes.
-    (
-        "worker",
-        "minimax_h3_import_fixture.rs",
-        "fixture-hub",
-        CacheRole::HfCache,
-    ),
-    // Regenerable synthetic component headers/configuration used to populate that private library.
-    (
-        "worker",
-        "minimax_h3_import_fixture.rs",
-        "synthetic-component-staging",
-        CacheRole::Scratch,
-    ),
     // Prepared control-training datasets, regenerated from the source images.
     (
         "worker",
@@ -688,6 +674,20 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         CacheRole::Parameterized,
     ),
     // ---- crates/sceneworks-core/src -----------------------------------------------------------
+    // Test-support private HF-layout source library; only generated synthetic fixture bytes.
+    (
+        "core",
+        "minimax_h3_import_fixture.rs",
+        "fixture-hub",
+        CacheRole::HfCache,
+    ),
+    // Regenerable synthetic component headers/configuration used to populate that private library.
+    (
+        "core",
+        "minimax_h3_import_fixture.rs",
+        "synthetic-component-staging",
+        CacheRole::Scratch,
+    ),
     // Constructs `<data_dir>/cache` itself; no destination inside it.
     ("core", "app_paths.rs", "<cache-root>", CacheRole::CacheRoot),
     // Private image-analysis attachments: staged originals and derived diagnostic PNGs.
@@ -2071,7 +2071,11 @@ fn download_wrappers(files: &[SourceFile]) -> BTreeMap<String, String> {
 ///
 /// Every reqwest request terminates in `.send()`; `reqwest::get` is the one-shot free function. A
 /// body that contains neither cannot itself put bytes on the wire.
-const NETWORK_TERMINALS: &[&str] = &[".send()", "reqwest::get("];
+const NETWORK_TERMINALS: &[&str] = &[
+    ".send()",
+    "reqwest::get(",
+    "sceneworks_core::public_source_fetch::fetch_public_source_url_bytes",
+];
 
 /// Markers for "this expression obtains an HTTP client of its own".
 const HTTP_CLIENT_CONSTRUCTORS: &[&str] = &[
@@ -2079,6 +2083,8 @@ const HTTP_CLIENT_CONSTRUCTORS: &[&str] = &[
     "reqwest::Client::builder",
     "reqwest::ClientBuilder",
     "reqwest::blocking",
+    "sceneworks_core::public_source_fetch::build_pinned_source_url_client",
+    "sceneworks_core::public_source_fetch::bounded_public_source_url_client_with_resolver",
 ];
 
 /// Every externally-visible `fn` in `downloads.rs` whose body transitively reaches an outbound HTTP
@@ -3146,25 +3152,30 @@ fn synthetic_fixture_cache_roles_do_not_authorize_new_destinations() {
             (((*label).into(), (*rel).into(), (*subdir).into()), *role)
         })
         .collect();
-    for (file, subdir, role) in [
+    for (crate_label, file, subdir, role) in [
         (
+            "core",
             "minimax_h3_import_fixture.rs",
             "fixture-hub",
             Some(CacheRole::HfCache),
         ),
         (
+            "core",
             "minimax_h3_import_fixture.rs",
             "synthetic-component-staging",
             Some(CacheRole::Scratch),
         ),
         (
+            "worker",
             "video_jobs/minimax_h3_import_tests.rs",
             "source-library",
             None,
         ),
     ] {
         assert_eq!(
-            allowed.get(&("worker".into(), file.into(), subdir.into())).copied(),
+            allowed
+                .get(&(crate_label.into(), file.into(), subdir.into()))
+                .copied(),
             role,
             "fixture role or test-only absence is exact, not permission for arbitrary generated weight caches"
         );
@@ -3184,13 +3195,7 @@ fn synthetic_fixture_cache_roles_do_not_authorize_new_destinations() {
     );
     let found = discovered
         .into_iter()
-        .map(|subdir| {
-            (
-                "worker".into(),
-                "minimax_h3_import_fixture.rs".into(),
-                subdir,
-            )
-        })
+        .map(|subdir| ("core".into(), "minimax_h3_import_fixture.rs".into(), subdir))
         .collect();
     let rejected = unregistered_cache_destinations(&found, &allowed);
     assert_eq!(

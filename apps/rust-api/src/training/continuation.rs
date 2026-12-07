@@ -71,6 +71,8 @@ pub(crate) async fn continue_training_job(
     Path(job_id): Path<String>,
     ApiJson(request): ApiJson<ContinueTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _scope_guard =
+        crate::scope_transfers::lock_job_replay(&state, &job_id, &JsonObject::new()).await?;
     if request.additional_steps == 0 {
         return Err(ApiError::bad_request(
             "Additional steps must be a positive whole number.",
@@ -150,12 +152,12 @@ pub(crate) async fn continue_training_job(
     let (source_dir, _) =
         resolve_training_output_location(&state, &scope, Some(&project_id), &plan.output.lora_id)
             .await?;
-    let original_dir = sceneworks_worker::resolve_training_output_dir_under(
+    let original_dir = sceneworks_core::training_paths::resolve_training_output_dir_under(
         &state.settings.data_dir,
         &plan.output.output_dir,
         "Source training outputDir",
     )
-    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    .map_err(ApiError::bad_request)?;
     if source_dir.canonicalize().ok().as_ref() != Some(&original_dir) {
         return Err(ApiError::bad_request(
             "The source training output identity is inconsistent.",
@@ -222,7 +224,10 @@ pub(crate) async fn continue_training_job(
             )
             .map_err(training_plan_error_to_api_error)?;
         }
-        let root = sceneworks_worker::iris_checkpoint_root(&original_dir, &plan.output.file_name);
+        let root = sceneworks_core::iris_training::iris_checkpoint_root(
+            &original_dir,
+            &plan.output.file_name,
+        );
         let terminal = root.join(format!(
             "step_{:08}",
             completed_steps / plan.config.gradient_accumulation.max(1)
@@ -314,7 +319,7 @@ pub(crate) async fn continue_training_job(
         let destination = output_dir.clone();
         let file_name = plan.output.file_name.clone();
         tokio::task::spawn_blocking(move || {
-            sceneworks_worker::fork_completed_training_checkpoint(
+            sceneworks_core::training_continuation::fork_completed_training_checkpoint(
                 &source_dir,
                 &destination,
                 &file_name,

@@ -336,7 +336,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         adapters: adapters.clone(),
     };
     let tier = candle_resolved_tier_key(request, &kolors_base, false);
-    let contract = runtime_cuda::memory_helpers::kolors::memory_strategy::provider_contract_for_ip(
+    let contract = crate::inference_runtime::cuda::memory_helpers::kolors::memory_strategy::provider_contract_for_ip(
         &contract_paths,
     )
     .map_err(|error| crate::generation_error("Kolors IP memory contract failed", error))?;

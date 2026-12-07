@@ -134,46 +134,14 @@ pub(crate) async fn overlay_derived_tokenizer(
 /// dir whose borrowed vae/text-encoder/tokenizer are absolute symlinks (so they survive the
 /// worker's temp→final atomic rename). Runs MLX on macOS; the candle (Windows/CUDA) lane runs the
 /// byte-equivalent candle twin (sc-7459) so `flux2_klein_9b_true_v2` installs + converts off-Mac too.
-#[cfg(target_os = "macos")]
 fn convert_flux2_klein_diffusers(
     source_file: &Path,
     base_dir: &Path,
     out_dir: &Path,
 ) -> Result<(), String> {
-    // CARVE-OUT(epic 3720): backend-specific weight converter; not a registry contract.
-    runtime_macos::converters::flux2::convert_and_assemble(source_file, base_dir, out_dir)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
-/// Candle (Windows/CUDA) twin of the macOS converter (sc-7459): the same single-file → diffusers key
-/// remap (fused-qkv split + the `norm_out` scale/shift swap), implemented on candle CPU tensors, so the
-/// `flux2_klein_9b_true_v2` weight variant has a real install-time convert lane on the candle worker
-/// (the borrowed components are hardlinked, not symlinked — Windows symlinks fail to read; see the
-/// crate's `convert` module). Reached only on the `backend-candle` build.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn convert_flux2_klein_diffusers(
-    source_file: &Path,
-    base_dir: &Path,
-    out_dir: &Path,
-) -> Result<(), String> {
-    // CARVE-OUT(epic 3720 / sc-7459): backend-specific weight converter; not a registry contract.
-    runtime_cuda::converters::flux2::convert_and_assemble(source_file, base_dir, out_dir)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(not(native_lane))]
-fn convert_flux2_klein_diffusers(
-    _source_file: &Path,
-    _base_dir: &Path,
-    _out_dir: &Path,
-) -> Result<(), String> {
-    Err(
-        "FLUX.2-klein conversion requires the candle backend (Windows/CUDA, --features \
-         backend-candle) or macOS (mlx-gen-flux2)."
-            .to_owned(),
-    )
+    // CARVE-OUT(epic 3720 / sc-7459): backend-specific weight converter; routed through the single
+    // platform boundary (`inference_runtime`).
+    crate::inference_runtime::convert_flux2_klein_diffusers(source_file, base_dir, out_dir)
 }
 
 /// The base directory a FLUX.2-klein convert borrows its VAE / text-encoder / tokenizer from (sc-14978).
@@ -230,7 +198,10 @@ fn selected_ltx_converter_upscaler_dir(
         return Err("selected LTX spatial upscaler is unavailable".to_owned());
     }
     if upscaler_file.file_name() == default_name.file_name() {
-        Ok((selected.parent().unwrap_or(upscaler_dir).to_path_buf(), None))
+        Ok((
+            selected.parent().unwrap_or(upscaler_dir).to_path_buf(),
+            None,
+        ))
     } else {
         // mlx-gen-ltx reads the spatial upscaler by its canonical basename. The admitted
         // repository filename may be nested or renamed, so expose only that selected file
@@ -260,8 +231,8 @@ fn convert_ltx_native(
     let (converter_dir, _alias) =
         selected_ltx_converter_upscaler_dir(upscaler_dir, upscaler_file, out_dir)?;
     // CARVE-OUT(epic 3720): backend-specific weight converter; not a registry contract.
-    let opts = runtime_macos::converters::ltx::LtxConvertOpts::audio_quant(bits);
-    runtime_macos::converters::ltx::convert_and_assemble(
+    let opts = crate::inference_runtime::mlx::converters::ltx::LtxConvertOpts::audio_quant(bits);
+    crate::inference_runtime::mlx::converters::ltx::convert_and_assemble(
         source_file,
         Some(&converter_dir),
         out_dir,
@@ -303,14 +274,14 @@ fn convert_flux2_dev_prequant(
 ) -> Result<(), String> {
     // CARVE-OUT(epic 3720): backend-specific weight converter; not a registry contract.
     std::fs::create_dir_all(out_dir).map_err(|error| error.to_string())?;
-    runtime_macos::converters::flux2::quantize_flux2_dit(
+    crate::inference_runtime::mlx::converters::flux2::quantize_flux2_dit(
         &source_dir.join("transformer"),
         &out_dir.join("transformer"),
         bits,
         group_size,
     )
     .map_err(|error| format!("quantize FLUX.2-dev transformer: {error}"))?;
-    runtime_macos::converters::flux2::quantize_flux2_text_encoder_dir(
+    crate::inference_runtime::mlx::converters::flux2::quantize_flux2_text_encoder_dir(
         &source_dir.join("text_encoder"),
         &out_dir.join("text_encoder"),
         bits,
@@ -366,9 +337,9 @@ fn convert_sd3_prequant(
     // CARVE-OUT(epic 3720): backend-specific weight converter; not a registry contract.
     let arch = match variant {
         Sd3Variant::Large | Sd3Variant::LargeTurbo => {
-            runtime_macos::converters::sd3::Sd3Arch::large()
+            crate::inference_runtime::mlx::converters::sd3::Sd3Arch::large()
         }
-        Sd3Variant::Medium => runtime_macos::converters::sd3::Sd3Arch::medium(),
+        Sd3Variant::Medium => crate::inference_runtime::mlx::converters::sd3::Sd3Arch::medium(),
     };
     std::fs::create_dir_all(out_dir).map_err(|error| error.to_string())?;
     let src_transformer = source_dir.join("transformer");
@@ -381,7 +352,7 @@ fn convert_sd3_prequant(
         );
     }
     // Quantize the MMDiT transformer/ on disk (validates the arch first, writes a packed dir).
-    runtime_macos::converters::sd3::quantize_sd3_dir(
+    crate::inference_runtime::mlx::converters::sd3::quantize_sd3_dir(
         &arch,
         &src_transformer,
         &out_dir.join("transformer"),
@@ -517,7 +488,7 @@ fn convert_anima_prequant(
             }
             // Packed: quantize ONLY the Cosmos DiT (the bundled conditioner stays dense) via the
             // crate's install-time quantizer — the single source of the quant policy (sc-10580).
-            Some(bits) => runtime_macos::converters::anima::quantize_anima_dit(
+            Some(bits) => crate::inference_runtime::mlx::converters::anima::quantize_anima_dit(
                 dit_source, &dit_dst, bits, group_size,
             )
             .map_err(|error| format!("quantize Anima DiT: {error}"))?,
@@ -1063,7 +1034,10 @@ mod portable_conversion_source_tests {
             &output,
         )
         .unwrap();
-        assert_eq!(std::fs::read(nested_dir.join(LTX_SPATIAL_UPSCALER_FILE)).unwrap(), b"nested");
+        assert_eq!(
+            std::fs::read(nested_dir.join(LTX_SPATIAL_UPSCALER_FILE)).unwrap(),
+            b"nested"
+        );
         assert_ne!(nested_dir, snapshot);
     }
 
@@ -1121,14 +1095,16 @@ mod portable_conversion_source_tests {
         let snapshot = tempfile::tempdir().unwrap();
         let borrowed = snapshot.path().join("borrowed");
         let bound = serde_json::json!({"advanced":{"__portableFrozenSources":true,"__portableAuxPaths":{"flux2_convert_base":borrowed}}});
-        let bound = sceneworks_core::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(bound.as_object().unwrap()).unwrap();
+        let bound =
+            sceneworks_core::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(
+                bound.as_object().unwrap(),
+            )
+            .unwrap();
         assert_eq!(
-            bound_convert_aux_source(&bound, "flux2_convert_base")
-                .unwrap(),
+            bound_convert_aux_source(&bound, "flux2_convert_base").unwrap(),
             Some(borrowed)
         );
-        assert!(bound_convert_aux_source(&bound, "ltx_convert_upscaler")
-            .is_err());
+        assert!(bound_convert_aux_source(&bound, "ltx_convert_upscaler").is_err());
     }
 
     #[test]
@@ -1288,14 +1264,22 @@ pub(crate) async fn run_model_convert_job(
     // in its manifest `mlx.converter` (flux2_klein_diffusers / ltx_video / flux2_dev_quant / the SD3.5
     // quant variants); there is NO Python fallback — the `mlx_video.convert_wan` subprocess was retired
     // at this cutover. `resolve_convert_plan` reads the discriminator + source repo from the payload.
-    let plan =
-        match resolve_convert_plan(api, settings, job, &checkpoint_dir, quantize_bits, portable_aux).await? {
-            Ok(plan) => plan,
-            Err(ConvertPlanError { message, detail }) => {
-                fail_job(api, &job.id, message, Some(detail)).await?;
-                return Ok(());
-            }
-        };
+    let plan = match resolve_convert_plan(
+        api,
+        settings,
+        job,
+        &checkpoint_dir,
+        quantize_bits,
+        portable_aux,
+    )
+    .await?
+    {
+        Ok(plan) => plan,
+        Err(ConvertPlanError { message, detail }) => {
+            fail_job(api, &job.id, message, Some(detail)).await?;
+            return Ok(());
+        }
+    };
 
     // SW-7423 (MMA-7 / D9 a): route model conversion through AdmissionPipeline on host memory
     // (zero new refusals: warns below host-RAM minimum and continues).
@@ -1375,9 +1359,10 @@ pub(crate) async fn run_model_convert_job(
         } => {
             let backend = backend.clone();
             crate::load_progress::spawn_blocking(move || {
-                convert_ltx_native(&source_file, &upscaler_dir, &upscaler_file, &temp, bits).map_err(|detail| {
-                    WorkerError::Engine(format!("{backend} conversion failed. {detail}"))
-                })
+                convert_ltx_native(&source_file, &upscaler_dir, &upscaler_file, &temp, bits)
+                    .map_err(|detail| {
+                        WorkerError::Engine(format!("{backend} conversion failed. {detail}"))
+                    })
             })
         }
         ConvertPlan::Flux2Dev {

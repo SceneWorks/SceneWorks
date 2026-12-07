@@ -4,6 +4,7 @@
 //! value and exposes the narrow loading/introspection seams used by the worker. The non-native
 //! desktop build deliberately gets empty registries instead of linking a tensor backend.
 
+#[cfg(native_lane)]
 use std::sync::OnceLock;
 
 // Used only by the macOS-gated `textllms()` introspection seam below.
@@ -15,12 +16,28 @@ use gen_core::{AudioTransform, Generator, LoadSpec, ProviderRegistry, VoiceEmbed
 use gen_core::{Captioner, ImageEmbedder, ModelRegistration, TextEmbedder, Trainer};
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) mod cuda;
+#[cfg(target_os = "macos")]
+pub(crate) mod mlx;
+#[cfg(not(native_lane))]
+mod none;
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda as platform_runtime;
 #[cfg(target_os = "macos")]
 use runtime_macos as platform_runtime;
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use cuda as active_backend;
+#[cfg(target_os = "macos")]
+use mlx as active_backend;
+
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) use active_backend::test_support;
 #[cfg(native_lane)]
-pub(crate) use platform_runtime::audio_providers;
+pub(crate) use active_backend::{
+    audio_providers, converters, cv, memory_helpers, utilities, KreaTokenizer, MediaImage,
+};
 
 #[cfg(native_lane)]
 fn catalog() -> &'static platform_runtime::RuntimeCatalog {
@@ -81,12 +98,7 @@ pub(crate) fn media() -> &'static ProviderRegistry {
 
     #[cfg(not(native_lane))]
     {
-        static EMPTY: OnceLock<ProviderRegistry> = OnceLock::new();
-        EMPTY.get_or_init(|| {
-            gen_core::ProviderRegistryBuilder::new()
-                .build()
-                .expect("an empty media registry is valid")
-        })
+        none::empty_media()
     }
 }
 
@@ -101,7 +113,7 @@ pub(crate) fn memory_contract_surface_registry() -> gen_core::Result<ProviderReg
 
     #[cfg(not(native_lane))]
     {
-        gen_core::ProviderRegistryBuilder::new().build()
+        none::empty_memory_contract_surface_registry()
     }
 }
 
@@ -277,12 +289,7 @@ pub(crate) fn text() -> &'static TextLlmRegistry {
 
     #[cfg(not(native_lane))]
     {
-        static EMPTY: OnceLock<TextLlmRegistry> = OnceLock::new();
-        EMPTY.get_or_init(|| {
-            gen_core::core_llm::TextLlmRegistryBuilder::new()
-                .build()
-                .expect("an empty text registry is valid")
-        })
+        none::empty_text()
     }
 }
 
@@ -632,6 +639,209 @@ pub(crate) fn load_for_model_with(
     let _load_cancel = gen_core::core_llm::install_load_cancel(spec.cancel.clone());
     spec.verify_source_pins()?;
     text().load_for_model_with(spec, requirements)
+}
+
+// ---------------------------------------------------------------------------
+// Consolidated single-boundary platform facades (`SW-7064` / `LANE-5`)
+// ---------------------------------------------------------------------------
+
+/// Release the active backend's freed-buffer cache in production builds when device cleanup is
+/// permitted. No-op under `cfg(test)` and on builds without a native tensor backend.
+pub(crate) fn clear_backend_cache_for_production() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    if crate::owner_device_cleanup_allowed() {
+        mlx::clear_cache();
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+    {
+        cuda::release_cuda_backend_cache_after_evict();
+    }
+}
+
+/// Reset the backend's process-global peak-memory high-water mark at job start (macOS/MLX
+/// production only). No-op under `cfg(test)` and on non-MLX builds.
+pub(crate) fn reset_backend_peak_memory_for_production() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    mlx::reset_peak_memory();
+}
+
+/// Read the backend's process-global peak-memory high-water mark in bytes (macOS/MLX production
+/// only). Returns `None` under `cfg(test)` and on non-MLX builds.
+pub(crate) fn backend_peak_memory_bytes_for_production() -> Option<u64> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        Some(mlx::peak_memory_bytes())
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        None
+    }
+}
+
+#[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+struct NoopDropGuard;
+
+#[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+impl Drop for NoopDropGuard {
+    fn drop(&mut self) {}
+}
+
+/// Install the per-thread runtime quantization-cache context on Candle/CUDA builds; no-op
+/// elsewhere.
+pub(crate) fn install_quantization_cache_context() -> impl Drop {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        cuda::install_quantization_cache_context()
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        NoopDropGuard
+    }
+}
+
+/// Host native-execution codec capability rendered from the startup CUDA compute-cap probe
+/// (Candle/CUDA) or dense-only elsewhere.
+pub(crate) fn host_native_execution_capability(
+    compute_cap: Option<f32>,
+) -> sceneworks_core::checkpoint_weight_facts::NativeExecutionCapabilityFact {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        cuda::host_native_execution_capability(compute_cap)
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        let _ = compute_cap;
+        sceneworks_core::checkpoint_weight_facts::NativeExecutionCapabilityFact::dense_only()
+    }
+}
+
+/// Sorted bespoke memory-route waivers exported by the active runtime bundle (Candle/CUDA) or
+/// empty elsewhere.
+pub(crate) fn bespoke_memory_route_waivers(
+) -> Vec<crate::engine_capability_facts::BespokeMemoryRouteWaiverFact> {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        cuda::bespoke_memory_route_waivers()
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        Vec::new()
+    }
+}
+
+/// Prefix-KV-cache demand bytes for Qwen-Image 2.1 on the active native runtime, or `None` on
+/// builds without a linked tensor backend.
+pub(crate) fn qwen_image_2_1_prefix_kv_cache_demand_bytes(
+    tier_quant: Option<gen_core::Quant>,
+    width: u32,
+    height: u32,
+    reference_count: u32,
+    negative_branch: bool,
+) -> Option<u64> {
+    #[cfg(native_lane)]
+    {
+        active_backend::qwen_image_2_1_prefix_kv_cache_demand_bytes(
+            tier_quant,
+            width,
+            height,
+            reference_count,
+            negative_branch,
+        )
+    }
+    #[cfg(not(native_lane))]
+    {
+        let _ = (tier_quant, width, height, reference_count, negative_branch);
+        None
+    }
+}
+
+/// Request transient budget bytes for Qwen-Image 2.1 on macOS/MLX, or `None` elsewhere.
+pub(crate) fn qwen_image_2_1_request_transient_budget_bytes(
+    tier_quant: Option<gen_core::Quant>,
+    width: u32,
+    height: u32,
+    reference_count: u32,
+    negative_branch: bool,
+    forced_tile_edge: Option<u32>,
+) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        mlx::qwen_image_2_1_request_transient_budget_bytes(
+            tier_quant,
+            width,
+            height,
+            reference_count,
+            negative_branch,
+            forced_tile_edge,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (
+            tier_quant,
+            width,
+            height,
+            reference_count,
+            negative_branch,
+            forced_tile_edge,
+        );
+        None
+    }
+}
+
+/// Convert a single-file FLUX.2-klein checkpoint into a diffusers snapshot on the active native
+/// runtime.
+pub(crate) fn convert_flux2_klein_diffusers(
+    source_file: &std::path::Path,
+    base_dir: &std::path::Path,
+    out_dir: &std::path::Path,
+) -> Result<(), String> {
+    #[cfg(native_lane)]
+    {
+        active_backend::convert_flux2_klein_diffusers(source_file, base_dir, out_dir)
+    }
+    #[cfg(not(native_lane))]
+    {
+        none::convert_flux2_klein_diffusers(source_file, base_dir, out_dir)
+    }
+}
+
+#[cfg(native_lane)]
+pub(crate) fn minimax_h3_vae_tile() -> (u64, u64) {
+    active_backend::minimax_h3_vae_tile()
+}
+
+#[cfg(native_lane)]
+pub(crate) fn validate_ltx25_training_request(
+    engine_id: &str,
+    request: &gen_core::TrainingRequest,
+) -> crate::WorkerResult<()> {
+    active_backend::validate_ltx25_training_request(engine_id, request)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn normalize_training_cfg(value: &str) -> String {
+    active_backend::normalize_training_cfg(value)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn validate_new_family_training_request(
+    label: &str,
+    normalized: &gen_core::TrainingRequest,
+) -> crate::WorkerResult<()> {
+    active_backend::validate_new_family_training_request(label, normalized)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn load_krea_tokenizer(root: &std::path::Path) -> Result<KreaTokenizer, String> {
+    active_backend::load_krea_tokenizer(root)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn load_iris_depth_estimator(
+    spec: &LoadSpec,
+) -> gen_core::Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>> {
+    active_backend::load_iris_depth_estimator(spec)
 }
 
 /// Every plan row on `lane` must resolve through the shipped registry to a weights-free provider

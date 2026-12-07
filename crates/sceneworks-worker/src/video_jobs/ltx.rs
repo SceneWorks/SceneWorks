@@ -258,7 +258,14 @@ pub(super) fn ltx_available(request: &VideoRequest, settings: &Settings) -> bool
 /// `notapalindrome/ltx23-mlx-av-q4` + `mlx-community/gemma-3-12b-it-bf16` mirrors). One repo with
 /// the LTX `q4/` (default) + `q8/` (opt-in) checkpoint subdirs — each the full audio+I2V component
 /// set — plus the bundled `gemma/` text encoder the engine reads via `$LTX_GEMMA_DIR`.
-pub(super) const LTX_BUNDLE_REPO: &str = "SceneWorks/ltx-2.3-mlx";
+///
+/// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up; bumped in sc-13870
+/// and sc-18853 for dense `bf16/`). Re-exported from `sceneworks_core::text_encoder_selection` so
+/// API and worker share one owner.
+#[cfg(native_lane)]
+pub(super) use sceneworks_core::text_encoder_selection::{
+    bundled_ltx_gemma_dir, LTX_BUNDLE_REPO, LTX_BUNDLE_REVISION,
+};
 /// The LTX-2.5 rehost contains shared Gemma-4/enhancer components plus nested
 /// `distilled/{q4,q8,bf16}` and `dev/{q4,q8,bf16}` packed transformer roots.
 /// A publishing revision and measured byte receipts are deliberately owned by
@@ -270,17 +277,6 @@ pub(super) const LTX25_BUNDLE_REPO: &str = "SceneWorks/ltx-2.5-mlx";
 /// can never replace the published artifact at runtime.
 #[cfg(native_lane)]
 pub(super) const LTX25_BUNDLE_REVISION: &str = "081658ce6886cacba20817ce0359bbefef706ff2";
-/// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up). The bundle repo is a
-/// hard-coded const (no manifest/payload override reaches the on-demand `q8/*` + `bf16/*` fetches), so
-/// pulling the mutable `main` branch would let an upstream re-push silently swap a checkpoint we load.
-/// Pin the exact commit for defense-in-depth (mirrors the SeedVR2/Real-ESRGAN pins, sc-8879/sc-9682).
-/// The native downloader still verifies each file's own hash on download. Bumped in sc-13870 to the
-/// packed-q4 + Gemma revision validated by the candle training and inference round-trip.
-///
-/// Bumped again in sc-18853 to the direct-child revision that adds the dense `bf16/` tier. The old
-/// pin predates that directory, so its `bf16/*` fetch resolved no files. The newer revision changes
-/// no q4/q8/gemma paths and must stay aligned with every `ltx_2_3` manifest download row.
-pub(super) const LTX_BUNDLE_REVISION: &str = "01df27d308466533aa09d251e3aebdcc627d07eb";
 
 /// The only older LTX bundle snapshot whose contents are allowed to complement the current pin.
 /// [`LTX_BUNDLE_REVISION`] is a proven strict superset of this direct parent: its only additions are
@@ -341,6 +337,7 @@ pub(super) fn ltx25_dir_is_complete(dir: &Path) -> bool {
 /// this same core predicate, so it cannot admit a snapshot the worker rejects. Used so runtime option
 /// discovery and eros provisioning never accept filename-only placeholders, path escapes, or
 /// half-downloaded snapshots.
+#[cfg(native_lane)]
 pub(super) fn ltx_gemma_dir_is_complete(dir: &Path) -> bool {
     sceneworks_core::safetensors::gemma_text_encoder_dir_is_complete(dir)
 }
@@ -586,40 +583,6 @@ pub(super) fn portable_ltx_gemma_dir() -> WorkerResult<PathBuf> {
         })
 }
 
-/// The complete Gemma-3 text encoder managed with a resolved LTX dir, if present (sc-5608).
-///
-/// Normally the SceneWorks bundle ships it beside the selected `q4/`/`q8/` checkpoint dir as
-/// `<snapshot>/gemma`. Hugging Face can retain different filtered downloads in different snapshot
-/// revisions, though: a tier may resolve from `snapshots/<tier-rev>/q8` while the co-requisite lives
-/// at `snapshots/<gemma-rev>/gemma`. After checking the selected snapshot, scan sibling revisions so
-/// that valid managed layout still resolves one `LoadSpec::text_encoder` (sc-14377). A local/legacy
-/// conversion is not under a `snapshots/` directory and therefore keeps the old sibling-only
-/// behavior.
-pub(super) fn bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf> {
-    let selected_snapshot = model_dir.parent()?;
-    let gemma = selected_snapshot.join("gemma");
-    if ltx_gemma_dir_is_complete(&gemma) {
-        return Some(gemma);
-    }
-
-    let snapshots = selected_snapshot.parent()?;
-    if snapshots.file_name().and_then(|name| name.to_str()) != Some("snapshots") {
-        return None;
-    }
-
-    let mut revisions: Vec<PathBuf> = std::fs::read_dir(snapshots)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && path != selected_snapshot)
-        .collect();
-    revisions.sort();
-    revisions
-        .into_iter()
-        .map(|snapshot| snapshot.join("gemma"))
-        .find(|candidate| ltx_gemma_dir_is_complete(candidate))
-}
-
 /// The operator `$LTX_GEMMA_DIR` override as an existence-checked gemma snapshot path (pure over the
 /// raw env value so it is unit-testable without mutating the process-global env). As of sc-13664 the MLX
 /// LTX provider no longer reads this env itself — `LoadSpec::text_encoder` is the ONLY (now required) TE
@@ -655,17 +618,7 @@ pub(crate) fn resolve_bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf>
     ltx_gemma_env_override().or_else(|| bundled_ltx_gemma_dir(model_dir))
 }
 
-/// The catalog Gemma co-requisite installed alongside the platform-specific LTX-2.3 DiT.
-/// Prefer the current complete pin and retain the compatible split-revision cache layout.
-pub fn ltx_catalog_gemma_dir(data_dir: &Path) -> Option<PathBuf> {
-    let snapshot = crate::model_jobs::huggingface_pinned_snapshot_dir(
-        data_dir,
-        LTX_BUNDLE_REPO,
-        LTX_BUNDLE_REVISION,
-    )
-    .or_else(|| huggingface_snapshot_dir(data_dir, LTX_BUNDLE_REPO))?;
-    bundled_ltx_gemma_dir(&snapshot.join("gemma"))
-}
+pub use sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir;
 
 /// The local and portable training paths share the same encoder lookup. Existing plans can still
 /// use their original bundled sibling, while a Candle twin has its encoder in a separate repo.
@@ -711,91 +664,15 @@ pub(super) fn resolve_ltx_eros_gemma_dir(settings: &Settings, model_dir: &Path) 
     )
 }
 
-/// The amoral 4-bit Gemma prompt-enhancer snapshot the OPT-IN `useUncensoredEnhancer` path loads
-/// (sc-2845; the reference `--use-uncensored-enhancer`). A standalone mlx_lm checkpoint, distinct from
-/// the always-on Gemma TE. Not a first-class SceneWorks download (it is an uncataloged power-user
-/// opt-in — a manifest catalog entry with a pinned revision + license posture is a product decision,
-/// tracked separately); the worker resolves it only if the operator has staged it.
+#[cfg(all(test, target_os = "macos"))]
+pub use sceneworks_core::text_encoder_selection::ltx_text_encoder_options;
 #[cfg(target_os = "macos")]
-const LTX_UNCENSORED_GEMMA_REPO: &str = "TheCluster/amoral-gemma-3-12B-v2-mlx-4bit";
-
-/// Stable request selector for the shipped Gemma text-encoder backbone. The field is omitted by the
-/// web client for this default, so old jobs and recipes retain identical behavior.
-#[cfg(target_os = "macos")]
-pub const DEFAULT_TEXT_ENCODER_ID: &str = "default";
-/// Stable request selector for LTX's operator-staged, alternate prompt-enhancement Gemma.
-#[cfg(target_os = "macos")]
-pub const AMORAL_TEXT_ENCODER_ID: &str = "ltx_amoral_gemma_3_12b";
-
-/// A selectable prompt text encoder surfaced by the model catalog. This is capability metadata only:
-/// it contains no repo, revision, files, or download action, so operator-staged models remain outside
-/// SceneWorks' distribution catalog.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TextEncoderOption {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub is_default: bool,
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn ltx_text_encoder_options(alternate_staged: bool) -> Vec<TextEncoderOption> {
-    let mut options = vec![TextEncoderOption {
-        id: DEFAULT_TEXT_ENCODER_ID.to_owned(),
-        label: "Shipped Gemma 3 12B (default)".to_owned(),
-        description: "Uses the Gemma text encoder installed with LTX.".to_owned(),
-        is_default: true,
-    }];
-    if alternate_staged {
-        options.push(TextEncoderOption {
-            id: AMORAL_TEXT_ENCODER_ID.to_owned(),
-            label: "Amoral Gemma 3 12B (operator staged)".to_owned(),
-            description:
-                "Uses the complete alternate Gemma snapshot already staged by the operator."
-                    .to_owned(),
-            is_default: false,
-        });
-    }
-    options
-}
-
-/// Enumerate the complete text encoders this runtime can offer for a model adapter. The UI consumes
-/// this generic list instead of hard-coding LTX ids. LTX is currently the only provider with a
-/// swappable encoder, and that provider is MLX-only; future adapters can extend this registry without
-/// changing Video Studio.
-pub fn text_encoder_options_for_adapter(adapter: &str, data_dir: &Path) -> Vec<TextEncoderOption> {
-    #[cfg(target_os = "macos")]
-    {
-        if adapter == "ltx_video" {
-            return ltx_text_encoder_options(
-                resolve_ltx_uncensored_enhancer_dir(data_dir).is_some(),
-            );
-        }
-    }
-    let _ = (adapter, data_dir);
-    Vec::new()
-}
-
-/// Resolve the optional amoral 4-bit Gemma **enhancer** snapshot for a `useUncensoredEnhancer` LTX job
-/// (sc-2845), to be staged in `LoadSpec::components["uncensored_enhancer"]`. Mirrors the resolution the
-/// MLX LTX provider deleted at sc-13664 (moved into the worker): an operator `$LTX_UNCENSORED_GEMMA_DIR`
-/// override (existence-checked) wins, else the HF-cache snapshot for [`LTX_UNCENSORED_GEMMA_REPO`] if
-/// already on disk. `None` when neither resolves — the opt-in enhancer then surfaces the provider's
-/// actionable "provision the amoral snapshot" error rather than silently degrading. Reuses
-/// [`ltx_gemma_dir_is_complete`] (an mlx_lm gemma snapshot is `config.json` + shards, same shape as the
-/// TE), so a partial/half-downloaded dir never wins.
-#[cfg(target_os = "macos")]
-pub(crate) fn resolve_ltx_uncensored_enhancer_dir(data_dir: &Path) -> Option<PathBuf> {
-    if let Some(raw) = std::env::var_os("LTX_UNCENSORED_GEMMA_DIR") {
-        let dir = PathBuf::from(raw);
-        if ltx_gemma_dir_is_complete(&dir) {
-            return Some(dir);
-        }
-    }
-    let snapshot = huggingface_snapshot_dir(data_dir, LTX_UNCENSORED_GEMMA_REPO)?;
-    ltx_gemma_dir_is_complete(&snapshot).then_some(snapshot)
-}
+pub use sceneworks_core::text_encoder_selection::{
+    resolve_ltx_uncensored_enhancer_dir, AMORAL_TEXT_ENCODER_ID, DEFAULT_TEXT_ENCODER_ID,
+};
+pub use sceneworks_core::text_encoder_selection::{
+    text_encoder_options_for_adapter, TextEncoderOption,
+};
 
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

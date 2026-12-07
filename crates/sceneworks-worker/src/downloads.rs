@@ -2604,6 +2604,24 @@ pub(crate) fn build_source_url_client(
     )
 }
 
+pub(crate) use sceneworks_core::public_source_fetch::PublicSourceUrlFetchOptions;
+
+fn map_public_source_fetch_error(
+    error: sceneworks_core::public_source_fetch::PublicSourceFetchError,
+) -> WorkerError {
+    match error {
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Invalid(detail) => {
+            WorkerError::InvalidPayload(detail)
+        }
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Http(detail) => {
+            WorkerError::Http(detail)
+        }
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Io(error) => {
+            WorkerError::Io(error)
+        }
+    }
+}
+
 /// Fetch one untrusted, public image URL from a metadata dataset into memory.
 ///
 /// LAION rows are third-party input, so this path intentionally ignores the
@@ -2614,159 +2632,39 @@ pub(crate) async fn fetch_public_source_url_bytes(
     source_url: &str,
     max_bytes: usize,
 ) -> WorkerResult<Vec<u8>> {
-    fetch_public_source_url_bytes_with_options(
-        source_url,
-        &PublicSourceUrlFetchOptions {
-            max_bytes,
-            ..PublicSourceUrlFetchOptions::default()
-        },
-    )
-    .await
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PublicSourceUrlFetchOptions {
-    pub max_bytes: usize,
-    pub connect_timeout: Duration,
-    pub read_timeout: Duration,
-    /// Total timeout for each redirect hop, including its response body.
-    pub hop_timeout: Duration,
-}
-
-impl Default for PublicSourceUrlFetchOptions {
-    fn default() -> Self {
-        Self {
-            max_bytes: 32 * 1024 * 1024,
-            connect_timeout: HTTP_CONNECT_TIMEOUT,
-            read_timeout: HTTP_READ_TIMEOUT,
-            hop_timeout: Duration::from_secs(90),
-        }
-    }
+    sceneworks_core::public_source_fetch::fetch_public_source_url_bytes(source_url, max_bytes)
+        .await
+        .map_err(map_public_source_fetch_error)
 }
 
 pub(crate) async fn fetch_public_source_url_bytes_with_options(
     source_url: &str,
     options: &PublicSourceUrlFetchOptions,
 ) -> WorkerResult<Vec<u8>> {
-    if options.max_bytes == 0
-        || options.connect_timeout.is_zero()
-        || options.read_timeout.is_zero()
-        || options.hop_timeout.is_zero()
-    {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image fetch limits and timeouts must be positive".to_owned(),
-        ));
-    }
-    let mut current = parse_public_dataset_url(source_url)?;
-    let mut client = bounded_public_source_url_client(&current, options).await?;
-    for _ in 0..=MAX_SOURCE_URL_REDIRECTS {
-        let response = client
-            .get(current.clone())
-            .timeout(options.hop_timeout)
-            .send()
-            .await
-            .map_err(|error| redact_reqwest_source_url_error("dataset image GET failed", error))?;
-        if response.status().is_redirection() {
-            let location = response
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| {
-                    WorkerError::InvalidPayload(
-                        "dataset image redirect was missing a Location header".to_owned(),
-                    )
-                })?;
-            let next = current.join(location).map_err(|_| {
-                WorkerError::InvalidPayload("dataset image redirect target was invalid".to_owned())
-            })?;
-            current = parse_public_dataset_url(next.as_str())?;
-            client = bounded_public_source_url_client(&current, options).await?;
-            continue;
-        }
-        let mut response = response
-            .error_for_status()
-            .map_err(|error| redact_reqwest_source_url_error("dataset image GET failed", error))?;
-        return read_bounded_public_source_response(&mut response, options.max_bytes).await;
-    }
-    Err(WorkerError::InvalidPayload(
-        "dataset image exceeded the redirect limit".to_owned(),
-    ))
+    sceneworks_core::public_source_fetch::fetch_public_source_url_bytes_with_options(
+        source_url, options,
+    )
+    .await
+    .map_err(map_public_source_fetch_error)
 }
 
-/// Parses an untrusted metadata-dataset image endpoint.
-///
-/// Unlike LoRA downloads, dataset URLs do not need a filesystem-safe final
-/// filename: signed endpoints, percent-encoded object keys, and root/trailing
-/// slash paths are valid. The network safety contract remains identical:
-/// http(s) only, no credentials, a public host at parse time, followed by
-/// public-IP DNS validation and address pinning before every request.
+#[cfg(test)]
 fn parse_public_dataset_url(source_url: &str) -> WorkerResult<reqwest::Url> {
-    let url = reqwest::Url::parse(source_url)
-        .map_err(|_| WorkerError::InvalidPayload("dataset image URL was invalid".to_owned()))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image URL must use http or https".to_owned(),
-        ));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image URL must not contain credentials".to_owned(),
-        ));
-    }
-    validate_lora_url_host(&url).map_err(|_| {
-        WorkerError::InvalidPayload("dataset image URL host is not allowed".to_owned())
-    })?;
-    Ok(url)
+    sceneworks_core::public_source_fetch::parse_public_dataset_url(source_url)
+        .map_err(map_public_source_fetch_error)
 }
 
+#[cfg(test)]
 async fn read_bounded_public_source_response(
     response: &mut reqwest::Response,
     max_bytes: usize,
 ) -> WorkerResult<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(WorkerError::InvalidPayload(format!(
-            "dataset image exceeds the {} limit",
-            format_bytes(max_bytes as u64)
-        )));
-    }
-    let mut bytes = Vec::with_capacity(
-        response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or(0)
-            .min(max_bytes),
-    );
-    while let Some(chunk) = response
-        .chunk()
+    sceneworks_core::public_source_fetch::read_bounded_public_source_response(response, max_bytes)
         .await
-        .map_err(|error| redact_reqwest_source_url_error("dataset image body failed", error))?
-    {
-        if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(WorkerError::InvalidPayload(format!(
-                "dataset image exceeds the {} limit",
-                format_bytes(max_bytes as u64)
-            )));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+        .map_err(map_public_source_fetch_error)
 }
 
-async fn bounded_public_source_url_client(
-    url: &reqwest::Url,
-    options: &PublicSourceUrlFetchOptions,
-) -> WorkerResult<reqwest::Client> {
-    bounded_public_source_url_client_with_resolver(url, options, |host, port| async move {
-        tokio::net::lookup_host((host.as_str(), port))
-            .await
-            .map(|addresses| addresses.collect())
-    })
-    .await
-}
-
+#[cfg(test)]
 async fn bounded_public_source_url_client_with_resolver<F, Fut>(
     url: &reqwest::Url,
     options: &PublicSourceUrlFetchOptions,
@@ -2776,8 +2674,11 @@ where
     F: FnOnce(String, u16) -> Fut,
     Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
 {
-    let addrs = bounded_source_url_addresses(url, options.connect_timeout, resolver).await?;
-    build_public_source_url_client(url, &addrs, options)
+    sceneworks_core::public_source_fetch::bounded_public_source_url_client_with_resolver(
+        url, options, resolver,
+    )
+    .await
+    .map_err(map_public_source_fetch_error)
 }
 
 async fn bounded_source_url_addresses<F, Fut>(
@@ -2789,46 +2690,12 @@ where
     F: FnOnce(String, u16) -> Fut,
     Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
 {
-    tokio::time::timeout(timeout, source_url_addresses(url, resolver))
+    sceneworks_core::public_source_fetch::bounded_source_url_addresses(url, timeout, resolver)
         .await
-        .map_err(|_| WorkerError::InvalidPayload("source URL DNS resolution timed out".into()))?
+        .map_err(map_public_source_fetch_error)
 }
 
-async fn source_url_addresses<F, Fut>(
-    url: &reqwest::Url,
-    resolver: F,
-) -> WorkerResult<Vec<SocketAddr>>
-where
-    F: FnOnce(String, u16) -> Fut,
-    Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
-{
-    let Some(host) = url.host_str() else {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image URL host is not allowed".to_owned(),
-        ));
-    };
-    let port = url.port_or_known_default().unwrap_or(443);
-    let addrs = if let Ok(address) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        validate_public_ip(address)
-            .map_err(|error| WorkerError::InvalidPayload(error.message().to_owned()))?;
-        vec![SocketAddr::new(address, port)]
-    } else {
-        let mut resolved = Vec::new();
-        for address in resolver(host.to_owned(), port).await? {
-            validate_public_ip(address.ip())
-                .map_err(|error| WorkerError::InvalidPayload(error.message().to_owned()))?;
-            resolved.push(address);
-        }
-        if resolved.is_empty() {
-            return Err(WorkerError::InvalidPayload(
-                "dataset image URL host did not resolve".to_owned(),
-            ));
-        }
-        resolved
-    };
-    Ok(addrs)
-}
-
+#[cfg(test)]
 fn build_public_source_url_client(
     url: &reqwest::Url,
     addrs: &[SocketAddr],
@@ -2842,20 +2709,8 @@ fn build_pinned_source_url_client(
     addrs: Option<&[SocketAddr]>,
     options: &PublicSourceUrlFetchOptions,
 ) -> WorkerResult<reqwest::Client> {
-    let host = url.host_str().ok_or_else(|| {
-        WorkerError::InvalidPayload("dataset image URL host is not allowed".to_owned())
-    })?;
-    let mut builder = reqwest::Client::builder()
-        // A system HTTP(S)_PROXY would move DNS and connection control to the
-        // proxy, bypassing the validated/pinned address set below.
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(options.connect_timeout)
-        .read_timeout(options.read_timeout);
-    if let Some(addrs) = addrs {
-        builder = builder.resolve_to_addrs(host, addrs);
-    }
-    Ok(builder.build()?)
+    sceneworks_core::public_source_fetch::build_pinned_source_url_client(url, addrs, options)
+        .map_err(map_public_source_fetch_error)
 }
 
 #[cfg(test)]

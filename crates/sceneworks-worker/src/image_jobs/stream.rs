@@ -459,7 +459,7 @@ pub(super) fn release_gen_cache_between_items() {
     if SUPPRESS_TEST_MLX_CACHE_RELEASE.with(std::cell::Cell::get) {
         return;
     }
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 }
 
 #[cfg(all(test, target_os = "macos"))]

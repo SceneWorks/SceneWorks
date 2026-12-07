@@ -66,6 +66,19 @@ fn onnx_file(factor: u8) -> String {
 
 static UPSCALERS: OnceLock<Mutex<HashMap<(u8, PathBuf), Upscaler>>> = OnceLock::new();
 
+/// Evict all cached Real-ESRGAN ONNX upscaler sessions (`SW-7063` / `LANE-3`).
+/// Returns `true` if at least one resident session was dropped.
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_upscalers() -> bool {
+    let Some(cell) = UPSCALERS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, HashMap::clear);
+    let had = !guard.is_empty();
+    guard.clear();
+    had
+}
+
 fn upscaler_cache_key(factor: u8, onnx_path: &Path) -> (u8, PathBuf) {
     (factor, onnx_path.to_path_buf())
 }
@@ -385,7 +398,7 @@ pub(crate) fn resolve_seedvr2_checkpoint_dir(settings: &Settings) -> WorkerResul
         SEEDVR2_REVISION,
         SEEDVR2_DIT_FILE,
     ) {
-        if let Some(dir) = dit.parent().map(Path::to_path_buf).and_then(&pair_in) {
+        if let Some(dir) = dit.parent().map(Path::to_path_buf).and_then(pair_in) {
             return Ok(Some(dir));
         }
     }
@@ -566,12 +579,10 @@ pub(crate) async fn upscale_image_in_memory(
     }
 }
 
-/// Upscale keepalive: the shared [`crate::run_blocking_with_heartbeat`] (sc-8390) with the upscale's
-/// one extra behavior — the instant a cancel is observed it posts an intermediate `Running`/"Canceling
-/// image upscale." update so the UI acknowledges the cancel while the long diffusion finishes rather
-/// than appearing frozen until it flips terminal. That extra post is now the shared helper's
-/// `on_cancel_acknowledged` hook (sc-8928), so the sc-8390-critical select/heartbeat/teardown loop
-/// lives in exactly ONE place instead of a maintained-in-sync copy.
+/// Upscale keepalive driven through the shared `StreamSupervisor`-backed single-shot adapter
+/// (`SW-7062` / `SW-7063` / `LANE-4`). Preserves the intermediate `"Canceling image upscale."`
+/// acknowledgement on first cancel observation and posts terminal `Canceled` via idempotent
+/// redelivery after the producer joins.
 async fn run_upscale_with_heartbeat<R>(
     api: &ApiClient,
     settings: &Settings,
@@ -582,31 +593,24 @@ async fn run_upscale_with_heartbeat<R>(
 where
     R: Send + 'static,
 {
-    crate::run_blocking_with_heartbeat(
-        api,
-        settings,
-        job_id,
-        Some(cancel),
-        CANCEL_MESSAGE,
+    let config = crate::generation_lane::consumer::SingleShotSupervisionConfig::new(
         "upscale task",
-        Some(|| async move {
-            crate::progress::update_job_cancelling(
-                api,
-                job_id,
-                progress_payload(
-                    JobStatus::Running,
-                    ProgressStage::Running,
-                    0.45,
-                    "Canceling image upscale.",
-                    None,
-                    None,
-                    None,
-                ),
-            )
-            .await
-            .map(|_| ())
-        }),
-        task,
+        CANCEL_MESSAGE,
+        "upscale task produced no output",
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )
+    .with_cancel(cancel)
+    .with_cancelling_progress(progress_payload(
+        JobStatus::Running,
+        ProgressStage::Running,
+        0.45,
+        "Canceling image upscale.",
+        None,
+        None,
+        None,
+    ));
+    crate::generation_lane::consumer::supervise_single_shot_task(
+        api, settings, job_id, config, task,
     )
     .await
 }
@@ -697,6 +701,24 @@ pub(crate) async fn run_image_upscale_job(
             )));
         }
     };
+    let backend = crate::backend_label(&settings.gpu_id);
+    let engine_class = if engine_id == "seedvr2" {
+        crate::generation_lane::modality_resolvers::UpscaleEngineClass::SeedVr2Image
+    } else {
+        crate::generation_lane::modality_resolvers::UpscaleEngineClass::RealEsrgan
+    };
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        engine_id,
+        &crate::generation_lane::modality_resolvers::UpscaleRouteResolutionInput {
+            model_id: engine_id.to_owned(),
+            backend: backend.to_owned(),
+            engine_class,
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenUpscaleRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
     // SeedVR2-only knobs (ignored by Real-ESRGAN): the `--softness` pre-blur (0..1) and a seed for
     // reproducible generative output. Both default to 0 and are read leniently from the payload.
     let softness = payload
@@ -901,6 +923,15 @@ pub(crate) async fn run_image_upscale_job(
         crate::image_jobs::GeneratedPixels::Rgb(rgb) => image::DynamicImage::ImageRgb8(rgb),
         crate::image_jobs::GeneratedPixels::Rgba(rgba) => image::DynamicImage::ImageRgba8(rgba),
     };
+    // SW-7062 (LANE-4 / M11): stage the upscaled PNG privately under
+    // `.staging/attempts/<job_id>/<attempt_id>/` and publish via `StagedAssetAttemptPublisher`.
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
     let result = write_single_child_asset(
         &project_path,
         written,
@@ -911,6 +942,7 @@ pub(crate) async fn run_image_upscale_job(
             adapter: engine_id,
             encode_label: "upscale encode task",
             workflow,
+            stager: Some(&attempt_stager),
         },
         |write| {
             json!({
@@ -949,19 +981,29 @@ pub(crate) async fn run_image_upscale_job(
         },
     )
     .await?;
-
-    update_job(
+    let asset_writes = result
+        .get("assetWrites")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Image upscale complete.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Image upscale complete.".to_owned(),
+        asset_writes,
+        vec![crate::generation_lane::TypedGenerationOutput::Images {
+            count: 1,
+            width: out_w,
+            height: out_h,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -1048,81 +1090,201 @@ pub(crate) async fn restore_with_progress(
         crate::progress::report_memory_warning(api, settings, job_id, &warning).await;
     }
 
-    // Per-tile progress crosses from the transform cache thread to this task through a channel; the
-    // forwarder posts it and is drained BEFORE this returns, so no tile update can land after the
-    // caller's terminal post.
-    let (tile_tx, mut tile_rx) = tokio::sync::mpsc::unbounded_channel::<(u32, u32)>();
-    let forward_api = api.clone();
-    let forward_job = job_id.to_owned();
+    // Per-tile progress streams directly through the shared `StreamSupervisor`-backed consumer
+    // (`SW-7062` / `LANE-4`). Every tile progress reply inspects `snapshot.cancel_requested` so a
+    // user cancel stops the restore before the next tile without a separate detached forwarder task.
+    struct IrisTileSink<'a, F> {
+        api: &'a ApiClient,
+        job_id: &'a str,
+        cancel: CancelFlag,
+        progress_for: F,
+    }
+
+    impl<F> crate::generation_lane::OutputSink for IrisTileSink<'_, F>
+    where
+        F: Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send,
+    {
+        fn on_progress(
+            &mut self,
+            update: crate::generation_lane::ProgressUpdate,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                // `StageProgress` encodes `(current, total)` inside `update.message` as `"current/total"`
+                // when forwarded from `restore_image_using` so `progress_for` builds the exact payload.
+                let payload = if let Some((c, t)) = update
+                    .message
+                    .split_once('/')
+                    .and_then(|(c, t)| Some((c.parse::<u32>().ok()?, t.parse::<u32>().ok()?)))
+                {
+                    (self.progress_for)(c, t)
+                } else {
+                    progress_payload(
+                        update.status,
+                        update.stage,
+                        update.progress,
+                        &update.message,
+                        None,
+                        None,
+                        None,
+                    )
+                };
+                // A failed progress post must not abort the restore; heartbeat owns liveness.
+                if let Ok(snapshot) = update_job(self.api, self.job_id, payload).await {
+                    if snapshot.cancel_requested {
+                        self.cancel.cancel();
+                    }
+                }
+                Ok(())
+            })
+        }
+
+        fn stage_output(
+            &mut self,
+            _input: crate::generation_lane::StagedOutputInput,
+        ) -> crate::generation_lane::BoxFuture<
+            '_,
+            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+        > {
+            Box::pin(async {
+                Err(WorkerError::InvalidPayload(
+                    "Iris restore tile sink does not stage inline outputs".to_owned(),
+                ))
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                let _ = crate::progress::update_job_cancelling(
+                    self.api,
+                    self.job_id,
+                    progress_payload(
+                        JobStatus::Running,
+                        ProgressStage::Running,
+                        0.45,
+                        "Canceling Iris restoration after the current tile.",
+                        None,
+                        None,
+                        None,
+                    ),
+                )
+                .await;
+            })
+        }
+
+        fn on_canceled(
+            &mut self,
+            message: &str,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move {
+                crate::progress::update_job_terminal_with_redelivery(
+                    self.api,
+                    self.job_id,
+                    progress_payload(
+                        JobStatus::Canceled,
+                        ProgressStage::Canceled,
+                        1.0,
+                        &message,
+                        None,
+                        None,
+                        None,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            &[]
+        }
+    }
+
+    let (tile_tx, tile_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(256);
     let cancel = CancelFlag::new();
     let task_cancel = cancel.clone();
-    // Each per-tile post answers with the job snapshot; a user cancel recorded there trips the
-    // engine's flag at once, so the restore stops before the NEXT tile instead of waiting for the
-    // heartbeat's cancel poll (5-15 s — longer than a whole warm restore, which would otherwise
-    // publish an asset the user had canceled).
-    let forward_cancel = cancel.clone();
-    let forwarder = crate::load_progress::spawn(async move {
-        while let Some((current, total)) = tile_rx.recv().await {
-            // A failed progress post must not abort the restore; the heartbeat path owns liveness.
-            if let Ok(snapshot) =
-                update_job(&forward_api, &forward_job, progress_for(current, total)).await
-            {
-                if snapshot.cancel_requested {
-                    forward_cancel.cancel();
-                }
-            }
-        }
-    });
     let observed_cancel = cancel.clone();
-    let outcome = crate::run_blocking_with_heartbeat(
-        api,
-        settings,
-        job_id,
-        Some(cancel),
+    let outcome_slot: std::sync::Arc<Mutex<Option<crate::iris_restore::RestoreOutcome>>> =
+        std::sync::Arc::new(Mutex::new(None));
+    let slot_for_task = outcome_slot.clone();
+    let producer = crate::load_progress::spawn(async move {
+        let result = restore_image_using(
+            loader,
+            export_dir,
+            plan,
+            source,
+            params,
+            task_cancel,
+            move |current, total| {
+                let _ = tile_tx.try_send(
+                    crate::generation_lane::consumer::StreamEvent::StageProgress {
+                        index: 0,
+                        status: JobStatus::Running,
+                        stage: ProgressStage::Running,
+                        progress: 0.3 + 0.6 * f64::from(current) / f64::from(total.max(1)),
+                        message: format!("{current}/{total}"),
+                    },
+                );
+            },
+        )
+        .await?;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(result);
+        Ok(())
+    });
+    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
         IRIS_CANCEL_MESSAGE,
-        "Iris restoration task",
-        Some(|| async move {
-            crate::progress::update_job_cancelling(
-                api,
-                job_id,
-                progress_payload(
-                    JobStatus::Running,
-                    ProgressStage::Running,
-                    0.45,
-                    "Canceling Iris restoration after the current tile.",
-                    None,
-                    None,
-                    None,
-                ),
-            )
-            .await
-            .map(|_| ())
-        }),
-        crate::load_progress::spawn(async move {
-            restore_image_using(
-                loader,
-                export_dir,
-                plan,
-                source,
-                params,
-                task_cancel,
-                move |current, total| {
-                    let _ = tile_tx.send((current, total));
-                },
-            )
-            .await
-        }),
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, job_id);
+    let mut sink = IrisTileSink {
+        api,
+        job_id,
+        cancel: cancel.clone(),
+        progress_for,
+    };
+    let outcome = match crate::generation_lane::consumer::consume_stream_events(
+        config,
+        tile_rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
     )
-    .await;
-    // The tile sender lives in the finished (or abandoned) transform job; once it is dropped the
-    // forwarder drains and exits. Bound the wait so an abandoned job can never hang the worker.
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), forwarder).await;
-    // A cancel the engine's flag recorded after its last checkpoint still means the user canceled:
-    // return no image. A cancel recorded on the job AFTER the last per-tile reply never reaches this
-    // flag (the heartbeat poll has ended too) — each caller re-checks the job right before it writes
-    // its asset, which closes that window.
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            return Err(WorkerError::Canceled(message));
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => outcome_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| {
+                WorkerError::Engine("Iris restoration task produced no output".to_owned())
+            }),
+    };
+    // A cancel recorded by a tile progress reply after the engine's last checkpoint still means
+    // the user canceled: return no image and post terminal Canceled.
     if outcome.is_ok() && observed_cancel.is_cancelled() {
-        crate::progress::mark_job_canceled(api, job_id, IRIS_CANCEL_MESSAGE).await?;
+        crate::progress::update_job_terminal_with_redelivery(
+            api,
+            job_id,
+            progress_payload(
+                JobStatus::Canceled,
+                ProgressStage::Canceled,
+                1.0,
+                IRIS_CANCEL_MESSAGE,
+                None,
+                None,
+                None,
+            ),
+        )
+        .await?;
         return Err(WorkerError::Canceled(IRIS_CANCEL_MESSAGE.to_owned()));
     }
     outcome
@@ -1158,6 +1320,23 @@ pub(crate) async fn run_iris_restore_job_using(
     let params = parse_iris_restore_params(payload).map_err(WorkerError::InvalidPayload)?;
     let trained_model = sceneworks_core::image_restoration::parse_iris_restore_model(payload)
         .map_err(WorkerError::InvalidPayload)?;
+    let planned_model = trained_model
+        .as_deref()
+        .unwrap_or(crate::iris_restore::IRIS_RESTORE_MODEL_ID);
+    let backend = crate::backend_label(&settings.gpu_id);
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        planned_model,
+        &crate::generation_lane::modality_resolvers::UpscaleRouteResolutionInput {
+            model_id: planned_model.to_owned(),
+            backend: backend.to_owned(),
+            engine_class:
+                crate::generation_lane::modality_resolvers::UpscaleEngineClass::IrisRestore,
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenUpscaleRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
     update_job(
         api,
         &job.id,
@@ -1281,8 +1460,15 @@ pub(crate) async fn run_iris_restore_job_using(
     );
     let plan_view = crate::iris_restore::RestorePlanView::from_plan(&plan);
     // A cancel requested after the last per-tile reply is seen by no flag; re-check the job before
-    // publishing so a canceled restore never writes (and then completes with) an asset.
+    // staging so a canceled restore never writes (and then completes with) an asset.
     crate::progress::check_cancel(api, &job.id, IRIS_CANCEL_MESSAGE).await?;
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
     let result = write_single_child_asset(
         &project_path,
         written,
@@ -1293,6 +1479,7 @@ pub(crate) async fn run_iris_restore_job_using(
             adapter: IRIS_RESTORE_ENGINE,
             encode_label: "restoration encode task",
             workflow,
+            stager: Some(&attempt_stager),
         },
         |write| {
             json!({
@@ -1332,19 +1519,29 @@ pub(crate) async fn run_iris_restore_job_using(
         },
     )
     .await?;
-
-    update_job(
+    let asset_writes = result
+        .get("assetWrites")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Iris restoration complete.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        IRIS_CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Iris restoration complete.".to_owned(),
+        asset_writes,
+        vec![crate::generation_lane::TypedGenerationOutput::Images {
+            count: 1,
+            width: out_w,
+            height: out_h,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())

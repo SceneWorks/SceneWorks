@@ -245,8 +245,8 @@ fn dispatch_ast_ignores_comments_strings_nested_matches_and_guarded_arms() {
         BTreeSet::from(["First".into(), "Second".into()])
     );
     let missing = super::UTILITY_DISPATCH.replacen(
-        "JobType::PromptRefine =>",
-        "_removed_prompt_refine =>",
+        "JobType::PromptRefine => run_prompt_refine_job",
+        "_removed_prompt_refine => run_prompt_refine_job",
         1,
     );
     assert_ne!(missing, super::UTILITY_DISPATCH);
@@ -492,6 +492,60 @@ fn cargo_dependency_direction_is_an_executable_graph_rule() {
     .collect();
     let mut manifests = workspace_manifests();
     assert_eq!(internal_edges(&manifests), expected, "internal crate edges changed: reconsider layering explicitly (including dev/build/target dependencies)");
+
+    // SW-7065 / LANE-6: `sceneworks-rust-api -> sceneworks-worker` is strictly an optional
+    // desktop-composition edge gated behind the `worker` feature (default on for desktop sidecars),
+    // with ZERO `[dev-dependencies]` or `[build-dependencies]` edge so `--no-default-features`
+    // resolves cleanly without `sceneworks-worker` or any inference/engine crate.
+    let api_manifest = &manifests
+        .iter()
+        .find(|(name, _)| name == "sceneworks-rust-api")
+        .expect("sceneworks-rust-api manifest")
+        .1;
+    assert_eq!(
+        api_manifest["dependencies"]["sceneworks-worker"]["optional"].as_bool(),
+        Some(true),
+        "SW-7065 / LANE-6: sceneworks-worker must be an optional dependency of sceneworks-rust-api"
+    );
+    assert!(
+        api_manifest
+            .get("dev-dependencies")
+            .and_then(|table| table.get("sceneworks-worker"))
+            .is_none(),
+        "SW-7065 / LANE-6: sceneworks-rust-api dev-dependencies must not depend on sceneworks-worker"
+    );
+    assert!(
+        api_manifest
+            .get("build-dependencies")
+            .and_then(|table| table.get("sceneworks-worker"))
+            .is_none(),
+        "SW-7065 / LANE-6: sceneworks-rust-api build-dependencies must not depend on sceneworks-worker"
+    );
+    let api_features = api_manifest["features"].as_table().expect("api features");
+    assert_eq!(
+        api_features["default"].as_array().unwrap(),
+        &[toml::Value::String("worker".into())],
+        "SW-7065 / M7: default desktop composition enables `worker`"
+    );
+    assert_eq!(
+        api_features["worker"].as_array().unwrap(),
+        &[toml::Value::String("dep:sceneworks-worker".into())],
+        "SW-7065 / LANE-6: `worker` feature activates optional `dep:sceneworks-worker`"
+    );
+    let backend_candle = api_features["backend-candle"].as_array().unwrap();
+    assert!(
+        backend_candle.contains(&toml::Value::String("worker".into()))
+            && backend_candle.contains(&toml::Value::String("sceneworks-worker/backend-candle".into())),
+        "SW-7065 / M7: `backend-candle` must compose `worker` and `sceneworks-worker/backend-candle`"
+    );
+    let worker_test_support = api_features["worker-test-support"].as_array().unwrap();
+    assert!(
+        worker_test_support.contains(&toml::Value::String("worker".into()))
+            && worker_test_support
+                .contains(&toml::Value::String("sceneworks-worker/test-support".into())),
+        "SW-7065 / LANE-6: `worker-test-support` must compose `worker` and `sceneworks-worker/test-support`"
+    );
+
     // Core consumes portable options and backend-neutral gen-core. A renamed, target-specific
     // dependency back to the worker is not: inspect Cargo's package field, not its alias.
     let core = manifests
@@ -1143,10 +1197,13 @@ fn native_stream_helper_and_training_hash_import_follow_their_callers() {
                     !mac && candle,
                     "Candle eligibility unchanged: {context}"
                 );
+                // SW-7065 moved the Flux3 witness (which hashed config bytes) to
+                // `sceneworks_core::training_engine`, so `training_jobs.rs` now uses `Sha256`
+                // strictly in `#[cfg(test)]`.
                 assert_eq!(
                     enabled(&hash_import.attrs, mac, candle, test),
-                    native || test,
-                    "SHA-256 needed by native witness or ordinary tests only: {context}"
+                    test,
+                    "SHA-256 in training_jobs.rs is needed by tests only: {context}"
                 );
                 assert!(
                     enabled(&portable_test.attrs, mac, candle, test),
@@ -3942,5 +3999,873 @@ fn sw7060_lane4_migrated_writers_use_attempt_owned_staging() {
                 "LANE-4 violation: migrated writer {rel} must route outputs through attempt-owned staging ({sym})"
             );
         }
+    }
+}
+
+#[test]
+fn sw7062_lane1_zero_bespoke_select_or_cancel_join_guard_in_video_sensenova_upscale() {
+    let repo_root = root();
+    for (rel, required_supervision_sym) in [
+        (
+            "crates/sceneworks-worker/src/video_jobs/wan.rs",
+            "consume_stream_events",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/minimax_h3.rs",
+            "StreamSupervisor",
+        ),
+        (
+            "crates/sceneworks-worker/src/sensenova_jobs.rs",
+            "consume_stream_events",
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            "consume_stream_events",
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        assert!(
+            !ast_has_select_macro(&src),
+            "SW-7062 / LANE-1 violation: {rel} must not carry a bespoke tokio::select! loop"
+        );
+        assert!(
+            !ast_mentions_ident(&src, "CancelJoinGuard"),
+            "SW-7062 / LANE-1 violation: {rel} must delegate teardown to StreamSupervisor, not CancelJoinGuard"
+        );
+        assert!(
+            ast_mentions_ident(&src, required_supervision_sym),
+            "SW-7062 / LANE-1 violation: {rel} must route supervision through {required_supervision_sym}"
+        );
+    }
+}
+
+#[test]
+fn sw7062_lane2_data_driven_modality_route_resolvers_wired() {
+    let repo_root = root();
+    let resolver_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/generation_lane/modality_resolvers.rs"),
+    )
+    .unwrap();
+    let resolver_file = parse(&resolver_src);
+    for resolver_ty in [
+        "DataDrivenVideoRouteResolver",
+        "DataDrivenSenseNovaRouteResolver",
+        "DataDrivenUpscaleRouteResolver",
+    ] {
+        let has_trait_impl = resolver_file.items.iter().any(|item| match item {
+            Item::Impl(imp) => {
+                let trait_matches = imp.trait_.as_ref().is_some_and(|(_, path, _)| {
+                    path.segments
+                        .last()
+                        .is_some_and(|seg| seg.ident == "RouteResolver")
+                });
+                let self_ty_matches = imp
+                    .self_ty
+                    .to_token_stream()
+                    .to_string()
+                    .contains(resolver_ty);
+                trait_matches && self_ty_matches
+            }
+            _ => false,
+        });
+        assert!(
+            has_trait_impl,
+            "SW-7062 / LANE-2 violation: {resolver_ty} must implement RouteResolver"
+        );
+    }
+
+    for (rel, resolver_ty) in [
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "DataDrivenVideoRouteResolver",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/seedvr2.rs",
+            "DataDrivenVideoRouteResolver",
+        ),
+        (
+            "crates/sceneworks-worker/src/sensenova_jobs.rs",
+            "DataDrivenSenseNovaRouteResolver",
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            "DataDrivenUpscaleRouteResolver",
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        assert!(
+            ast_mentions_ident(&src, resolver_ty) && ast_mentions_ident(&src, "GenerationLane"),
+            "SW-7062 / LANE-2 violation: {rel} must plan through GenerationLane + {resolver_ty}"
+        );
+    }
+}
+
+#[test]
+fn sw7062_lane4_and_pipe16_video_sensenova_upscale_staging_and_terminal_chunk() {
+    let repo_root = root();
+    for (rel, required_symbols) in [
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            &[
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+                "attach_staged_video_paths",
+                "deliver_terminal_chunk",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/seedvr2.rs",
+            &[
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+                "attach_staged_video_paths",
+                "deliver_terminal_chunk",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/wan.rs",
+            &["TerminalChunkCollector", "emit_terminal_chunk"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/sensenova_jobs.rs",
+            &["AttemptOutputStager", "StagedAssetAttemptPublisher"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            &["AttemptOutputStager", "StagedAssetAttemptPublisher"][..],
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        for &sym in required_symbols {
+            assert!(
+                ast_mentions_ident(&src, sym),
+                "SW-7062 / LANE-4 / PIPE-16 violation: {rel} must wire {sym}"
+            );
+        }
+    }
+
+    // Legacy bespoke Seedvr2OutputGuard is deleted in favor of AttemptOutputStager.
+    let seedvr2_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/video_jobs/seedvr2.rs"),
+    )
+    .unwrap();
+    assert!(
+        !ast_mentions_ident(&seedvr2_src, "Seedvr2OutputGuard"),
+        "SW-7062 / LANE-4 violation: Seedvr2OutputGuard must remain deleted from video_jobs/seedvr2.rs"
+    );
+}
+
+#[test]
+fn sw7063_lane3_zero_note_loaded_peak_anywhere_in_worker_src() {
+    // Negative control: AST ident check trips on a real note_loaded_peak call or import.
+    assert!(ast_mentions_ident(
+        "fn bad() { crate::admission::budget::note_loaded_peak(\"0\", 8.0); }",
+        "note_loaded_peak"
+    ));
+    assert!(!ast_mentions_ident(
+        "fn ok() { /* note_loaded_peak */ let _ = \"note_loaded_peak\"; }",
+        "note_loaded_peak"
+    ));
+
+    let worker_src = root().join("crates/sceneworks-worker/src");
+    let mut hits = Vec::new();
+    for path in rust_sources(&worker_src) {
+        if path.ends_with("architecture_structural_tests.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        if ast_mentions_ident(&src, "note_loaded_peak")
+            || ast_mentions_ident(&src, "reclaimable_pool_store")
+        {
+            hits.push(path);
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "SW-7063 / LANE-3 violation: note_loaded_peak and reclaimable_pool_store must be completely deleted from sceneworks-worker/src/: {hits:?}"
+    );
+}
+
+#[test]
+fn sw7063_audio_and_lane_hooks_supervision_resolver_and_staging_wiring() {
+    let repo_root = root();
+
+    // 1. DataDrivenAudioRouteResolver implements RouteResolver in modality_resolvers.rs.
+    let resolver_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/generation_lane/modality_resolvers.rs"),
+    )
+    .unwrap();
+    let resolver_file = parse(&resolver_src);
+    let has_audio_resolver_impl = resolver_file.items.iter().any(|item| match item {
+        Item::Impl(imp) => {
+            let trait_matches = imp.trait_.as_ref().is_some_and(|(_, path, _)| {
+                path.segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "RouteResolver")
+            });
+            let self_ty_matches = imp
+                .self_ty
+                .to_token_stream()
+                .to_string()
+                .contains("DataDrivenAudioRouteResolver");
+            trait_matches && self_ty_matches
+        }
+        _ => false,
+    });
+    assert!(
+        has_audio_resolver_impl,
+        "SW-7063 / LANE-2 violation: DataDrivenAudioRouteResolver must implement RouteResolver"
+    );
+
+    // 2. Audio + YuE2 + transcription + depth + segment carry zero bespoke watch pumps,
+    //    zero run_blocking_with_heartbeat*, zero CancelJoinGuard, and zero tokio::select!.
+    for (rel, required_symbols) in [
+        (
+            "crates/sceneworks-worker/src/audio_jobs.rs",
+            &[
+                "GenerationLane",
+                "DataDrivenAudioRouteResolver",
+                "consume_stream_events",
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/yue2_jobs.rs",
+            &[
+                "GenerationLane",
+                "DataDrivenAudioRouteResolver",
+                "consume_stream_events",
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/yue2_transcription.rs",
+            &["consume_stream_events"][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/depth_jobs.rs",
+            &[
+                "supervise_single_shot_task",
+                "AttemptOutputStager",
+                "commit_staged_lane_hooks_result",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/segment_jobs.rs",
+            &[
+                "supervise_single_shot_task",
+                "AttemptOutputStager",
+                "commit_staged_lane_hooks_result",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/upscale_jobs.rs",
+            &[
+                "supervise_single_shot_task",
+                "AttemptOutputStager",
+                "StagedAssetAttemptPublisher",
+            ][..],
+        ),
+        (
+            "crates/sceneworks-worker/src/dlss5_jobs.rs",
+            &["AttemptOutputStager", "commit_staged_lane_hooks_result"][..],
+        ),
+    ] {
+        let src = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|err| panic!("read {rel}: {err}"));
+        for &sym in required_symbols {
+            assert!(
+                ast_mentions_ident(&src, sym),
+                "SW-7063 violation: {rel} must wire {sym}"
+            );
+        }
+        if rel != "crates/sceneworks-worker/src/dlss5_jobs.rs" {
+            assert!(
+                !ast_has_select_macro(&src),
+                "SW-7063 violation: {rel} must not carry a bespoke tokio::select! loop"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "CancelJoinGuard"),
+                "SW-7063 violation: {rel} must not use CancelJoinGuard"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "run_blocking_with_heartbeat"),
+                "SW-7063 violation: {rel} must use StreamSupervisor/consume_stream_events, not run_blocking_with_heartbeat"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "run_blocking_with_heartbeat_keeping_ok"),
+                "SW-7063 violation: {rel} must use StreamSupervisor/consume_stream_events with keep_ok_on_late_cancel"
+            );
+            assert!(
+                !ast_mentions_ident(&src, "watch"),
+                "SW-7063 violation: {rel} must not use bespoke tokio::sync::watch progress pumps"
+            );
+        }
+    }
+}
+
+#[test]
+fn sw7063_utility_dispatch_matches_job_classification_table_exhaustively() {
+    use sceneworks_core::contracts::JobType;
+    use sceneworks_core::job_classification::{classify_job_type, JOB_CLASSIFICATION_TABLE};
+
+    let dispatch_src =
+        std::fs::read_to_string(root().join("crates/sceneworks-worker/src/utility_dispatch.rs"))
+            .unwrap();
+    let dispatch_file = parse(&dispatch_src);
+
+    // Collect every `JobType::<Variant>` pattern matched in a given function's body.
+    fn collect_matched_job_types(
+        file: &syn::File,
+        fn_name: &str,
+    ) -> std::collections::BTreeSet<String> {
+        struct PatCollector(std::collections::BTreeSet<String>);
+        impl<'ast> Visit<'ast> for PatCollector {
+            fn visit_pat(&mut self, node: &'ast syn::Pat) {
+                match node {
+                    syn::Pat::Path(pat_path) => {
+                        let segs: Vec<String> = pat_path
+                            .path
+                            .segments
+                            .iter()
+                            .map(|seg| seg.ident.to_string())
+                            .collect();
+                        if segs.len() >= 2 && segs[segs.len() - 2] == "JobType" {
+                            self.0.insert(segs[segs.len() - 1].clone());
+                        }
+                    }
+                    syn::Pat::TupleStruct(ts) => {
+                        let segs: Vec<String> = ts
+                            .path
+                            .segments
+                            .iter()
+                            .map(|seg| seg.ident.to_string())
+                            .collect();
+                        if segs.len() >= 2 && segs[segs.len() - 2] == "JobType" {
+                            self.0.insert(segs[segs.len() - 1].clone());
+                        }
+                    }
+                    _ => {}
+                }
+                visit::visit_pat(self, node);
+            }
+        }
+        let target_fn = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Fn(f) if f.sig.ident == fn_name => Some(f),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("function {fn_name} not found in utility_dispatch.rs"));
+        let mut collector = PatCollector(std::collections::BTreeSet::new());
+        collector.visit_item_fn(target_fn);
+        collector.0
+    }
+
+    let expected_variants: std::collections::BTreeSet<String> = JobType::known_values()
+        .iter()
+        .map(|wire| {
+            wire.split('_')
+                .map(|part| {
+                    let mut chars = part.chars();
+                    match chars.next() {
+                        Some(first) => {
+                            let mut s = first.to_ascii_uppercase().to_string();
+                            s.push_str(chars.as_str());
+                            s
+                        }
+                        None => String::new(),
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect();
+    assert_eq!(expected_variants.len(), 44);
+
+    let dispatch_variants = collect_matched_job_types(&dispatch_file, "dispatch_utility_job");
+    assert_eq!(
+        dispatch_variants, expected_variants,
+        "SW-7063 violation: dispatch_utility_job must explicitly match all 44 concrete JobType variants"
+    );
+
+    let mut binding_variants = collect_matched_job_types(&dispatch_file, "dispatch_binding");
+    assert!(
+        binding_variants.remove("Unknown"),
+        "SW-7063 violation: dispatch_binding must explicitly match JobType::Unknown(_)"
+    );
+    assert_eq!(
+        binding_variants, expected_variants,
+        "SW-7063 violation: dispatch_binding must explicitly match all 44 concrete JobType variants"
+    );
+
+    // 100% runtime parity across all 44 known variants + Unknown(_).
+    for &(wire, table_entry) in JOB_CLASSIFICATION_TABLE {
+        let jt: JobType =
+            serde_json::from_value(serde_json::Value::String(wire.to_owned())).unwrap();
+        let binding = crate::utility_dispatch::dispatch_binding(&jt);
+        assert_eq!(
+            binding.classification(),
+            table_entry,
+            "utility_dispatch::dispatch_binding disagrees with JOB_CLASSIFICATION_TABLE for {wire}"
+        );
+    }
+    let unknown = JobType::Unknown("sw7063_unknown_probe".into());
+    assert_eq!(
+        crate::utility_dispatch::dispatch_binding(&unknown).classification(),
+        classify_job_type(&unknown)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// SW-7064 / LANE-5: Single platform backend boundary in `inference_runtime`
+// ---------------------------------------------------------------------------
+
+const LANE5_PLATFORM_BACKEND_CRATES: &[&str] = &[
+    "runtime_macos",
+    "runtime_cuda",
+    "runtime_cpu",
+    "runtime_ios",
+    "mlx_rs",
+];
+
+fn lane5_direct_backend_crate_references(source: &str) -> Vec<String> {
+    fn scan(tokens: proc_macro2::TokenStream, hits: &mut BTreeSet<String>) {
+        use proc_macro2::TokenTree;
+        for token in tokens {
+            match token {
+                TokenTree::Ident(ident) => {
+                    let raw = ident.to_string();
+                    let name = raw.strip_prefix("r#").unwrap_or(&raw);
+                    if LANE5_PLATFORM_BACKEND_CRATES.contains(&name) {
+                        hits.insert(name.to_owned());
+                    }
+                }
+                TokenTree::Group(group) => scan(group.stream(), hits),
+                _ => {}
+            }
+        }
+    }
+
+    let file = parse(source);
+    let mut hits = BTreeSet::new();
+    scan(file.into_token_stream(), &mut hits);
+    hits.into_iter().collect()
+}
+
+#[test]
+fn sw7064_lane5_backend_boundary_guard_rejects_direct_refs_and_accepts_facade() {
+    for violating in [
+        "use runtime_macos::utilities::face::FaceAnalysis;",
+        "use runtime_cuda::calibration::flux::FluxEdit;",
+        "use mlx_rs::Array;",
+        "fn clear() { mlx_rs::memory::clear_cache(); }",
+        "#[cfg(all(not(target_os = \"macos\"), feature = \"backend-candle\"))] fn probe() { let _ = runtime_cuda::catalog(); }",
+        "extern crate runtime_macos as rt;",
+        "fn mac() { println!(\"{}\", runtime_macos::PLATFORM); }",
+    ] {
+        assert!(
+            !lane5_direct_backend_crate_references(violating).is_empty(),
+            "SW-7064 / LANE-5 guard must reject `{violating}`"
+        );
+    }
+
+    let clean = r#"
+        // Direct references to runtime_macos, runtime_cuda, and mlx_rs live only in inference_runtime.
+        use crate::inference_runtime::{self, converters, memory_helpers, utilities, MediaImage};
+        #[cfg(target_os = "macos")]
+        use crate::inference_runtime::mlx::Array;
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        use crate::inference_runtime::cuda::calibration::flux::FluxEdit;
+
+        fn helper() -> &'static str {
+            crate::inference_runtime::clear_backend_cache_for_production();
+            "runtime_cuda::attention::SHARED_ATTENTION_ROUTING / mlx_rs:memory"
+        }
+    "#;
+    assert!(
+        lane5_direct_backend_crate_references(clean).is_empty(),
+        "SW-7064 / LANE-5 guard must accept crate::inference_runtime facades, comments, and string literals"
+    );
+}
+
+#[test]
+fn sw7064_lane5_only_inference_runtime_references_platform_backend_crates() {
+    let repo_root = root();
+    let allowed_boundary: BTreeSet<&str> = [
+        "crates/sceneworks-worker/src/inference_runtime.rs",
+        "crates/sceneworks-worker/src/inference_runtime/mlx.rs",
+        "crates/sceneworks-worker/src/inference_runtime/cuda.rs",
+        "crates/sceneworks-worker/src/architecture_structural_tests.rs",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut offenders = Vec::new();
+    for dir in [
+        repo_root.join("crates/sceneworks-worker/src"),
+        repo_root.join("crates/sceneworks-worker/tests/studies"),
+    ] {
+        for path in rust_sources(&dir) {
+            let rel = path
+                .strip_prefix(&repo_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if allowed_boundary.contains(rel.as_str()) {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {rel}: {error}"));
+            let hits = lane5_direct_backend_crate_references(&source);
+            if !hits.is_empty() {
+                offenders.push(format!("{rel}: {}", hits.join(", ")));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "SW-7064 / LANE-5 violation: direct platform backend crate references (`runtime_macos`, \
+         `runtime_cuda`, `mlx_rs`) must live exclusively in `inference_runtime.rs` and \
+         `inference_runtime/{{mlx,cuda}}.rs`:\n{offenders:#?}"
+    );
+
+    // Cross-boundary hygiene inside `inference_runtime/`:
+    // - `none.rs` must reference zero backend crates (already covered above, double-checked here).
+    // - `mlx.rs` must not reference `runtime_cuda`.
+    // - `cuda.rs` must not reference `runtime_macos` or `mlx_rs`.
+    let mlx_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/inference_runtime/mlx.rs"),
+    )
+    .unwrap();
+    let mlx_hits = lane5_direct_backend_crate_references(&mlx_src);
+    assert!(
+        !mlx_hits.iter().any(|hit| hit == "runtime_cuda"),
+        "SW-7064 / LANE-5 violation: inference_runtime/mlx.rs must not reference runtime_cuda: {mlx_hits:?}"
+    );
+
+    let cuda_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/inference_runtime/cuda.rs"),
+    )
+    .unwrap();
+    let cuda_hits = lane5_direct_backend_crate_references(&cuda_src);
+    assert!(
+        !cuda_hits
+            .iter()
+            .any(|hit| hit == "runtime_macos" || hit == "mlx_rs"),
+        "SW-7064 / LANE-5 violation: inference_runtime/cuda.rs must not reference runtime_macos or mlx_rs: {cuda_hits:?}"
+    );
+}
+
+fn cargo_metadata_transitive_closure(
+    manifest_path: &Path,
+    extra_args: &[&str],
+    root_package_name: &str,
+) -> BTreeSet<String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = std::process::Command::new(cargo);
+    command
+        .arg("metadata")
+        .arg("--manifest-path")
+        .arg(manifest_path)
+        .arg("--format-version")
+        .arg("1")
+        .arg("--locked");
+    command.args(extra_args);
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("failed to run cargo metadata: {error}"));
+    assert!(
+        output.status.success(),
+        "cargo metadata {extra_args:?} failed ({:?}):\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid cargo metadata JSON");
+
+    let mut id_to_name: BTreeMap<String, String> = BTreeMap::new();
+    let mut root_id = None;
+    for package in metadata["packages"]
+        .as_array()
+        .expect("metadata.packages array")
+    {
+        let id = package["id"].as_str().expect("package.id").to_owned();
+        let name = package["name"].as_str().expect("package.name").to_owned();
+        if name == root_package_name {
+            root_id = Some(id.clone());
+        }
+        id_to_name.insert(id, name);
+    }
+    let root_id = root_id.unwrap_or_else(|| {
+        panic!("package `{root_package_name}` missing from cargo metadata {extra_args:?}")
+    });
+
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for node in metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("metadata.resolve.nodes array")
+    {
+        let id = node["id"].as_str().expect("node.id").to_owned();
+        let mut deps = Vec::new();
+        if let Some(node_deps) = node["deps"].as_array() {
+            for dep in node_deps {
+                if let Some(pkg) = dep["pkg"].as_str() {
+                    deps.push(pkg.to_owned());
+                }
+            }
+        }
+        if let Some(legacy_deps) = node["dependencies"].as_array() {
+            for pkg in legacy_deps {
+                if let Some(pkg) = pkg.as_str() {
+                    deps.push(pkg.to_owned());
+                }
+            }
+        }
+        adj.insert(id, deps);
+    }
+
+    let mut visited_ids = BTreeSet::new();
+    let mut stack = vec![root_id];
+    while let Some(id) = stack.pop() {
+        if !visited_ids.insert(id.clone()) {
+            continue;
+        }
+        if let Some(neighbors) = adj.get(&id) {
+            for next in neighbors {
+                if !visited_ids.contains(next) {
+                    stack.push(next.clone());
+                }
+            }
+        }
+    }
+
+    visited_ids
+        .into_iter()
+        .filter_map(|id| id_to_name.get(&id).cloned())
+        .collect()
+}
+
+#[test]
+fn sw7065_lane6_api_only_dependency_graph_excludes_worker_and_inference_crates() {
+    let api_manifest = root().join("apps/rust-api/Cargo.toml");
+    let forbidden: BTreeSet<&str> = [
+        "sceneworks-worker",
+        "runtime-macos",
+        "runtime-cuda",
+        "runtime-cpu",
+        "runtime-ios",
+        "mlx-rs",
+        "pmetal-mlx-rs",
+        "pmetal-mlx-sys",
+        "ort",
+        "ort-sys",
+        "candle-core",
+        "mlx-gen-catalog",
+        "candle-gen-catalog",
+    ]
+    .into_iter()
+    .collect();
+
+    for (label, extra_args) in [
+        (
+            "API-only (--no-default-features)",
+            &["--no-default-features"][..],
+        ),
+        (
+            "API-only + embed-web (--no-default-features --features embed-web)",
+            &["--no-default-features", "--features", "embed-web"][..],
+        ),
+    ] {
+        let api_closure =
+            cargo_metadata_transitive_closure(&api_manifest, extra_args, "sceneworks-rust-api");
+        assert!(
+            api_closure.contains("sceneworks-core"),
+            "{label}: sceneworks-rust-api must depend on sceneworks-core"
+        );
+        let leaked: Vec<_> = api_closure
+            .iter()
+            .filter(|name| forbidden.contains(name.as_str()))
+            .cloned()
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "SW-7065 / LANE-6 violation in {label}: API-only transitive graph leaked worker/inference crates: {leaked:?}"
+        );
+
+        let core_closure =
+            cargo_metadata_transitive_closure(&api_manifest, extra_args, "sceneworks-core");
+        let core_leaked: Vec<_> = core_closure
+            .iter()
+            .filter(|name| forbidden.contains(name.as_str()))
+            .cloned()
+            .collect();
+        assert!(
+            core_leaked.is_empty(),
+            "SW-7065 / LANE-6 violation in {label}: sceneworks-core leaked worker/inference crates: {core_leaked:?}"
+        );
+    }
+
+    // Conversely, the default desktop sidecar composition MUST explicitly include `sceneworks-worker`.
+    let desktop_closure =
+        cargo_metadata_transitive_closure(&api_manifest, &[], "sceneworks-rust-api");
+    assert!(
+        desktop_closure.contains("sceneworks-worker"),
+        "SW-7065 / M7 violation: default sceneworks-rust-api desktop profile must compose sceneworks-worker"
+    );
+}
+
+#[test]
+fn sw7065_lane6_desktop_sidecar_composition_preserves_m7_modes() {
+    let repo_root = root();
+
+    // 1. Only the explicit Group (b) desktop composition root production files in `apps/rust-api/src/`
+    //    may reference `sceneworks_worker`. All Group (a) validation/admission/metadata/pure helpers
+    //    live in `sceneworks-core`.
+    let allowed_prod_composition_files: BTreeSet<&str> = [
+        "apps/rust-api/src/lib.rs",
+        "apps/rust-api/src/main.rs",
+        "apps/rust-api/src/models/catalog.rs",
+        "apps/rust-api/src/saved_voices.rs",
+        "apps/rust-api/src/server.rs",
+    ]
+    .into_iter()
+    .collect();
+    let mut non_composition_prod_refs = Vec::new();
+    for path in rust_sources(&repo_root.join("apps/rust-api/src")) {
+        let rel = path
+            .strip_prefix(&repo_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.starts_with("apps/rust-api/src/tests/")
+            || rel.contains("/tests/")
+            || allowed_prod_composition_files.contains(rel.as_str())
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let refs = worker_paths(&source);
+        if !refs.is_empty() {
+            non_composition_prod_refs.push(format!("{rel}: {refs:?}"));
+        }
+    }
+    assert!(
+        non_composition_prod_refs.is_empty(),
+        "SW-7065 / LANE-6 violation: production API files outside the desktop composition root \
+         must not reference `sceneworks_worker`:\n{non_composition_prod_refs:#?}"
+    );
+
+    // 2. Verify all 5 M7 modes remain explicitly composed in the desktop entrypoints while
+    //    carrying explicit `not(feature = "worker")` API-only refusal boundaries.
+    let main_src = std::fs::read_to_string(repo_root.join("apps/rust-api/src/main.rs")).unwrap();
+    for required in [
+        "--flux3-training-config-witness",
+        "sceneworks_core::training_engine::flux3_training_config_witness",
+        "sceneworks_worker::iris_rank_entry()",
+        "SCENEWORKS_GPU_CHECK",
+        "SCENEWORKS_WORKER_ONLY",
+        "sceneworks_worker::run_on_worker_entry_thread",
+        "#[cfg(feature = \"worker\")]",
+        "#[cfg(not(feature = \"worker\"))]",
+    ] {
+        assert!(
+            main_src.contains(required),
+            "SW-7065 / M7: apps/rust-api/src/main.rs missing `{required}`"
+        );
+    }
+
+    let lib_src = std::fs::read_to_string(repo_root.join("apps/rust-api/src/lib.rs")).unwrap();
+    for required in [
+        "pub fn gpu_check()",
+        "sceneworks_worker::metal_preflight()",
+        "sceneworks_worker::cuda_preflight()",
+        "async fn spawn_inprocess_utility_worker",
+        "#[cfg(feature = \"worker\")]",
+        "#[cfg(not(feature = \"worker\"))]",
+    ] {
+        assert!(
+            lib_src.contains(required),
+            "SW-7065 / M7: apps/rust-api/src/lib.rs missing `{required}`"
+        );
+    }
+
+    let server_src =
+        std::fs::read_to_string(repo_root.join("apps/rust-api/src/server.rs")).unwrap();
+    for required in [
+        "pub async fn run_worker()",
+        "sceneworks_worker::run()",
+        "SCENEWORKS_RUN_UTILITY_INPROCESS=true requires an embedded worker build",
+        "SCENEWORKS_WORKER_ONLY=1 requires an embedded worker build",
+    ] {
+        assert!(
+            server_src.contains(required),
+            "SW-7065 / M7: apps/rust-api/src/server.rs missing `{required}`"
+        );
+    }
+
+    let voices_src =
+        std::fs::read_to_string(repo_root.join("apps/rust-api/src/saved_voices.rs")).unwrap();
+    for required in [
+        "#[cfg(feature = \"worker\")]",
+        "#[cfg(not(feature = \"worker\"))]",
+        "worker_not_embedded",
+    ] {
+        assert!(
+            voices_src.contains(required),
+            "SW-7065 / LANE-6: apps/rust-api/src/saved_voices.rs missing `{required}`"
+        );
+    }
+}
+
+#[test]
+fn sw7066_pat3_evidence_and_zero_code_edit_seams_stay_model_agnostic() {
+    let repo_root = root();
+
+    // 1. Core zero-code-edit production seams must never hardcode `pat3_demo_*` fixture IDs.
+    for rel in [
+        "crates/sceneworks-worker/src/generation_lane/route_resolver.rs",
+        "crates/sceneworks-core/src/admission/pipeline.rs",
+        "apps/web/src/optionPanels/GeneratedOptionPanel.jsx",
+    ] {
+        let content = std::fs::read_to_string(repo_root.join(rel))
+            .unwrap_or_else(|error| panic!("failed to read {rel}: {error}"));
+        assert!(
+            !content.contains("pat3_demo_"),
+            "SW-7066 / PAT-3 violation: {rel} must stay model-agnostic and contain zero `pat3_demo_*` literals"
+        );
+    }
+
+    // 2. The PAT-3 / APP-38 evidence document must exist and explicitly record dispositions for
+    //    every semi-static declaration required by APP-38 plus the 2-anchor-per-tier rule.
+    let doc_rel =
+        "docs/architecture/shared-generation-architecture/evidence/app-6/pat3-model-addition.md";
+    let doc = std::fs::read_to_string(repo_root.join(doc_rel))
+        .unwrap_or_else(|error| panic!("missing {doc_rel}: {error}"));
+    for required in [
+        "PAT-3",
+        "APP-38",
+        "ios_evidence_is_two_anchors_plus_derivation_not_a_grid",
+        "lora_family.rs::SIGNATURES",
+        "NATIVE_CONVERTERS",
+        "CANDLE_NATIVE_CONVERTERS",
+        "SAMPLER_LABELS",
+        "SCHEDULER_LABELS",
+        "GUIDANCE_METHOD_LABELS",
+        "prompt-guides/*.md",
+        "config/manifests/registry/route-policy.json",
+        "MODEL_TABLE",
+        "previewSupportDerivation.js",
+        "jobs_store/routing/{mlx,candle}.rs",
+    ] {
+        assert!(
+            doc.contains(required),
+            "SW-7066 / APP-38 violation: {doc_rel} missing explicit disposition for `{required}`"
+        );
     }
 }

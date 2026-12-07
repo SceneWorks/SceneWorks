@@ -84,6 +84,10 @@ pub(super) fn routes() -> Router<AppState> {
             delete(delete_lora).patch(update_lora),
         )
         .route(
+            "/api/v1/loras/:lora_id/promote",
+            post(crate::scope_transfers::promote_lora),
+        )
+        .route(
             "/api/v1/loras/:lora_id/embedded-tags",
             get(lora_embedded_tags),
         )

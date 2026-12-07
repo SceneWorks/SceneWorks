@@ -441,9 +441,10 @@ fn krea_multiphase_raw_settings(
 pub(super) async fn candle_phase_adapter_memory(
     spec: &gen_core::LoadSpec,
     phases: &[gen_core::GenerationPhase],
-) -> WorkerResult<runtime_cuda::converters::krea::PhaseAdapterMemory> {
-    let bound = runtime_cuda::converters::krea::phase_adapter_memory(spec, phases)
-        .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))?;
+) -> WorkerResult<crate::inference_runtime::cuda::converters::krea::PhaseAdapterMemory> {
+    let bound =
+        crate::inference_runtime::cuda::converters::krea::phase_adapter_memory(spec, phases)
+            .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))?;
     if bound.host_bytes > 0 {
         check_candle_phase_host_memory_with_minimum(
             bound.host_bytes,
@@ -591,8 +592,10 @@ pub(super) fn mlx_phase_adapter_workspace(
     spec: &gen_core::LoadSpec,
     request: &GenerationRequest,
 ) -> WorkerResult<u64> {
-    runtime_macos::converters::krea::multiphase::adapter_phase_additional_bytes(spec, request)
-        .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))
+    crate::inference_runtime::mlx::converters::krea::multiphase::adapter_phase_additional_bytes(
+        spec, request,
+    )
+    .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))
 }
 
 /// A single image's phased trajectory, compiled against the selected load specification before

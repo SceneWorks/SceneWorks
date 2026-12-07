@@ -534,7 +534,7 @@ pub(super) async fn generate_candle_kolors_control_stream(
     };
     let tier = candle_resolved_tier_key(request, &kolors_base, false);
     let contract =
-        runtime_cuda::memory_helpers::kolors::memory_strategy::provider_contract_for_control(
+        crate::inference_runtime::cuda::memory_helpers::kolors::memory_strategy::provider_contract_for_control(
             &contract_paths,
             pid_weights.as_ref(),
         )

@@ -72,7 +72,8 @@ pub(crate) use sceneworks_core::dataset_batch_describe::{
 /// The batch describer prompt asset: `[SYSTEM]` is the default editable instruction, `[OUTPUT]` the
 /// fixed JSON output contract appended after any instruction, `[USER]` the user turn.
 #[cfg(native_lane)]
-const IMAGE_BATCH_DESCRIBE_V1: &str = include_str!("image_batch_describe_v1.txt");
+const IMAGE_BATCH_DESCRIBE_V1: &str =
+    sceneworks_core::dataset_batch_describe::IMAGE_BATCH_DESCRIBE_ASSET;
 
 #[cfg(native_lane)]
 const CANCEL_MESSAGE: &str = "Dataset batch describe canceled by user.";

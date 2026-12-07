@@ -51,6 +51,8 @@ function history() { return container.querySelector('[aria-label="Saved training
 
 it("offers saved-run continuation with an empty Queue, no dataset and no installed base", async () => {
   const saved = run("saved");
+  saved.title = "Training Run — Saved LoRA";
+  saved.payload.plan.target.baseModel = "sdxl";
   const ctx = context({
     models: [{ id: "sdxl", name: "SDXL", installState: "missing" }],
     trainingTargets: { targets: [{ ...irisTarget(), id: "sdxl_lora", kernel: "sdxl_lora", baseModel: "sdxl" }] },
@@ -59,7 +61,8 @@ it("offers saved-run continuation with an empty Queue, no dataset and no install
   await render(ctx);
   expect(container.textContent).toContain("Training needs a trainable base model");
   await click("Continue training");
-  expect(history().textContent).toContain("Saved LoRA");
+  expect(history().querySelector(".worker-progress-card__title").textContent)
+    .toBe("Training Run - Saved LoRA - SDXL");
   expect(trainingApi.savedRuns).toHaveBeenCalledWith("project", "token", { offset: 0 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   await click("Continue training", history());
   expect(history().textContent).toContain("3,000 → 4,000 total steps");

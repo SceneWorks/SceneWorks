@@ -54,13 +54,6 @@ pub(crate) fn apply_vram_cap(real: Option<VramBudget>, cap: Option<f64>) -> Opti
     crate::admission::budget::apply_vram_cap(real, cap)
 }
 
-/// Record the peak VRAM (GB) an admitted load will occupy on `gpu_id`, as a monotonic high-water
-/// (test/smoke compatibility alias; production residency is owned by `generator_cache`).
-#[cfg(test)]
-pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
-    crate::admission::budget::note_loaded_peak(gpu_id, peak_gb)
-}
-
 /// The reclaimable credit (GB) for a resident provider's retained warm set
 /// ([`gen_core::Generator::retained_weight_bytes`]) against the capped budget.
 /// Releasing the set raises the device's free reading by at most the

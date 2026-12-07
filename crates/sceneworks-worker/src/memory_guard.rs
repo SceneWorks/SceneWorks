@@ -679,7 +679,7 @@ pub(crate) async fn drop_cached_models_after_oom() {
         .unwrap_or(false);
     #[cfg(all(target_os = "macos", not(test)))]
     if crate::owner_device_cleanup_allowed() {
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     }
     tracing::info!(
         event = "mlx_oom_guard_dropped_cached_models",

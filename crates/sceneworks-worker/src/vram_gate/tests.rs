@@ -3443,27 +3443,25 @@ fn reclaim_flips_a_warm_edit_gate_back_to_resident() {
 }
 
 #[test]
-fn reclaimable_pool_is_a_per_gpu_monotonic_high_water() {
-    let _residency_guard = crate::admission::budget::cached_residency_test_lock();
-    // Distinct gpu_ids so this test can't race the process-global against other tests.
+fn reclaimable_pool_tracks_exact_cache_owned_residency() {
+    use crate::admission::budget::{
+        cached_residency_test_lock, gib_to_bytes_rounded, record_cached_generator_residency_bytes,
+    };
+    let _residency_guard = cached_residency_test_lock();
     let gpu = "test-reclaimable-gpu-a";
-    let other = "test-reclaimable-gpu-b";
     // Nothing loaded yet ⇒ 0 (so `with_reclaimable` no-ops on a cold card).
     assert_eq!(reclaimable_pool_gb(gpu), 0.0);
-    note_loaded_peak(gpu, 30.0);
-    assert_eq!(reclaimable_pool_gb(gpu), 30.0);
-    // A bigger load raises the high-water…
-    note_loaded_peak(gpu, 82.0);
-    assert_eq!(reclaimable_pool_gb(gpu), 82.0);
-    // …a smaller later load does NOT lower it — the cudarc pool never returns pages to the driver.
-    note_loaded_peak(gpu, 54.0);
-    assert_eq!(reclaimable_pool_gb(gpu), 82.0);
-    // Non-positive peaks are ignored.
-    note_loaded_peak(gpu, 0.0);
-    note_loaded_peak(gpu, -1.0);
-    assert_eq!(reclaimable_pool_gb(gpu), 82.0);
-    // Keyed per GPU — a different card is independent.
-    assert_eq!(reclaimable_pool_gb(other), 0.0);
+    record_cached_generator_residency_bytes(gib_to_bytes_rounded(30.0));
+    assert!((reclaimable_pool_gb(gpu) - 30.0).abs() < 1e-6);
+    // A bigger resident model updates the cache-owned residency…
+    record_cached_generator_residency_bytes(gib_to_bytes_rounded(82.0));
+    assert!((reclaimable_pool_gb(gpu) - 82.0).abs() < 1e-6);
+    // …replacing it with a smaller model lowers it (no phantom high-water after swap),
+    record_cached_generator_residency_bytes(gib_to_bytes_rounded(54.0));
+    assert!((reclaimable_pool_gb(gpu) - 54.0).abs() < 1e-6);
+    // …and eviction resets residency cleanly back to 0.
+    record_cached_generator_residency_bytes(0);
+    assert_eq!(reclaimable_pool_gb(gpu), 0.0);
 }
 
 // -----------------------------------------------------------------------------------------
@@ -4333,7 +4331,7 @@ fn minimax_h3_fit_charges_additive_lora_bytes() {
 #[tokio::test]
 #[ignore]
 async fn reclaimable_high_water_flips_a_real_warm_reject() {
-    use runtime_cuda::media::candle_core::{DType, Device, Tensor};
+    use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
 
     let gpu = "0";
     // Qwen-Image bf16 published tier peaks (builtin.models.jsonc `candle` block, sc-10969).
@@ -4352,11 +4350,8 @@ async fn reclaimable_high_water_flips_a_real_warm_reject() {
         "GPU 0 must start with enough free VRAM to host bf16 for the repro: {cold:?}"
     );
 
-    // Mimic run 1 admitting a bf16 load: the live gate records the model's predicted peak as the
-    // reclaimable high-water (note_loaded_peak) AND the model actually occupies VRAM. Occupy enough
-    // (8 GB f32 chunks) to push `free` below the sequential threshold, so raw-free rejects even
-    // sequentially — capped defensively so we never exhaust the card.
-    note_loaded_peak(gpu, needed);
+    // Occupy enough VRAM (8 GB f32 chunks) to push `free` below the sequential threshold, so
+    // raw-free rejects even sequentially — capped defensively so we never exhaust the card.
     let device = Device::new_cuda(0).expect("cuda:0");
     let chunk_elems = 8usize * 1024 * 1024 * 1024 / 4; // 8 GB of f32
     let mut hogs: Vec<Tensor> = Vec::new();
@@ -4390,8 +4385,13 @@ async fn reclaimable_high_water_flips_a_real_warm_reject() {
         "raw-free gate must reject even sequentially — this is the sc-11023 bug"
     );
 
-    // AFTER the fix: fold the reclaimable high-water (the resident model we are about to evict)
-    // back into the budget → the incoming bf16 fits resident, no false reject.
+    // AFTER the fix: fold the cache-owned resident footprint (the resident model we are about to
+    // evict) back into the budget → the incoming bf16 fits resident, no false reject.
+    // Scoped synchronously after all `.await` points so no `MutexGuard` is held across an `.await`.
+    let _residency_guard = crate::admission::budget::cached_residency_test_lock();
+    crate::admission::budget::record_cached_generator_residency_bytes(
+        crate::admission::budget::gib_to_bytes_rounded(needed),
+    );
     let reclaimable = reclaimable_pool_gb(gpu);
     let fixed = with_reclaimable(warm, reclaimable);
     eprintln!("reclaimable={reclaimable} → augmented budget: {fixed:?}");

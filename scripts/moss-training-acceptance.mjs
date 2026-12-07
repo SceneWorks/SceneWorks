@@ -570,7 +570,7 @@ export async function run(options) {
       const host=rustc.result.output.match(/^host: (\S+)$/m)?.[1];
       assert(host && /^rustc \S+/m.test(rustc.result.output) && /^cargo \S+/m.test(cargo.result.output),'actual Rust/Cargo toolchain observations missing');
       receipt.toolchain={rustc:rustc.result.output.trim(),cargo:cargo.result.output.trim(),target:env.CARGO_BUILD_TARGET||host,nativeRuntime:`inference-source/${source.inferencePin}`,libtestStackBytes:NATIVE_TEST_STACK_BYTES};
-      const compile=await command(['cargo','test','--locked','-p','sceneworks-rust-api','--lib',...(backend==='cuda'?['--features',phase==='bounded-product'?'backend-candle,model-inference-proof':'backend-candle']:[]),'--no-run','--message-format=json'],'compile',preparationRemaining());
+      const compile=await command(['cargo','test','--locked','-p','sceneworks-rust-api','--lib','--features',backend==='cuda'?(phase==='bounded-product'?'backend-candle,model-inference-proof':'backend-candle,worker-test-support'):'worker-test-support','--no-run','--message-format=json'],'compile',preparationRemaining());
       executable=selectLibTestExecutable(compile.result.output,options.statExecutable);
       receipt.executable={path:executable,sha256:options.executableDigest?options.executableDigest(executable):fileDigest(executable)};
       receipt.toolchain.binarySha256=receipt.executable.sha256;

@@ -2215,6 +2215,14 @@ fn every_mode_and_content_change_has_an_independent_cache_identity() {
     assert_ne!(off, mixed);
     assert_ne!(mixed, full);
     std::fs::write(&file, b"other").unwrap();
+    // Rapid same-size writes can share a Windows metadata tick. Give this
+    // intentional content replacement a distinct observed file identity.
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_234_567_890))
+        .unwrap();
     let replaced =
         crate::generator_cache::LoadIdentity::try_from_load_spec("moss_image_sft", &make("off"))
             .unwrap();

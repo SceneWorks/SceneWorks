@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 export const REGISTRY_PATH = "scripts/moss-consumer-assertions.cases.json";
 export const MUTABLE_FILES = [
   "crates/sceneworks-core/src/training.rs",
+  "crates/sceneworks-core/src/training_engine.rs",
   "crates/sceneworks-core/src/lora_family.rs",
   "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
   "crates/sceneworks-core/src/jobs_store/routing/candle.rs",

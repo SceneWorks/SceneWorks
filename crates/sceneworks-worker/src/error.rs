@@ -314,20 +314,6 @@ impl ProviderError for gen_core::Error {
     }
 }
 
-#[cfg(target_os = "macos")]
-impl ProviderError for runtime_macos::media::Error {
-    fn is_process_poisoned(&self) -> bool {
-        matches!(self, Self::ProcessPoisoned(_))
-    }
-}
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-impl ProviderError for runtime_cuda::media::CandleError {
-    fn is_process_poisoned(&self) -> bool {
-        matches!(self, Self::ProcessPoisoned(_))
-    }
-}
-
 /// THE precedence rule for a provider result and the result of its cleanup (a scope `finish`, a
 /// teardown): a typed `ProcessPoisoned` on either side wins over every other outcome; otherwise the
 /// primary error wins; otherwise the cleanup error fails an otherwise successful run.

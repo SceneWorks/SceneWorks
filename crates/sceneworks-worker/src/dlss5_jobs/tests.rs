@@ -188,6 +188,29 @@ async fn a_pass_writes_one_child_of_the_same_size_and_keeps_transparency() {
     let run = run("ok", DynamicImage::ImageRgba8(source.clone()), false).await;
     run.outcome.as_ref().expect("the job completes");
 
+    // SW-7063 (`LANE-4`): public `assets/images` must remain untouched before API promotion;
+    // the output lives privately under `.staging/attempts/job-dlss5/...`.
+    assert!(
+        run.results().is_empty(),
+        "public mediaPath must not exist before API promotion"
+    );
+    let completed = run.posts.last().expect("a terminal post");
+    assert_eq!(completed["status"], "completed");
+    let fact = &completed["result"]["assetWrites"][0];
+    let staged_rel = fact[sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+        .as_str()
+        .expect("DLSS 5 fact carries stagedMediaPath");
+    let staged_path = run.project_path.join(staged_rel);
+    assert!(staged_path.is_file());
+    let mut promoted_fact = fact.clone();
+    sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+        &run.project_path,
+        "job-dlss5",
+        None,
+        &mut promoted_fact,
+    )
+    .expect("staged DLSS 5 PNG promotes cleanly");
+
     let results = run.results();
     assert_eq!(results.len(), 1, "{results:?}");
     let result = image::open(&results[0]).unwrap();
@@ -197,9 +220,6 @@ async fn a_pass_writes_one_child_of_the_same_size_and_keeps_transparency() {
     let (before, after) = (source.get_pixel(40, 9), result.get_pixel(40, 9));
     assert_eq!(after.0, [255 - before[0], 255 - before[1], 248, before[3]]);
 
-    let completed = run.posts.last().expect("a terminal post");
-    assert_eq!(completed["status"], "completed");
-    let fact = &completed["result"]["assetWrites"][0];
     assert_eq!(fact["displayName"], "Harbor (DLSS 5)");
     assert_eq!(fact["parents"], json!(["asset_source1"]));
     assert_eq!(fact["rawAdapterSettings"]["dlss5"]["style"], "natural");
@@ -211,7 +231,12 @@ async fn a_pass_writes_one_child_of_the_same_size_and_keeps_transparency() {
 async fn an_opaque_image_stays_opaque() {
     let run = run("ok", opaque(), false).await;
     run.outcome.as_ref().expect("the job completes");
-    let result = image::open(&run.results()[0]).unwrap();
+    let completed = run.posts.last().expect("a terminal post");
+    let staged_rel = completed["result"]["assetWrites"][0]
+        [sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY]
+        .as_str()
+        .expect("stagedMediaPath");
+    let result = image::open(run.project_path.join(staged_rel)).unwrap();
     assert_eq!(result.color(), image::ColorType::Rgb8);
 }
 
@@ -324,6 +349,15 @@ async fn the_real_tool_changes_a_picture_on_every_card() {
         let gpu_id = pair.split('=').next().unwrap();
         let run = run_on(gpu_id, REAL_TOOL, source.clone(), false).await;
         run.outcome.as_ref().expect("the job completes");
+        let completed = run.posts.last().expect("a terminal post");
+        let mut fact = completed["result"]["assetWrites"][0].clone();
+        sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+            &run.project_path,
+            "job-dlss5",
+            None,
+            &mut fact,
+        )
+        .expect("staged DLSS 5 PNG promotes cleanly");
         let results = run.results();
         let result = image::open(&results[0]).unwrap();
         assert_eq!(result.dimensions(), source.dimensions());

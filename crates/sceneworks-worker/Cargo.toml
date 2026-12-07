@@ -61,7 +61,6 @@ sceneworks-image-quality = { path = "../sceneworks-image-quality" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-same-file = "1.0"
 tempfile = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "signal", "time"], default-features = true }

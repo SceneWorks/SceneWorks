@@ -386,7 +386,10 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     };
     const compileTest = async (packageName, targetArgs, targetName, logName) => {
       const args = ['test','--locked','-p',packageName,...targetArgs,'--no-run','--message-format=json-render-diagnostics','-j','2'];
-      if (process.platform === 'win32') args.push('--features','backend-candle');
+      const features = [];
+      if (process.platform === 'win32') features.push('backend-candle');
+      if (packageName === 'sceneworks-rust-api') features.push('worker-test-support');
+      if (features.length) args.push('--features',features.join(','));
       await execute('cargo',args,logName);
       const messages=(await readFile(path.join(evidence,`${logName}.log`),'utf8')).split(/\r?\n/).flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
       const artifacts=messages.filter(v=>v.reason==='compiler-artifact' && v.target?.name===targetName && v.profile?.test && v.executable);

@@ -40,13 +40,10 @@ pub fn ref_mod_guarded_vae_root(
 ) -> WorkerResult<std::path::PathBuf> {
     crate::refmod_jobs::guarded_ref_mod_vae_root(settings, job, binding)
 }
+pub use crate::inference_runtime::test_support::{generation_request, Fixture};
 pub use gen_core_moss_image;
 pub use gen_core_telemetry::host_process_rss_bytes;
 pub use gen_core_testkit::moss_training_probe::{EvaluationManifest, TrainingProbe};
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub use runtime_cuda::test_support::{generation_request, Fixture};
-#[cfg(target_os = "macos")]
-pub use runtime_macos::test_support::{generation_request, Fixture};
 
 /// Exact production adapter selection with its source tokens retained for the
 /// full fixture load/generate scope. No parallel path, kind or scale mapper.
@@ -393,19 +390,20 @@ fn moss_acceptance_device(
             "MLX acceptance requires Apple Silicon".into(),
         ));
     }
-    let device = mlx_rs::Device::try_default().map_err(|error| unsupported(&error))?;
+    let device = crate::inference_runtime::mlx::Device::try_default()
+        .map_err(|error| unsupported(&error))?;
     if !matches!(
         device.get_type().map_err(|error| unsupported(&error))?,
-        mlx_rs::DeviceType::Gpu
+        crate::inference_runtime::mlx::DeviceType::Gpu
     ) {
         return Err(gen_core::Error::Unsupported(
             "MLX acceptance refuses a CPU default device".into(),
         ));
     }
-    let stream = mlx_rs::Stream::task_local_or_default()
+    let stream = crate::inference_runtime::mlx::Stream::task_local_or_default()
         .get_index()
         .map_err(|error| unsupported(&error))?;
-    let gpu_stream = mlx_rs::Stream::gpu()
+    let gpu_stream = crate::inference_runtime::mlx::Stream::gpu()
         .get_index()
         .map_err(|error| unsupported(&error))?;
     if stream != gpu_stream {
@@ -447,10 +445,14 @@ fn moss_acceptance_device(
 fn moss_acceptance_device(
     memory_limit_bytes: Option<u64>,
     memory_limit_fraction: Option<f32>,
-) -> gen_core::Result<(serde_json::Value, runtime_cuda::media::candle_core::Device)> {
+) -> gen_core::Result<(
+    serde_json::Value,
+    crate::inference_runtime::cuda::media::candle_core::Device,
+)> {
     let unsupported =
         |error: &dyn std::fmt::Display| gen_core::Error::Unsupported(error.to_string());
-    let device = runtime_cuda::media::default_device().map_err(|error| unsupported(&error))?;
+    let device = crate::inference_runtime::cuda::media::default_device()
+        .map_err(|error| unsupported(&error))?;
     if !device.is_cuda() {
         return Err(gen_core::Error::Unsupported(
             "Candle acceptance refuses a CPU/non-CUDA allocator device".into(),
@@ -534,8 +536,9 @@ pub fn real_moss_trainer_with_probe(
             request.config.memory_limit_bytes,
             request.config.memory_limit_fraction,
         )?;
-        let mut trainer = runtime_macos::test_support::MossImageTrainer::load(variant, spec)
-            .map_err(|error| unsupported(&error))?;
+        let mut trainer =
+            crate::inference_runtime::mlx::test_support::MossImageTrainer::load(variant, spec)
+                .map_err(|error| unsupported(&error))?;
         trainer.set_test_probe(Some(probe));
         let plan = trainer
             .test_memory_plan(request)
@@ -554,8 +557,10 @@ pub fn real_moss_trainer_with_probe(
             request.config.memory_limit_fraction,
         )?;
         let mut trainer =
-            runtime_cuda::test_support::MossImageTrainer::load_on_device(variant, spec, device)
-                .map_err(|error| unsupported(&error))?;
+            crate::inference_runtime::cuda::test_support::MossImageTrainer::load_on_device(
+                variant, spec, device,
+            )
+            .map_err(|error| unsupported(&error))?;
         trainer.set_test_probe(Some(probe));
         let plan = trainer
             .test_memory_plan(request)

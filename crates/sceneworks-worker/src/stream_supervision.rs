@@ -100,7 +100,7 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
         }
     }
 
-    #[cfg(test)]
+    #[allow(dead_code)] // Used by consume_stream_events stall-grace policy and tests.
     pub(crate) fn with_error_join_deadlines(mut self, grace: Duration, abandon: Duration) -> Self {
         self.error_join_grace = grace;
         self.error_join_abandon = abandon;
@@ -217,49 +217,78 @@ impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
     }
 }
 
+/// Outcome of joining a supervised producer handle after its stream or control loop finishes.
+pub(crate) struct StreamFinishOutcome<R> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) canceled: bool,
+    pub(crate) joined: Option<Result<R, tokio::task::JoinError>>,
+    pub(crate) handling: WorkerResult<()>,
+    /// True when error teardown exceeded `error_join_grace` and had to `abort()` the producer
+    /// handle — even when aborting an async wrapper around blocking cache-thread/GPU work
+    /// immediately returns `Some(Err(JoinError::Cancelled))` while the underlying work remains
+    /// wedged.
+    pub(crate) grace_exceeded: bool,
+}
+
 impl<C: CancelHandle, R> StreamSupervisor<C, tokio::task::JoinHandle<R>> {
-    /// Stop accepting stream events and join the producer, returning the cancel flag, optional
-    /// producer output, and `handling` result together so callers can inspect fatal producer
-    /// outcomes (such as `WorkerError::ProcessPoisoned`) before propagating a consumer error.
-    ///
-    /// On a handler error, teardown is bounded by `error_join_grace` (`CANCEL_JOIN_GRACE`) plus a
-    /// best-effort `abort()` and `error_join_abandon` (`CANCEL_JOIN_ABANDON`), matching
-    /// `CancelJoinGuard::cancel_and_join_result` so a wedged native producer cannot hang the worker
-    /// indefinitely while still capturing fatal producer results that land within the grace window.
-    pub(crate) async fn finish_stream_with_output<E>(
+    /// Join the producer with bounded teardown on handler error (`error_join_grace` plus a
+    /// best-effort `abort()` and `error_join_abandon`), matching
+    /// `CancelJoinGuard::cancel_and_join_result` so a wedged task cannot hang the worker
+    /// indefinitely while still capturing fatal producer outcomes (such as
+    /// `WorkerError::ProcessPoisoned`) that land within the grace window.
+    pub(crate) async fn finish_with_output(
         mut self,
         handling: WorkerResult<()>,
-        rx: &mut tokio::sync::mpsc::Receiver<E>,
-    ) -> (
-        bool,
-        Option<Result<R, tokio::task::JoinError>>,
-        WorkerResult<()>,
-    ) {
-        rx.close();
+    ) -> StreamFinishOutcome<R> {
         if handling.is_err() {
             self.request_cancel();
-            let result = match self.result.take() {
-                Some(result) => Some(result),
+            let (joined, grace_exceeded) = match self.result.take() {
+                Some(result) => (Some(result), false),
                 None => match tokio::time::timeout(self.error_join_grace, self.task.as_mut()).await
                 {
-                    Ok(result) => Some(result),
+                    Ok(result) => (Some(result), false),
                     Err(_) => {
                         self.task.abort();
-                        tokio::time::timeout(self.error_join_abandon, self.task.as_mut())
-                            .await
-                            .ok()
+                        let abandoned =
+                            tokio::time::timeout(self.error_join_abandon, self.task.as_mut())
+                                .await
+                                .ok();
+                        (abandoned, true)
                     }
                 },
             };
             self.finished = true;
-            return (self.canceled, result, handling);
+            return StreamFinishOutcome {
+                canceled: self.canceled,
+                joined,
+                handling,
+                grace_exceeded,
+            };
         }
-        let result = match self.result.take() {
+        let joined = match self.result.take() {
             Some(result) => Some(result),
             None => Some(self.task.as_mut().await),
         };
         self.finished = true;
-        (self.canceled, result, handling)
+        StreamFinishOutcome {
+            canceled: self.canceled,
+            joined,
+            handling,
+            grace_exceeded: false,
+        }
+    }
+
+    /// Stop accepting stream events and join the producer, returning the cancel flag, optional
+    /// producer output, `grace_exceeded` flag, and `handling` result together so callers can
+    /// inspect fatal producer outcomes (such as `WorkerError::ProcessPoisoned`) and detect
+    /// grace-exceeded aborts even when the aborted handle is an async wrapper.
+    pub(crate) async fn finish_stream_with_output<E>(
+        self,
+        handling: WorkerResult<()>,
+        rx: &mut tokio::sync::mpsc::Receiver<E>,
+    ) -> StreamFinishOutcome<R> {
+        rx.close();
+        self.finish_with_output(handling).await
     }
 }
 
@@ -285,7 +314,12 @@ mod tests {
                 .with_error_join_deadlines(Duration::from_millis(25), Duration::from_millis(25));
 
         let started = std::time::Instant::now();
-        let (canceled, joined, handling) = tokio::time::timeout(
+        let StreamFinishOutcome {
+            canceled,
+            joined,
+            handling,
+            grace_exceeded,
+        } = tokio::time::timeout(
             Duration::from_secs(2),
             supervisor.finish_stream_with_output(
                 Err(WorkerError::Engine("progress post failed".into())),
@@ -298,6 +332,10 @@ mod tests {
         assert!(canceled);
         assert!(cancel.is_cancelled());
         assert!(handling.is_err());
+        assert!(
+            grace_exceeded,
+            "exceeding error_join_grace must set grace_exceeded even when aborting an async wrapper yields JoinError::Cancelled"
+        );
         assert!(
             matches!(joined, Some(Err(ref join_err)) if join_err.is_cancelled()),
             "expected aborted JoinHandle cancellation, got {joined:?}"
@@ -323,7 +361,12 @@ mod tests {
                 .with_error_join_deadlines(Duration::from_millis(25), Duration::from_millis(25));
 
         let started = std::time::Instant::now();
-        let (canceled, joined, handling) = tokio::time::timeout(
+        let StreamFinishOutcome {
+            canceled,
+            joined,
+            handling,
+            grace_exceeded,
+        } = tokio::time::timeout(
             Duration::from_secs(2),
             supervisor.finish_stream_with_output(
                 Err(WorkerError::Engine("heartbeat failed".into())),
@@ -339,6 +382,7 @@ mod tests {
         assert!(canceled);
         assert!(cancel.is_cancelled());
         assert!(handling.is_err());
+        assert!(grace_exceeded);
         assert!(
             joined.is_none(),
             "wedged blocking producer should be abandoned after grace + abandon, got {joined:?}"
@@ -365,7 +409,12 @@ mod tests {
             StreamSupervisor::new(cancel.clone(), producer, Duration::from_secs(60), None)
                 .with_error_join_deadlines(Duration::from_millis(250), Duration::from_millis(50));
 
-        let (canceled, joined, handling) = supervisor
+        let StreamFinishOutcome {
+            canceled,
+            joined,
+            handling,
+            grace_exceeded,
+        } = supervisor
             .finish_stream_with_output(
                 Err(WorkerError::Engine("progress post failed".into())),
                 &mut rx,
@@ -373,6 +422,7 @@ mod tests {
             .await;
 
         assert!(canceled);
+        assert!(!grace_exceeded);
         assert!(handling.is_err());
         assert!(
             matches!(

@@ -31,6 +31,7 @@ pub(crate) fn assert_worker_guard_accepts(
             .pointer(&format!("/{}", model.slot))
             .cloned()
             .unwrap_or_else(|| panic!("{key}: payload carries {}", model.slot));
+        #[cfg(feature = "worker")]
         let variant = sceneworks_worker::portable_guard_runtime_variant(
             job_type,
             payload,
@@ -39,6 +40,12 @@ pub(crate) fn assert_worker_guard_accepts(
             Some(model),
         )
         .unwrap();
+        #[cfg(not(feature = "worker"))]
+        let variant = {
+            let _ = job_type;
+            sceneworks_core::model_artifacts::artifact_selection::requested_runtime_variant(payload)
+                .or_else(|| Some(model.variant.clone()))
+        };
         let closure =
             sceneworks_core::model_artifacts::artifact_selection::selected_portable_model_artifact_closure(
                 &entry,
@@ -678,10 +685,12 @@ async fn an_unselected_h3_image_request_freezes_the_installed_tier_end_to_end() 
         ),
         "q4"
     );
-    let dir =
-        sceneworks_worker::minimax_h3_image_render_tier_dir(&settings.data_dir, &stored.payload)
-            .expect("the loader resolves")
-            .expect("an installed tier");
+    let dir = sceneworks_core::minimax_h3_image::minimax_h3_image_render_tier_dir(
+        &settings.data_dir,
+        &stored.payload,
+    )
+    .expect("the loader resolves")
+    .expect("an installed tier");
     assert_eq!(
         std::fs::canonicalize(dir).unwrap(),
         std::fs::canonicalize(rehost.join("q4")).unwrap()
@@ -767,17 +776,19 @@ async fn an_unselected_h3_image_request_freezes_the_installed_tier_end_to_end() 
     // A partial bf16 install (its DiT config but not the fused heads its row declares) is not
     // installed to the loader either: the frozen tier and the loader's own unselected choice agree.
     touch(upstream.join("transformer_diffusers/config.json"));
-    let installed = sceneworks_worker::minimax_h3_image_installed_render_tier(
+    let installed = sceneworks_core::minimax_h3_image::minimax_h3_image_installed_render_tier(
         &settings.data_dir,
         &stored.payload["modelManifestEntry"],
     );
     assert_eq!(installed, Some("q8"));
     let mut unselected = stored.payload.clone();
     unselected.remove("advanced");
-    let loader =
-        sceneworks_worker::minimax_h3_image_render_tier_dir(&settings.data_dir, &unselected)
-            .expect("the loader resolves")
-            .expect("an installed tier");
+    let loader = sceneworks_core::minimax_h3_image::minimax_h3_image_render_tier_dir(
+        &settings.data_dir,
+        &unselected,
+    )
+    .expect("the loader resolves")
+    .expect("an installed tier");
     assert_eq!(
         std::fs::canonicalize(loader).unwrap(),
         std::fs::canonicalize(rehost.join("q8")).unwrap(),
@@ -880,9 +891,12 @@ async fn a_named_or_bound_h3_image_tier_is_the_tier_the_loader_loads() {
     let q4 = std::fs::canonicalize(rehost.join("q4")).unwrap();
     let loads = |payload: &JsonObject| {
         std::fs::canonicalize(
-            sceneworks_worker::minimax_h3_image_render_tier_dir(&settings.data_dir, payload)
-                .expect("the loader resolves")
-                .expect("an installed tier"),
+            sceneworks_core::minimax_h3_image::minimax_h3_image_render_tier_dir(
+                &settings.data_dir,
+                payload,
+            )
+            .expect("the loader resolves")
+            .expect("an installed tier"),
         )
         .unwrap()
     };

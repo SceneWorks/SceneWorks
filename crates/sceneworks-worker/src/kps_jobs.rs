@@ -28,9 +28,9 @@ use std::sync::{Mutex, OnceLock};
 use gen_core::Image;
 // Native-MLX SCRFD detector (Mac, sc-4433): the same `scrfd_10g` detector the InstantID face stack runs.
 #[cfg(target_os = "macos")]
-use runtime_macos::media::weights::Weights;
+use crate::inference_runtime::mlx::media::weights::Weights;
 #[cfg(target_os = "macos")]
-use runtime_macos::utilities::face::{detector_blob, Scrfd};
+use crate::inference_runtime::mlx::utilities::face::{detector_blob, Scrfd};
 // Candle SCRFD/ArcFace face stack (off-Mac, sc-5497): `FaceEmbedder` brings the `detect` trait method
 // into scope; `runtime_cuda::providers::face::load` builds it from the staged `face_dir`.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -185,6 +185,17 @@ impl KpsExtraction {
 #[cfg(target_os = "macos")]
 static WEIGHTS: OnceLock<Mutex<Option<(PathBuf, Weights)>>> = OnceLock::new();
 
+/// Evict the resident SCRFD weight checkpoint cache (`SW-7063` / `LANE-3`).
+#[cfg(target_os = "macos")]
+#[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
+pub(crate) fn evict_cached_weights() -> bool {
+    let Some(cell) = WEIGHTS.get() else {
+        return false;
+    };
+    let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
+    guard.take().is_some()
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn cached_path_matches<T>(cached: Option<&(PathBuf, T)>, path: &Path) -> bool {
     cached.map(|(cached_path, _)| cached_path.as_path()) == Some(path)
@@ -208,8 +219,12 @@ thread_local! {
     /// symmetric and sidesteps any Send question on the candle analysis/device. `detect(&self, …)` is
     /// a pure forward pass, so reuse across kps jobs is byte-identical.
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    static CANDLE_FACE: RefCell<Option<(PathBuf, runtime_cuda::utilities::face::CandleFaceAnalysis)>> =
-        const { RefCell::new(None) };
+    static CANDLE_FACE: RefCell<
+        Option<(
+            PathBuf,
+            crate::inference_runtime::cuda::utilities::face::CandleFaceAnalysis,
+        )>,
+    > = const { RefCell::new(None) };
 }
 
 /// Load SCRFD + detect the largest face's landmarks in `image`, normalized to the square
@@ -281,9 +296,10 @@ fn detect_largest_kps_candle(face_dir: &Path, image: &Image) -> WorkerResult<Kps
             cell,
             |(dir, _)| dir.as_path() == face_dir,
             || {
-                let analysis = runtime_cuda::utilities::face::load(face_dir).map_err(|error| {
-                    crate::generation_error(&format!("face stack {face_dir:?}"), error)
-                })?;
+                let analysis = crate::inference_runtime::cuda::utilities::face::load(face_dir)
+                    .map_err(|error| {
+                        crate::generation_error(&format!("face stack {face_dir:?}"), error)
+                    })?;
                 Ok((face_dir.to_path_buf(), analysis))
             },
         )?;

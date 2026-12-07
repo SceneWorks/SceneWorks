@@ -168,6 +168,19 @@ export function useModelsAndLoras({
 
   // Edit a catalog LoRA's trigger keywords / notes after import (epic 10328). Only
   // the fields present are sent; the backend leaves the rest untouched.
+  const promoteLora = useCallback(
+    async (lora) => {
+      const projectId = activeProject?.id;
+      if (lora.scope !== "project" || !projectId) throw new Error("Select a project LoRA first.");
+      const query = `?${new URLSearchParams({ projectId, scope: "project" })}`;
+      const promoted = await lorasApi.promote(lora.id, query, token, { method: "POST" });
+      setLoraError("");
+      await refreshDataWithLoraOverlay(projectId);
+      return promoted;
+    },
+    [token, activeProject, setLoraError, refreshDataWithLoraOverlay],
+  );
+
   const updateLora = useCallback(
     async (lora, updates) => {
       const params = new URLSearchParams();
@@ -432,6 +445,7 @@ export function useModelsAndLoras({
     deleteModel,
     deleteModelVariant,
     deleteLora,
+    promoteLora,
     updateLora,
     fetchLoraEmbeddedTags,
     createModelImportJob,
