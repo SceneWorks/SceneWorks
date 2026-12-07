@@ -1130,6 +1130,7 @@ impl HiresRefinement {
             enhance_temperature: None,
             prompt_enhancement: gen_core::PromptEnhancementSink::default(),
             memory,
+            step_cache: None,
             approximation: base.approximation.clone(),
             audio: None,
             features,

@@ -401,12 +401,12 @@ async fn gemma4_catalog_copy_floors_defaults_and_task_restrictions() {
         (
             GEMMA4_31B_DESCRIBER.model_id,
             json!({ "q4": 24, "q8": 40, "bf16": 80 }),
-            json!({ "q4": 32, "q8": 48, "bf16": 96 }),
+            json!({ "q4": 36, "q8": 48, "bf16": 96 }),
         ),
         (
             GEMMA4_26B_A4B_DESCRIBER.model_id,
             json!({ "q4": 20, "q8": 32, "bf16": 64 }),
-            json!({ "q4": 24, "q8": 48, "bf16": 64 }),
+            json!({ "q4": 32, "q8": 48, "bf16": 64 }),
         ),
     ] {
         let entry = models

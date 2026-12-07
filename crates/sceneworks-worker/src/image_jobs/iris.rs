@@ -2003,7 +2003,15 @@ mod tests {
                     "{id} {strategy:?}: only the bounded-attention rung chunks attention"
                 );
                 if strategy == MemoryStrategy::BoundedAttention {
-                    assert_eq!(id, "iris_3b", "encoder-free tasks keep resident attention");
+                    assert!(
+                        matches!(
+                            id,
+                            "iris_3b"
+                                | gen_core_iris::DEPTH_MODEL_ID
+                                | crate::iris_restore::IRIS_RESTORE_MODEL_ID
+                        ),
+                        "unexpected bounded-attention task: {id}"
+                    );
                     let budget = memory
                         .attention_chunk_size
                         .expect("a bounded-attention request must name its budget");

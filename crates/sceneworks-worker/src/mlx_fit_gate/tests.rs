@@ -9631,22 +9631,30 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
             .any(|cell| cell.provider_id == "flux2_dev_edit"),
         "FLUX.2 Dev edit must remain on its provider-owned request-safety path"
     );
+    assert!(
+        source_inventory.iter().any(|cell| {
+            cell.manifest_id == "flux2_dev"
+                && cell.provider_id == "flux2_dev_control"
+                && cell.surface == ResidentOnlyAuditSurface::StrictControl
+                && cell.control_bytes == FLUX2_CONTROL_BYTES
+        }),
+        "FLUX.2 Dev strict-control route must stay covered in source inventory"
+    );
+    assert!(
+        !cells
+            .iter()
+            .any(|cell| cell.provider_id == "flux2_dev_control"),
+        "FLUX.2 Dev control now declares an implemented optimized strategy (SW-F398)"
+    );
     assert!(cells.iter().any(|cell| {
         cell.manifest_id == "flux_dev"
             && cell.provider_id == "flux1_dev_control"
             && cell.surface == ResidentOnlyAuditSurface::StrictControl
             && cell.control_bytes == FLUX1_CONTROL_BYTES
     }));
-    assert!(cells.iter().any(|cell| {
-        cell.manifest_id == "flux2_dev"
-            && cell.provider_id == "flux2_dev_control"
-            && cell.surface == ResidentOnlyAuditSurface::StrictControl
-            && cell.control_bytes == FLUX2_CONTROL_BYTES
-    }));
-    assert!(cells.iter().all(|cell| {
-        cell.control_bytes == 0
-            || matches!(cell.provider_id, "flux1_dev_control" | "flux2_dev_control")
-    }));
+    assert!(cells
+        .iter()
+        .all(|cell| { cell.control_bytes == 0 || cell.provider_id == "flux1_dev_control" }));
 }
 
 /// Completeness mutation for the loophole found after the production-router rewrite. A
@@ -13156,6 +13164,10 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "wan2_2_ti2v_5b",
         "wan2_2_vace_fun_14b",
         "wan_vace",
+        // SW-F398: MOSS-Image and Supra2-IMG now declare selectable staged residency on MLX.
+        "moss_image_base",
+        "moss_image_sft",
+        "supra2_img",
     ];
     for id in swept {
         assert!(
@@ -13218,16 +13230,8 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
 /// read back from `engine_engages_staged_residency` in that same test, not a claim that the
 /// provider never stages anything.
 #[cfg(target_os = "macos")]
-const ENGINES_WITHOUT_A_STAGED_RESIDENCY_CAPABILITY: &[&str] = &[
-    // sc-26325: native MOSS accepts resident/eager loading and advertises neither staging bit.
-    "moss_image_base",
-    "moss_image_sft",
-    "sensenova_u1_8b",
-    "sensenova_u1_8b_fast",
-    // sc-24213: Supra2-IMG loads resident and eager; its loader refuses sequential offload and
-    // deferred materialization, so the descriptor advertises neither staging bit.
-    "supra2_img",
-];
+const ENGINES_WITHOUT_A_STAGED_RESIDENCY_CAPABILITY: &[&str] =
+    &["sensenova_u1_8b", "sensenova_u1_8b_fast"];
 
 /// An id with no registered generator is never sequential-capable (the safe default: never select a
 /// residency policy the provider won't honor) — a cross-platform invariant.

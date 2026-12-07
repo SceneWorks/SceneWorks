@@ -244,6 +244,7 @@ where
                 pixels: rgb.into_raw(),
             },
             resolution,
+            memory: None,
             cancel: task_cancel,
         };
         let output = estimator

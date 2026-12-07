@@ -16080,9 +16080,19 @@
       // huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2 (rev 7db456ef, Apache-2.0), an abliterated
       // build of google/gemma-4-31B-it (rev 842da379, Apache-2.0), with DIFFERENCES_FROM_OFFICIAL.json
       // verifying the vision encoder, projector and token embeddings are untouched.
-      // Memory floors live in config/manifests/registry/evidence.json:
+      // Memory floors live in config/manifests/registry/evidence.json. Both lanes' floors are
+      // measured on the published tiers:
       //   candle (measured AT4 CUDA runs 47735264374, 47735627159, 47731483884): q4 24, q8 40, bf16 80 GB
-      //   mlx (provisional until MLX AT4 in SW-7416): q4 32, q8 48, bf16 96 GB
+      //   mlx (measured AT4 on Apple M3 Ultra `nax-macos-2`):
+      //     q4 36 — 19.33 GiB loaded (`residentMemoryBytes`: 20.76 GB), 23.78 GiB peak footprint,
+      //             21.44 GiB MLX active, 4.45 GiB working memory (run 47761662380; tightened-floor
+      //             rerun 47770367593).
+      //     q8 48 — 32.98 GiB loaded (`residentMemoryBytes`: 35.41 GB), 37.40 GiB peak footprint,
+      //             35.07 GiB MLX active, 4.42 GiB working memory (run 47761671556; tightened-floor
+      //             rerun 47770378136).
+      //     bf16 96 — 59.79 GiB loaded (`residentMemoryBytes`: 64.20 GB), 64.65 GiB peak footprint,
+      //               62.28 GiB MLX active, 4.86 GiB working memory; passed at 96 GiB & 128 GiB
+      //               (run 47761680290).
       "id": "vision_describe_gemma4_31b",
       "autoDownload": false,
       "macOnly": false,
@@ -16264,9 +16274,19 @@
       // Three tiers (q4, q8, bf16), all hosted by SceneWorks from
       // huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated (rev bfa65800, Apache-2.0), an abliterated
       // build of google/gemma-4-26B-A4B-it (rev 4d7ae498, Apache-2.0).
-      // Memory floors live in config/manifests/registry/evidence.json:
+      // Memory floors live in config/manifests/registry/evidence.json. Both lanes' floors are
+      // measured on the published tiers:
       //   candle (measured AT4 CUDA runs 47731463135, 47731477431, 47731490511): q4 20, q8 32, bf16 64 GB
-      //   mlx (provisional until MLX AT4 in SW-7416): q4 24, q8 48, bf16 64 GB
+      //   mlx (measured AT4 on Apple M3 Ultra `nax-macos-2`):
+      //     q4 32 — 15.33 GiB loaded (`residentMemoryBytes`: 16.46 GB), 17.87 GiB peak footprint,
+      //             16.07 GiB MLX active, 2.54 GiB working memory; passed at 32 GiB & 128 GiB,
+      //             cleanly refused at 24 GiB (run 47761690020).
+      //     q8 48 — 26.74 GiB loaded (`residentMemoryBytes`: 28.71 GB), 29.27 GiB peak footprint,
+      //             27.47 GiB MLX active, 2.53 GiB working memory; passed at 48 GiB & 128 GiB,
+      //             cleanly refused at 36 GiB (run 47761699579).
+      //     bf16 64 — 48.77 GiB loaded (`residentMemoryBytes`: 52.37 GB), 51.30 GiB peak footprint,
+      //               49.49 GiB MLX active, 2.53 GiB working memory (run 47761708292; tightened-floor
+      //               rerun 47770387996).
       "id": "vision_describe_gemma4_26b_a4b",
       "autoDownload": false,
       "macOnly": false,

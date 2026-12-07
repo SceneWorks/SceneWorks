@@ -31695,6 +31695,54 @@
         },
         "version": 1
       },
+      "bounded_decode": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "bounded_decode",
+        "hook_points": [
+          "phase_transition"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "overlap": {
+            "default": 0,
+            "max": 4095,
+            "min": 0,
+            "required": true,
+            "type": "integer_range"
+          },
+          "tile_edge": {
+            "default": 512,
+            "max": 4096,
+            "min": 16,
+            "required": true,
+            "type": "integer_range"
+          },
+          "version": 1
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "tiling_law"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "head_chunked_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -31782,6 +31830,7 @@
     },
     "features": {
       "bounded_attention": true,
+      "bounded_decode": true,
       "head_chunked_attention": true,
       "pag": true
     },
@@ -32100,6 +32149,54 @@
             },
             "version": 1
           },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 0,
+                "max": 4095,
+                "min": 0,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "head_chunked_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -32259,6 +32356,54 @@
               "conflicts_with_features": [],
               "requires_capabilities": [
                 "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 0,
+                "max": 4095,
+                "min": 0,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
               ],
               "requires_features": []
             },
@@ -32544,6 +32689,54 @@
         },
         "version": 1
       },
+      "bounded_decode": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "bounded_decode",
+        "hook_points": [
+          "phase_transition"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "overlap": {
+            "default": 0,
+            "max": 4095,
+            "min": 0,
+            "required": true,
+            "type": "integer_range"
+          },
+          "tile_edge": {
+            "default": 512,
+            "max": 4096,
+            "min": 16,
+            "required": true,
+            "type": "integer_range"
+          },
+          "version": 1
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "tiling_law"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "head_chunked_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -32631,6 +32824,7 @@
     },
     "features": {
       "bounded_attention": true,
+      "bounded_decode": true,
       "head_chunked_attention": true,
       "pag": true
     },
@@ -32947,6 +33141,54 @@
             },
             "version": 1
           },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 0,
+                "max": 4095,
+                "min": 0,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "head_chunked_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -33106,6 +33348,54 @@
               "conflicts_with_features": [],
               "requires_capabilities": [
                 "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 0,
+                "max": 4095,
+                "min": 0,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
               ],
               "requires_features": []
             },
@@ -49992,6 +50282,47 @@
         ],
         "family": "ideogram",
         "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 34,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "bounded_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -55161,6 +55492,47 @@
         ],
         "family": "ideogram",
         "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 34,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "bounded_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -77185,6 +77557,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 40,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -77317,6 +77730,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "bounded_decode": true,
       "head_chunked_attention": true
@@ -77517,6 +77931,47 @@
               ],
               "family": "krea_realtime",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 40,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -77677,6 +78132,47 @@
               ],
               "family": "krea_realtime",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 40,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -77837,6 +78333,47 @@
               ],
               "family": "krea_realtime",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 40,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -78038,6 +78575,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 48,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -78170,6 +78748,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "bounded_decode": true,
       "head_chunked_attention": true
@@ -79721,6 +80300,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -79890,6 +80510,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -80059,6 +80720,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -80228,6 +80930,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -80397,6 +81140,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -80566,6 +81350,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -80732,6 +81557,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 48,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -80864,6 +81730,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "bounded_decode": true,
       "head_chunked_attention": true
@@ -81072,6 +81939,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -81241,6 +82149,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -81410,6 +82359,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -81579,6 +82569,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -81748,6 +82779,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -81917,6 +82989,47 @@
               ],
               "family": "ltx",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 48,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -100898,6 +102011,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -101384,6 +102538,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "bounded_decode": true,
       "cfg_zero_star": true,
@@ -101623,6 +102778,47 @@
         ],
         "family": "qwen-image-2-1",
         "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 32,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "bounded_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -102162,6 +103358,47 @@
         ],
         "family": "qwen-image-2-1",
         "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 32,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "bounded_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -103580,6 +104817,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -104066,6 +105344,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "bounded_decode": true,
       "cfg_zero_star": true,
@@ -104309,6 +105588,47 @@
         ],
         "family": "qwen-image-2-1",
         "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 32,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "bounded_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -104848,6 +106168,47 @@
         ],
         "family": "qwen-image-2-1",
         "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 32,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
           "bounded_attention": {
             "applicable": true,
             "class": "equivalent",
@@ -122787,6 +124148,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 40,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -122919,6 +124321,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "bounded_decode": true,
       "head_chunked_attention": true
@@ -123536,6 +124939,47 @@
               ],
               "family": "scail2",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 40,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -123698,6 +125142,47 @@
               ],
               "family": "scail2",
               "features": {
+                "block_residency": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 40,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "bounded_attention": {
                   "applicable": true,
                   "class": "equivalent",
@@ -140156,7 +141641,7 @@
           "q4/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 15760000000
+          "residentMemoryBytes": 16460000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
@@ -140175,7 +141660,7 @@
           "q8/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 28000000000
+          "residentMemoryBytes": 28710000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
@@ -140194,7 +141679,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 51650000000
+          "residentMemoryBytes": 52370000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
@@ -140216,7 +141701,7 @@
         "minMemoryGb": 64,
         "minMemoryGbByTier": {
           "bf16": 64,
-          "q4": 24,
+          "q4": 32,
           "q8": 48
         }
       }
@@ -140433,7 +141918,7 @@
           "q4/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 19160000000
+          "residentMemoryBytes": 20760000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
@@ -140452,7 +141937,7 @@
           "q8/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 33800000000
+          "residentMemoryBytes": 35410000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
@@ -140471,7 +141956,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 62580000000
+          "residentMemoryBytes": 64200000000
         },
         "provider": "huggingface",
         "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
@@ -140493,7 +141978,7 @@
         "minMemoryGb": 96,
         "minMemoryGbByTier": {
           "bf16": 96,
-          "q4": 32,
+          "q4": 36,
           "q8": 48
         }
       }
@@ -149182,6 +150667,47 @@
       }
     },
     "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 28,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
       "bounded_attention": {
         "applicable": true,
         "class": "equivalent",
@@ -149266,6 +150792,7 @@
       }
     },
     "features": {
+      "block_residency": true,
       "bounded_attention": true,
       "head_chunked_attention": true
     },
@@ -149546,6 +151073,47 @@
             "conditioning": [],
             "family": "yue2",
             "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 28,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              },
               "bounded_attention": {
                 "applicable": true,
                 "class": "equivalent",
@@ -149661,6 +151229,52 @@
           "q8": 11
         }
       }
+    },
+    "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "block_residency": true
     },
     "previewByBackend": {
       "candle": false
@@ -149861,6 +151475,49 @@
             "backend": "candle",
             "conditioning": [],
             "family": "yue",
+            "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 32,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
             "id": "yue_en_cot",
             "modality": "audio",
             "samplers": [],
@@ -149893,6 +151550,52 @@
           "q8": 12
         }
       }
+    },
+    "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "block_residency": true
     },
     "previewByBackend": {
       "candle": false
@@ -150098,6 +151801,49 @@
               "referenceAudio"
             ],
             "family": "yue",
+            "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 32,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
             "id": "yue_en_icl",
             "modality": "audio",
             "samplers": [],
@@ -150130,6 +151876,52 @@
           "q8": 11
         }
       }
+    },
+    "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "block_residency": true
     },
     "previewByBackend": {
       "candle": false
@@ -150331,6 +152123,49 @@
             "backend": "candle",
             "conditioning": [],
             "family": "yue",
+            "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 32,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
             "id": "yue_jp_kr_cot",
             "modality": "audio",
             "samplers": [],
@@ -150363,6 +152198,52 @@
           "q8": 12
         }
       }
+    },
+    "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "block_residency": true
     },
     "previewByBackend": {
       "candle": false
@@ -150569,6 +152450,49 @@
               "referenceAudio"
             ],
             "family": "yue",
+            "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 32,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
             "id": "yue_jp_kr_icl",
             "modality": "audio",
             "samplers": [],
@@ -150601,6 +152525,52 @@
           "q8": 11
         }
       }
+    },
+    "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "block_residency": true
     },
     "previewByBackend": {
       "candle": false
@@ -150801,6 +152771,49 @@
             "backend": "candle",
             "conditioning": [],
             "family": "yue",
+            "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 32,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
             "id": "yue_zh_cot",
             "modality": "audio",
             "samplers": [],
@@ -150833,6 +152846,52 @@
           "q8": 12
         }
       }
+    },
+    "featureDetails": {
+      "block_residency": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "block_residency",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "version": 1,
+          "window_size": {
+            "default": 1,
+            "max": 32,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          }
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "streamable_block_layout"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "block_residency": true
     },
     "previewByBackend": {
       "candle": false
@@ -151038,6 +153097,49 @@
               "referenceAudio"
             ],
             "family": "yue",
+            "features": {
+              "block_residency": {
+                "applicable": true,
+                "class": "equivalent",
+                "feature_id": "block_residency",
+                "hook_points": [
+                  "attention_block"
+                ],
+                "memory_effect": {
+                  "extra_resident_weight_bytes": 0,
+                  "introduces_denoise_phase_boundary": false,
+                  "introduces_pass_boundary": false,
+                  "retains_single_pass_schedule": true,
+                  "transition_residency": "none"
+                },
+                "parameter_schema": {
+                  "version": 1,
+                  "window_size": {
+                    "default": 1,
+                    "max": 32,
+                    "min": 1,
+                    "required": true,
+                    "type": "integer_range"
+                  }
+                },
+                "reasons": [],
+                "relations": {
+                  "after": [
+                    "hires_fix"
+                  ],
+                  "before": [
+                    "trajectory_observer"
+                  ],
+                  "conflicts_with_axes": [],
+                  "conflicts_with_features": [],
+                  "requires_capabilities": [
+                    "streamable_block_layout"
+                  ],
+                  "requires_features": []
+                },
+                "version": 1
+              }
+            },
             "id": "yue_zh_icl",
             "modality": "audio",
             "samplers": [],

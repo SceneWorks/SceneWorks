@@ -39024,7 +39024,7 @@
       "minMemoryGbByTier": {
         "bf16": 96,
         "q8": 48,
-        "q4": 32
+        "q4": 36
       }
     },
     "candle": {
@@ -39053,7 +39053,7 @@
           "q4/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 19160000000
+          "residentMemoryBytes": 20760000000
         }
       },
       {
@@ -39072,7 +39072,7 @@
           "q8/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 33800000000
+          "residentMemoryBytes": 35410000000
         }
       },
       {
@@ -39091,7 +39091,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 62580000000
+          "residentMemoryBytes": 64200000000
         }
       }
     ]
@@ -39105,7 +39105,7 @@
       "minMemoryGbByTier": {
         "bf16": 64,
         "q8": 48,
-        "q4": 24
+        "q4": 32
       }
     },
     "candle": {
@@ -39134,7 +39134,7 @@
           "q4/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 15760000000
+          "residentMemoryBytes": 16460000000
         }
       },
       {
@@ -39153,7 +39153,7 @@
           "q8/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 28000000000
+          "residentMemoryBytes": 28710000000
         }
       },
       {
@@ -39172,7 +39172,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 51650000000
+          "residentMemoryBytes": 52370000000
         }
       }
     ]

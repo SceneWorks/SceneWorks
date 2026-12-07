@@ -2302,10 +2302,10 @@ mod tests {
             !caps.supports_lora && !caps.supports_lokr,
             "mochi has no LoRA/LoKr path on either backend"
         );
-        // Everything stays resident: the basis for the manifest's mlx.minMemoryGb derivation.
+        // SW-F398 added selectable staged/sequential residency for Mochi's T5 + DiT + VAE phases.
         assert!(
-            !caps.supports_sequential_offload,
-            "mochi holds T5 + DiT + VAE resident (the minMemoryGb derivation assumes it)"
+            caps.supports_sequential_offload,
+            "mochi declares sequential offload support (SW-F398)"
         );
         assert_eq!(caps.max_count, 1, "mochi renders one clip per run");
         // The manifest's `requiresDimensionsMultipleOf: 16` + the 848x480 bucket ride these.

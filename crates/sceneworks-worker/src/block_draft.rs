@@ -325,7 +325,7 @@ pub(crate) fn installed_block_draft(
 /// Select the best installed draft from evaluated candidates for `describer` on `(backend, tier)`.
 /// When multiple runnable drafts are installed for Gemma 4 31B, prefers the one matching
 /// `gemma4_31b_draft_preference(backend, tier)` (e.g., `BlockDraft` over `DraftModel` on MLX
-/// `bf16` when both are installed, falling back to `DraftModel` when only the assistant is
+/// `q8` when both are installed, falling back to `DraftModel` when only the assistant is
 /// installed). Otherwise returns the first runnable draft, or the first installed draft so
 /// `draftFallback` explains why `auto` skipped it.
 pub(crate) fn select_preferred_installed_draft(
