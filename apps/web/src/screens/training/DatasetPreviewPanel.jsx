@@ -1,19 +1,11 @@
 import React from "react";
 import { itemSplit } from "../../training/irisCurricula.js";
-import { imageAssetName } from "../../training/datasetHelpers.js";
+import { captionSourceLabel, imageAssetName } from "../../training/datasetHelpers.js";
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { ReadinessFlagDetails } from "./DatasetDoctor.jsx";
 
 const EMPTY_OBJECT = Object.freeze({});
-// Same provenance vocabulary as the caption card's pill (sc-2025, sc-24829).
-const captionModeLabels = { subjectOnly: "subject only", triggerOnly: "trigger words" };
-
-export function captionSourceLabel(source, mode) {
-  if (source === "imported") return "Imported";
-  if (source === "auto") return captionModeLabels[mode] ? `Auto · ${captionModeLabels[mode]}` : "Auto";
-  return "Manual";
-}
 
 // Thumbnails rendered on each side of the current item in the dataset strip. Datasets can hold
 // thousands of items, so the strip is a window around the current one, never the whole scope.

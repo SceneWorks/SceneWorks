@@ -13536,15 +13536,60 @@ input.dataset-name-input.boxed:focus {
   font-style: italic;
 }
 
-.training-caption-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: auto;
+/* SW-7468: Re-caption and Remove sit over the thumbnail's top-left corner (the Doctor badge holds
+   the top-right) and appear on hover or while focus is inside the card. They come last in DOM order
+   so Tab from the caption reaches them before the next card. */
+.training-caption-card {
+  position: relative;
 }
 
-.training-caption-card-actions > * {
-  max-width: 100%;
+.training-caption-card-actions {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast);
+}
+
+.training-caption-card:hover .training-caption-card-actions,
+.training-caption-card:focus-within .training-caption-card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.training-caption-card-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.training-caption-card-icon:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.training-caption-card-icon.ai-action {
+  border-color: color-mix(in oklch, var(--ai) 45%, var(--border));
+  color: var(--ai);
+}
+
+.training-caption-card-icon.ai-action:hover:not(:disabled) {
+  background: var(--ai-soft);
+}
+
+.training-caption-card-icon:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* sc-24161: an edit-pair item's ordered reference rail (Image 1 … N), above its instruction. */
@@ -13604,28 +13649,268 @@ input.dataset-name-input.boxed:focus {
   line-height: 1;
 }
 
-/* The card's narrow right half needs wrapping controls, including upload labels. */
-.training-caption-card-actions button,
-.training-caption-card-actions > label {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 32px;
-  padding: 6px 8px;
-  justify-content: center;
+/* SW-7468: the results zone's two tabs — the image grid and the Training extras table. */
+.dataset-results-tabs {
+  display: flex;
+  gap: var(--gap-4);
+  margin-right: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.dataset-results-tabs [role="tab"] {
+  height: 36px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dataset-results-tabs [role="tab"].active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+/* Training extras (SW-7468): Show chips, the attach-by-filename bar, and one table row per item. */
+.dataset-extras {
+  display: grid;
+  gap: var(--gap-3);
+}
+
+.dataset-extras-copy,
+.dataset-extras-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.dataset-extras-toggles,
+.dataset-extras-bulk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dataset-extras-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dataset-extras-toggle {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
   font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dataset-extras-toggle.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.dataset-extras-toggle:disabled {
+  cursor: default;
+}
+
+.dataset-extras-bulk {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.dataset-extras-bulk .dataset-extras-hint {
+  margin-right: auto;
+}
+
+.dataset-extras-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+/* A large set mounts only the rows in view (like .training-caption-window); the header and the
+   coverage row stay pinned above them. --dataset-extras-head is the measured header height. */
+.dataset-extras-scroll.windowed {
+  overflow: auto;
+  max-height: min(72vh, 900px);
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+
+.dataset-extras-scroll.windowed thead th,
+.dataset-extras-scroll.windowed .dataset-extras-coverage > * {
+  position: sticky;
+  z-index: 1;
+}
+
+.dataset-extras-scroll.windowed thead th {
+  top: 0;
+  z-index: 2;
+}
+
+.dataset-extras-scroll.windowed .dataset-extras-coverage > * {
+  top: var(--dataset-extras-head, 37px);
+}
+
+.dataset-extras-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.dataset-extras-table thead th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.dataset-extras-table td,
+.dataset-extras-table tbody th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.dataset-extras-coverage th,
+.dataset-extras-coverage td {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dataset-extras-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 180px;
+  font-weight: 500;
+}
+
+.dataset-extras-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text-muted);
+}
+
+.dataset-extras-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dataset-extras-name {
+  overflow: hidden;
+  max-width: 240px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dataset-extras-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.dataset-extras-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dataset-extras-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dataset-extras-state.attention {
+  color: color-mix(in oklch, var(--warn) 80%, var(--text));
+}
+
+.dataset-extras-replace,
+.dataset-extras-remove {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dataset-extras-remove {
+  display: inline-grid;
+  place-items: center;
+}
+
+.dataset-extras-replace:hover:not(:disabled),
+.dataset-extras-remove:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.dataset-extras-attach {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dataset-extras-attach:disabled,
+.dataset-extras-replace:disabled,
+.dataset-extras-remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dataset-extras-table .inline-warning {
+  margin: 4px 0 0;
   white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-/* Quality findings sit in that same narrow column, so they read as compact chips
-   rather than the full-width rows they'd be at panel width. */
-.training-caption-card .dataset-doctor-flags li {
-  padding: 4px 7px;
-  font-size: 10.5px;
-}
-
-.training-caption-card .dataset-doctor-flags li.tone-warn {
-  background: var(--warn-soft);
 }
 
 /* Dataset Doctor — pre-training quality readout + per-thumbnail badges (sc-6534).

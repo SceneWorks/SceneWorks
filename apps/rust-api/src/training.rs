@@ -315,6 +315,19 @@ pub(crate) async fn upload_ltx_prepared_bundle(
     Err(ApiError::bad_request("Upload file field is required"))
 }
 
+/// Detach an item's LTX prepared bundle and delete the file the upload installed (SW-7468).
+pub(crate) async fn delete_ltx_prepared_bundle(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id, item_id)): Path<(String, String, String)>,
+) -> Result<Json<TrainingDataset>, ApiError> {
+    Ok(Json(
+        project_call(state, move |store| {
+            store.remove_ltx_prepared_bundle(&project_id, &dataset_id, &item_id)
+        })
+        .await?,
+    ))
+}
+
 pub(crate) async fn get_training_dataset(
     State(state): State<AppState>,
     Path((project_id, dataset_id)): Path<(String, String)>,
@@ -2244,6 +2257,20 @@ pub(crate) async fn upload_training_dataset_subject_mask(
         "Subject mask upload requires a file.",
         "subject_mask_missing",
         json!({ "field": sceneworks_core::training_subject_masks::SUBJECT_MASK_UPLOAD_FIELD }),
+    ))
+}
+
+/// Remove one image's subject mask, generated or uploaded (SW-7468). Returns the updated coverage
+/// report, like the upload.
+pub(crate) async fn delete_training_dataset_subject_mask(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id, item_id)): Path<(String, String, String)>,
+) -> Result<Json<sceneworks_core::training_subject_masks::SubjectMaskReport>, ApiError> {
+    Ok(Json(
+        project_call(state, move |store| {
+            store.remove_training_dataset_subject_mask(&project_id, &dataset_id, &item_id)
+        })
+        .await?,
     ))
 }
 

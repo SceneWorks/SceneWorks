@@ -178,8 +178,8 @@ export function IrisTaskOptions({
       </div>
       <p className="training-field-hint">
         {depth
-          ? `Export fine-tunes the installed depth model; the backbone start uses its empty prompt (else the generation text encoder, once). ${POLICY_TEXT.reject} ${POLICY_TEXT.skip}`
-          : "Parent needs the Iris 3B install. Use clean images or a degraded image on every item (Data Sets → Iris sidecars). A step = generator + critic window."}
+          ? `Export fine-tunes the installed depth model; the backbone start uses its empty prompt (else the generation text encoder, once). Attach each item's depth map in Data Sets → Training extras. ${POLICY_TEXT.reject} ${POLICY_TEXT.skip}`
+          : "Parent needs the Iris 3B install. Use clean images or a degraded image on every item (Data Sets → Training extras). A step = generator + critic window."}
       </p>
       <button className="secondary-action" disabled={!onCheckDataset || check?.loading} onClick={runCheck} type="button">
         {check?.loading ? "Checking…" : "Check dataset"}

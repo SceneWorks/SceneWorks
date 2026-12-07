@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
 import { withTrainingStudioContext, withTrainingDataSetsLibraryContext, FakeEventSource, response, settle, field, buttonInside, openAdvancedSection, zImageTrainingTarget, zImageTrainingPresets, changeField } from "./main.testSupport.jsx";
-import { chooseMenuItem, click, openMenu } from "./testUtils/dom.js";
+import { chooseMenuItem, click, openMenu, setFileInput } from "./testUtils/dom.js";
 
 // The Data Sets toolbar groups its actions into menus (SW-7467): Add images ▾ opens the add dialog
 // on a source, Caption ▾ and Tools ▾ hold the rest, and the Dataset Doctor sits behind Review findings.
@@ -1363,6 +1363,12 @@ describe("SceneWorks app shell", () => {
     const loadSubjectMasks = vi.fn(async () => emptyReport);
     const createSubjectMaskJob = vi.fn(async () => ({ id: "job-mask-1", type: "dataset_subject_mask" }));
     const uploadSubjectMask = vi.fn(async () => uploadedReport);
+    const removeSubjectMask = vi.fn(async () => ({
+      ...uploadedReport,
+      masked: 0,
+      uploaded: 0,
+      items: [{ itemId: "item_0001", hasMask: false, empty: false }],
+    }));
     root = createRoot(container);
     await act(async () => {
       root.render(
@@ -1375,6 +1381,7 @@ describe("SceneWorks app shell", () => {
           loadSubjectMasks,
           createSubjectMaskJob,
           uploadSubjectMask,
+          removeSubjectMask,
         }),
       );
     });
@@ -1382,6 +1389,10 @@ describe("SceneWorks app shell", () => {
 
     expect(loadSubjectMasks).toHaveBeenCalledWith("dataset-a", "project-a", expect.anything());
     expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("1/1 masked");
+    // SW-7468: per-item mask state and the replacement upload live in the Training extras tab.
+    await act(async () => {
+      [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click();
+    });
     expect(container.textContent).toContain("No subject in mask");
 
     await act(async () => {
@@ -1410,8 +1421,156 @@ describe("SceneWorks app shell", () => {
     const mask = new File([new Uint8Array([1])], "mask.png", { type: "image/png" });
     await choose(mask);
     expect(uploadSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001", mask);
-    expect(container.textContent).toContain("Mask uploaded");
+    expect(container.querySelector('table[aria-label="Training extras"]').textContent).toContain("Uploaded");
     expect(container.textContent).not.toContain("No subject in mask");
+
+    // SW-7468: the cell's Remove deletes the mask; the answered report drives coverage.
+    await act(async () => {
+      container.querySelector('button[aria-label^="Remove subject mask of"]').click();
+    });
+    await settle();
+    expect(removeSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001");
+    expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("0/1 masked");
+    expect(container.querySelector('button[aria-label^="Remove subject mask of"]')).toBeNull();
+    expect(container.textContent).toContain("Subject mask removed from Mira.png.");
+  });
+
+  it("removes an item's LTX prepared bundle from its Training extras cell (SW-7468)", async () => {
+    const prepared = () => {
+      const dataset = singleItemDataset();
+      dataset.items[0].ltxPreparedBundlePath = "prepared/item_0001.safetensors";
+      return dataset;
+    };
+    const removeLtxPreparedBundle = vi.fn(async () => ({ ...singleItemDataset(), version: 4 }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [{ id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } }],
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => prepared()),
+          updateDataset: vi.fn(async () => prepared()),
+          removeLtxPreparedBundle,
+        }),
+      );
+    });
+    await openPortraitSet();
+    await act(async () => {
+      [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click();
+    });
+    const table = () => container.querySelector('table[aria-label="Training extras"]');
+    const coverage = () => [...table().querySelectorAll(".dataset-extras-coverage td")].map((cell) => cell.textContent);
+    expect(coverage()).toEqual(["1 / 1"]);
+    expect(table().textContent).toContain("Prepared");
+
+    await act(async () => {
+      container.querySelector('button[aria-label^="Remove LTX prepared bundle of"]').click();
+    });
+    await settle();
+    expect(removeLtxPreparedBundle).toHaveBeenCalledWith("dataset-a", "item_0001");
+    // The bundle is gone from the saved item; its column stays for this visit, now offering Attach….
+    expect(table().textContent).not.toContain("Prepared");
+    expect(coverage()).toEqual(["0 / 1"]);
+    expect(document.activeElement).toBe(container.querySelector('button[aria-label="Upload LTX prepared bundle for Mira.png"]'));
+    expect(container.textContent).toContain("Prepared LTX bundle removed from Mira.png.");
+  });
+
+  it("keeps unsaved captions and images when an LTX bundle is removed and a depth map attached (SW-7468)", async () => {
+    const prepared = () => {
+      const dataset = singleItemDataset();
+      dataset.items[0].ltxPreparedBundlePath = "prepared/item_0001.safetensors";
+      dataset.items[0].ltxPreparedBundleSize = 1024;
+      return dataset;
+    };
+    // Each immediate action answers with the server's dataset: newer version, only that change.
+    const removeLtxPreparedBundle = vi.fn(async () => ({ ...singleItemDataset(), version: 4 }));
+    const withDepth = { ...singleItemDataset(), version: 5 };
+    withDepth.items[0].irisDepth = { path: "sidecars/item_0001.depth.npy" };
+    const sidecarCalls = [];
+    const baseFetch = global.fetch.getMockImplementation();
+    global.fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.includes("/iris-sidecar/")) {
+        sidecarCalls.push({ path, method: options.method });
+        return Promise.resolve(response(withDepth));
+      }
+      return baseFetch(url, options);
+    });
+    const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 6, items: payload.items }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [
+            { id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } },
+            { id: "asset-b", type: "image", displayName: "Lena.png", file: { path: "assets/images/Lena.png", mimeType: "image/png" } },
+          ],
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => prepared()),
+          updateDataset,
+          removeLtxPreparedBundle,
+        }),
+      );
+    });
+    await openPortraitSet();
+
+    // Unsaved: a caption edit and an added library image.
+    await changeField(document.body.querySelector('[data-caption-id="asset-a"] .training-caption-card-text'), "mira, edited");
+    await openAddImages("From the library…");
+    await act(async () => {
+      [...document.body.querySelectorAll(".dataset-add-card")].find((card) => card.textContent.includes("Lena")).click();
+    });
+    await act(async () => {
+      document.body.querySelector(".dataset-add-footer button.primary-action").click();
+    });
+    const tab = (label) => [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === label);
+    const assertDraftsKept = async () => {
+      await act(async () => tab("Images & captions").click());
+      expect([...new Set([...container.querySelectorAll("[data-caption-id]")].map((node) => node.dataset.captionId))]).toEqual(["asset-a", "asset-b"]);
+      expect(container.querySelector('[data-caption-id="asset-a"] .training-caption-card-text').value).toBe("mira, edited");
+      expect(container.textContent).toContain("Unsaved changes");
+      await act(async () => tab("Training extras").click());
+    };
+    await assertDraftsKept();
+
+    // Remove the LTX bundle, then attach a depth map, each applied at once.
+    await act(async () => {
+      container.querySelector('button[aria-label="Remove LTX prepared bundle of Mira.png"]').click();
+    });
+    await settle();
+    expect(removeLtxPreparedBundle).toHaveBeenCalledWith("dataset-a", "item_0001");
+    await assertDraftsKept();
+    await act(async () => {
+      [...container.querySelectorAll(".dataset-extras-toggle")].find((node) => node.textContent === "Depth map · Iris depth").click();
+    });
+    await act(async () => {
+      container.querySelector('[data-extras-cell="asset-a:depth"] button').click();
+    });
+    await act(async () => setFileInput(document.body.querySelector('input[aria-label="Depth map for Mira.png"]'), [new File(["d"], "Mira.npy")]));
+    await settle();
+    expect(sidecarCalls).toEqual([{ path: "/api/v1/projects/project-a/training/datasets/dataset-a/items/item_0001/iris-sidecar/depth", method: "POST" }]);
+    await act(async () => [...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent === "Done").click());
+    await assertDraftsKept();
+    expect(container.querySelector('[data-extras-cell="asset-a:depth"]').textContent).toContain(".npy");
+
+    // Save sends the drafts; the removed bundle stays removed and the attached depth map stays.
+    await act(async () => {
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Save dataset").click();
+    });
+    expect(updateDataset).toHaveBeenCalledTimes(1);
+    const [, payload] = updateDataset.mock.calls[0];
+    expect(payload.items).toHaveLength(2);
+    expect(payload.items[0]).toEqual(expect.objectContaining({
+      id: "item_0001",
+      caption: expect.objectContaining({ text: "mira, edited" }),
+      irisDepth: { path: "sidecars/item_0001.depth.npy" },
+    }));
+    for (const field of ["ltxPreparedBundlePath", "ltxPreparedBundleSize", "ltxPreparedBundleSha256"]) {
+      expect(payload.items[0]).not.toHaveProperty(field);
+    }
+    expect(payload.items[1]).toEqual(expect.objectContaining({ assetId: "asset-b", displayName: "Lena.png" }));
   });
 
   it("re-captions a single image with the itemIds filter (sc-2025)", async () => {
@@ -1433,7 +1592,7 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Re-Caption").click();
+      document.body.querySelector('.training-caption-card button[aria-label^="Re-caption"]').click();
     });
     await act(async () => {
       [...document.body.querySelectorAll(".dataset-caption-footer button")].find((button) => button.textContent.startsWith("Re-caption")).click();

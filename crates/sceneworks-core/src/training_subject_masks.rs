@@ -585,6 +585,48 @@ impl TrainingDatasetStore {
         )
     }
 
+    /// Remove one item's mask, generated or uploaded (SW-7468): its index record and its PNG. The
+    /// item then has no mask until the user uploads one or the mask job runs again (which segments
+    /// every image). Masks are keyed by content hash, so an identical image elsewhere in the dataset
+    /// loses the same mask, just as an upload replaces it for both. Removing an absent mask is a
+    /// no-op. Metadata-only: no version bump. Returns the coverage report.
+    pub fn remove_subject_mask(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        item_id: &str,
+    ) -> ProjectStoreResult<SubjectMaskReport> {
+        let dataset = self.read_dataset_by_id(dataset_id)?;
+        ensure_dataset_project(project_id, &dataset)?;
+        let item = dataset
+            .items
+            .iter()
+            .find(|item| item.id == item_id)
+            .ok_or_else(|| {
+                ProjectStoreError::NotFound("Training dataset item not found".to_owned())
+            })?;
+        let mut index = read_index(self.project_path(), dataset_id)?;
+        if let Some(hash) = item
+            .content_hash
+            .as_deref()
+            .filter(|hash| is_content_hash(hash))
+        {
+            if index.masks.remove(hash).is_some() {
+                index.schema_version = SUBJECT_MASK_INDEX_SCHEMA_VERSION;
+                write_json(&index_path(self.project_path(), dataset_id), &index)?;
+            }
+            // The index no longer names it; a file left by a failure here is pruned as an orphan on
+            // the next mask write.
+            let root = dataset_root(self.project_path(), dataset_id);
+            match fs::remove_file(root.join(subject_mask_relative_path(hash))) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(ProjectStoreError::Io(error)),
+            }
+        }
+        self.build_subject_mask_report(&dataset, &index)
+    }
+
     /// The dataset's current mask coverage.
     pub fn subject_mask_report(
         &self,
