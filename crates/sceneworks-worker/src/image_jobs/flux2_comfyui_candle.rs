@@ -392,6 +392,7 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
     request
         .reject_active_nag("ComfyUI FLUX.2")
         .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_step_cache(request)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     let descriptor = crate::inference_runtime::imported_model_descriptor(
         "flux2",
@@ -544,6 +545,10 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
                                 "workerExecutionReport".into(),
                                 serde_json::to_value(completed.execution)
                                     .map_err(WorkerError::Json)?,
+                            );
+                            super::lane_controls::record_step_cache_execution_report(
+                                &mut facts,
+                                completed.generation.step_cache.as_ref(),
                             );
                             let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts {
                                 index,

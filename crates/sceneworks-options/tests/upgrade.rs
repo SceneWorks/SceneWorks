@@ -236,6 +236,25 @@ fn fresh_generation_strips_machine_decisions_but_retains_source_identity() {
             "chainedDenoisePasses": { "version": 1, "passes": [{ "steps": 4 }] }
         })
     );
+
+    // Regenerate / fresh generation strips forged/replayed stepCacheExecutionReport while
+    // preserving authored stepCache opt-in.
+    let with_step_cache = json!({
+        "seed": 123,
+        "advanced": {
+            "stepCache": { "enabled": true, "strategy": "tea_cache", "threshold": 0.15 },
+            "stepCacheExecutionReport": { "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 5, "evaluatedSteps": 20 },
+            "step_cache_execution_report": { "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 5, "evaluatedSteps": 20 }
+        }
+    });
+    let mut fresh_step_cache = with_step_cache.as_object().unwrap().clone();
+    strip_machine_decisions(&mut fresh_step_cache);
+    assert_eq!(
+        fresh_step_cache["advanced"],
+        json!({
+            "stepCache": { "enabled": true, "strategy": "tea_cache", "threshold": 0.15 }
+        })
+    );
 }
 
 #[test]

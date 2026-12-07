@@ -184,4 +184,38 @@ fn panel_schema_covers_all_user_settable_options_and_enforces_collapsed_disclosu
 
     let char_slice = panel_schema::character_schema();
     assert_eq!(char_slice.character, exported.character);
+
+    // NB5: stepCache panel predicate admits supported multi-step models and excludes distilled
+    // turbo siblings that validate_step_cache_route refuses.
+    let step_cache = find("advanced.stepCache");
+    for (id, family, modality, expected) in [
+        ("flux2_dev", "flux2-dev", "image", true),
+        ("qwen_image_2_1", "qwen-image-2-1", "image", true),
+        ("qwen_image_2_1_turbo", "qwen-image-2-1", "image", false),
+        ("sd3_5_large", "sd3", "image", true),
+        ("sd3_5_medium", "sd3", "image", true),
+        ("sd3_5_large_turbo", "sd3", "image", false),
+        ("ideogram_4", "ideogram", "image", true),
+        ("ideogram_4_turbo", "ideogram", "image", false),
+        ("wan_2_2", "wan-video", "video", true),
+        ("ltx_2_3", "ltx-video", "video", true),
+        ("mochi_1", "mochi", "video", true),
+    ] {
+        let model = serde_json::json!({ "id": id, "family": family, "type": modality });
+        let ctx = sceneworks_options::OptionContext {
+            operation: if modality == "image" {
+                "text_to_image"
+            } else {
+                "text_to_video"
+            },
+            model: &model,
+            features: &Value::Null,
+            target: &Value::Null,
+        };
+        assert_eq!(
+            step_cache.applies_when.matches(&ctx),
+            expected,
+            "stepCache predicate mismatch for {id}"
+        );
+    }
 }

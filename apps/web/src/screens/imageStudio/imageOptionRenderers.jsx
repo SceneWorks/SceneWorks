@@ -18,7 +18,6 @@ import { MultiPhaseEditor } from "../../components/MultiPhaseEditor.jsx";
 import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
-import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 
 // Only mounted for FLUX.3 layout-enabled models; lazy-loaded with boxGeometry to keep Image Studio under its route budget.
 const LazyFlux3LayoutEditor = React.lazy(() =>
@@ -28,6 +27,12 @@ const LazyFlux3LayoutEditor = React.lazy(() =>
 const LazyPoseLibraryPicker = React.lazy(() =>
   import("../../components/PoseLibraryPicker.jsx").then((mod) => ({ default: mod.PoseLibraryPicker })),
 );
+// Only mounted on supported multi-step DiT models; lazy-loaded to keep Image Studio under its route budget.
+const LazyStepCacheControl = React.lazy(() =>
+  import("../../components/StepCacheControl.jsx").then((mod) => ({ default: mod.StepCacheControl })),
+);
+// Only mounted in Batch prompt mode; lazy-loaded to keep Image Studio under its route budget.
+const LazyBatchPromptPanel = React.lazy(() => import("../../components/BatchPromptPanel.jsx"));
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
@@ -60,6 +65,20 @@ function LossyAttentionRenderer({ binding, ctx }) {
       onChange={binding.onChange}
       value={binding.value}
     />
+  );
+}
+
+function StepCacheRenderer({ label, tooltip, binding }) {
+  return (
+    <React.Suspense fallback={null}>
+      <LazyStepCacheControl
+        error={binding.error}
+        label={label}
+        onChange={binding.onChange}
+        tooltip={tooltip}
+        value={binding.value}
+      />
+    </React.Suspense>
   );
 }
 
@@ -536,11 +555,20 @@ function SuspendedPoseLibraryPicker(props) {
   );
 }
 
+function SuspendedBatchPromptPanel(props) {
+  return (
+    <React.Suspense fallback={null}>
+      <LazyBatchPromptPanel {...props} />
+    </React.Suspense>
+  );
+}
+
 const StructuredPromptRenderer = createStructuredPromptRenderer(StructuredPromptBuilder);
 
 export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   aspectResolution: AspectResolutionRenderer,
   lossyAttention: LossyAttentionRenderer,
+  stepCache: StepCacheRenderer,
   numberPair: createNumberPairRenderer(InfoTip),
   lowResStart: LowResStartRenderer,
   chainedDenoisePasses: ChainedDenoisePassesRenderer,
@@ -554,7 +582,7 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   structuredPrompt: StructuredPromptRenderer,
   ideogramCaption: StructuredPromptRenderer,
   mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
-  promptBatch: createPromptBatchRenderer(BatchPromptPanel),
+  promptBatch: createPromptBatchRenderer(SuspendedBatchPromptPanel),
   irisRestore: createIrisRestoreRenderer(IrisRestoreControls),
   appearanceMenu: AppearanceMenuRenderer,
 });

@@ -602,6 +602,22 @@ function sampleValueFor(key) {
         activeSteps: 18,
         totalSteps: 28,
       };
+    case "stepCache":
+      return {
+        enabled: true,
+        strategy: "tea_cache",
+        threshold: 0.15,
+        firstStepsToKeep: 1,
+        lastStepsToKeep: 1,
+        maxConsecutiveSkips: 2,
+      };
+    case "stepCacheExecutionReport":
+      return {
+        strategy: "tea_cache",
+        threshold: 0.15,
+        skippedSteps: 8,
+        evaluatedSteps: 20,
+      };
     case "veda":
       return {
         enabled: true,
@@ -730,6 +746,7 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "nag",
       "nagExecutionReport",
       "pagExecutionReport",
+      "stepCacheExecutionReport",
       "structuredPrompt",
       "systemMessage",
       "temporalUpsampleRounds",
@@ -1123,6 +1140,45 @@ describe("PAG exported workflow replay", () => {
     });
     expect(rows.find((row) => row.key === "pagExecutionReport")).toMatchObject({
       label: "PAG execution receipt",
+      restored: false,
+      value: "Recorded",
+    });
+  });
+});
+
+describe("Step Cache exported workflow replay (SW-7444)", () => {
+  it("restores authored stepCache options and displays stepCacheExecutionReport without replaying it", () => {
+    const stepCache = {
+      enabled: true,
+      strategy: "tea_cache",
+      threshold: 0.15,
+      firstStepsToKeep: 2,
+      lastStepsToKeep: 1,
+      maxConsecutiveSkips: 3,
+    };
+    const stepCacheExecutionReport = {
+      strategy: "tea_cache",
+      threshold: 0.15,
+      skippedSteps: 8,
+      evaluatedSteps: 20,
+    };
+    const workflow = share({
+      model: "flux2_dev",
+      advanced: { stepCache, stepCacheExecutionReport, steps: 28 },
+    });
+    const recipe = recipeFromWorkflowShare(
+      workflow,
+      report({ model: { state: "resolved", catalogId: "flux2_dev" } }),
+    );
+    expect(recipe.rawAdapterSettings.stepCache).toEqual(stepCache);
+    expect(recipe.rawAdapterSettings).not.toHaveProperty("stepCacheExecutionReport");
+    const rows = workflowSettingRows(workflow);
+    expect(rows.find((row) => row.key === "stepCache")).toMatchObject({
+      label: "Diffusion step caching",
+      restored: true,
+    });
+    expect(rows.find((row) => row.key === "stepCacheExecutionReport")).toMatchObject({
+      label: "Step-cache execution receipt",
       restored: false,
       value: "Recorded",
     });

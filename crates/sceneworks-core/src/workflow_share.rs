@@ -670,6 +670,10 @@ pub enum AdvancedShape {
     PagReport,
     Nag,
     NagReport,
+    /// Explicit user opt-in diffusion step caching (`advanced.stepCache`, SW-7444).
+    StepCache,
+    /// Completed diffusion step-cache execution telemetry receipt (`{ strategy, threshold, skippedSteps, evaluatedSteps }`).
+    StepCacheReport,
     /// Canonical MOSS request options, validated by gen-core.
     MossImageOptions,
     /// Provider receipt with local adapter paths reduced to their frozen relative filename.
@@ -841,6 +845,20 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         AdvancedKeySource::Server,
         "Completed provider Perturbed-Attention Guidance execution receipt; display provenance only, \
          scrubbed before a new execution.",
+    ),
+    allow(
+        "stepCache",
+        AdvancedShape::StepCache,
+        "Explicit user opt-in diffusion step caching (SW-7444 / OPT-17): First-Block Cache or \
+         TeaCache strategy, threshold, and protected step bounds. Changes output trajectory and \
+         names nothing local.",
+    ),
+    allow_from(
+        "stepCacheExecutionReport",
+        AdvancedShape::StepCacheReport,
+        AdvancedKeySource::Server,
+        "Completed provider diffusion step-cache telemetry receipt (skipped/evaluated step counts); \
+         display provenance only, scrubbed before a new execution.",
     ),
     allow(
         "captionOverflow",
@@ -2760,6 +2778,12 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
             AdvancedShape::H3ImageSampler => sanitize_h3_image_sampler(value),
             AdvancedShape::Pag => sceneworks_options::pag::sanitize_share_pag(value),
             AdvancedShape::PagReport => sceneworks_options::pag::sanitize_share_pag_report(value),
+            AdvancedShape::StepCache => {
+                sceneworks_options::step_cache::sanitize_share_step_cache(value)
+            }
+            AdvancedShape::StepCacheReport => {
+                sceneworks_options::step_cache::sanitize_share_step_cache_report(value)
+            }
             AdvancedShape::Nag => sanitize_nag_settings(value),
             AdvancedShape::NagReport => sceneworks_options::nag::sanitize_share_nag_report(value),
             AdvancedShape::MossImageOptions => sanitize_moss_options(value),

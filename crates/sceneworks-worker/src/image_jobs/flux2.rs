@@ -584,6 +584,12 @@ fn flux2_edit_memory_run_context<'a>(
     }
 }
 
+/// Provider execution receipts collected from a single FLUX.2 edit or control render.
+pub(super) struct Flux2RenderReports {
+    pub(super) pag: Option<gen_core::PagExecutionReport>,
+    pub(super) step_cache: Option<gen_core::StepCacheTelemetry>,
+}
+
 /// Generate one FLUX.2 edit image conditioned on `conditioning` (the reference set).
 /// Distilled klein: guidance 1.0, no negative prompt.
 #[allow(clippy::too_many_arguments)]
@@ -608,7 +614,7 @@ pub(super) fn flux2_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+) -> WorkerResult<(u32, u32, Vec<u8>, Flux2RenderReports)> {
     let reference_count = conditioning
         .iter()
         .map(|conditioning| match conditioning {
@@ -636,6 +642,7 @@ pub(super) fn flux2_edit_generate_one(
         image_guidance,
         conditioning,
         memory: selected_memory,
+        step_cache: sampling.step_cache,
         preview,
         cancel: cancel.clone(),
         sampler: sampling.sampler.clone(),
@@ -682,13 +689,16 @@ pub(super) fn flux2_edit_generate_one(
         }
         error => crate::generation_error("edit generation failed", error),
     })?;
-    let pag = report.pag;
+    let reports = Flux2RenderReports {
+        pag: report.pag,
+        step_cache: report.step_cache,
+    };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "edit generator returned non-image output".to_owned(),
@@ -717,6 +727,7 @@ pub(super) async fn generate_flux2_edit_stream(
         .reject_chained_denoise_passes("FLUX.2 edit")
         .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    let _ = super::sampling::resolve_bespoke_step_cache(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
@@ -1097,7 +1108,7 @@ pub(super) async fn generate_flux2_edit_stream(
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let (out_w, out_h, pixels, pag) = flux2_edit_generate_one(
+                    let (out_w, out_h, pixels, reports) = flux2_edit_generate_one(
                         generator,
                         &sampling,
                         use_provider_memory_safety,
@@ -1120,7 +1131,14 @@ pub(super) async fn generate_flux2_edit_stream(
                         on_progress,
                     )?;
                     let mut facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    super::lane_controls::record_pag_execution_report(
+                        &mut facts,
+                        reports.pag.as_ref(),
+                    );
+                    super::lane_controls::record_step_cache_execution_report(
+                        &mut facts,
+                        reports.step_cache.as_ref(),
+                    );
                     if !facts.is_empty() {
                         prompt_enhancement.send_image_facts(facts);
                     }
@@ -1336,7 +1354,7 @@ pub(super) fn flux2_control_generate_one_scoped(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+) -> WorkerResult<(u32, u32, Vec<u8>, Flux2RenderReports)> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         width,
@@ -1347,6 +1365,7 @@ pub(super) fn flux2_control_generate_one_scoped(
         guidance,
         conditioning,
         memory: memory_evaluation.map(|evaluation| evaluation.memory),
+        step_cache: sampling.step_cache,
         preview,
         cancel: cancel.clone(),
         sampler: sampling.sampler.clone(),
@@ -1372,13 +1391,16 @@ pub(super) fn flux2_control_generate_one_scoped(
         }
         error => crate::generation_error("FLUX.2-dev control generation failed", error),
     })?;
-    let pag = report.pag;
+    let reports = Flux2RenderReports {
+        pag: report.pag,
+        step_cache: report.step_cache,
+    };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("FLUX.2-dev control generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "FLUX.2-dev control generator returned non-image output".to_owned(),
@@ -1467,6 +1489,7 @@ pub(super) async fn generate_flux2_dev_control_stream(
         .reject_chained_denoise_passes("FLUX.2-dev strict-control")
         .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    let _ = super::sampling::resolve_bespoke_step_cache(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
     // sc-20799: this lane wires no PiD decode path at all, so `advanced.usePid` was discarded here
     // with no diagnostic. Refuse it before any weights are fetched.
@@ -1750,7 +1773,7 @@ pub(super) async fn generate_flux2_dev_control_stream(
                 let _request_memory_limit = memory_evaluation
                     .process_limit_bytes
                     .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                let (out_w, out_h, pixels, pag) = flux2_control_generate_one_scoped(
+                let (out_w, out_h, pixels, reports) = flux2_control_generate_one_scoped(
                     generator,
                     &sampling,
                     Some(&memory_evaluation),
@@ -1766,7 +1789,11 @@ pub(super) async fn generate_flux2_dev_control_stream(
                     on_progress,
                 )?;
                 let mut facts = crate::JsonObject::new();
-                super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                super::lane_controls::record_pag_execution_report(&mut facts, reports.pag.as_ref());
+                super::lane_controls::record_step_cache_execution_report(
+                    &mut facts,
+                    reports.step_cache.as_ref(),
+                );
                 if !facts.is_empty() {
                     let _ = report_tx
                         .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });

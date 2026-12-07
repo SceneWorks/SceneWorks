@@ -22,6 +22,7 @@ import {
 } from "../optionPanels/GeneratedOptionControl.jsx";
 import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
 import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
 import { IMAGE_CUSTOM_RENDERERS } from "./imageStudio/imageOptionRenderers.jsx";
 import "./imageStudio/ImageStudioLayout.css";
 import { ImageReviewPanel } from "./imageStudio/ImageReviewPanel.jsx";
@@ -206,6 +207,7 @@ import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders }
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
 import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttention.js";
+import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
 import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
@@ -640,6 +642,9 @@ export function ImageStudio() {
   const [lowResStart, setLowResStart] = useState(() => ({ ...lowResStartDefaults(), ...saved.lowResStart }));
   // SW-7048: User-configurable chained denoise passes, capability-gated per selectedModel.features?.chained_denoise_passes.
   const [chainedDenoisePasses, setChainedDenoisePasses] = useState(() => ({ ...chainedDenoisePassesDefaults(), ...saved.chainedDenoisePasses }));
+  // SW-7444 / OPT-17: Explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
+  // Off by default; never auto-enabled.
+  const [stepCache, setStepCache] = useState(stepCacheDefaults);
   // Guidance method (epic 7434). "cfg" is the engine-standard no-op default; the
   // picker only surfaces alternatives a model advertises on the active backend
   // (CFG++ on the SDXL family / MLX). Rides `advanced.guidanceMethod`.
@@ -2091,6 +2096,7 @@ export function ImageStudio() {
   setNag,
   setLowResStart,
   setChainedDenoisePasses,
+  setStepCache,
   setBatchMode,
   setBatchPromptsText,
   setGuidanceMethod,
@@ -2318,6 +2324,18 @@ export function ImageStudio() {
     height,
   });
   const { block: outgoingLowResStart, error: lowResStartError } = lowResStartResolved;
+  const stepCacheApplicable = IMAGE_OPTION_REGISTRY.matches(
+    "advanced.stepCache",
+    buildOptionContext({
+      operation: mossEdit ? "edit_image" : "text_to_image",
+      model: selectedModel ?? { type: "image" },
+    }),
+  );
+  const { block: outgoingStepCache, error: stepCacheError } = resolveStepCache({
+    options: stepCache,
+    applicable: stepCacheApplicable,
+    sampler,
+  });
   // A bare native stride is advice for the editable controls, not an API request
   // limit. The portable owner enforces the grid only with a full declared envelope.
   const declaredMinimum = Number(selectedModel?.limits?.minDimension);
@@ -2694,6 +2712,7 @@ export function ImageStudio() {
     if (lossyAttentionError) return lossyAttentionError;
     if (lowResStartError) return lowResStartError;
     if (chainedDenoisePassesError) return chainedDenoisePassesError;
+    if (stepCacheError) return stepCacheError;
     if (macActiveModeBlock) return macActiveModeBlock.text;
     const validity = kind === "batch" ? batchValidity : generateValidity;
     if (!validity.ready) return validity.surfaced[0]?.message || "Complete the required fields before generating.";
@@ -2877,6 +2896,7 @@ export function ImageStudio() {
       nag: outgoingNag,
       lowResStart: outgoingLowResStart,
       chainedDenoisePasses: outgoingChainedDenoisePasses,
+      stepCache: outgoingStepCache,
       stepsOverride: stepsFixed ? "" : stepsOverride,
       // Same rule for the guidance axis (sc-15299): a CFG-free engine never receives a scale, so
       // the override is blanked before it reaches the builder and `advanced.guidanceScale` is
@@ -4056,6 +4076,9 @@ export function ImageStudio() {
                     chainedDenoisePasses={chainedDenoisePasses}
                     setChainedDenoisePasses={setChainedDenoisePasses}
                     chainedDenoisePassesResolved={chainedDenoisePassesResolved}
+                    stepCache={stepCache}
+                    setStepCache={setStepCache}
+                    stepCacheError={stepCacheError}
                     supportsTextStyle={supportsTextStyle}
                     textStyleGainConfig={textStyleGainConfig}
                     setTextStyleGain={setTextStyleGain}

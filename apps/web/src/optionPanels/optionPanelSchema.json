@@ -25,7 +25,8 @@
     "lossyAttention",
     "lowResStart",
     "nag",
-    "pag"
+    "pag",
+    "stepCache"
   ],
   "shared": [
     {
@@ -803,6 +804,461 @@
       "intent": "machineBudget",
       "ui": {
         "label": "queryChunkBlocks",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache",
+      "shape": {
+        "object": "StepCacheConfig {enabled, strategy, threshold, firstStepsToKeep, lastStepsToKeep, maxConsecutiveSkips}"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "Diffusion step caching",
+        "renderer": "stepCache",
+        "group": "sampling",
+        "tooltip": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
+      }
+    },
+    {
+      "id": "advanced.stepCache.enabled",
+      "shape": "bool",
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "enabled",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "advanced.stepCache.strategy",
+      "shape": {
+        "oneOf": "first_block_cache | tea_cache"
+      },
+      "default": {
+        "provider": "StepCacheStrategy::FirstBlockCache"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "strategy",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.stepCache.threshold",
+      "shape": "number",
+      "default": {
+        "provider": "0.0 (no-skip exact floor)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "threshold",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache.firstStepsToKeep",
+      "shape": "integer",
+      "default": {
+        "provider": "DEFAULT_STEP_CACHE_FIRST_STEPS_TO_KEEP (1)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "firstStepsToKeep",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache.lastStepsToKeep",
+      "shape": "integer",
+      "default": {
+        "provider": "DEFAULT_STEP_CACHE_LAST_STEPS_TO_KEEP (1)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "lastStepsToKeep",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache.maxConsecutiveSkips",
+      "shape": "integer",
+      "default": {
+        "provider": "DEFAULT_STEP_CACHE_MAX_CONSECUTIVE_SKIPS (2)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "maxConsecutiveSkips",
         "renderer": "number"
       }
     },

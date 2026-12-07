@@ -95,6 +95,8 @@ video_option_fields! {
     flash_attn: bool => boolean("flashAttn"),
     // SW-6132: per-job lossy CUDA attention opt-in (INT8 / Sol-Attn); the worker sets it per job.
     lossy_attention: sceneworks_options::lossy_attention::LossyAttentionWire => structured("lossyAttention"),
+    // SW-7444: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
+    step_cache: sceneworks_options::step_cache::StepCacheWire => structured("stepCache"),
     lightning: bool => boolean("lightning"),
     video_cfg_guidance_scale: f64 => number("videoCfgGuidanceScale"),
     video_stg_guidance_scale: f64 => number("videoStgGuidanceScale"),
@@ -211,6 +213,35 @@ impl VideoOptions {
             self.veda.as_ref().map(|bound| &bound.value),
             effective_steps,
         )
+    }
+
+    /// Resolve and validate `advanced.stepCache` into `Option<gen_core::StepCacheConfig>`
+    /// (SW-7444 / OPT-17). Default is `Ok(None)`; never auto-enabled.
+    pub fn resolved_step_cache(
+        &self,
+        model: &str,
+        entry: &JsonObject,
+    ) -> Result<Option<gen_core::StepCacheConfig>, String> {
+        let Some(bound) = self.step_cache.as_ref() else {
+            return Ok(None);
+        };
+        let Some(config) = crate::step_cache::to_gen_core_config(&bound.value)? else {
+            return Ok(None);
+        };
+        let lightning = self.lightning.as_ref().map(|b| b.value);
+        let transformer_variant = self.transformer_variant.as_ref().map(|b| b.value.as_str());
+        let ltx_pipeline = self.ltx_pipeline.as_ref().map(|b| b.value.as_str());
+        let sampler = self.sampler.as_ref().map(|b| b.value.as_str());
+        sceneworks_options::step_cache::validate_step_cache_route(
+            model,
+            lightning,
+            transformer_variant,
+            ltx_pipeline,
+            sampler,
+            entry,
+        )
+        .map_err(|err| err.detail)?;
+        Ok(Some(config))
     }
 }
 
@@ -5806,5 +5837,178 @@ mod tests {
         // And the cap itself is on the same lattice, so admitting at it is a geometry the engine
         // could actually be asked for.
         assert_eq!(ltx_frame_count(297), 297);
+    }
+
+    #[test]
+    fn video_options_step_cache_defaults_off_and_validates_multistep_routes() {
+        let entry_for = |id: &str| -> JsonObject {
+            if let Some(spec) = crate::registry::builtin_model_spec(id) {
+                return spec.project(None).as_object().unwrap().clone();
+            }
+            json!({
+                "id": id,
+                "type": "video",
+                "capabilities": ["text_to_video"],
+                "optionRouteFacts": {
+                    "videoMlxRouted": true,
+                    "candleVideoRouted": true,
+                    "candleVideoI2v": false,
+                    "candleVideoVace": true,
+                    "candleVideoLora": true
+                }
+            })
+            .as_object()
+            .unwrap()
+            .clone()
+        };
+        let wan_entry = entry_for("wan_2_2");
+        let wan_14b_entry = entry_for("wan_2_2_t2v_14b");
+        let ltx25_entry = entry_for("ltx_2_5");
+        let mochi_entry = entry_for("mochi_1");
+
+        let default_payload = json!({
+            "projectId": "p",
+            "model": "wan_2_2",
+            "mode": "text_to_video",
+            "prompt": "ocean waves"
+        });
+        let default_resolved = crate::request_validation::resolve(
+            "video",
+            default_payload.as_object().unwrap(),
+            &wan_entry,
+        )
+        .expect("default resolves");
+        let default_req =
+            VideoRequest::from_resolved(default_payload.as_object().unwrap(), &default_resolved)
+                .expect("default binds");
+        assert!(default_req.options().step_cache.is_none());
+        assert_eq!(
+            default_req
+                .options()
+                .resolved_step_cache("wan_2_2", &wan_entry)
+                .unwrap(),
+            None
+        );
+
+        let opt_in_wan = json!({
+            "projectId": "p",
+            "model": "wan_2_2_t2v_14b",
+            "mode": "text_to_video",
+            "prompt": "ocean waves",
+            "advanced": {
+                "lightning": false,
+                "stepCache": {
+                    "strategy": "first_block_cache",
+                    "threshold": 0.12
+                }
+            }
+        });
+        let wan_resolved = crate::request_validation::resolve(
+            "video",
+            opt_in_wan.as_object().unwrap(),
+            &wan_14b_entry,
+        )
+        .expect("wan multistep resolves");
+        let wan_req = VideoRequest::from_resolved(opt_in_wan.as_object().unwrap(), &wan_resolved)
+            .expect("wan multistep binds");
+        assert_eq!(
+            wan_req
+                .options()
+                .resolved_step_cache("wan_2_2_t2v_14b", &wan_14b_entry)
+                .unwrap(),
+            Some(gen_core::StepCacheConfig::first_block_cache(0.12))
+        );
+
+        let ltx25_dev = json!({
+            "projectId": "p",
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "prompt": "ocean waves",
+            "advanced": {
+                "transformerVariant": "dev",
+                "step_cache": {
+                    "strategy": "tea_cache",
+                    "threshold": 0.18,
+                    "max_consecutive_skips": 3
+                }
+            }
+        });
+        let ltx_resolved = crate::request_validation::resolve(
+            "video",
+            ltx25_dev.as_object().unwrap(),
+            &ltx25_entry,
+        )
+        .expect("ltx25 dev resolves");
+        let ltx_req = VideoRequest::from_resolved(ltx25_dev.as_object().unwrap(), &ltx_resolved)
+            .expect("ltx25 dev binds");
+        assert_eq!(
+            ltx_req
+                .options()
+                .resolved_step_cache("ltx_2_5", &ltx25_entry)
+                .unwrap(),
+            Some(gen_core::StepCacheConfig {
+                threshold: 0.18,
+                strategy: gen_core::StepCacheStrategy::TeaCache,
+                first_steps_to_keep: gen_core::DEFAULT_STEP_CACHE_FIRST_STEPS_TO_KEEP,
+                last_steps_to_keep: gen_core::DEFAULT_STEP_CACHE_LAST_STEPS_TO_KEEP,
+                max_consecutive_skips: 3,
+            })
+        );
+
+        let mochi = json!({
+            "projectId": "p",
+            "model": "mochi_1",
+            "mode": "text_to_video",
+            "prompt": "ocean waves",
+            "advanced": {
+                "stepCache": { "threshold": 0.0 }
+            }
+        });
+        let mochi_resolved =
+            crate::request_validation::resolve("video", mochi.as_object().unwrap(), &mochi_entry)
+                .expect("mochi resolves");
+        let mochi_req = VideoRequest::from_resolved(mochi.as_object().unwrap(), &mochi_resolved)
+            .expect("mochi binds");
+        assert_eq!(
+            mochi_req
+                .options()
+                .resolved_step_cache("mochi_1", &mochi_entry)
+                .unwrap(),
+            Some(gen_core::StepCacheConfig::first_block_cache(0.0))
+        );
+
+        // Distilled Wan Lightning and LTX-2.5 distilled are rejected
+        let distilled_wan = json!({
+            "projectId": "p",
+            "model": "wan_2_2_t2v_14b",
+            "mode": "text_to_video",
+            "prompt": "ocean waves",
+            "advanced": {
+                "lightning": true,
+                "stepCache": { "threshold": 0.12 }
+            }
+        });
+        assert!(crate::request_validation::resolve_request(
+            "video",
+            distilled_wan.as_object().unwrap(),
+            &wan_14b_entry
+        )
+        .is_err());
+
+        let distilled_ltx25 = json!({
+            "projectId": "p",
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "prompt": "ocean waves",
+            "advanced": {
+                "stepCache": { "threshold": 0.12 }
+            }
+        });
+        assert!(crate::request_validation::resolve_request(
+            "video",
+            distilled_ltx25.as_object().unwrap(),
+            &ltx25_entry
+        )
+        .is_err());
     }
 }

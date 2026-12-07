@@ -33,6 +33,9 @@ pub(crate) const PAG_EXECUTION_REPORT_KEY: &str = sceneworks_core::options::pag:
 /// `rawAdapterSettings` key of the completed Low-Resolution Start execution receipt (SW-6942).
 pub(crate) const LOW_RES_START_EXECUTION_REPORT_KEY: &str =
     sceneworks_core::options::low_res_start::LOW_RES_START_REPORT_KEY;
+/// `rawAdapterSettings` key of the completed diffusion step-cache execution receipt (SW-7444).
+pub(crate) const STEP_CACHE_EXECUTION_REPORT_KEY: &str =
+    sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY;
 /// `rawAdapterSettings` key of the completed Chained Denoise Passes execution receipt (SW-7048).
 pub(crate) use super::{whole_job_work_limits_for_manifest, CHAINED_DENOISE_PASSES_RECEIPT_KEY};
 
@@ -54,6 +57,33 @@ pub(crate) struct LaneRequestControls {
     pub(crate) chained_denoise_passes: Option<gen_core::ChainedDenoisePassesSpec>,
     /// CFG-Zero* optimal-projection guidance opt-in (SW-7050 / PAT-1), from `advanced.cfgZeroStar`.
     pub(crate) cfg_zero_star: bool,
+    /// Explicit user opt-in diffusion step caching (SW-7444 / OPT-17), from `advanced.stepCache`.
+    /// Default is `None`; never auto-selected by admission or memory strategy.
+    pub(crate) step_cache: Option<gen_core::StepCacheConfig>,
+}
+
+/// Record a provider's completed [`gen_core::StepCacheTelemetry`] into per-image facts under
+/// `stepCacheExecutionReport` (`SW-7444`). Nothing is written when step caching was not requested.
+pub(crate) fn record_step_cache_execution_report(
+    facts: &mut JsonObject,
+    step_cache: Option<&gen_core::StepCacheTelemetry>,
+) {
+    let Some(report) = step_cache else {
+        return;
+    };
+    facts.insert(
+        STEP_CACHE_EXECUTION_REPORT_KEY.to_owned(),
+        sceneworks_core::step_cache::telemetry_to_json(report),
+    );
+    crate::emit_event(
+        "step_cache_telemetry",
+        json!({
+            "strategy": report.strategy.as_str(),
+            "threshold": report.threshold,
+            "stepCacheSkippedSteps": report.skipped_steps,
+            "stepCacheEvaluatedSteps": report.evaluated_steps,
+        }),
+    );
 }
 
 pub(crate) fn record_nag_execution_report(
@@ -650,6 +680,9 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
             }
         }
     }
+    let step_cache = request
+        .resolved_step_cache()
+        .map_err(WorkerError::InvalidPayload)?;
     Ok(LaneRequestControls {
         cfg_interval,
         caption_overflow: caption_overflow.map(engine_policy),
@@ -659,6 +692,7 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
         low_res_start,
         chained_denoise_passes,
         cfg_zero_star,
+        step_cache,
     })
 }
 
@@ -1081,6 +1115,7 @@ mod tests {
                 low_res_start: None,
                 chained_denoise_passes: None,
                 cfg_zero_star: false,
+                step_cache: None,
             }
         );
         let none = resolve_lane_request_controls(
@@ -2680,5 +2715,91 @@ mod tests {
         .unwrap();
         resolve_lane_request_controls(&shorter_req, &caps, Some(3.5), None)
             .expect_err("pass 0 steps=6 must refuse lowResStart k=8 even when request steps=28");
+    }
+
+    #[test]
+    fn sw_7444_step_cache_controls_default_off_forward_opt_in_and_record_telemetry() {
+        let caps = Capabilities {
+            min_size: 256,
+            max_size: 2048,
+            max_count: 1,
+            supports_guidance: true,
+            ..Default::default()
+        };
+
+        let default_payload = json!({
+            "projectId": "p",
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "prompt": "editorial portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": { "steps": 28 }
+        });
+        let default_req = ImageRequest::from_resolved(
+            default_payload.as_object().unwrap(),
+            default_payload.as_object().unwrap(),
+        )
+        .unwrap();
+        let default_controls =
+            resolve_lane_request_controls(&default_req, &caps, Some(4.0), None).unwrap();
+        assert_eq!(default_controls.step_cache, None);
+
+        let opt_in_payload = json!({
+            "projectId": "p",
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "prompt": "editorial portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 28,
+                "stepCache": {
+                    "strategy": "tea_cache",
+                    "threshold": 0.15,
+                    "firstStepsToKeep": 2,
+                    "lastStepsToKeep": 1,
+                    "maxConsecutiveSkips": 3
+                }
+            }
+        });
+        let opt_in_req = ImageRequest::from_resolved(
+            opt_in_payload.as_object().unwrap(),
+            opt_in_payload.as_object().unwrap(),
+        )
+        .unwrap();
+        let opt_in_controls =
+            resolve_lane_request_controls(&opt_in_req, &caps, Some(4.0), None).unwrap();
+        assert_eq!(
+            opt_in_controls.step_cache,
+            Some(gen_core::StepCacheConfig {
+                threshold: 0.15,
+                strategy: gen_core::StepCacheStrategy::TeaCache,
+                first_steps_to_keep: 2,
+                last_steps_to_keep: 1,
+                max_consecutive_skips: 3,
+            })
+        );
+
+        let mut facts = JsonObject::new();
+        record_step_cache_execution_report(&mut facts, None);
+        assert!(facts.get(STEP_CACHE_EXECUTION_REPORT_KEY).is_none());
+
+        let telemetry = gen_core::StepCacheTelemetry {
+            strategy: gen_core::StepCacheStrategy::TeaCache,
+            threshold: 0.15,
+            skipped_steps: 10,
+            evaluated_steps: 18,
+        };
+        record_step_cache_execution_report(&mut facts, Some(&telemetry));
+        assert_eq!(
+            facts.get(STEP_CACHE_EXECUTION_REPORT_KEY),
+            Some(&json!({
+                "strategy": "tea_cache",
+                "threshold": 0.15,
+                "skippedSteps": 10,
+                "evaluatedSteps": 18
+            }))
+        );
     }
 }

@@ -8,6 +8,7 @@ import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
+import { stepCacheFromRecipe } from "../../stepCache.js";
 import { normalizeRefModSelections } from "../../videoModelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
@@ -53,6 +54,7 @@ export function useVideoRecipeReplay({
   setEnhancePrompt,
   setFlashAttn,
   setLossyAttention,
+  setStepCache,
   setTextEncoderModel,
   model,
   setQuantization,
@@ -203,6 +205,8 @@ export function useVideoRecipeReplay({
     setFlashAttn?.(rawSettings.flashAttn !== false);
     // SW-6132: the lossy attention opt-in is recorded as requested; absent means off.
     setLossyAttention?.(lossyAttentionFromRecipe(rawSettings.lossyAttention));
+    // SW-7444 / OPT-17: diffusion step caching opt-in is restored when present; absent means off.
+    setStepCache?.(stepCacheFromRecipe(rawSettings.stepCache ?? rawSettings.step_cache));
     setTextEncoderModel(
       rawSettings.textEncoderModel ??
         (rawSettings.useUncensoredEnhancer === true ? amoralTextEncoderId : null),

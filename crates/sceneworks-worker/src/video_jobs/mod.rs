@@ -158,6 +158,8 @@ struct DecodedVideo {
     adapter_apply_reports: Vec<gen_core::AdapterApplyReport>,
     /// Post-generation provider observations; never reconstructed from request controls.
     veda_execution: Option<Value>,
+    /// Observed diffusion step-cache telemetry (`GenerationReport::step_cache`, SW-7444).
+    step_cache: Option<gen_core::StepCacheTelemetry>,
     execution_report: Option<gen_core::generator::ExecutionIdentity>,
     /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
     memory_decision: Option<VideoMemoryDecisionStamp>,
@@ -877,6 +879,21 @@ pub(crate) async fn run_video_generate_job(
     // once here is what makes "the sidecar can lie about clip length" structurally impossible rather
     // than merely fixed for today's models. `video_asset_fact` cannot be called without it.
     let raw_settings = record_veda_outcome(raw_settings, decoded.veda_execution.as_ref());
+    let raw_settings = record_step_cache_outcome(raw_settings, decoded.step_cache.as_ref());
+    if let Some(telemetry) = decoded.step_cache.as_ref() {
+        emit_event(
+            "step_cache_telemetry",
+            json!({
+                "jobId": job.id,
+                "model": request.model,
+                "backend": backend,
+                "strategy": telemetry.strategy.as_str(),
+                "threshold": telemetry.threshold,
+                "stepCacheSkippedSteps": telemetry.skipped_steps,
+                "stepCacheEvaluatedSteps": telemetry.evaluated_steps,
+            }),
+        );
+    }
     let raw_settings = record_video_memory_decision(raw_settings, decoded.memory_decision.as_ref());
     // SW-6132: a job that opted in to a lossy attention kernel records what the engine actually
     // ran beside the request (`rawAdapterSettings.attentionExecution`).
@@ -893,8 +910,15 @@ pub(crate) async fn run_video_generate_job(
     // off, the job carries no payload, or the envelope is over the recording ceiling — which is
     // the same three-reasons-one-`Option` shape the image seam's `workflow_source` has.
     let workflow_metadata = plan.media_path.with_extension("workflow.ffmeta");
-    let embedded =
-        video_workflow_metadata(settings, job, &request, &plan, seed, &workflow_metadata);
+    let embedded = video_workflow_metadata(
+        settings,
+        job,
+        &request,
+        &plan,
+        seed,
+        raw_settings.as_object(),
+        &workflow_metadata,
+    );
     let decoded_execution_report = decoded.execution_report.clone();
     let encoded = encode_media(
         &plan.media_path,
@@ -996,6 +1020,7 @@ fn video_workflow_metadata(
     request: &VideoRequest,
     plan: &VideoPlan,
     seed: i64,
+    raw_settings: Option<&JsonObject>,
     metadata_path: &Path,
 ) -> bool {
     if job.payload.is_empty() {
@@ -1024,7 +1049,7 @@ fn video_workflow_metadata(
         width: Some(request.width),
         height: Some(request.height),
     };
-    let Some(share) =
+    let Some(mut share) =
         sceneworks_core::workflow_share::embeddable_video_workflow_share(&facts, &job.payload)
     else {
         tracing::debug!(
@@ -1033,6 +1058,23 @@ fn video_workflow_metadata(
         );
         return false;
     };
+    // Receipts are output-specific. Strip any client-supplied step-cache receipt keys before
+    // attaching the fresh worker receipt when step caching actually ran.
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY))
+        .and_then(sceneworks_core::options::step_cache::sanitize_share_step_cache_report)
+    {
+        share.advanced.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            report,
+        );
+    }
     match sceneworks_core::workflow_mp4::write_workflow_metadata_file(&share, metadata_path) {
         Ok(()) => {
             tracing::debug!(
@@ -1159,6 +1201,7 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         audio,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
         execution_report: None,
         memory_decision: None,
     }
@@ -1291,6 +1334,25 @@ fn record_veda_outcome(mut raw_settings: Value, outcome: Option<&Value>) -> Valu
         raw.remove("vedaExecution");
         if let Some(outcome) = outcome {
             raw.insert("vedaExecution".into(), outcome.clone());
+        }
+    }
+    raw_settings
+}
+
+/// Record the engine's observed [`gen_core::StepCacheTelemetry`] into `rawAdapterSettings`
+/// under `stepCacheExecutionReport` (`SW-7444`). Always scrubs any client-supplied receipt keys.
+fn record_step_cache_outcome(
+    mut raw_settings: Value,
+    telemetry: Option<&gen_core::StepCacheTelemetry>,
+) -> Value {
+    if let Some(raw) = raw_settings.as_object_mut() {
+        raw.remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+        raw.remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
+        if let Some(report) = telemetry {
+            raw.insert(
+                sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+                sceneworks_core::step_cache::telemetry_to_json(report),
+            );
         }
     }
     raw_settings
@@ -1444,7 +1506,7 @@ fn stub_raw_settings(request: &VideoRequest) -> Value {
 /// fact. A video job always reports exactly one asset (`expectedCount` 1).
 fn streaming_result(plan: &VideoPlan, fact: &Value, adapter: &str) -> JsonObject {
     let request = &plan.request;
-    json!({
+    let mut result = json!({
         "generationSetId": plan.genset_id,
         "expectedCount": 1,
         "adapter": adapter,
@@ -1462,7 +1524,21 @@ fn streaming_result(plan: &VideoPlan, fact: &Value, adapter: &str) -> JsonObject
     })
     .as_object()
     .cloned()
-    .expect("json! object literal")
+    .expect("json! object literal");
+    if let Some(step_cache) = fact
+        .get("rawAdapterSettings")
+        .and_then(|settings| {
+            settings.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY)
+        })
+        .filter(|record| record.is_object())
+        .cloned()
+    {
+        result.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            step_cache,
+        );
+    }
+    result
 }
 
 /// Progress payload with the worker's real backend label (mirrors `image_progress`).
