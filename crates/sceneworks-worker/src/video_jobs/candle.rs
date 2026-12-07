@@ -637,18 +637,12 @@ pub(super) fn svd_vram_preflight(
     request: &VideoRequest,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
+    exact_replay_pinned: bool,
 ) -> WorkerResult<SvdVramPreflight> {
     let frames = resolved_svd_i32(request, "numFrames", "numFrames", 25, 1, 25) as u32;
     let decode_chunk_size =
         resolved_svd_i32(request, "decodeChunkSize", "decodeChunkSize", 8, 1, 64) as u32;
     let steps = svd_steps(request);
-    let mut pin_payload = sceneworks_core::contracts::JsonObject::new();
-    pin_payload.insert(
-        "advanced".to_owned(),
-        Value::Object(request.advanced.clone()),
-    );
-    let exact_replay_pinned =
-        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&pin_payload);
     let minimum = crate::admission::video::compute_video_minimum_for_request(
         "svd",
         "candle",
@@ -1372,10 +1366,13 @@ pub(super) async fn prepare_candle_video_route(
     // recipe completed. The returned recipe fields are the only ones the SVD generation arm can
     // consume, making this check load-bearing.
     let svd_preflight = if engine_id == "svd_xt" {
+        let exact_replay_pinned =
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
         Some(svd_vram_preflight(
             request,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?)
     } else {
         None

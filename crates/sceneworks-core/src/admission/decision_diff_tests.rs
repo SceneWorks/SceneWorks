@@ -942,6 +942,7 @@ fn e1_opt6_opt8_plan_run_exact_replay_and_regenerate_round_trip_for_image_and_vi
             RouteField::Valid(RouteMemoryStrategy {
                 rung: Some("resident".to_owned()),
                 selected_feature_id: None,
+                minimum_bytes: None,
             })
         );
 
@@ -1047,6 +1048,7 @@ fn adm5_stamp_memory_strategy_rung_preserves_canonical_object_shape() {
         RouteField::Valid(RouteMemoryStrategy {
             rung: Some("bounded_transformer_residency".to_owned()),
             selected_feature_id: None,
+            minimum_bytes: None,
         })
     );
 }

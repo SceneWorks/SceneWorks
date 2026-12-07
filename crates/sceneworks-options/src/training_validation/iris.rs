@@ -428,10 +428,11 @@ pub fn iris_gradient_checkpointing_refusal(
 /// Read the requested Iris `optimizer_offload` setting (`"none"` | `"cpu"`) from `objective`'s
 /// options bag (`advanced.iris` for generation/depth, `advanced.iris_restore` for restoration).
 pub fn iris_optimizer_offload(objective: IrisObjective, config: &TrainingConfig) -> Option<&str> {
-    config
-        .advanced
-        .get(objective.options_key())
-        .and_then(Value::as_object)
+    let bag = match objective {
+        IrisObjective::Generation | IrisObjective::Depth => config.advanced.get(IRIS_OPTIONS_KEY),
+        IrisObjective::Restoration => config.advanced.get(restore::RESTORE_OPTIONS_KEY),
+    };
+    bag.and_then(Value::as_object)
         .and_then(|bag| bag.get("optimizer_offload"))
         .and_then(Value::as_str)
 }

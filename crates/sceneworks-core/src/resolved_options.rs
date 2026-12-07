@@ -155,6 +155,8 @@ pub struct RouteMemoryStrategy {
     pub rung: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_feature_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_bytes: Option<u64>,
 }
 
 impl RouteMemoryStrategy {
@@ -168,6 +170,7 @@ impl RouteMemoryStrategy {
                 (!rung.is_empty()).then(|| Self {
                     rung: Some(rung.to_owned()),
                     selected_feature_id: None,
+                    minimum_bytes: None,
                 })
             }
             _ => None,
@@ -248,6 +251,14 @@ pub struct RouteOptionFacts {
     pub quant_tier: RouteField<String>,
     pub quant: RouteField<String>,
     pub quantization: RouteField<String>,
+    pub precision: RouteField<String>,
+    pub transformer_variant: RouteField<String>,
+    pub vae_decoder: RouteField<String>,
+    pub auto_duration: RouteField<bool>,
+    pub auto_duration_max_seconds: RouteField<f64>,
+    pub num_frames: RouteField<i64>,
+    pub decode_chunk_size: RouteField<i64>,
+    pub steps: RouteField<i64>,
     pub decoder: RouteField<String>,
     pub enhance_prompt: RouteField<bool>,
     pub use_pid: RouteField<bool>,
@@ -418,6 +429,14 @@ impl RouteOptionFacts {
             quant_tier: field(advanced, "quantTier", text),
             quant: field(advanced, "quant", text),
             quantization: field(advanced, "quantization", text),
+            precision: field(advanced, "precision", text),
+            transformer_variant: field(advanced, "transformerVariant", text),
+            vae_decoder: field(advanced, "vaeDecoder", text),
+            auto_duration: field(advanced, "autoDuration", boolean),
+            auto_duration_max_seconds: field(advanced, "autoDurationMaxSeconds", legacy_number),
+            num_frames: field(advanced, "numFrames", legacy_integer),
+            decode_chunk_size: field(advanced, "decodeChunkSize", legacy_integer),
+            steps: field(advanced, "steps", legacy_integer),
             decoder: field(advanced, "decoder", text),
             enhance_prompt: field(advanced, "enhancePrompt", boolean),
             use_pid: field(advanced, "usePid", |value| {

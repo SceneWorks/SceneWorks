@@ -33,7 +33,7 @@ use crate::training::iris::{
     curricula, iris_objective_memory_floor, iris_training_geometry, is_iris_training_kernel,
     IrisObjective,
 };
-use crate::training::{parse_training_bucket_config, ResolutionBucketConfig, TrainingConfig};
+use crate::training::{training_admission_geometry, TrainingConfig};
 use crate::video_request::video_frame_count;
 
 use super::{
@@ -991,28 +991,29 @@ fn extract_video_model_id(job_type: &JobType, payload: &JsonObject) -> Option<St
     extracted
 }
 
-fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
-    let top_variant = payload
-        .get("variant")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let advanced = payload.get("advanced").and_then(Value::as_object);
-    let named_tier = advanced
-        .and_then(|adv| {
-            adv.get("quantTier")
-                .or_else(|| adv.get("quant"))
-                .or_else(|| adv.get("quantization"))
-                .or_else(|| adv.get("precision"))
-        })
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let bits = advanced
-        .and_then(|adv| adv.get("mlxQuantize"))
-        .and_then(Value::as_i64);
+fn valid_nonempty_str(field: &RouteField<String>) -> Option<&str> {
+    match field {
+        RouteField::Valid(value) => {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+        _ => None,
+    }
+}
 
-    if let Some(tier) = requested_runtime_variant_typed(top_variant, named_tier, bits) {
+fn extract_video_tier(payload: &JsonObject, model_id: &str) -> String {
+    let facts = RouteOptionFacts::from_payload_syntax(payload);
+    let named_tier = valid_nonempty_str(&facts.quant_tier)
+        .or_else(|| valid_nonempty_str(&facts.quant))
+        .or_else(|| valid_nonempty_str(&facts.quantization))
+        .or_else(|| valid_nonempty_str(&facts.precision));
+    let bits = match facts.mlx_quantize {
+        RouteField::Valid(bits) => Some(bits),
+        _ => None,
+    };
+
+    if let Some(tier) = requested_runtime_variant_typed(facts.variant.as_deref(), named_tier, bits)
+    {
         return tier;
     }
     if let Some(downloads) = payload
@@ -1151,17 +1152,23 @@ fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str
             .clamp(1, SEEDVR2_WINDOW_MAX_FRAMES);
     }
 
-    let advanced = payload.get("advanced").and_then(Value::as_object);
+    let facts = RouteOptionFacts::from_payload_syntax(payload);
     if model_id == "svd" {
-        let num_frames = advanced
-            .and_then(|adv| adv.get("numFrames"))
-            .or_else(|| payload.get("frames"))
+        let adv_num_frames = match facts.num_frames {
+            RouteField::Valid(v) => Some(v),
+            _ => None,
+        };
+        let num_frames = adv_num_frames
             .or_else(|| {
                 payload
-                    .get("modelManifestEntry")
-                    .and_then(|e| e.get("numFrames"))
+                    .get("frames")
+                    .or_else(|| {
+                        payload
+                            .get("modelManifestEntry")
+                            .and_then(|e| e.get("numFrames"))
+                    })
+                    .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
             })
-            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
             .unwrap_or(25)
             .clamp(1, 25);
         return num_frames as u32;
@@ -1169,10 +1176,13 @@ fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str
 
     if let Some(explicit_frames) = payload
         .get("frames")
-        .or_else(|| advanced.and_then(|adv| adv.get("numFrames")))
         .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v > 0)
+        .or_else(|| match facts.num_frames {
+            RouteField::Valid(v) if v > 0 => u32::try_from(v).ok(),
+            _ => None,
+        })
     {
         return video_frame_count(model_id, explicit_frames);
     }
@@ -1199,15 +1209,12 @@ fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str
         .filter(|v| v.is_finite() && *v > 0.0);
     let auto_duration_max = if model_id == "ltx_2_5"
         && explicit_duration.is_none()
-        && advanced
-            .and_then(|adv| adv.get("autoDuration"))
-            .and_then(Value::as_bool)
-            == Some(true)
+        && matches!(facts.auto_duration, RouteField::Valid(true))
     {
-        advanced
-            .and_then(|adv| adv.get("autoDurationMaxSeconds"))
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
+        match facts.auto_duration_max_seconds {
+            RouteField::Valid(v) if v.is_finite() && v > 0.0 => Some(v),
+            _ => None,
+        }
     } else {
         None
     };
@@ -1267,20 +1274,12 @@ fn extract_ltx25_axes(
     if model_id != "ltx_2_5" {
         return (None, None);
     }
-    let advanced = payload.get("advanced").and_then(Value::as_object);
-    let variant = match advanced
-        .and_then(|adv| adv.get("transformerVariant"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-    {
+    let facts = RouteOptionFacts::from_payload_syntax(payload);
+    let variant = match valid_nonempty_str(&facts.transformer_variant) {
         Some("dev") => Ltx25TransformerVariant::Dev,
         _ => Ltx25TransformerVariant::Distilled,
     };
-    let decoder = match advanced
-        .and_then(|adv| adv.get("vaeDecoder"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-    {
+    let decoder = match valid_nonempty_str(&facts.vae_decoder) {
         Some("diffusion") | Some("diffvae") => Ltx25Decoder::DiffVae,
         _ => Ltx25Decoder::Conv,
     };
@@ -1380,62 +1379,6 @@ struct TrainingPlanRef {
     config: TrainingConfig,
 }
 
-fn training_max_canvas(config: &TrainingConfig) -> (u32, u32) {
-    let side = config.resolution.max(1);
-    let mut best_w = side;
-    let mut best_h = side;
-    let mut best_area = u64::from(best_w).saturating_mul(u64::from(best_h));
-    if let Ok(Some(parsed)) = parse_training_bucket_config(&config.advanced) {
-        match parsed {
-            ResolutionBucketConfig::Legacy(buckets) => {
-                for bucket in buckets {
-                    let s = bucket.resolution.max(1);
-                    let area = u64::from(s).saturating_mul(u64::from(s));
-                    if area > best_area {
-                        best_w = s;
-                        best_h = s;
-                        best_area = area;
-                    }
-                }
-            }
-            ResolutionBucketConfig::AspectRatio(buckets) => {
-                for bucket in buckets {
-                    let w = bucket.width.max(1);
-                    let h = bucket.height.max(1);
-                    let area = u64::from(w).saturating_mul(u64::from(h));
-                    if area > best_area {
-                        best_w = w;
-                        best_h = h;
-                        best_area = area;
-                    }
-                }
-            }
-        }
-    }
-    (best_w, best_h)
-}
-
-fn training_base_tier(config: &TrainingConfig) -> Option<&str> {
-    config
-        .advanced
-        .get("baseTier")
-        .or_else(|| config.advanced.get("base_tier"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-fn training_network_type(config: &TrainingConfig) -> &str {
-    config
-        .advanced
-        .get("networkType")
-        .or_else(|| config.advanced.get("network_type"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("lora")
-}
-
 struct ResolvedTrainingQuery {
     plan: TrainingPlanRef,
     lane: &'static str,
@@ -1527,9 +1470,9 @@ fn parse_training_query(ctx: &MinimumLookupContext<'_>, iris_only: bool) -> Trai
             Some(objective),
         )
     } else if is_control {
-        let (width, height) = training_max_canvas(&plan.config);
-        let req = OptimizedTrainingScaleRequest::new(width, height, plan.config.batch_size.max(1));
-        let base_tier = training_base_tier(&plan.config).map(str::to_owned);
+        let geo = training_admission_geometry(&plan.config);
+        let req = OptimizedTrainingScaleRequest::new(geo.width, geo.height, geo.batch_size);
+        let base_tier = geo.base_tier;
         let tier_label = match base_tier.as_deref() {
             Some(bt) => format!("{bt}:control"),
             None => "control".to_owned(),
@@ -1542,16 +1485,9 @@ fn parse_training_query(ctx: &MinimumLookupContext<'_>, iris_only: bool) -> Trai
             None,
         )
     } else {
-        let (width, height) = training_max_canvas(&plan.config);
-        let is_full = training_network_type(&plan.config).eq_ignore_ascii_case("full");
-        let checkpointed = plan
-            .config
-            .advanced
-            .get("gradientCheckpointing")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let mode = if is_full {
-            if checkpointed {
+        let geo = training_admission_geometry(&plan.config);
+        let mode = if geo.is_full {
+            if geo.gradient_checkpointing {
                 TrainingAnchorMode::FullCheckpointed
             } else {
                 TrainingAnchorMode::Full
@@ -1559,12 +1495,11 @@ fn parse_training_query(ctx: &MinimumLookupContext<'_>, iris_only: bool) -> Trai
         } else {
             TrainingAnchorMode::Adapter
         };
-        let mut req =
-            OptimizedTrainingScaleRequest::new(width, height, plan.config.batch_size.max(1));
-        if !is_full {
-            req = req.with_rank(plan.config.rank.max(1));
+        let mut req = OptimizedTrainingScaleRequest::new(geo.width, geo.height, geo.batch_size);
+        if let Some(rank) = geo.rank {
+            req = req.with_rank(rank);
         }
-        let base_tier = training_base_tier(&plan.config).map(str::to_owned);
+        let base_tier = geo.base_tier;
         let tier_label = match base_tier.as_deref() {
             Some(bt) => format!("{bt}:{}", mode.as_key()),
             None => mode.as_key().to_owned(),
@@ -3987,22 +3922,16 @@ fn extract_image_tier_for_job_type(
 }
 
 fn extract_image_tier(payload: &JsonObject) -> Option<String> {
-    let top_variant = payload
-        .get("variant")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let advanced = payload.get("advanced").and_then(Value::as_object);
-    let named_tier = advanced
-        .and_then(|adv| adv.get("quantTier").or_else(|| adv.get("quant")))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let bits = advanced
-        .and_then(|adv| adv.get("mlxQuantize"))
-        .and_then(Value::as_i64);
+    let facts = RouteOptionFacts::from_payload_syntax(payload);
+    let named_tier =
+        valid_nonempty_str(&facts.quant_tier).or_else(|| valid_nonempty_str(&facts.quant));
+    let bits = match facts.mlx_quantize {
+        RouteField::Valid(bits) => Some(bits),
+        _ => None,
+    };
 
-    if let Some(tier) = requested_runtime_variant_typed(top_variant, named_tier, bits) {
+    if let Some(tier) = requested_runtime_variant_typed(facts.variant.as_deref(), named_tier, bits)
+    {
         return Some(tier);
     }
     // Fall back to the payload's catalog manifest entry default download variant (catalog-only,

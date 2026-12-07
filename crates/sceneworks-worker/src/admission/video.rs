@@ -403,31 +403,33 @@ fn video_payload_model_id(job_type: &JobType, payload: &JsonObject) -> Option<St
 
 fn svd_payload_i32(
     payload: &JsonObject,
-    adv_key: &str,
+    adv_value: &sceneworks_core::resolved_options::RouteField<i64>,
     manifest_key: &str,
     default: i32,
     min: i32,
     max: i32,
 ) -> u32 {
     let parse_i64 = |v: &Value| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok());
-    let selected = payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|adv| adv.get(adv_key))
-        .and_then(parse_i64)
-        .or_else(|| {
-            payload
-                .get("modelManifestEntry")
-                .and_then(|entry| entry.get(manifest_key))
-                .and_then(parse_i64)
-        })
-        .map(|v| v as i32)
-        .unwrap_or(default)
-        .clamp(min, max);
+    let selected = match adv_value {
+        sceneworks_core::resolved_options::RouteField::Valid(v) => Some(*v),
+        _ => None,
+    }
+    .or_else(|| {
+        payload
+            .get("modelManifestEntry")
+            .and_then(|entry| entry.get(manifest_key))
+            .and_then(parse_i64)
+    })
+    .map(|v| v as i32)
+    .unwrap_or(default)
+    .clamp(min, max);
     selected as u32
 }
 
-fn svd_payload_steps(payload: &JsonObject) -> u32 {
+fn svd_payload_steps(
+    payload: &JsonObject,
+    adv_steps: &sceneworks_core::resolved_options::RouteField<i64>,
+) -> u32 {
     let quality = payload
         .get("quality")
         .and_then(Value::as_str)
@@ -446,14 +448,11 @@ fn svd_payload_steps(payload: &JsonObject) -> u32 {
         .and_then(Value::as_i64)
         .map(|v| v as i32)
         .unwrap_or(builtin);
-    payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|adv| adv.get("steps"))
-        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
-        .map(|v| v as i32)
-        .unwrap_or(manifest_default)
-        .clamp(1, 80) as u32
+    match adv_steps {
+        sceneworks_core::resolved_options::RouteField::Valid(v) => *v as i32,
+        _ => manifest_default,
+    }
+    .clamp(1, 80) as u32
 }
 
 fn svd_payload_dimensions(payload: &JsonObject) -> (u32, u32) {
@@ -529,10 +528,18 @@ impl RefusalRuleProvider for SvdRefusalRuleProvider {
         if ctx.minimum.backend != "candle" {
             return LegacyRefusalVerdict::Allow;
         }
-        let frames = svd_payload_i32(ctx.payload, "numFrames", "numFrames", 25, 1, 25);
-        let decode_chunk_size =
-            svd_payload_i32(ctx.payload, "decodeChunkSize", "decodeChunkSize", 8, 1, 64);
-        let steps = svd_payload_steps(ctx.payload);
+        let facts =
+            sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(ctx.payload);
+        let frames = svd_payload_i32(ctx.payload, &facts.num_frames, "numFrames", 25, 1, 25);
+        let decode_chunk_size = svd_payload_i32(
+            ctx.payload,
+            &facts.decode_chunk_size,
+            "decodeChunkSize",
+            8,
+            1,
+            64,
+        );
+        let steps = svd_payload_steps(ctx.payload, &facts.steps);
         let (width, height) = svd_payload_dimensions(ctx.payload);
         let total_vram_gb = ctx.total_capacity_bytes.map(bytes_to_gib);
         match admit_video_svd_plan(

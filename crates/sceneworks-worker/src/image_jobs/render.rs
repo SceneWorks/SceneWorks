@@ -1084,7 +1084,7 @@ impl HiresRefinement {
             prompt_enhancement: gen_core::PromptEnhancementSink::default(),
             memory,
             approximation: base.approximation.clone(),
-            step_cache: base.step_cache.clone(),
+            step_cache: base.step_cache,
             audio: None,
             features,
             extensions,
@@ -3926,8 +3926,10 @@ mod execute_single_image_tests {
             reply: Some(expected_telemetry),
         };
         let sink = std::cell::RefCell::new(None);
-        let mut controls = lane_controls::LaneRequestControls::default();
-        controls.step_cache = Some(cfg);
+        let controls = lane_controls::LaneRequestControls {
+            step_cache: Some(cfg),
+            ..Default::default()
+        };
         let surface = LaneRgbaSurface {
             controls,
             step_cache_report: Some(&sink),

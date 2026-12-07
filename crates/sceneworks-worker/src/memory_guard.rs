@@ -611,13 +611,18 @@ pub(crate) fn extract_initial_memory_context(
                 .and_then(|warning| warning.get("minimumBytes"))
                 .and_then(Value::as_u64)
         })
-        .or_else(|| {
-            job.payload
-                .get("advanced")
-                .and_then(|adv| adv.get("memoryStrategy"))
-                .and_then(|strategy| strategy.get("minimumBytes"))
-                .and_then(Value::as_u64)
-        });
+        .or_else(
+            || match sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(
+                &job.payload,
+            )
+            .memory_strategy
+            {
+                sceneworks_core::resolved_options::RouteField::Valid(strategy) => {
+                    strategy.minimum_bytes
+                }
+                _ => None,
+            },
+        );
     let budget_bytes = job
         .memory_warning
         .as_ref()

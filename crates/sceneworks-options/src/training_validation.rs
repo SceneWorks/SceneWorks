@@ -2699,10 +2699,7 @@ pub fn resolve_advanced(
         control_type,
         output_scope: training_output_scope(advanced)?,
         requested_gpu: preflight_string(advanced, "requestedGpu", "auto")?,
-        qlora_quantized_base: {
-            let opt_in = qlora_quantized_base_opt_in(advanced)?;
-            opt_in
-        },
+        qlora_quantized_base: qlora_quantized_base_opt_in(advanced)?,
         qlora_base_tier: if qlora_quantized_base_opt_in(advanced)? {
             qlora_base_tier(advanced)
                 .map_err(|detail| refusal("baseTier", detail))?
@@ -2827,4 +2824,83 @@ pub fn parse_training_bucket_config(
         return Err("aspectRatioBuckets requires width/height/repeats rows.".to_owned());
     }
     Ok(parsed)
+}
+
+/// Pure training geometry and mode facts extracted from a [`TrainingConfig`] for
+/// minimum-memory admission (`SW-7422` / `MMA-6`), owned by the portable training policy so
+/// admission consumers never read raw `config.advanced` maps directly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrainingAdmissionGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub batch_size: u32,
+    pub is_full: bool,
+    pub gradient_checkpointing: bool,
+    pub rank: Option<u32>,
+    pub base_tier: Option<String>,
+}
+
+/// Extract the max-area training canvas, network mode, gradient-checkpointing toggle, adapter
+/// rank, and optional base tier from a [`TrainingConfig`].
+pub fn training_admission_geometry(config: &TrainingConfig) -> TrainingAdmissionGeometry {
+    let side = config.resolution.max(1);
+    let mut best_w = side;
+    let mut best_h = side;
+    let mut best_area = u64::from(best_w).saturating_mul(u64::from(best_h));
+    if let Ok(Some(parsed)) = parse_training_bucket_config(&config.advanced) {
+        match parsed {
+            ResolutionBucketConfig::Legacy(buckets) => {
+                for bucket in buckets {
+                    let s = bucket.resolution.max(1);
+                    let area = u64::from(s).saturating_mul(u64::from(s));
+                    if area > best_area {
+                        best_w = s;
+                        best_h = s;
+                        best_area = area;
+                    }
+                }
+            }
+            ResolutionBucketConfig::AspectRatio(buckets) => {
+                for bucket in buckets {
+                    let w = bucket.width.max(1);
+                    let h = bucket.height.max(1);
+                    let area = u64::from(w).saturating_mul(u64::from(h));
+                    if area > best_area {
+                        best_w = w;
+                        best_h = h;
+                        best_area = area;
+                    }
+                }
+            }
+        }
+    }
+    let network_type = config
+        .advanced
+        .get("networkType")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("lora");
+    let is_full = network_type.eq_ignore_ascii_case("full");
+    let gradient_checkpointing = config
+        .advanced
+        .get("gradientCheckpointing")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let base_tier = config
+        .advanced
+        .get("baseTier")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    TrainingAdmissionGeometry {
+        width: best_w,
+        height: best_h,
+        batch_size: config.batch_size.max(1),
+        is_full,
+        gradient_checkpointing,
+        rank: (!is_full).then_some(config.rank.max(1)),
+        base_tier,
+    }
 }

@@ -18615,6 +18615,7 @@ mod candle_video_label_tests {
             &request,
             "0",
             crate::vram_gate::apply_vram_cap(None, Some(32.0)),
+            false,
         )
         .expect("the real-hardware-validated default profile is admitted");
         assert_eq!(preflight.frames, 25);

@@ -1198,6 +1198,7 @@ fn adm5_opt8_stamp_memory_decision_preserves_route_options_and_replay_contract()
         crate::resolved_options::RouteField::Valid(crate::resolved_options::RouteMemoryStrategy {
             rung: Some("bounded_decode".to_owned()),
             selected_feature_id: Some("tiled_vae_decode".to_owned()),
+            minimum_bytes: None,
         })
     );
     let stamped = advanced[MEMORY_STRATEGY_KEY]
