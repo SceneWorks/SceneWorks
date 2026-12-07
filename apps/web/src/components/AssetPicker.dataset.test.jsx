@@ -189,6 +189,35 @@ describe("Dataset sources across the shared picker family", () => {
 });
 
 describe("Dataset in the editor/dataset/pose/keypoint dialog", () => {
+  it("shows over-cap dataset reference imports in Library so rejected selections can be removed", async () => {
+    const onImport = vi.fn();
+    const onAdd = vi.fn();
+    function ReferencePicker() {
+      const [assets, setAssets] = React.useState([]);
+      const [memberIds, setMemberIds] = React.useState([]);
+      return <DatasetAddDialog assets={assets} memberIds={memberIds} onAdd={onAdd} onClose={vi.fn()} onImport={async (files) => {
+        onImport(files);
+        const uploaded = files.map((file) => ({ id: `uploaded-${file.name}`, projectId: "p1", type: "image", displayName: file.name }));
+        setAssets(uploaded);
+        // One reference slot remains: the first image is attached, the second is rejected.
+        setMemberIds([uploaded[0].id]);
+        return { complete: false, rejectedIds: [uploaded[1].id] };
+      }} />;
+    }
+    await openDataset(<ReferencePicker />);
+    await click(cards()[0]); await click(cards()[1]);
+    await click(button("Add 2"));
+    expect(tab("Asset Library").getAttribute("aria-selected")).toBe("true");
+    const libraryCards = [...document.querySelectorAll('.dataset-add-modal > .dataset-add-grid [role="option"]')];
+    expect(libraryCards).toHaveLength(1);
+    expect(libraryCards[0].textContent).toContain("two.png");
+    expect(libraryCards[0].getAttribute("aria-selected")).toBe("true");
+    await click(libraryCards[0]);
+    expect(button("Add").disabled).toBe(true);
+    expect(onImport).toHaveBeenCalledTimes(1);
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("passes selected dataset files through the caller's existing import flow (multiple=%s)", async (multiple) => {
     const onImport = vi.fn();
     const onAdd = vi.fn();

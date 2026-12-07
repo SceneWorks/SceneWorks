@@ -128,8 +128,8 @@ export function DatasetAddDialog({
         // while dataset/pose/keypoint flows apply their own import semantics.
         const { files, assetIds } = await datasetPicker.readSelection(selectedIds);
         if (assetIds.length) await onAdd(assetIds, null);
-        const result = files.length ? await onImport(files) : null;
-        setSelectedIds(result?.rejectedIds ?? []);
+        if (files.length) await importFiles(files);
+        else setSelectedIds([]);
       } catch (error) {
         if (error.name !== "AbortError") setDatasetError(error.message ?? "Could not use the dataset selection.");
       } finally {
@@ -147,8 +147,8 @@ export function DatasetAddDialog({
 
   async function importFiles(files) {
     const result = await onImport(files);
+    setSelectedIds(result?.rejectedIds ?? []);
     if (result?.rejectedIds?.length) {
-      setSelectedIds(result.rejectedIds);
       setTab("library");
     }
   }
