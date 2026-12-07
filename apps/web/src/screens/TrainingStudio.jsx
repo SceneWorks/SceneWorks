@@ -37,7 +37,7 @@ import {
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
-  imageAssetName,
+  assetDisplayName,
   isDatasetItemExtrasMerge,
   mergeDatasetItemExtras,
   preserveUneditedDatasetCaptions,
@@ -155,8 +155,8 @@ function resolveSavedItemId(dataset, member) {
   if (byKey) {
     return byKey.id;
   }
-  const name = member?.displayName ?? imageAssetName(member);
-  return items.find((item) => (item.displayName ?? imageAssetName(item)) === name)?.id ?? null;
+  const name = assetDisplayName(member);
+  return items.find((item) => assetDisplayName(item) === name)?.id ?? null;
 }
 
 
@@ -2108,7 +2108,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     try {
       const dataset = await uploadLtxPreparedBundle(activeDataset.id, itemId, file);
       if (applyItemExtrasAnswer(owner, dataset, itemId)) {
-        setDatasetMessage(`Prepared LTX bundle attached to ${member.displayName ?? imageAssetName(member)}.`);
+        setDatasetMessage(`Prepared LTX bundle attached to ${assetDisplayName(member)}.`);
       }
       return dataset;
     } catch (error) {
@@ -2129,7 +2129,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     try {
       const dataset = await removeLtxPreparedBundle(activeDataset.id, itemId);
       if (applyItemExtrasAnswer(owner, dataset, itemId)) {
-        setDatasetMessage(`Prepared LTX bundle removed from ${member.displayName ?? imageAssetName(member)}.`);
+        setDatasetMessage(`Prepared LTX bundle removed from ${assetDisplayName(member)}.`);
       }
       return dataset;
     } catch (error) {
@@ -2422,7 +2422,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     const report = await uploadTrainingDatasetSubjectMask(activeDataset.id, itemId, file);
     // The upload answers with the updated report — authoritative, so no refetch.
     setSubjectMasks(report ?? null);
-    setDatasetMessage(`Subject mask replaced for ${member.displayName ?? imageAssetName(member)}.`);
+    setDatasetMessage(`Subject mask replaced for ${assetDisplayName(member)}.`);
     return report;
   }
 
@@ -2435,7 +2435,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     }
     const report = await removeTrainingDatasetSubjectMask(activeDataset.id, itemId);
     setSubjectMasks(report ?? null);
-    setDatasetMessage(`Subject mask removed from ${member.displayName ?? imageAssetName(member)}.`);
+    setDatasetMessage(`Subject mask removed from ${assetDisplayName(member)}.`);
     return report;
   }
 

@@ -49,3 +49,30 @@ it("renders current dataset thumbnails when membership, dataset, or project chan
     container.remove();
   }
 });
+
+// SW-7471: a video dataset's server-resolved coverPath is a clip with no poster; the switcher shows
+// the clip's own first frame instead of the deleted-asset marker.
+it("renders a video dataset's cover clip as its first frame", async () => {
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const clips = { id: "clips", name: "Clips", modality: "video", coverPath: "training/datasets/clips/videos/walk.mp4", items: [] };
+  const context = {
+    activeProject: { id: "p1" }, authenticated: true, assets: [], characters: [], jobs: [],
+    trainingDatasets: [clips], trainingDatasetsProjectId: "p1", models: [], loras: [],
+    trainingPresets: { presets: [] }, trainingTargets: { targets: [] }, setPreviewAsset: vi.fn(),
+    loadTrainingDataset: vi.fn(async () => clips),
+    studioLaunch: { id: "launch-1", view: "LibraryDataSets", datasetId: "clips" },
+  };
+  try {
+    await act(async () => root.render(<AppContext.Provider value={context}><TrainingDataSetsLibrary /></AppContext.Provider>));
+    const thumb = container.querySelector(".compact-selector-pill .compact-selector-thumb");
+    expect(thumb.querySelector(".asset-thumb-missing, img")).toBeNull();
+    expect(thumb.querySelector("video").getAttribute("src"))
+      .toMatch(/\/projects\/p1\/files\/training\/datasets\/clips\/videos\/walk\.mp4#t=0\.001$/);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});

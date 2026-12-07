@@ -16670,8 +16670,11 @@ input.dataset-name-input.boxed:focus {
 /* Deleted-asset placeholder (AssetThumbnail.MissingMedia). Shown in place of a
    thumbnail whose file is gone — e.g. a purged generation output. Fills its
    cell so the slot is preserved rather than collapsing or showing a broken
-   image. */
-.asset-thumb-missing {
+   image. The unavailable marker (AssetThumbnail.UnavailableMedia) shares the
+   geometry in a neutral tone: media the browser could not play is not known
+   to be deleted. */
+.asset-thumb-missing,
+.asset-thumb-unavailable {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -16682,7 +16685,12 @@ input.dataset-name-input.boxed:focus {
   color: var(--danger);
 }
 
-.asset-thumb-missing svg {
+.asset-thumb-unavailable {
+  color: var(--text-faint);
+}
+
+.asset-thumb-missing svg,
+.asset-thumb-unavailable svg {
   width: 38%;
   min-width: 14px;
   max-width: 28px;

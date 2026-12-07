@@ -246,13 +246,15 @@ function ImageThumb({ src, className }) {
   );
 }
 
-export function AssetThumbnail({ asset, className = "" }) {
+// `firstFrame` shows a clip's own first frame even when it has a poster (the dataset caption card,
+// whose clips are training inputs). A dataset's own clips always do: they have no poster.
+export function AssetThumbnail({ asset, className = "", firstFrame = false }) {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
   if (!asset) {
     return null;
   }
   if (asset.type === "tensor") return <span className={className}>FP32 tensor · {asset.tensor?.shape?.join(" × ") ?? "NPY"}</span>;
-  if (assetCanRenderAsVideo(asset) && isDatasetFile(asset)) {
+  if (assetCanRenderAsVideo(asset) && (firstFrame || isDatasetFile(asset))) {
     return <VideoFrameThumb className={className} src={assetUrl(asset)} />;
   }
   const src = thumbnailUrl(asset);
@@ -295,16 +297,70 @@ function VideoPoster({ asset, className }) {
   );
 }
 
+// Placeholder for media the browser could not play (a decode or load error) when nothing says the
+// file is gone: a neutral marker, not the red "Deleted" one.
+export function UnavailableMedia({ className = "" }) {
+  return (
+    <span
+      aria-label="Media unavailable"
+      className={`asset-thumb-unavailable ${className}`.trim()}
+      onContextMenu={suppressThumbnailContextMenu}
+      role="img"
+      title="Unavailable"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M3 6h12v12H3zM15 9l6-3v12l-6-3zM3 21L21 3" />
+      </svg>
+    </span>
+  );
+}
+
+// The media fragment makes WebKit (the macOS desktop app's WKWebView) seek to the first frame and
+// paint it; without it a preload-only <video> stays blank there. Thumbnails only: a player keeps
+// its plain URL so playback starts at 0. Any existing fragment is replaced; a query (the media
+// ticket) stays before it.
+export const FIRST_FRAME_FRAGMENT = "#t=0.001";
+
+export function firstFrameUrl(src) {
+  return src ? `${String(src).split("#")[0]}${FIRST_FRAME_FRAGMENT}` : "";
+}
+
+// Distance outside the viewport at which a clip thumbnail starts loading, so it is painted by the
+// time it scrolls in.
+const VIDEO_THUMB_ROOT_MARGIN = "300px";
+
+// True once `node` comes within VIDEO_THUMB_ROOT_MARGIN of the viewport (and stays true). Without
+// IntersectionObserver (jsdom, very old engines) it is true at once.
+function useNearViewport(node) {
+  const [near, setNear] = React.useState(() => typeof IntersectionObserver === "undefined");
+  React.useEffect(() => {
+    if (near || !node) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setNear(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: VIDEO_THUMB_ROOT_MARGIN });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near, node]);
+  return near;
+}
+
 // A clip's own first frame as its thumbnail, for clips with no generated poster (a training
-// dataset's clips). Falls back to the deleted-asset marker when the file will not load.
-export function VideoFrameThumb({ src, className = "" }) {
+// dataset's clips). The <video> mounts without a source and only gets one near the viewport, so a
+// long grid or picker of clips does not fetch every clip's metadata at once. A clip the browser
+// cannot load shows the neutral unavailable marker: a decode error does not mean the file is gone.
+function VideoFrameThumb({ src, className = "" }) {
   const [failed, setFailed] = React.useState(false);
+  const [node, setNode] = React.useState(null);
+  const near = useNearViewport(node);
   // Same per-URL retry as ImageThumb (sc-9063).
   React.useEffect(() => {
     setFailed(false);
   }, [src]);
   if (failed || !src) {
-    return <MissingMedia className={className} />;
+    return <UnavailableMedia className={className} />;
   }
   return (
     <video
@@ -315,7 +371,8 @@ export function VideoFrameThumb({ src, className = "" }) {
       onError={() => setFailed(true)}
       playsInline
       preload="metadata"
-      src={src}
+      ref={setNode}
+      src={near ? firstFrameUrl(src) : undefined}
     />
   );
 }

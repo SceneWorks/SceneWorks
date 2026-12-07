@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DatasetEditorPanel } from "./DatasetEditorPanel.jsx";
+import { datasetCoverAsset } from "../../training/datasetPaths.js";
 import { chooseMenuItem, click, openMenu, setFileInput, setInput, setSelect } from "../../testUtils/dom.js";
 
 // The prompt-batch dialog talks to the app context and API; here it only needs to prove it opened
@@ -953,17 +954,29 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
   });
 
   // SW-7471: a video dataset's cover showed the deleted-asset marker; it shows the clip's own frame.
+  // The cover comes from the summary's server-resolved coverPath through datasetCoverAsset, as
+  // useDatasetDraft wires it, with no member to fall back on.
   it("shows a video dataset's cover as the first clip's frame", async () => {
-    const clip = {
-      id: "asset-a", projectId: "proj-1", type: "video", datasetOwned: true, displayName: "walk.mp4",
-      file: { path: "training/datasets/ds-1/videos/walk.mp4", mimeType: "video/mp4" },
-    };
-    const props = populated({ withReport: false, memberAssets: [clip] });
-    props.datasetSession.activeDataset = { ...props.datasetSession.activeDataset, modality: "video" };
+    const coverPath = "training/datasets/ds-1/videos/walk.mp4";
+    const summary = { id: "ds-1", name: "Kelsie", version: 3, modality: "video", itemCount: 1, coverPath };
+    const props = populated({
+      withReport: false,
+      memberAssets: [],
+      datasets: [summary],
+      datasetThumbAsset: (dataset) => datasetCoverAsset(dataset, "proj-1"),
+    });
+    props.datasetSession.activeDataset = { ...props.datasetSession.activeDataset, modality: "video", coverPath };
     await render(props);
-    const thumb = container.querySelector(".dataset-identity-thumb");
-    expect(thumb.querySelector(".asset-thumb-missing")).toBeNull();
-    expect(thumb.querySelector("video").getAttribute("src")).toContain("/files/training/datasets/ds-1/videos/walk.mp4");
+    const frames = () => [
+      container.querySelector(".dataset-identity-thumb"),
+      container.querySelector(".compact-selector-pill .compact-selector-thumb"),
+    ];
+    await click(container.querySelector('button[aria-label="Select dataset"]'));
+    const option = [...container.querySelectorAll('[role="option"]')].find((node) => node.textContent.includes("Kelsie"));
+    for (const thumb of [...frames(), option]) {
+      expect(thumb.querySelector(".asset-thumb-missing, .asset-thumb-unavailable, img")).toBeNull();
+      expect(thumb.querySelector("video").getAttribute("src")).toMatch(/\/projects\/proj-1\/files\/training\/datasets\/ds-1\/videos\/walk\.mp4#t=0\.001$/);
+    }
   });
 
   it("keeps a caption editor mounted while it resolves the Missing filter", async () => {

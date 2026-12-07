@@ -53,8 +53,11 @@ describe("duplicate filenames", () => {
     expect(health.duplicateFilenames).toBe(2);
   });
 
-  // SW-7471: dataset-owned items store unique generated paths, but the card shows the display name.
-  it("keys on the name the card shows, for dataset-owned, Library and uploaded items alike", () => {
+  // SW-7471: dataset-owned items and uploads store unique generated paths, but their display name is
+  // the original file name the card shows, so that is what collides. A Library asset's display name
+  // is a prompt excerpt, so it keeps its file name: repeated generations of one prompt are not
+  // duplicate files.
+  it("keys dataset-owned and uploaded items on their shown file name and Library assets on their file", () => {
     const dataset = {
       id: "ds",
       items: [
@@ -64,15 +67,16 @@ describe("duplicate filenames", () => {
       ],
     };
     const owned = datasetOwnedAssets(dataset, "p", []);
-    const library = { id: "lib", type: "image", file: { path: "assets/2026/garden.png" } };
-    const uploaded = { id: "up", type: "image", datasetOnly: true, displayName: "pond.png", file: { path: "uploads/u1.png" } };
-    const members = [...owned, library, uploaded];
+    const upload = (id, path) => ({ id, type: "image", datasetOnly: true, displayName: "pond.png", file: { path } });
+    const generation = (id, path) => ({ id, type: "image", displayName: "a misty teahouse at dawn… prompt #1", file: { path } });
+    const uploads = [upload("up-1", "training/uploads/u1.png"), upload("up-2", "training/uploads/u2.png")];
+    const library = [generation("lib-1", "assets/2026/gen_0001.png"), generation("lib-2", "assets/2026/gen_0002.png")];
+    const members = [...owned, ...uploads, ...library];
     expect(owned.map(assetDisplayName)).toEqual(["kolors-teahouse.png", "Kolors-Teahouse.PNG", "garden.png"]);
-    expect(assetDisplayName(library)).toBe("garden.png");
-    expect(assetDisplayName(uploaded)).toBe("pond.png");
 
     const ids = duplicateFilenameAssetIds(members);
-    expect([...ids].sort()).toEqual([owned[0].id, owned[1].id, owned[2].id, "lib"].sort());
+    expect([...ids].sort()).toEqual([owned[0].id, owned[1].id, "up-1", "up-2"].sort());
+    expect(ids.has("lib-1") || ids.has("lib-2")).toBe(false);
     const health = datasetHealth({ activeDataset: dataset, imageAssets: members, selectedAssetIds: members.map((asset) => asset.id) });
     expect(health.duplicateFilenames).toBe(2);
   });

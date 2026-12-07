@@ -139,10 +139,13 @@ describe("FullscreenPreview — dataset mode", () => {
     await vi.waitFor(() => expect(document.body.querySelector('nav[aria-label="Dataset items"]')).toBeTruthy());
     const strip = document.body.querySelector('nav[aria-label="Dataset items"]');
     expect(strip.querySelector(".asset-thumb-missing")).toBeNull();
+    // The strip thumbnails seek to their first frame (WebKit paints nothing otherwise); the stage
+    // player keeps the plain URL.
     expect([...strip.querySelectorAll("video")].map((node) => node.getAttribute("src")))
-      .toEqual([expect.stringContaining("videos/clip-1.mp4"), expect.stringContaining("videos/clip-2.mp4")]);
+      .toEqual([expect.stringMatching(/videos\/clip-1\.mp4#t=0\.001$/), expect.stringMatching(/videos\/clip-2\.mp4#t=0\.001$/)]);
     const stage = document.body.querySelector(".preview-modal-stage video");
     expect(stage.getAttribute("src")).toContain("videos/clip-1.mp4");
+    expect(stage.getAttribute("src")).not.toContain("#");
     expect(stage.getAttribute("poster") ?? "").toBe("");
   });
 

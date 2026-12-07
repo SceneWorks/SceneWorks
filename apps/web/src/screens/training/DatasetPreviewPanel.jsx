@@ -1,6 +1,6 @@
 import React from "react";
 import { itemSplit } from "../../training/irisCurricula.js";
-import { captionSourceLabel, imageAssetName } from "../../training/datasetHelpers.js";
+import { assetDisplayName, captionSourceLabel } from "../../training/datasetHelpers.js";
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { ReadinessFlagDetails } from "./DatasetDoctor.jsx";
@@ -23,7 +23,7 @@ export function DatasetStrip({ scope, currentIndex, onSelect }) {
         return (
           <button
             aria-current={current ? "true" : undefined}
-            aria-label={`Show ${item.displayName ?? imageAssetName(item)}`}
+            aria-label={`Show ${assetDisplayName(item)}`}
             className={current ? "current" : ""}
             key={item.id}
             onClick={() => (current ? null : onSelect(item, index < currentIndex ? "previous" : "next"))}
@@ -45,7 +45,7 @@ export function DatasetPreviewPanel({ asset, state, onRemove }) {
     captionDraftById = EMPTY_OBJECT, readinessByKey, holdoutById, savedItemBySelection,
     canToggleHoldout, canToggleItemAck, captioning, video, handlers,
   } = state;
-  const name = asset.displayName ?? imageAssetName(asset);
+  const name = assetDisplayName(asset);
   const draft = captionDraftById[asset.id] ?? EMPTY_OBJECT;
   const source = draft.source ?? "manual";
   const readinessEntry = readinessByKey?.get(asset.id);

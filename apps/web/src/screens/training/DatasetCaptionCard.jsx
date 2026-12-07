@@ -1,7 +1,6 @@
 import React from "react";
-import { AssetThumbnail, VideoFrameThumb } from "../../components/assetMedia.jsx";
+import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
-import { projectFileUrl } from "../../api/media.js";
 import { assetDisplayName, captionSourceLabel } from "../../training/datasetHelpers.js";
 import { EditReferenceRail } from "./EditReferenceRail.jsx";
 import { ReadinessBadge } from "./DatasetDoctor.jsx";
@@ -45,9 +44,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
         type="button"
       >
         {/* A clip shows its own first frame: dataset clips carry no generated poster image. */}
-        {video ? (
-          <VideoFrameThumb src={projectFileUrl(asset.projectId, asset.file?.path)} />
-        ) : <AssetThumbnail asset={asset} />}
+        <AssetThumbnail asset={asset} firstFrame={video} />
         {maskSrc ? (
           <img
             alt={`Subject mask for ${name}`}
