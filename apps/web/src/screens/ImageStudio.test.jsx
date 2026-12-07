@@ -3158,11 +3158,11 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       } finally { restore(); }
     });
 
-    it("preserves the saved size until an image is explicitly picked", async () => {
+    it.each([false, true])("preserves the saved size until an image is explicitly picked (global selection: %s)", async (selected) => {
       const { probes, restore } = installFakeImageProbes();
       saveEdit({ sourceAssetId: portrait.id, resolution: "1536x1024" });
       try {
-        await render(editContext(editModel()));
+        await render({ ...editContext(editModel()), selectedAsset: selected ? portrait : null });
         expect(probes).toHaveLength(0);
         expect(imageSize(container)).toBe("1536x1024");
         await pick("Image 1", "Edit portrait");

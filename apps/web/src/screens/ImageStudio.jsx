@@ -564,9 +564,9 @@ export function ImageStudio() {
   const [img2imgReferenceAssetId, setImg2imgReferenceAssetId] = useState(saved.img2imgReferenceAssetId ?? "");
   const referenceChangeState = useRef(null);
   const [editAspectPick, setEditAspectPick] = useState(null);
-  const requestEditAspectSnap = useCallback((referenceId) => {
+  const requestEditAspectSnap = useCallback((referenceId, { editLaunch = false } = {}) => {
     const current = referenceChangeState.current;
-    if (current?.mode === "edit_image") {
+    if (current && (current.mode === "edit_image" || editLaunch)) {
       setEditAspectPick({ referenceId, scopeKey: current.editAspectScope });
     }
   }, []);
@@ -595,7 +595,7 @@ export function ImageStudio() {
   }, [requestEditAspectSnap]);
   const changeReferenceAssetId = useCallback((id, explicit = true) => changeReference("referenceAssetId", id, setReferenceAssetId, explicit), [changeReference]);
   const changeCharacterId = useCallback((id) => changeReference("characterId", id, setCharacterId), [changeReference]);
-  const changeSourceAssetId = useCallback((id) => changeReference("sourceAssetId", id, setSourceAssetId), [changeReference]);
+  const changeSourceAssetId = useCallback((id, explicit = true) => changeReference("sourceAssetId", id, setSourceAssetId, explicit), [changeReference]);
   const changeEditSecondAssetId = useCallback((id) => changeReference("editSecondAssetId", id, setEditSecondAssetId), [changeReference]);
   const changeImg2imgReferenceAssetId = useCallback((id) => changeReference("img2imgReferenceAssetId", id, setImg2imgReferenceAssetId), [changeReference]);
   const [img2imgStrength, setImg2imgStrength] = useState(saved.img2imgStrength ?? 0.5);
@@ -855,7 +855,7 @@ export function ImageStudio() {
 
   useEffect(() => {
     if (mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId);
+      changeSourceAssetId(selectedAssetEditableSourceId, false);
     }
   }, [mode, selectedAssetEditableSourceId, changeSourceAssetId]);
 
@@ -913,7 +913,8 @@ export function ImageStudio() {
       setModel(launchRequest.model);
     }
     if (launchRequest.mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId);
+      changeSourceAssetId(selectedAssetEditableSourceId, false);
+      requestEditAspectSnap(selectedAssetEditableSourceId, { editLaunch: true });
       pendingFlux3Binding.current = null;
       if (launchTargetsFlux3) {
         // A launch can switch models in this same commit, before changeSource sees the new model.
@@ -929,7 +930,7 @@ export function ImageStudio() {
     // launchTargetsFlux3 / launchTargetPending are read at launch time; the pending binding below
     // finishes the loading-catalog case without re-running the launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId]);
+  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId, requestEditAspectSnap]);
   useEffect(() => {
     const pending = pendingFlux3Binding.current;
     if (!pending) return;
