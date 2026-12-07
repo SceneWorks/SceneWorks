@@ -218,7 +218,6 @@ export function DatasetEditorPanel({
     ? (characters ?? []).find((character) => character.id === associatedCharacterId)
     : null;
 
-  const captionedCount = Math.max(0, health.itemCount - health.missingCaptions);
   const savedItemBySelection = React.useMemo(
     () => new Map((activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), item])),
     [activeDataset],
@@ -244,6 +243,8 @@ export function DatasetEditorPanel({
       canToggleHoldout && { id: "holdout", label: "Holdout", count: count("holdout") },
     ].filter(Boolean);
   }, [memberAssets, filterPredicates, video, canToggleHoldout]);
+  // Header count reads the Missing tile (always second) itself, so the two always agree.
+  const captionedCount = memberAssets.length - healthTiles[1].count;
   // A tile that went away (Flagged on a clip set, Holdout once Iris is deselected) falls back to All.
   const visibleFilter = healthTiles.some((tile) => tile.id === captionFilter) ? captionFilter : "all";
   const visibleAssets = React.useMemo(() => visibleFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
@@ -746,6 +747,7 @@ export function DatasetEditorPanel({
           dataset={activeDataset}
           destinationWorkspaces={destinationWorkspaces}
           dirty={dirty}
+          error={datasetError}
           moving={movingDataset}
           onClose={() => setMoveDialogFor(null)}
           onMove={onMoveDataset}

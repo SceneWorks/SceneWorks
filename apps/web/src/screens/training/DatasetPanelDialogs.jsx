@@ -8,8 +8,13 @@ import { Modal } from "../../components/Modal.jsx";
 
 // ⋯ Dataset options → Move to workspace…. The panel's owner confirms and runs the move; a declined or
 // failed move leaves this open, and a successful one closes it when the editor clears.
-export function DatasetMoveDialog({ dataset, destinationWorkspaces = [], dirty, busy, moving, onMove, onClose }) {
+export function DatasetMoveDialog({ dataset, destinationWorkspaces = [], dirty, busy, moving, error, onMove, onClose }) {
   const [destination, setDestination] = React.useState("");
+  // A failed move writes the owner's dataset error, which sits under this modal's backdrop, so it shows here.
+  // An error already present when the dialog opens, or one the user has moved past by choosing another
+  // destination, stays hidden; a new failure (the owner clears the error when a move starts) shows again.
+  const [dismissedError, setDismissedError] = React.useState(error);
+  const shownError = error === dismissedError ? "" : error;
   const chosen = destinationWorkspaces.some((workspace) => workspace.id === destination);
   return (
     <Modal className="dataset-caption-modal dataset-small-modal" labelledBy="dataset-move-title" onClose={onClose}>
@@ -31,7 +36,10 @@ export function DatasetMoveDialog({ dataset, destinationWorkspaces = [], dirty, 
           <select
             aria-label="Destination workspace"
             disabled={moving || busy || dirty}
-            onChange={(event) => setDestination(event.target.value)}
+            onChange={(event) => {
+              setDestination(event.target.value);
+              setDismissedError(error);
+            }}
             value={destination}
           >
             <option value="">Choose a workspace…</option>
@@ -41,6 +49,7 @@ export function DatasetMoveDialog({ dataset, destinationWorkspaces = [], dirty, 
           </select>
         </label>
         {dirty ? <p className="inline-warning">Save or discard changes before moving.</p> : null}
+        {shownError ? <p className="inline-warning" role="alert">{shownError}</p> : null}
       </div>
       <footer className="dataset-caption-footer">
         <button className="secondary-action" onClick={onClose} type="button">
@@ -49,7 +58,10 @@ export function DatasetMoveDialog({ dataset, destinationWorkspaces = [], dirty, 
         <button
           className="primary-action"
           disabled={!chosen || dirty || moving || busy}
-          onClick={() => onMove(destination)}
+          onClick={() => {
+            setDismissedError("");
+            onMove(destination);
+          }}
           title={dirty ? "Save or discard changes before moving" : "Move this dataset to another workspace"}
           type="button"
         >

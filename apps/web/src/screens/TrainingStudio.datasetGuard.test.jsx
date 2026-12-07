@@ -126,7 +126,9 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     expect(moveTrainingDataset).not.toHaveBeenCalled();
     expect(nameInput(container).value).toBe("Mira Set");
     await act(async () => button.click());
-    expect(container.textContent).toContain("Dataset is in use");
+    const dialog = document.body.querySelector('[aria-labelledby="dataset-move-title"]');
+    expect(dialog, "dialog stays open on failure").not.toBeNull();
+    expect(dialog.querySelector('[role="alert"]')?.textContent, "error visible inside the dialog").toBe("Dataset is in use");
     expect(nameInput(container).value).toBe("Mira Set");
     await typeName(container, "Unsaved rename");
     expect(button.disabled).toBe(true);

@@ -839,6 +839,37 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
     expect(container.querySelector(".dataset-count").textContent).toContain("2 shown");
   });
 
+  it("keeps the header's captioned count in step with the Missing caption tile (drafts, not saved captions)", async () => {
+    // Saved health says 0 missing, but drafts show 3 of 4 captioned -> tile 1 missing, header 3 captioned.
+    const props = populated({ health: { itemCount: 4, missingCaptions: 0, duplicateFilenames: 1, valid: true } });
+    await render(props);
+    expect(tileCount("Missing caption")).toBe(1);
+    expect(container.querySelector(".dataset-count").textContent).toContain("4 images · 3 captioned");
+    // Clearing draft captions moves both together even though saved health is unchanged.
+    props.captionSession.captionDraftById = { "asset-a": { text: "a" } };
+    await render(props);
+    expect(tileCount("Missing caption")).toBe(3);
+    expect(container.querySelector(".dataset-count").textContent).toContain("4 images · 1 captioned");
+  });
+
+  it("shows a failed move's error inside the Move dialog and hides it once the destination changes", async () => {
+    const props = populated({ datasetError: "Dataset is in use", destinationWorkspaces: [{ id: "ws-b", name: "B" }, { id: "ws-c", name: "C" }] });
+    await render(props);
+    await chooseMenuItem(container, "Dataset options", "Move to workspace…");
+    const dialog = document.body.querySelector('[role="dialog"][aria-labelledby="dataset-move-title"]');
+    expect(dialog.querySelector('[role="alert"]'), "stale error present at open stays hidden").toBeNull();
+    // Starting a move re-arms the error: the owner clears it, then reports the failure.
+    await act(async () => setSelect(dialog.querySelector('select[aria-label="Destination workspace"]'), "ws-b"));
+    await click([...dialog.querySelectorAll("button")].find((node) => node.textContent === "Move dataset"));
+    props.datasetSession.datasetError = "";
+    await render(props);
+    props.datasetSession.datasetError = "Dataset is in use";
+    await render(props);
+    expect(dialog.querySelector('[role="alert"]').textContent).toBe("Dataset is in use");
+    await act(async () => setSelect(dialog.querySelector('select[aria-label="Destination workspace"]'), "ws-c"));
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("shows Holdout only while the holdout toggle is available", async () => {
     await render(populated());
     expect(tile("Holdout")).toBeUndefined();
