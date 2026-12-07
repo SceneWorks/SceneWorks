@@ -76,6 +76,19 @@ export function datasetOwnedAssets(dataset, projectId, catalogAssets = []) {
     .filter(Boolean);
 }
 
+// Source pickers use the saved dataset file, which may have been cropped or otherwise
+// edited since its original library asset was copied into the dataset. Give each stored
+// item its own key so the same original in two datasets cannot alias different files.
+export function datasetPickerAssets(dataset, projectId, catalogAssets = []) {
+  const catalog = new Map(catalogAssets.map((asset) => [asset.id, asset]));
+  const noCatalogIds = new Set();
+  return (dataset?.items ?? []).map((item, index) => {
+    if (!item.path) return catalog.get(item.assetId) ?? null;
+    const id = datasetItemSelectionKey(dataset, { ...item, assetId: null }, index);
+    return datasetOwnedAsset(dataset, projectId, noCatalogIds, item, id);
+  }).filter(Boolean);
+}
+
 export function normalizeDatasetAssetIds(dataset, catalogAssets = []) {
   const catalogIds = new Set(catalogAssets.map((asset) => asset.id));
   return (dataset?.items ?? [])
