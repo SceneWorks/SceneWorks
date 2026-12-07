@@ -940,6 +940,14 @@
             "persistenceKey": "sceneworks-studio-video-baseline-project"
           },
           {
+            "role": "checkbox",
+            "label": "Diffusion step caching",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project",
+            "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
+          },
+          {
             "role": "combobox",
             "label": "LTX pipelineAuto (follow quality)Distilled (single-stage)Two-stage (dev + upscaler)",
             "value": "auto",
@@ -1283,6 +1291,14 @@
             "step": "any",
             "disabledReason": "This model has no native flow schedule shift.",
             "tooltip": "This model has no native flow schedule shift."
+          },
+          {
+            "role": "checkbox",
+            "label": "Diffusion step caching",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project",
+            "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
           },
           {
             "role": "combobox",
@@ -1911,6 +1927,14 @@
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Diffusion step caching",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project",
+            "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
           }
         ]
       },
@@ -2224,6 +2248,14 @@
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Diffusion step caching",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project",
+            "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
           },
           {
             "role": "combobox",

@@ -60,10 +60,10 @@ export function notifyJobSubmitWarning(job) {
   return details;
 }
 
-export async function submitJobRequest(path, token, options) {
-  const result = await apiFetch(path, token, options);
-  notifyJobSubmitWarning(result);
-  return result;
+export function submitJobRequest(path, token, options) {
+  const request = apiFetch(path, token, options);
+  request.then(notifyJobSubmitWarning, () => {});
+  return request;
 }
 export function submitImageEditorJob(path, token, body) {
   return submitJobRequest(path, token, {

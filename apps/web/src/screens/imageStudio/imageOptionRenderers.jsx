@@ -15,9 +15,8 @@ import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
 import { MossOrdinaryControls } from "./MossOrdinaryControls.jsx";
 import { MultiPhaseEditor } from "../../components/MultiPhaseEditor.jsx";
-import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
-import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
+import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 
 // Only mounted for FLUX.3 layout-enabled models; lazy-loaded with boxGeometry to keep Image Studio under its route budget.
 const LazyFlux3LayoutEditor = React.lazy(() =>
@@ -31,8 +30,14 @@ const LazyPoseLibraryPicker = React.lazy(() =>
 const LazyStepCacheControl = React.lazy(() =>
   import("../../components/StepCacheControl.jsx").then((mod) => ({ default: mod.StepCacheControl })),
 );
-// Only mounted in Batch prompt mode; lazy-loaded to keep Image Studio under its route budget.
-const LazyBatchPromptPanel = React.lazy(() => import("../../components/BatchPromptPanel.jsx"));
+// Only mounted for Iris Restore models; lazy-loaded to keep Image Studio under its route budget.
+const LazyIrisRestoreControls = React.lazy(() =>
+  import("../../components/IrisRestoreControls.jsx").then((mod) => ({ default: mod.IrisRestoreControls })),
+);
+// Only mounted for MOSS Image Edit models; lazy-loaded to keep Image Studio under its route budget.
+const LazyMossImageEditControls = React.lazy(() =>
+  import("../../components/MossImageEditControls.jsx").then((mod) => ({ default: mod.MossImageEditControls })),
+);
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
@@ -555,10 +560,18 @@ function SuspendedPoseLibraryPicker(props) {
   );
 }
 
-function SuspendedBatchPromptPanel(props) {
+function SuspendedIrisRestoreControls(props) {
   return (
     <React.Suspense fallback={null}>
-      <LazyBatchPromptPanel {...props} />
+      <LazyIrisRestoreControls {...props} />
+    </React.Suspense>
+  );
+}
+
+function SuspendedMossImageEditControls(props) {
+  return (
+    <React.Suspense fallback={null}>
+      <LazyMossImageEditControls {...props} />
     </React.Suspense>
   );
 }
@@ -581,8 +594,8 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   layoutEditor: createLayoutEditorRenderer(SuspendedFlux3LayoutEditor),
   structuredPrompt: StructuredPromptRenderer,
   ideogramCaption: StructuredPromptRenderer,
-  mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
-  promptBatch: createPromptBatchRenderer(SuspendedBatchPromptPanel),
-  irisRestore: createIrisRestoreRenderer(IrisRestoreControls),
+  mossImageEdit: createMossImageEditRenderer(SuspendedMossImageEditControls),
+  promptBatch: createPromptBatchRenderer(BatchPromptPanel),
+  irisRestore: createIrisRestoreRenderer(SuspendedIrisRestoreControls),
   appearanceMenu: AppearanceMenuRenderer,
 });
