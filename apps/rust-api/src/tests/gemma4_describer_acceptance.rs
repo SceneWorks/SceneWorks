@@ -228,12 +228,34 @@ async fn gemma4_describers_accept_batch_describe_multi_reference_and_ideogram_ca
     }
 }
 
+struct EnvRestore {
+    key: &'static str,
+    prev: Option<std::ffi::OsString>,
+}
+
+impl EnvRestore {
+    fn set(key: &'static str, val: &str) -> Self {
+        let prev = std::env::var_os(key);
+        std::env::set_var(key, val);
+        Self { key, prev }
+    }
+}
+
+impl Drop for EnvRestore {
+    fn drop(&mut self) {
+        match &self.prev {
+            Some(v) => std::env::set_var(self.key, v),
+            None => std::env::remove_var(self.key),
+        }
+    }
+}
+
 /// E13: Single-tier download isolation — downloading q4 of Gemma 4 31B downloads only q4 files
 /// (plus its soft assistant co-requisite) and never q8/bf16 or 26B-A4B; downloading q4 of Gemma 4
 /// 26B-A4B downloads only q4 files and never q8/bf16, 31B, or a draft.
 #[tokio::test]
 async fn gemma4_single_tier_download_isolates_tiers_and_models() {
-    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let _size_guard = EnvRestore::set("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let config_dir = temp_dir.path().join("config/manifests");
     std::fs::create_dir_all(&config_dir).expect("manifest dir creates");
@@ -262,6 +284,14 @@ async fn gemma4_single_tier_download_isolates_tiers_and_models() {
         (&GEMMA4_31B_DESCRIBER, true),
         (&GEMMA4_26B_A4B_DESCRIBER, false),
     ] {
+        let (_, before_jobs) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+        let before_ids: std::collections::HashSet<String> = before_jobs
+            .as_array()
+            .expect("jobs list")
+            .iter()
+            .filter_map(|j| j["id"].as_str().map(str::to_owned))
+            .collect();
+
         let (status, download) = request(
             app.clone(),
             "POST",
@@ -291,21 +321,41 @@ async fn gemma4_single_tier_download_isolates_tiers_and_models() {
             describer.model_id
         );
 
-        // Verify co-requisite download planning in the job payload.
-        let co_reqs = payload
-            .get("coRequisites")
-            .or_else(|| payload.get("coRequisiteDownloads"))
-            .and_then(Value::as_array);
+        // Verify the exact set of queued ModelDownload jobs via GET /api/v1/jobs.
+        let (jobs_status, after_jobs) =
+            request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+        assert_eq!(jobs_status, StatusCode::OK);
+        let new_jobs: Vec<&Value> = after_jobs
+            .as_array()
+            .expect("jobs list")
+            .iter()
+            .filter(|j| j["id"].as_str().is_some_and(|id| !before_ids.contains(id)))
+            .collect();
+        let new_repos: Vec<&str> = new_jobs
+            .iter()
+            .filter_map(|j| j["payload"]["repo"].as_str())
+            .collect();
         if expect_assistant {
-            if let Some(co_reqs) = co_reqs {
-                assert_eq!(co_reqs.len(), 1, "{co_reqs:?}");
-                assert_eq!(co_reqs[0]["repo"], GEMMA4_31B_ASSISTANT_DRAFT_REPO);
-            }
-        } else if let Some(co_reqs) = co_reqs {
-            assert!(
-                co_reqs.is_empty(),
-                "26B-A4B must not pull a draft: {co_reqs:?}"
+            assert_eq!(
+                new_jobs.len(),
+                2,
+                "31B q4 download must queue primary q4 + soft assistant only: {new_repos:?}"
             );
+            assert!(
+                new_repos.contains(&expected_row["repo"].as_str().unwrap()),
+                "{new_repos:?}"
+            );
+            assert!(
+                new_repos.contains(&GEMMA4_31B_ASSISTANT_DRAFT_REPO),
+                "31B q4 download must queue assistant co-requisite: {new_repos:?}"
+            );
+        } else {
+            assert_eq!(
+                new_jobs.len(),
+                1,
+                "26B-A4B q4 download must queue primary q4 only (no draft, no sibling tiers): {new_repos:?}"
+            );
+            assert_eq!(new_repos, vec![expected_row["repo"].as_str().unwrap()]);
         }
     }
 }

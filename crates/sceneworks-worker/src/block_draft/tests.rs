@@ -781,8 +781,10 @@ fn gemma4_31b_assistant_draft_loads_unquantized_when_preferred() {
         );
     }
 
-    // MLX bf16 currently prefers BlockDraft (DFlash2); when only the assistant is installed,
-    // `auto` leaves it out of the load and records why without mentioning MTP.
+    // MLX bf16 prefers BlockDraft (DFlash2) only as a tie-breaker when both drafts are resident.
+    // When only the assistant is installed, `auto` still loads it unquantized (matching
+    // `core_llm::resolve_auto_candidates`). When both DFlash2 and assistant are installed,
+    // `select_preferred_installed_draft` chooses DFlash2 on MLX bf16 and assistant on CUDA/MLX q4/q8.
     let mlx_bf16 = installed_block_draft_on(
         DecodeBackend::Mlx,
         data.path(),
@@ -790,13 +792,38 @@ fn gemma4_31b_assistant_draft_loads_unquantized_when_preferred() {
         Some("bf16"),
     )
     .expect("assistant draft is installed");
-    assert!(!mlx_bf16.auto_runs());
-    let reason = mlx_bf16.auto_keeps_mtp.as_deref().unwrap();
-    assert!(reason.contains("auto prefers block_draft"), "{reason}");
-    assert!(!reason.contains("MTP"), "{reason}");
+    assert!(mlx_bf16.auto_runs(), "{:?}", mlx_bf16.auto_keeps_mtp);
+    assert_eq!(mlx_bf16.precision, "bf16");
     let spec = with_block_draft(LoadSpec::default(), Some(&mlx_bf16));
-    assert_eq!(spec.draft_source, None);
+    assert_eq!(spec.draft_source.as_deref(), dir.to_str());
     assert_eq!(spec.draft_quantize, None);
+
+    let dflash_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dflash_dir.path().join("config.json"),
+        format!(
+            r#"{{"architectures": ["{}"]}}"#,
+            BlockDraftFormat::DFlash2.architecture()
+        ),
+    )
+    .unwrap();
+    let dflash_mlx_bf16 = evaluate_installed_draft(
+        &sceneworks_core::dataset_batch_describe::GEMMA4_31B_DESCRIBER,
+        DecodeBackend::Mlx,
+        Some("bf16"),
+        "RedHatAI/gemma-4-31B-it-speculator.dflash2".to_owned(),
+        "b0cd01b4918aae6b6388272950c4f9851734674b".to_owned(),
+        dflash_dir.path().to_path_buf(),
+    );
+    let selected = select_preferred_installed_draft(
+        &sceneworks_core::dataset_batch_describe::GEMMA4_31B_DESCRIBER,
+        DecodeBackend::Mlx,
+        Some("bf16"),
+        vec![mlx_bf16, dflash_mlx_bf16],
+    )
+    .expect("one draft selected");
+    assert_eq!(selected.repo, "RedHatAI/gemma-4-31B-it-speculator.dflash2");
+    assert_eq!(selected.precision, "q8");
 }
 
 /// SW-7415: RedHat's DFlash2 block draft for Gemma 4 31B loads at q8 where `auto_block_draft_decision`
@@ -902,6 +929,44 @@ fn decode_tally_and_fallback_handle_draft_model_proposer() {
     assert_eq!(record["draft"]["precision"], "bf16");
     assert_eq!(record["acceptedTokensPerPass"], 2.5);
     assert_eq!(record["draftFallback"], Value::Null);
+    assert!(SmokeDraftCheck::On.check(&record, Some(&draft)).is_ok());
+
+    // Candle/CUDA currently emits `ProposerKind::DraftModel` with `decode.draft == None`;
+    // `DecodeTally::note` must still synthesize `record["draft"]` from `draft` + `load`.
+    let candle_decode = DecodeReport {
+        proposer: ProposerKind::DraftModel,
+        draft: None,
+        verify_steps: 10,
+        proposed_tokens: 40,
+        accepted_tokens: 25,
+        ..Default::default()
+    };
+    let candle_record = decode_record(Some(&candle_decode), Some(&load), Some(&draft));
+    assert_eq!(candle_record["proposer"], "draft_model");
+    assert_eq!(
+        candle_record["draft"]["repo"],
+        GEMMA4_31B_ASSISTANT_DRAFT_REPO
+    );
+    assert_eq!(
+        candle_record["draft"]["revision"],
+        "627c5ec1458b9086b841a91e0512fd31fd2fbbf1"
+    );
+    assert_eq!(candle_record["draft"]["source"], "/hub/gemma4-assistant");
+    assert_eq!(candle_record["draft"]["format"], "gemma4_assistant");
+    assert_eq!(candle_record["draft"]["precision"], "bf16");
+    assert_eq!(candle_record["draftFallback"], Value::Null);
+    assert!(SmokeDraftCheck::On
+        .check(&candle_record, Some(&draft))
+        .is_ok());
+    assert!(SmokeDraftCheck::NoFit
+        .check(&candle_record, Some(&draft))
+        .is_err());
+
+    let missing_load_fallback = draft_fallback(Some(&draft), None, Some(&candle_decode)).unwrap();
+    assert!(
+        missing_load_fallback.starts_with("draft model:"),
+        "{missing_load_fallback}"
+    );
 
     let withdrawn = DecodeReport {
         proposer: ProposerKind::None,

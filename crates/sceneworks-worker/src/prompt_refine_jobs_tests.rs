@@ -4109,4 +4109,38 @@ fn gemma4_prompt_from_image_sets_560_budget_on_vision_passes_and_checks_floor() 
         Some(ImageSoftTokenBudget::B560),
         "request budget is restored after checked generation"
     );
+
+    // With `review_pose = true` (single-image Prompt from image and default batch_describe),
+    // the image-bearing pose review pass must retain `Some(B560)` before the text-only
+    // content_edit clears it to `None`, then restore `Some(B560)` on exit.
+    let mut pose_seen_budgets = Vec::new();
+    let _ = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::TextAndWatermarks],
+        "job_gemma4_budget_pose",
+        true,
+        None,
+        |req| {
+            pose_seen_budgets.push(req.image_soft_token_budget);
+            Ok(TextLlmOutput {
+                text: "A clean outdoor portrait.".to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .expect("checked generation with pose review succeeds");
+    assert_eq!(
+        pose_seen_budgets,
+        vec![
+            Some(ImageSoftTokenBudget::B560),
+            Some(ImageSoftTokenBudget::B560),
+            None,
+        ],
+        "initial vision and image-bearing pose_review passes retain 560 budget; text-only content edit clears it"
+    );
+    assert_eq!(
+        request.image_soft_token_budget,
+        Some(ImageSoftTokenBudget::B560),
+        "request budget is restored after pose_review + content_edit"
+    );
 }

@@ -83,6 +83,12 @@ impl BlockDraftChoice {
         }
     }
 
+    /// Whether this choice is an unquantized assistant draft model (`Gemma4AssistantForCausalLM`,
+    /// loaded as `draft_model` at BF16) rather than a quantized block draft (`DFlash2` / `DSpine`).
+    pub(crate) fn is_assistant(&self) -> bool {
+        self.precision == "bf16"
+    }
+
     /// Whether `auto` runs this draft (the load names it).
     pub(crate) fn auto_runs(&self) -> bool {
         self.auto_keeps_mtp.is_none()
@@ -118,7 +124,10 @@ pub(crate) fn is_assistant_draft_dir(dir: &Path) -> bool {
 }
 
 /// Why `auto` skips a KV-shared assistant draft model beside `describer`'s `tier` on `backend`,
-/// or `None` when `gemma4_31b_draft_preference` prefers `DraftModel`.
+/// or `None` when `gemma4_31b_draft_preference` wants speculative decoding on `(backend, tier)`.
+/// In `core_llm::resolve_auto_candidates`, `preferred: BlockDraft` is a tie-breaker when both
+/// drafts are resident; when only the assistant is installed, `auto` still runs `DraftModel`.
+/// `installed_block_draft_on` handles preference ordering when both drafts are installed.
 pub(crate) fn auto_skips_assistant_draft(
     describer: &TieredDescriber,
     backend: DecodeBackend,
@@ -131,10 +140,16 @@ pub(crate) fn auto_skips_assistant_draft(
     };
     if describer.model_id == GEMMA4_31B_DESCRIBER_MODEL_ID {
         return match gemma4_31b_draft_preference(backend, tier) {
-            Some(pref) if pref.preferred == SpeculativeProposer::DraftModel => None,
+            Some(pref)
+                if matches!(
+                    pref.preferred,
+                    SpeculativeProposer::DraftModel | SpeculativeProposer::BlockDraft
+                ) =>
+            {
+                None
+            }
             Some(pref) => Some(format!(
-                "draft model: auto prefers {} on {backend:?} {tier} ({})",
-                pref.preferred.label(),
+                "draft model: auto runs plain decoding on {backend:?} {tier} ({})",
                 pref.reason
             )),
             None => Some(format!(
@@ -307,9 +322,52 @@ pub(crate) fn installed_block_draft(
     installed_block_draft_on(DRAFT_BACKEND, data_dir, model_id, tier)
 }
 
+/// Select the best installed draft from evaluated candidates for `describer` on `(backend, tier)`.
+/// When multiple runnable drafts are installed for Gemma 4 31B, prefers the one matching
+/// `gemma4_31b_draft_preference(backend, tier)` (e.g., `BlockDraft` over `DraftModel` on MLX
+/// `bf16` when both are installed, falling back to `DraftModel` when only the assistant is
+/// installed). Otherwise returns the first runnable draft, or the first installed draft so
+/// `draftFallback` explains why `auto` skipped it.
+pub(crate) fn select_preferred_installed_draft(
+    describer: &TieredDescriber,
+    backend: DecodeBackend,
+    tier: Option<&str>,
+    candidates: Vec<BlockDraftChoice>,
+) -> Option<BlockDraftChoice> {
+    let preferred_proposer = if describer.model_id == GEMMA4_31B_DESCRIBER_MODEL_ID {
+        tier.and_then(|t| gemma4_31b_draft_preference(backend, t))
+            .map(|row| row.preferred)
+    } else {
+        None
+    };
+    if let Some(preferred) = preferred_proposer {
+        if let Some(idx) = candidates.iter().position(|choice| {
+            choice.auto_runs()
+                && match preferred {
+                    SpeculativeProposer::DraftModel => choice.is_assistant(),
+                    SpeculativeProposer::BlockDraft => !choice.is_assistant(),
+                    _ => false,
+                }
+        }) {
+            return Some(candidates.into_iter().nth(idx).unwrap());
+        }
+    }
+    let mut first_installed: Option<BlockDraftChoice> = None;
+    for choice in candidates {
+        if choice.auto_runs() {
+            return Some(choice);
+        }
+        if first_installed.is_none() {
+            first_installed = Some(choice);
+        }
+    }
+    first_installed
+}
+
 /// [`installed_block_draft`] with `auto`'s decision taken for `backend`. When multiple catalog
-/// drafts are installed, prefers the first one that `auto` runs on `(backend, tier)`; otherwise
-/// returns the first installed draft so `draftFallback` explains why `auto` skipped it.
+/// drafts are installed, prefers the one `auto` prefers on `(backend, tier)`; otherwise returns
+/// the first runnable installed draft, or the first installed draft so `draftFallback` explains
+/// why `auto` skipped it.
 pub(crate) fn installed_block_draft_on(
     backend: DecodeBackend,
     data_dir: &Path,
@@ -318,7 +376,7 @@ pub(crate) fn installed_block_draft_on(
 ) -> Option<BlockDraftChoice> {
     use sceneworks_core::dataset_batch_describe::{block_draft_describer, block_draft_rows};
     let describer = block_draft_describer(model_id)?;
-    let mut first_installed: Option<BlockDraftChoice> = None;
+    let mut candidates = Vec::new();
     for row in block_draft_rows(model_id) {
         let Some(dir) =
             crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, &row.repo, &row.revision)
@@ -328,16 +386,16 @@ pub(crate) fn installed_block_draft_on(
         if !row.files.iter().all(|file| dir.join(file).is_file()) {
             continue;
         }
-        let choice =
-            evaluate_installed_draft(describer, backend, tier, row.repo, row.revision, dir);
-        if choice.auto_runs() {
-            return Some(choice);
-        }
-        if first_installed.is_none() {
-            first_installed = Some(choice);
-        }
+        candidates.push(evaluate_installed_draft(
+            describer,
+            backend,
+            tier,
+            row.repo,
+            row.revision,
+            dir,
+        ));
     }
-    first_installed
+    select_preferred_installed_draft(describer, backend, tier, candidates)
 }
 
 /// `spec` naming `draft` at its precision when there is one and `auto` runs it; a draft `auto`
@@ -393,7 +451,11 @@ pub(crate) fn draft_fallback(
                 })
                 .cloned()
         }),
-        None => Some("block draft: the engine reported no draft for this load".to_owned()),
+        None => Some(if draft.is_assistant() {
+            "draft model: the engine reported no draft for this load".to_owned()
+        } else {
+            "block draft: the engine reported no draft for this load".to_owned()
+        }),
     }
 }
 
@@ -517,7 +579,11 @@ impl DecodeTally {
         if !self.proposers.contains(&proposer) {
             self.proposers.push(proposer);
         }
-        // Once any generation ran the draft, the phase names it.
+        // Once any generation ran the draft, the phase names it. `mlx-llm` populates
+        // `decode.draft` for both `block_draft` and `gemma4_assistant`, while `candle-llm`
+        // currently sets `decode.draft` only for `block_draft` and reports `ProposerKind::DraftModel`
+        // with `decode.draft == None`; synthesize the telemetry entry from `draft`/`load` in that
+        // case so CUDA jobs never drop draft metadata.
         if let Some(ran) = &decode.draft {
             self.draft = Some(json!({
                 "repo": draft.map(|d| d.repo.as_str()),
@@ -526,6 +592,25 @@ impl DecodeTally {
                 "format": ran.format,
                 "precision": ran.precision,
             }));
+        } else if decode.proposer == gen_core::core_llm::ProposerKind::DraftModel {
+            if let Some(choice) = draft {
+                let source = load
+                    .and_then(|l| l.draft.as_ref())
+                    .map(|r| r.source.clone())
+                    .unwrap_or_else(|| choice.dir.to_string_lossy().into_owned());
+                let format = if choice.is_assistant() {
+                    "gemma4_assistant"
+                } else {
+                    "draft_model"
+                };
+                self.draft = Some(json!({
+                    "repo": choice.repo.as_str(),
+                    "revision": choice.revision.as_str(),
+                    "source": source,
+                    "format": format,
+                    "precision": choice.precision,
+                }));
+            }
         }
         match &decode.tree_verify {
             Some(tree) => {
@@ -712,8 +797,12 @@ impl SmokeDraftCheck {
                     return fail("the target did not check linearly");
                 }
                 if !draft.auto_runs() {
-                    if record["proposer"] == "block_draft" || !record["draft"].is_null() {
-                        return fail("auto ran the block draft where it keeps MTP");
+                    if matches!(
+                        record["proposer"].as_str(),
+                        Some("block_draft" | "draft_model")
+                    ) || !record["draft"].is_null()
+                    {
+                        return fail("auto ran the draft where it is skipped");
                     }
                     if record["draftFallback"].is_null() {
                         return fail("the record does not say why the draft did not run");
@@ -723,8 +812,13 @@ impl SmokeDraftCheck {
                 if !record["draftFallback"].is_null() {
                     return fail("the draft fell back");
                 }
-                if record["proposer"] != "block_draft" {
-                    return fail("the proposer is not block_draft");
+                let expected_proposer = if draft.is_assistant() {
+                    "draft_model"
+                } else {
+                    "block_draft"
+                };
+                if record["proposer"] != expected_proposer {
+                    return fail(&format!("the proposer is not {expected_proposer}"));
                 }
                 if record["draft"]["repo"] != draft.repo.as_str()
                     || record["draft"]["revision"] != draft.revision.as_str()
@@ -734,10 +828,18 @@ impl SmokeDraftCheck {
                 if record["draft"]["precision"] != draft.precision {
                     return fail(&format!("the draft did not run at {}", draft.precision));
                 }
-                if !matches!(
-                    record["draft"]["format"].as_str(),
-                    Some("dflash2" | "dspine")
-                ) {
+                let format_ok = if draft.is_assistant() {
+                    matches!(
+                        record["draft"]["format"].as_str(),
+                        Some("gemma4_assistant" | "draft_model")
+                    )
+                } else {
+                    matches!(
+                        record["draft"]["format"].as_str(),
+                        Some("dflash2" | "dspine")
+                    )
+                };
+                if !format_ok {
                     return fail("the draft format is not named");
                 }
                 if !record["acceptedTokensPerPass"]
@@ -749,7 +851,11 @@ impl SmokeDraftCheck {
                 Ok(())
             }
             Self::NoFit => {
-                if record["proposer"] == "block_draft" || !record["draft"].is_null() {
+                if matches!(
+                    record["proposer"].as_str(),
+                    Some("block_draft" | "draft_model")
+                ) || !record["draft"].is_null()
+                {
                     return fail("the draft ran although it could not fit");
                 }
                 // Where `auto` keeps MTP the load never names the draft, so its reason stands in
@@ -846,14 +952,28 @@ pub(crate) async fn force_draft_no_fit(
     };
     let target = refused_load_estimate(&error)
         .unwrap_or_else(|| panic!("the probe refusal names no load estimate: {error}"));
-    let precision = if draft.precision == "q4" {
-        BlockDraftPrecision::Q4
+    let draft_bytes = if draft.is_assistant() {
+        std::fs::read_dir(&draft.dir)
+            .unwrap_or_else(|error| panic!("read assistant draft dir: {error}"))
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "safetensors")
+            })
+            .map(|entry| entry.metadata().map(|meta| meta.len()).unwrap_or(0))
+            .sum::<u64>()
     } else {
-        BlockDraftPrecision::Q8
+        let precision = if draft.precision == "q4" {
+            BlockDraftPrecision::Q4
+        } else {
+            BlockDraftPrecision::Q8
+        };
+        BlockDraftConfig::read(&draft.dir)
+            .unwrap_or_else(|error| panic!("the draft config reads: {error}"))
+            .load_bytes(precision)
     };
-    let draft_bytes = BlockDraftConfig::read(&draft.dir)
-        .unwrap_or_else(|error| panic!("the draft config reads: {error}"))
-        .load_bytes(precision);
     let budget = target + draft_bytes.saturating_sub(1);
     eprintln!(
         "BLOCK_DRAFT_NO_FIT target_estimate={target} draft_load_bytes={draft_bytes} \
