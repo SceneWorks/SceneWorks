@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:1c19e837067de31ae697c84b1611dda20d4c949183cf5159c3d7a3ccc5e24877",
+    "sceneWorksRevision": "source-tree:ffa2756cb96d425e1dc454e84eb5842dd6ef411d06bcddd901a07a32769b80d1",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "e6d2932a42c288fbe6771c5423ebbc980794e7ffb09db9acacec7ac21ad5dd5e"
+        "sha256": "961253876e903f528aa2237ffc442044b7aae7dc91a38911a3d281112a2a0603"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "ab30f701533cdfde165c557adac0d7b377a2645e863d12d7793f87e52f0c1653"
+        "sha256": "1ee89ab482b48b5bb17660ed3a98bf5fe370f451aa8c8d1841ae8b8f11cc03c2"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -238499,11 +238499,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "regime:minimax_h3_image:candle:q4:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-906fac2ff8f32598d837",
-      "optimizedPeakBytes": 3602907136,
-      "minimumBytes": 3602907136,
+      "optimizedAnchorId": "regime:minimax_h3_image:candle:q4:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ba1c76dd7bbf9bcb0797",
+      "optimizedPeakBytes": 3645898752,
+      "minimumBytes": 3645898752,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:candle:q4:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-906fac2ff8f32598d837",
+      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:candle:q4:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ba1c76dd7bbf9bcb0797",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
