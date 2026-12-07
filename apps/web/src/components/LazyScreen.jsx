@@ -95,20 +95,25 @@ function InteractionModal({ label, onClose, onRetry }) {
   );
 }
 
+/** Run a dynamic import that `waitForLazyScreenImports` waits for, like the lazy screens'. */
+export async function trackedLazyImport(importModule) {
+  const request = importModule();
+  pendingScreenImports.add(request);
+  try {
+    return await request;
+  } finally {
+    pendingScreenImports.delete(request);
+  }
+}
+
 function createLazyNamedComponent(importComponent, exportName) {
   return React.lazy(async () => {
-    const request = importComponent();
-    pendingScreenImports.add(request);
-    try {
-      const module = await request;
-      const component = module[exportName];
-      if (!component) {
-        throw new Error(`Lazy module does not export ${exportName}`);
-      }
-      return { default: component };
-    } finally {
-      pendingScreenImports.delete(request);
+    const module = await trackedLazyImport(importComponent);
+    const component = module[exportName];
+    if (!component) {
+      throw new Error(`Lazy module does not export ${exportName}`);
     }
+    return { default: component };
   });
 }
 
