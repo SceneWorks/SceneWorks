@@ -2932,7 +2932,7 @@
       }
     },
     {
-      "id": "flux_dev:mlx:q8:base:base:flux1-dev-q8-mlx-shared-ladder-v1:imc-97db74fece6196ab893e",
+      "id": "flux_dev:mlx:q8:base:base:flux1-dev-q8-mlx-shared-ladder-v1:imc-d302c4c44ec49e1ac38c",
       "modelQuantId": "flux_dev:mlx:q8",
       "modelId": "flux_dev",
       "modelFamily": "flux",
@@ -2960,11 +2960,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux-dev-q8-mlx-evidence.json",
-        "sha256": "d0d1e3f2f94db38624a06a72fe0181ad92ed642dae25079c4f71d8140e10b315",
-        "recordId": "imc-97db74fece6196ab893e",
+        "path": "docs/calibration/sw-f398/flux-dev-q8-mlx-evidence.json",
+        "sha256": "33012410c853b507455dd8fa1896e8d0c7fb4c869fc82aeafb5c4aed9f167168",
+        "recordId": "imc-d302c4c44ec49e1ac38c",
         "calibrationFingerprint": "flux1-dev-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "d7c4be259300301df9135f56ca83a70d5e31de752718418914de607ff00be6ae"
+        "loaderClosureDigest": "1e9c9bc2364974a7fc4c1569955f3c340e833a2c04238c1c0d60256e092dd5a7"
       },
       "geometry": {
         "width": 1024,
@@ -2973,16 +2973,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 1051952,
-        "denoise": 19851875028,
-        "decode": 33297170664
+        "conditioning": 19285584230,
+        "denoise": 20016245062,
+        "decode": 33364951642
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 1054044,
-        "denoise": 24948250420,
-        "decode": 75405173600
+        "conditioning": 20615906450,
+        "denoise": 25048902670,
+        "decode": 75824112742
       },
-      "overallAllocatorEnvelopeBytes": 75405173600,
+      "overallAllocatorEnvelopeBytes": 75824112742,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 6066381704,
