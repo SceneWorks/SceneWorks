@@ -2076,7 +2076,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b:mlx:q8:base:base:flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1:imc-251ed7ac4061106f1987",
+      "id": "flux2_klein_9b:mlx:q8:base:base:flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1:imc-aa6226d2763133078fcc",
       "modelQuantId": "flux2_klein_9b:mlx:q8",
       "modelId": "flux2_klein_9b",
       "modelFamily": "flux2-klein",
@@ -2104,11 +2104,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-q8-mlx-evidence.json",
-        "sha256": "cf5ac8666c92736cc83643c566af7fe2d61392fccf4f4084a3d4834cf4100bec",
-        "recordId": "imc-251ed7ac4061106f1987",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-q8-mlx-evidence.json",
+        "sha256": "f88d789080d91ae51b27145d91eeaf050ab48f965ca10c3da54aa3c431362d45",
+        "recordId": "imc-aa6226d2763133078fcc",
         "calibrationFingerprint": "flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1",
-        "loaderClosureDigest": "b741e32b867a89a537d3e2dced5b942d62c1be794dd05f1d730cbf20204374e8"
+        "loaderClosureDigest": "79eb84d5f87b5d22659b47ba1df8117ae13d484eb18f0de567b3c84997c8d5de"
       },
       "geometry": {
         "width": 768,
@@ -2117,16 +2117,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 15138041888,
-        "denoise": 27541218520,
-        "decode": 35467495840
+        "conditioning": 22474996810,
+        "denoise": 24236733726,
+        "decode": 31913834662
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 15138043936,
-        "denoise": 33413164196,
-        "decode": 66623825544
+        "conditioning": 23450965066,
+        "denoise": 24236733726,
+        "decode": 57179284008
       },
-      "overallAllocatorEnvelopeBytes": 66623825544,
+      "overallAllocatorEnvelopeBytes": 57179284008,
       "componentBytes": {
         "conditioning": 12109294170,
         "transformer": 13655161510,
