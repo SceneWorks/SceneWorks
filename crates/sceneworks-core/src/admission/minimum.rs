@@ -1148,8 +1148,7 @@ fn extract_video_frames(job_type: &JobType, payload: &JsonObject, model_id: &str
             .filter(|&v| v > 0);
         return explicit
             .unwrap_or(SEEDVR2_WINDOW_MAX_FRAMES)
-            .min(SEEDVR2_WINDOW_MAX_FRAMES)
-            .max(1);
+            .clamp(1, SEEDVR2_WINDOW_MAX_FRAMES);
     }
 
     let advanced = payload.get("advanced").and_then(Value::as_object);
@@ -1346,8 +1345,6 @@ fn adjust_external_video_minimum_bytes_for_entry(
             .max(1)
     }
 }
-
-/// Iris-3B training [`MinimumProvider`] (`SW-7417`, `E3`, `E10`).
 
 /// Unified training-lane [`MinimumProvider`] (`SW-7422` / `MMA-6`, `E1`, `E2`, `E3`, `E4`, `E10`).
 ///

@@ -1991,40 +1991,54 @@ mod tests {
                     continue;
                 };
                 assert!(!memory.tile_vae_decode, "{id} {strategy:?}: {memory:?}");
-                assert!(
-                    !memory.stream_transformer_blocks,
+                assert_eq!(
+                    memory.stream_transformer_blocks,
+                    strategy == MemoryStrategy::BoundedTransformerResidency,
                     "{id} {strategy:?}: {memory:?}"
                 );
                 assert_eq!(memory.decode_tile_edge, None, "{id} {strategy:?}");
-                assert_eq!(memory.transformer_window_size, None, "{id} {strategy:?}");
+                if strategy == MemoryStrategy::BoundedTransformerResidency {
+                    let window = memory
+                        .transformer_window_size
+                        .expect("a bounded-residency request must name its window");
+                    assert!(window > 0, "{id}: the transformer window is nonzero");
+                    assert_eq!(Some(window), selection.parameters.transformer_window_size);
+                } else {
+                    assert_eq!(memory.transformer_window_size, None, "{id} {strategy:?}");
+                }
+                let expects_chunked_attention = matches!(
+                    strategy,
+                    MemoryStrategy::BoundedAttention | MemoryStrategy::BoundedTransformerResidency
+                );
                 assert_eq!(
                     memory.chunk_attention,
-                    strategy == MemoryStrategy::BoundedAttention,
-                    "{id} {strategy:?}: only the bounded-attention rung chunks attention"
+                    expects_chunked_attention,
+                    "{id} {strategy:?}: bounded-attention and bounded-residency rungs chunk attention"
                 );
-                if strategy == MemoryStrategy::BoundedAttention {
-                    assert_eq!(id, "iris_3b", "encoder-free tasks keep resident attention");
+                if expects_chunked_attention {
                     let budget = memory
                         .attention_chunk_size
                         .expect("a bounded-attention request must name its budget");
                     assert!(budget > 0, "{id}: the attention budget is nonzero");
                     assert_eq!(Some(budget), selection.parameters.attention_chunk_size);
-                    assert_eq!(
-                        contract
-                            .capability(MemoryStrategy::BoundedAttention)
-                            .unwrap()
-                            .parameters
-                            .attention_chunk_sizes,
-                        [budget],
-                        "{id}: the request carries the engine's one declared budget"
-                    );
-                    for invalid_budget in [None, Some(budget / 2)] {
-                        let mut invalid = selection;
-                        invalid.parameters.attention_chunk_size = invalid_budget;
-                        assert!(
-                            contract.validate_selection(&invalid).is_err(),
-                            "{id}: a missing or undeclared budget {invalid_budget:?} must be refused"
+                    if strategy == MemoryStrategy::BoundedAttention {
+                        assert_eq!(
+                            contract
+                                .capability(MemoryStrategy::BoundedAttention)
+                                .unwrap()
+                                .parameters
+                                .attention_chunk_sizes,
+                            [budget],
+                            "{id}: the request carries the engine's one declared budget"
                         );
+                        for invalid_budget in [None, Some(budget / 2)] {
+                            let mut invalid = selection;
+                            invalid.parameters.attention_chunk_size = invalid_budget;
+                            assert!(
+                                contract.validate_selection(&invalid).is_err(),
+                                "{id}: a missing or undeclared budget {invalid_budget:?} must be refused"
+                            );
+                        }
                     }
                 } else {
                     assert_eq!(memory.attention_chunk_size, None, "{id} {strategy:?}");
@@ -2038,7 +2052,7 @@ mod tests {
                 MemoryStrategy::StagedResidency,
                 MemoryStrategy::BoundedAttention,
             ],
-            "both native generation ladders retain all three implemented rungs"
+            "both native generation ladders retain all three eager-load implemented rungs"
         );
     }
 
