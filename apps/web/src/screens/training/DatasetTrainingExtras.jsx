@@ -14,14 +14,13 @@ import { SUBJECT_MASK_ACCEPT } from "../../training/subjectMasks.js";
 // and LTX controls and the old "Iris sidecars" disclosure (sc-25687 / sc-25688), and keeps each one's
 // handler, saved field and enable rule:
 //   Holdout        → onToggleHoldout(selectionId, on)  → the item's `split` on save (Iris only)
-//   Subject mask   → onUploadMask(asset, file)         → POST …/items/:id/subject-mask (image sets)
+//   Subject mask   → onUploadMask(asset, file) / onRemoveMask(asset) → POST / DELETE …/items/:id/subject-mask (image sets)
 //   Depth map      → onIrisSidecar(item, "depth", file, { scale, minDepth, maxDepth }) → irisDepth.path
 //   Valid mask     → onIrisSidecar(item, "mask", file)     → irisDepth.maskPath
 //   Degraded input → onIrisSidecar(item, "degraded", file) → irisDegradedImage
-//   LTX bundle     → onUploadPreparedBundle(asset, file)   → ltxPreparedBundlePath
-// The API has no removal route for a subject mask or an LTX bundle, so those cells attach and
-// replace only. A column shows when any item has that extra or the user turns it on; LTX starts on
-// for clip sets.
+//   LTX bundle     → onUploadPreparedBundle(asset, file) / onRemovePreparedBundle(asset) → ltxPreparedBundlePath
+// Every file cell attaches, replaces and removes; like an Iris file, a removal applies at once. A
+// column shows when any item has that extra or the user turns it on; LTX starts on for clip sets.
 
 const SIDECAR = {
   depth: {
@@ -93,8 +92,8 @@ function FilePick({ children, accept, ariaLabel, disabled, title, className, mul
   );
 }
 
-// A file extra's cell: the attached state with Replace (and Remove where the API has one), or a
-// dashed Attach…. `pick` renders the attach/replace control, so a depth cell can open its dialog.
+// A file extra's cell: the attached state with Replace and Remove, or a dashed Attach…. `pick`
+// renders the attach/replace control, so a depth cell can open its dialog.
 function FileCell({ has, label, attention, stateTitle, busy, error, pick, onRemove, removeLabel, removeDisabled }) {
   return (
     <td>
@@ -105,11 +104,9 @@ function FileCell({ has, label, attention, stateTitle, busy, error, pick, onRemo
             {label}
           </span>
           {pick({ className: "dataset-extras-replace", text: busy ? "Uploading…" : "Replace" })}
-          {onRemove ? (
-            <button aria-label={removeLabel} className="dataset-extras-remove" disabled={removeDisabled} onClick={onRemove} title="Remove" type="button">
-              <Icon.Close size={12} />
-            </button>
-          ) : null}
+          <button aria-label={removeLabel} className="dataset-extras-remove" disabled={removeDisabled} onClick={onRemove} title="Remove" type="button">
+            <Icon.Close size={12} />
+          </button>
         </span>
       ) : pick({ className: "dataset-extras-attach", text: busy ? "Uploading…" : "Attach…" })}
       {error ? <p className="inline-warning" role="alert">{error}</p> : null}
@@ -185,8 +182,10 @@ export const DatasetTrainingExtras = React.memo(function DatasetTrainingExtras({
   canToggleHoldout = false,
   maskStatusByItemId,
   onUploadMask,
+  onRemoveMask,
   onMaskUploaded,
   onUploadPreparedBundle,
+  onRemovePreparedBundle,
   onIrisSidecar,
 }) {
   const [toggled, setToggled] = useState({});
@@ -306,6 +305,9 @@ export const DatasetTrainingExtras = React.memo(function DatasetTrainingExtras({
           has={Boolean(maskStatus?.hasMask)}
           key={column.id}
           label={maskStatus?.empty ? "No subject in mask" : maskStatus?.source === "upload" ? "Uploaded" : "Generated"}
+          onRemove={() => runCell(key, () => onRemoveMask(asset), "Could not remove the subject mask.")}
+          removeDisabled={unsaved || busy || typeof onRemoveMask !== "function"}
+          removeLabel={`Remove subject mask of ${name}`}
           stateTitle={maskStatus?.empty ? "No person was detected — the mask is empty. Upload a replacement mask." : undefined}
           pick={({ className, text }) => (
             <FilePick
@@ -333,6 +335,9 @@ export const DatasetTrainingExtras = React.memo(function DatasetTrainingExtras({
           has={has.ltx(entry)}
           key={column.id}
           label="Prepared"
+          onRemove={() => runCell(key, () => onRemovePreparedBundle(asset), "Could not remove the LTX prepared bundle.")}
+          removeDisabled={unsaved || busy || typeof onRemovePreparedBundle !== "function"}
+          removeLabel={`Remove LTX prepared bundle of ${name}`}
           pick={({ className, text }) => (
             <FilePick
               accept={LTX_ACCEPT}

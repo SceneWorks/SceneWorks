@@ -753,6 +753,58 @@ impl TrainingDatasetStore {
         Ok(dataset)
     }
 
+    /// Detach an item's LTX-2.5 prepared bundle (SW-7468): clear its `ltxPreparedBundle*` fields and,
+    /// once the dataset record is saved, delete the bundle [`Self::install_ltx_prepared_bundle`]
+    /// installed for it (`prepared/<item>.safetensors`). A path the item names but this store did not
+    /// install is detached and left on disk. Removing an absent bundle is a no-op save.
+    pub fn remove_ltx_prepared_bundle(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        item_id: &str,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        if !is_safe_id(dataset_id) || !is_safe_id(item_id) {
+            return Err(ProjectStoreError::BadRequest(
+                "Invalid training dataset or item ID".to_owned(),
+            ));
+        }
+        let mut dataset = self.read_dataset_by_id(dataset_id)?;
+        ensure_dataset_project(project_id, &dataset)?;
+        let item = dataset
+            .items
+            .iter_mut()
+            .find(|item| item.id == item_id)
+            .ok_or_else(|| {
+                ProjectStoreError::NotFound("Training dataset item not found".to_owned())
+            })?;
+        let previous = item
+            .extra
+            .remove("ltxPreparedBundlePath")
+            .and_then(|value| value.as_str().map(str::to_owned));
+        item.extra.remove("ltxPreparedBundleSize");
+        item.extra.remove("ltxPreparedBundleSha256");
+        dataset.version = dataset.version.saturating_add(1);
+        dataset.updated_at = utc_now();
+        self.save_dataset(&dataset)?;
+        // Only the bundle this store installed is ever removed (never the item's image).
+        if previous.as_deref() == Some(format!("prepared/{item_id}.safetensors").as_str()) {
+            let path = dataset_root(&self.project_path, dataset_id)
+                .join("prepared")
+                .join(format!("{item_id}.safetensors"));
+            if let Err(error) = fs::remove_file(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(
+                        event = "ltx_prepared_bundle_not_removed",
+                        path = %path.display(),
+                        error = %error,
+                        "a detached LTX prepared bundle could not be removed"
+                    );
+                }
+            }
+        }
+        Ok(dataset)
+    }
+
     /// Install (or, with `source: None`, remove) one Iris training sidecar of a dataset item
     /// (sc-25687 depth / sc-25688 restoration): the aligned depth map, its validity mask, or the
     /// aligned degraded input. The file is copied to `sidecars/<item>.<kind>.<ext>` beside the
@@ -4781,6 +4833,56 @@ mod tests {
             prior_digest
         );
         assert_eq!(reopened.version, first.version);
+    }
+
+    /// SW-7468: removal detaches the item and deletes only the bundle the upload installed for it.
+    #[test]
+    fn prepared_bundle_removal_detaches_and_deletes_only_the_installed_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = saved_dataset(dir.path());
+        let upload = dir.path().join("upload.safetensors");
+        write_prepared_bundle(&upload, "ltx-prepared-v1");
+        let installed = store
+            .install_ltx_prepared_bundle("proj", "ds_test", "item_1", &upload)
+            .expect("install prepared bundle");
+        let root = dataset_root(dir.path(), "ds_test");
+        // item_2 names a bundle placed by hand: removal detaches it but leaves the file.
+        let manual = root.join("prepared/manual.safetensors");
+        fs::write(&manual, b"manual").unwrap();
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        dataset.items[1].extra.insert(
+            "ltxPreparedBundlePath".to_owned(),
+            Value::String("prepared/manual.safetensors".to_owned()),
+        );
+        store.save_dataset(&dataset).unwrap();
+
+        let removed = store
+            .remove_ltx_prepared_bundle("proj", "ds_test", "item_1")
+            .expect("remove installed bundle");
+        assert_eq!(removed.version, installed.version + 1);
+        for key in [
+            "ltxPreparedBundlePath",
+            "ltxPreparedBundleSize",
+            "ltxPreparedBundleSha256",
+        ] {
+            assert!(!removed.items[0].extra.contains_key(key), "{key}");
+        }
+        assert!(!root.join("prepared/item_1.safetensors").exists());
+        let removed = store
+            .remove_ltx_prepared_bundle("proj", "ds_test", "item_2")
+            .expect("detach manual bundle");
+        assert!(!removed.items[1].extra.contains_key("ltxPreparedBundlePath"));
+        assert!(manual.is_file());
+        assert!(store
+            .get_dataset("proj", "ds_test")
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| !item.extra.contains_key("ltxPreparedBundlePath")));
+        assert!(matches!(
+            store.remove_ltx_prepared_bundle("proj", "ds_test", "item_9"),
+            Err(ProjectStoreError::NotFound(_))
+        ));
     }
 
     #[test]

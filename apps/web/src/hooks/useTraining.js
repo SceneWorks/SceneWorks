@@ -164,6 +164,21 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     [token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets],
   );
 
+  // SW-7468: detach an item's LTX prepared bundle (the API deletes the uploaded file) and refresh.
+  const removeLtxPreparedBundle = useCallback(
+    async (datasetId, itemId, projectId = activeProject?.id) => {
+      if (!projectId || !datasetId || !itemId) {
+        throw new Error("Save the dataset before removing an LTX prepared bundle.");
+      }
+      const updated = await trainingApi.ltxPreparedBundle(projectId, datasetId, itemId, token, { method: "DELETE" });
+      if (isCurrentTrainingRequest(projectId)) {
+        await refreshTrainingDatasets(projectId);
+      }
+      return updated;
+    },
+    [token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets],
+  );
+
   const updateTrainingDataset = useCallback(
     async (datasetId, payload, projectId = activeProject?.id) => {
       if (!projectId || !datasetId) {
@@ -377,6 +392,17 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     [token, activeProject],
   );
 
+  // SW-7468: remove one image's subject mask, generated or uploaded. Returns the updated report.
+  const removeTrainingDatasetSubjectMask = useCallback(
+    async (datasetId, itemId, projectId = activeProject?.id) => {
+      if (!projectId || !datasetId || !itemId) {
+        throw new Error("Save the dataset before removing a subject mask.");
+      }
+      return trainingApi.subjectMask(projectId, datasetId, itemId, token, { method: "DELETE" });
+    },
+    [token, activeProject],
+  );
+
   // sc-6539 synchronous one-tap fixes: POST returns { dataset, applied } for immediate refresh.
   const smartCropTrainingDataset = useCallback(
     async (datasetId, itemIds, projectId = activeProject?.id) => {
@@ -439,6 +465,7 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     createTrainingDataset,
     uploadTrainingDatasetItem,
     uploadLtxPreparedBundle,
+    removeLtxPreparedBundle,
     updateTrainingDataset,
     batchRenameTrainingDataset,
     moveTrainingDataset,
@@ -452,6 +479,7 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     createTrainingDatasetSubjectMaskJob,
     loadTrainingDatasetSubjectMasks,
     uploadTrainingDatasetSubjectMask,
+    removeTrainingDatasetSubjectMask,
     smartCropTrainingDataset,
     stripExifTrainingDataset,
     createTrainingJob

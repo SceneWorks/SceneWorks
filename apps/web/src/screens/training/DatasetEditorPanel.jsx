@@ -133,7 +133,7 @@ export function DatasetEditorPanel({
   const { datasetDoctor, readinessByKey, onToggleItemAck } = doctorSession;
   const {
     imageAssets, characters, associatedCharacterId, setActiveView, importingAssets, importProgress, onCancelImport,
-    gpuOptions, onUploadPreparedBundle, onIrisSidecar,
+    gpuOptions, onUploadPreparedBundle, onRemovePreparedBundle, onIrisSidecar,
   } = config;
   const {
     referenceCap = 0, referenceDraftById = {}, setItemReferences, addItemReferences,
@@ -174,7 +174,7 @@ export function DatasetEditorPanel({
   const [resultsTab, setResultsTab] = React.useState("grid");
   const [extrasVisitedFor, setExtrasVisitedFor] = React.useState(null);
   // Subject masks (sc-2126): the overlay toggle. Replacement uploads live in the Training extras tab.
-  const { projectId: maskProjectId, report: maskReport, onGenerateMasks, onUploadMask } = maskSession;
+  const { projectId: maskProjectId, report: maskReport, onGenerateMasks, onUploadMask, onRemoveMask } = maskSession;
   const [showMaskOverlay, setShowMaskOverlay] = React.useState(false);
   // A replacement mask uploaded in Training extras turns the grid's overlay on, as the card's did.
   const revealMasks = React.useCallback(() => setShowMaskOverlay(true), []);
@@ -694,6 +694,8 @@ export function DatasetEditorPanel({
               maskStatusByItemId={maskStatusByItemId}
               onIrisSidecar={onIrisSidecar}
               onMaskUploaded={revealMasks}
+              onRemoveMask={onRemoveMask}
+              onRemovePreparedBundle={onRemovePreparedBundle}
               onToggleHoldout={onToggleHoldout}
               onUploadMask={onUploadMask}
               onUploadPreparedBundle={onUploadPreparedBundle}

@@ -42,7 +42,7 @@ const ACTION_KEYS = {
     "createTrainingDatasetCaptionJob", "createTrainingDatasetParquetImportJob", "createTrainingDatasetUpscaleJob",
     "createTrainingDatasetAnalysisJob", "createTrainingDatasetFaceAnalysisJob",
     "createTrainingDatasetSubjectMaskJob", "loadTrainingDatasetSubjectMasks",
-    "uploadTrainingDatasetSubjectMask",
+    "uploadTrainingDatasetSubjectMask", "removeTrainingDatasetSubjectMask", "removeLtxPreparedBundle",
     "smartCropTrainingDataset", "stripExifTrainingDataset", "createTrainingJob",
   ],
   // sc-11231 (F-037): enqueueTimelineGenerationApply is fed to useJobEvents, whose SSE

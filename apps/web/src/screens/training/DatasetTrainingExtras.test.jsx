@@ -207,6 +207,74 @@ describe("DatasetTrainingExtras (SW-7468)", () => {
     expect(input("Upload subject mask for two.png").getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
   });
 
+  it("removes an LTX bundle and a subject mask from their cells and the coverage row follows", async () => {
+    const both = items.map((item) => ({ ...item, ltxPreparedBundlePath: `prepared/${item.id}.safetensors` }));
+    const masked = (ids) => new Map(ids.map((id) => [id, { itemId: id, hasMask: true, empty: false, source: "auto" }]));
+    // The parent applies what the API answers: the dataset without the bundle, the report without the mask.
+    function Harness(rest) {
+      const [saved, setSaved] = React.useState(both);
+      const [maskIds, setMaskIds] = React.useState(["i1", "i2"]);
+      return (
+        <DatasetTrainingExtras
+          {...rest}
+          maskStatusByItemId={masked(maskIds)}
+          onRemoveMask={async (asset) => {
+            await rest.onRemoveMask(asset);
+            setMaskIds((ids) => ids.filter((id) => id !== savedItemBySelection.get(asset.id).id));
+          }}
+          onRemovePreparedBundle={async (asset) => {
+            await rest.onRemovePreparedBundle(asset);
+            setSaved((current) => current.map((item) => (
+              item.id === savedItemBySelection.get(asset.id).id ? { ...item, ltxPreparedBundlePath: undefined } : item
+            )));
+          }}
+          savedItemBySelection={new Map([["asset-1", saved[0]], ["asset-2", saved[1]]])}
+        />
+      );
+    }
+    const value = props({ onRemoveMask: vi.fn().mockResolvedValue({}), onRemovePreparedBundle: vi.fn().mockResolvedValue({}) });
+    await act(async () => root.render(<Harness {...value} />));
+    const coverage = () => [...container.querySelectorAll("tbody tr")[0].querySelectorAll("td")].map((cell) => cell.textContent);
+    const remove = (label) => container.querySelector(`button[aria-label="${label}"]`);
+    expect(headers()).toEqual(["Image", "Subject mask", "Depth map", "LTX prepared bundle"]);
+    expect(coverage()).toEqual(["2 / 2", "1 / 2", "2 / 2"]);
+
+    await act(async () => remove("Remove LTX prepared bundle of two.png").click());
+    expect(value.onRemovePreparedBundle).toHaveBeenCalledWith(rows[1]);
+    expect(coverage()).toEqual(["2 / 2", "1 / 2", "1 / 2"]);
+    expect(remove("Remove LTX prepared bundle of two.png")).toBeNull();
+    expect(input("Upload LTX prepared bundle for two.png")).not.toBeNull(); // the cell offers Attach… again
+
+    await act(async () => remove("Remove subject mask of one.png").click());
+    expect(value.onRemoveMask).toHaveBeenCalledWith(rows[0]);
+    expect(coverage()).toEqual(["1 / 2", "1 / 2", "1 / 2"]);
+    expect(remove("Remove subject mask of one.png")).toBeNull();
+    expect(remove("Remove subject mask of two.png")).not.toBeNull();
+  });
+
+  it("shows a removal's error in its own cell and waits for a save", async () => {
+    const saved = [{ ...items[0], ltxPreparedBundlePath: "prepared/i1.safetensors" }, items[1]];
+    const draft = { id: "asset-3", type: "image", displayName: "three.png", file: { path: "three.png" } };
+    const value = props({
+      rows: [...rows, draft],
+      savedItemBySelection: new Map([["asset-1", saved[0]], ["asset-2", saved[1]]]),
+      maskStatusByItemId: new Map([["i1", { itemId: "i1", hasMask: true, empty: false, source: "upload" }]]),
+      onRemoveMask: vi.fn().mockRejectedValue(new Error("Training dataset item not found")),
+      onRemovePreparedBundle: vi.fn().mockResolvedValue({}),
+    });
+    await render(value);
+    await act(async () => container.querySelector('button[aria-label="Remove subject mask of one.png"]').click());
+    const [, one, two] = container.querySelectorAll("tbody tr");
+    expect(one.querySelector("td:nth-child(2) [role='alert']").textContent).toContain("Training dataset item not found");
+    expect(two.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Remove LTX prepared bundle of one.png"]').disabled).toBe(false);
+
+    // Without a remove handler (no saved dataset yet) the ✕ waits, as the Iris cells do.
+    await render({ ...value, onRemoveMask: undefined, onRemovePreparedBundle: undefined });
+    expect(container.querySelector('button[aria-label="Remove subject mask of one.png"]').disabled).toBe(true);
+    expect(container.querySelector('button[aria-label="Remove LTX prepared bundle of one.png"]').disabled).toBe(true);
+  });
+
   it("shows an upload's error in its own cell", async () => {
     const value = props({ onUploadMask: vi.fn().mockRejectedValue(new Error("Subject mask is 8x8 but the image is 16x8")) });
     await render(value);

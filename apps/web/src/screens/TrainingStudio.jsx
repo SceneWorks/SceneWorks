@@ -448,6 +448,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     createTrainingDataset,
     uploadTrainingDatasetItem,
     uploadLtxPreparedBundle,
+    removeLtxPreparedBundle,
     updateTrainingDataset,
     batchRenameTrainingDataset,
     deleteTrainingDataset,
@@ -460,6 +461,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     createTrainingDatasetSubjectMaskJob,
     loadTrainingDatasetSubjectMasks,
     uploadTrainingDatasetSubjectMask,
+    removeTrainingDatasetSubjectMask,
     smartCropTrainingDataset,
     stripExifTrainingDataset,
     createTrainingJob,
@@ -2109,6 +2111,26 @@ export function TrainingStudio({ mode = "training" } = {}) {
     }
   }
 
+  // SW-7468: detach one saved item's LTX prepared bundle; the API answers with the updated dataset.
+  async function removePreparedBundle(member) {
+    const itemId = resolveSavedItemId(activeDataset, member);
+    if (!activeDataset?.id || !itemId || typeof removeLtxPreparedBundle !== "function") {
+      throw new Error("Save this dataset item before removing its prepared bundle.");
+    }
+    setDatasetError("");
+    setDatasetMessage("");
+    try {
+      const dataset = await removeLtxPreparedBundle(activeDataset.id, itemId);
+      setActiveDataset(dataset);
+      setSelectedAssetIds(normalizeDatasetAssetIds(dataset, assets));
+      setDatasetMessage(`Prepared LTX bundle removed from ${member.displayName ?? imageAssetName(member)}.`);
+      return dataset;
+    } catch (error) {
+      setDatasetError(error.message);
+      throw error;
+    }
+  }
+
   // Iris depth / restoration sidecars (sc-25687 / sc-25688): attach (file) or remove (null) one
   // saved item's depth map / mask / degraded input; the API answers with the updated dataset.
   const sidecarOwner = useMemo(() => ({ projectId: activeProject?.id, datasetId: activeDataset?.id, token }),
@@ -2387,6 +2409,19 @@ export function TrainingStudio({ mode = "training" } = {}) {
     return report;
   }
 
+  // SW-7468: remove one image's subject mask (generated or uploaded). Like an upload, the API answers
+  // with the updated report. "Generate subject masks" writes it again.
+  async function removeSubjectMask(member) {
+    const itemId = resolveSavedItemId(activeDataset, member);
+    if (!activeDataset?.id || !itemId || typeof removeTrainingDatasetSubjectMask !== "function") {
+      throw new Error("Save this dataset item before removing its subject mask.");
+    }
+    const report = await removeTrainingDatasetSubjectMask(activeDataset.id, itemId);
+    setSubjectMasks(report ?? null);
+    setDatasetMessage(`Subject mask removed from ${member.displayName ?? imageAssetName(member)}.`);
+    return report;
+  }
+
   // One-tap smart-crop (sc-6539): synchronously crop the crop-loss-flagged items toward a trainable
   // aspect, then reload the dataset (re-derives selection — re-pointed items become dataset-owned).
   async function smartCropItems(itemIds) {
@@ -2525,7 +2560,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
     removeUnavailableAsset, importParquetDataset, handleDeleteDataset, handleMoveDataset, setItemReferences, addItemReferences,
     importItemReferences, setEditPairsMode, onPreview, updateCaption, addAssets, handleImport,
     updateCaptionSetting, runCaptionJob, toggleCaptionExtraOption, toggleItemQualityAck, setActiveView,
-    cancelDatasetImport, uploadPreparedBundle, generateSubjectMasks, uploadSubjectMask,
+    cancelDatasetImport, uploadPreparedBundle, removePreparedBundle, generateSubjectMasks, uploadSubjectMask,
+    removeSubjectMask,
     onToggleHoldout: (id, on) => setHoldoutById((current) => ({ ...current, [id]: on })),
     onDownloadCaptionModel,
   });
@@ -2562,6 +2598,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const config = useMemo(() => ({
     imageAssets, characters, associatedCharacterId, setActiveView: sessionHandlers.setActiveView,
     importingAssets, importProgress, onCancelImport: sessionHandlers.cancelDatasetImport, gpuOptions, onUploadPreparedBundle: sessionHandlers.uploadPreparedBundle,
+    onRemovePreparedBundle: sessionHandlers.removePreparedBundle,
     onIrisSidecar: activeDataset?.id ? irisSidecar : undefined,
   }), [imageAssets, characters, associatedCharacterId, sessionHandlers, importingAssets, importProgress, gpuOptions, activeDataset, irisSidecar]);
   const maskSession = useMemo(() => ({
@@ -2569,6 +2606,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     report: subjectMasks,
     onGenerateMasks: sessionHandlers.generateSubjectMasks,
     onUploadMask: sessionHandlers.uploadSubjectMask,
+    onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
 
   return (

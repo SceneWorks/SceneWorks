@@ -1363,6 +1363,12 @@ describe("SceneWorks app shell", () => {
     const loadSubjectMasks = vi.fn(async () => emptyReport);
     const createSubjectMaskJob = vi.fn(async () => ({ id: "job-mask-1", type: "dataset_subject_mask" }));
     const uploadSubjectMask = vi.fn(async () => uploadedReport);
+    const removeSubjectMask = vi.fn(async () => ({
+      ...uploadedReport,
+      masked: 0,
+      uploaded: 0,
+      items: [{ itemId: "item_0001", hasMask: false, empty: false }],
+    }));
     root = createRoot(container);
     await act(async () => {
       root.render(
@@ -1375,6 +1381,7 @@ describe("SceneWorks app shell", () => {
           loadSubjectMasks,
           createSubjectMaskJob,
           uploadSubjectMask,
+          removeSubjectMask,
         }),
       );
     });
@@ -1416,6 +1423,55 @@ describe("SceneWorks app shell", () => {
     expect(uploadSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001", mask);
     expect(container.querySelector('table[aria-label="Training extras"]').textContent).toContain("Uploaded");
     expect(container.textContent).not.toContain("No subject in mask");
+
+    // SW-7468: the cell's Remove deletes the mask; the answered report drives coverage.
+    await act(async () => {
+      container.querySelector('button[aria-label^="Remove subject mask of"]').click();
+    });
+    await settle();
+    expect(removeSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001");
+    expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("0/1 masked");
+    expect(container.querySelector('button[aria-label^="Remove subject mask of"]')).toBeNull();
+    expect(container.textContent).toContain("Subject mask removed from Mira.png.");
+  });
+
+  it("removes an item's LTX prepared bundle from its Training extras cell (SW-7468)", async () => {
+    const prepared = () => {
+      const dataset = singleItemDataset();
+      dataset.items[0].ltxPreparedBundlePath = "prepared/item_0001.safetensors";
+      return dataset;
+    };
+    const removeLtxPreparedBundle = vi.fn(async () => ({ ...singleItemDataset(), version: 4 }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [{ id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } }],
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => prepared()),
+          updateDataset: vi.fn(async () => prepared()),
+          removeLtxPreparedBundle,
+        }),
+      );
+    });
+    await openPortraitSet();
+    await act(async () => {
+      [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click();
+    });
+    const table = () => container.querySelector('table[aria-label="Training extras"]');
+    expect(container.querySelector('[aria-label="LTX prepared bundle coverage"]').textContent).toBe("1 / 1");
+    expect(table().textContent).toContain("Prepared");
+
+    await act(async () => {
+      container.querySelector('button[aria-label^="Remove LTX prepared bundle of"]').click();
+    });
+    await settle();
+    expect(removeLtxPreparedBundle).toHaveBeenCalledWith("dataset-a", "item_0001");
+    // The bundle is gone from the saved item, so its column (shown only while an item has one) goes.
+    expect(table().textContent).not.toContain("Prepared");
+    expect(container.querySelector('[aria-label="LTX prepared bundle coverage"]')).toBeNull();
+    expect(container.textContent).toContain("Prepared LTX bundle removed from Mira.png.");
   });
 
   it("re-captions a single image with the itemIds filter (sc-2025)", async () => {
