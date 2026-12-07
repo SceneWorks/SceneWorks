@@ -17,15 +17,7 @@ sha2 = { workspace = true }
 # once in `sceneworks_core::memory_anchor` and read by both the worker's fit gate and this adapter,
 # never restated here. (Previously a dev-dependency for the sc-19115 corpus mutation test.)
 sceneworks-core = { path = "../sceneworks-core" }
-# sc-24217: the Supra2-IMG arms convert the pinned upstream checkpoint into the native bundle the
-# engine loads, in a separate adapter process BEFORE the measured one loads anything. The convert
-# and its pin contract are gen-core's own backend-neutral `supra2` module (the same code the
-# worker's install-time converter calls), so both lanes share one call path in `lib.rs`.
 sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f" }
-sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f" }
-sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f" }
-sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f" }
-sceneworks-gen-core-memory-wan = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Keep every first-party bundle dependency on the exact pinned inference revision (REG-5).

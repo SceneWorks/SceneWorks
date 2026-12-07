@@ -23654,61 +23654,61 @@ fn sc_8253_8278_identity_angle_ab() {
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() {
-    // Architecture tripwire retained: this checks the checked-in generator and generated matrix
-    // remain synchronized, an artifact-provenance invariant rather than a runtime route behavior.
-    let generator = include_str!("../../../../scripts/generate-memory-matrix.mjs");
-    let declared_block = generator
-        .split_once("export const CONTROL_LANE_MODELS = [")
-        .expect(
-            "generate-memory-matrix.mjs must declare CONTROL_LANE_MODELS (sc-16069) — if it was \
-             renamed, update this guard rather than deleting it",
-        )
-        .1
-        .split_once("];")
-        .expect("CONTROL_LANE_MODELS must be a closed array literal")
-        .0;
-    let declared: std::collections::BTreeSet<String> = declared_block
-        .split('"')
-        // A `"a", "b"` list alternates between separators and values, so the values are the odd indices.
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect();
+    // SW-7069: verify every wired Candle pose/control family is backed by typed SGA engine
+    // capabilities (`config/engine-capabilities/sga/candle-cuda.json`) and measured registry
+    // evidence (`config/manifests/registry/evidence.json`) rather than the retired matrix file.
+    let candle_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/candle-cuda.json"
+    ))
+    .expect("candle-cuda.json must be valid JSON");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json must be valid JSON");
     let wired: std::collections::BTreeSet<String> =
         wired_pose_families("candle").into_iter().collect();
-    assert_eq!(
-        declared, wired,
-        "the candle control lanes the worker wires and the model ids the memory matrix declares a control \
-         lane for must be the same set. Undeclared to the matrix: {:?}; declared but not wired: {:?}. A \
-         shipping control lane missing from CONTROL_LANE_MODELS generates NO cells, so it reads as a \
-         feature that does not exist rather than one that is unmeasured (sc-16069).",
-        wired.difference(&declared).collect::<Vec<_>>(),
-        declared.difference(&wired).collect::<Vec<_>>(),
+    assert!(
+        !wired.is_empty(),
+        "expected at least one wired Candle pose family"
     );
 
-    let matrix: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/generated/memory-matrix.json"
-    ))
-    .expect("generated memory matrix must be valid JSON");
-    let candle_backends: std::collections::BTreeSet<String> = matrix["models"]
-        .as_array()
-        .expect("memory matrix models must be an array")
-        .iter()
-        .filter(|model| {
-            model["backends"]
-                .as_array()
-                .is_some_and(|backends| backends.iter().any(|backend| backend == "candle"))
-        })
-        .filter_map(|model| model["id"].as_str().map(str::to_owned))
-        .collect();
-    let omitted: Vec<_> = wired.difference(&candle_backends).cloned().collect();
+    let routes = candle_caps["routes"]
+        .as_object()
+        .expect("candle-cuda.json routes must be an object");
+    let feature_routes = candle_caps["feature_routes"]
+        .as_object()
+        .expect("candle-cuda.json feature_routes must be an object");
+    let evidence_map = evidence
+        .as_object()
+        .expect("evidence.json root must be an object");
+
+    let mut missing_evidence = Vec::new();
+    let mut missing_caps = Vec::new();
+    for model_id in &wired {
+        let has_candle_evidence = evidence_map
+            .get(model_id)
+            .and_then(|entry| entry.get("candle"))
+            .is_some();
+        if !has_candle_evidence {
+            missing_evidence.push(model_id.clone());
+        }
+        let has_route = routes.contains_key(model_id)
+            || feature_routes.contains_key(model_id)
+            || routes
+                .keys()
+                .chain(feature_routes.keys())
+                .any(|key| key.starts_with(model_id) || model_id.starts_with(key));
+        if !has_route {
+            missing_caps.push(model_id.clone());
+        }
+    }
     assert!(
-        omitted.is_empty(),
-        "wired Candle pose families omitted from the generated matrix's Candle backends: {omitted:?}. \
-         A shipping lane whose manifest entry has no `candle` block produces no Candle cells at all, \
-         including no control cells, so absent evidence is again misreported as an absent feature \
-         (sc-16095). Add measured Candle manifest evidence and a backend-scoped owner; never fabricate \
-         an empty backend block."
+        missing_evidence.is_empty(),
+        "wired Candle pose families missing a `candle` block in config/manifests/registry/evidence.json: {missing_evidence:?}"
+    );
+    assert!(
+        missing_caps.is_empty(),
+        "wired Candle pose families missing from config/engine-capabilities/sga/candle-cuda.json: {missing_caps:?}"
     );
 }
 

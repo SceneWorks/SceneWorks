@@ -3,7 +3,7 @@
 //! `sceneworks_core::registry` with zero per-family dispatch arms (`SW-7068`).
 
 use super::*;
-use runtime_macos::gen_core::Modality;
+use runtime_macos::gen_core::{LoadShape, Modality, OffloadPolicy, Quant};
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch_with_env, run_probe, run_registered_route_with_env,
 };
@@ -489,7 +489,7 @@ fn assess_batch_evaluates_registered_route_load_shapes_generically() {
 }
 
 #[test]
-fn mlx_runtime_helpers_preserve_wired_limit_and_scoped_finish_semantics() {
+fn mlx_runtime_helpers_preserve_wired_limit_and_watchdog_semantics() {
     assert_eq!(
         resolve_wired_limit(Some("123"), Some("456"), Some("789"), 999).unwrap(),
         WiredLimit {
@@ -497,17 +497,17 @@ fn mlx_runtime_helpers_preserve_wired_limit_and_scoped_finish_semantics() {
             source: "SCENEWORKS_MLX_WIRED_LIMIT_BYTES",
         }
     );
-    let mut observed = Some(ScopedGenerationFailureKind::Error);
-    let error = settle_scoped_generation(
-        Err(runtime_macos::gen_core::Error::Msg(
-            "generator exploded".to_owned(),
-        )),
-        Err(runtime_macos::gen_core::Error::Msg(
-            "finish exploded".to_owned(),
-        )),
-        &mut observed,
-    )
-    .expect_err("neither terminal failure may be discarded");
-    assert!(error.contains("generator exploded") && error.contains("finish exploded"));
-    assert_eq!(observed, Some(ScopedGenerationFailureKind::Finish));
+    let watched_request = json!({
+        "action": "canary",
+        "planned": {
+            "_watchdog": { "maxFootprintBytes": 1024 }
+        }
+    });
+    let err = read_watchdog_attestation(&watched_request).unwrap_err();
+    assert!(err.contains("SCENEWORKS_MEMORY_WATCHDOG_SOCKET"), "{err}");
+    assert!(
+        read_watchdog_attestation(&json!({ "action": "run", "planned": {} }))
+            .unwrap()
+            .is_none()
+    );
 }

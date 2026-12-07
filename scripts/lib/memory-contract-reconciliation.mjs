@@ -755,7 +755,186 @@ export function collectMemoryContractMismatches({
  * digest, and cannot authorize anything — it records that a real worker route has no
  * `load(id, LoadSpec)` registration. It is engine facts, not human paperwork.
  */
+export function reconcileSgaCapabilityContracts({
+  engineFacts,
+  specs = {},
+  evidence = {},
+  catalog = null,
+}) {
+  if (!Array.isArray(engineFacts) || engineFacts.length === 0) {
+    throw new Error("sga memory-contract reconciliation requires MLX and Candle capability facts");
+  }
+  const byBackend = new Map();
+  for (const document of engineFacts) {
+    requireObject(document, "sga engine capability facts");
+    const backend = document.backend;
+    if (!["mlx", "candle"].includes(backend)) {
+      throw new Error(`sga engine capability facts name unknown backend ${JSON.stringify(backend)}`);
+    }
+    if (document.schema_version !== "sga.capabilities/2") {
+      throw new Error(
+        `sga engine capability facts for ${backend} must declare schema_version sga.capabilities/2`,
+      );
+    }
+    if (byBackend.has(backend)) {
+      throw new Error(`duplicate sga engine capability facts backend ${backend}`);
+    }
+    byBackend.set(backend, document);
+  }
+  if (!["mlx", "candle"].every((backend) => byBackend.has(backend))) {
+    throw new Error("sga memory-contract reconciliation requires both MLX and Candle capability facts");
+  }
+
+  const routeEntriesFor = (document) => {
+    const entries = new Map();
+    for (const [id, entry] of Object.entries(document.routes ?? {})) {
+      entries.set(id, entry);
+    }
+    for (const [id, entry] of Object.entries(document.feature_routes ?? {})) {
+      if (!entries.has(id)) entries.set(id, entry);
+    }
+    for (const [id, entry] of Object.entries(document.transforms?.image ?? {})) {
+      if (!entries.has(id)) entries.set(id, entry);
+    }
+    return entries;
+  };
+
+  const routesByBackend = new Map(
+    [...byBackend.entries()].map(([backend, document]) => [backend, routeEntriesFor(document)]),
+  );
+
+  let providers = 0;
+  let bespokeWaivers = 0;
+  for (const [backend, document] of byBackend) {
+    for (const entry of routesByBackend.get(backend).values()) {
+      if (entry?.memory?.has_memory_contract === true) providers += 1;
+    }
+    bespokeWaivers += (document.bespoke_waivers?.memory_route_waivers ?? []).length;
+  }
+
+  const findings = [];
+  const hostedProvidersByBackend = { mlx: new Set(), candle: new Set() };
+  const catalogModels = catalog?.models ?? [];
+
+  for (const model of catalogModels) {
+    const modelEvidence = evidence[model.id] ?? {};
+    const modelSpec = specs[model.id] ?? {};
+    for (const backend of model.backends ?? []) {
+      const routeId = model.resolvedRoutes?.[backend] ?? model.resolvedRoute;
+      if (!routeId) continue;
+      hostedProvidersByBackend[backend].add(routeId);
+      const sgaEntry = routesByBackend.get(backend).get(routeId);
+      const laneEvidence = modelEvidence[backend];
+      const specRoute = modelSpec.routes?.[backend];
+
+      if (!sgaEntry) {
+        findings.push({
+          ...mismatch({
+            leg: "manifest_route",
+            direction: "manifest_to_route",
+            backend,
+            provider: routeId,
+            modelId: model.id,
+          }),
+          cause: "declared_route_unwitnessed",
+        });
+        continue;
+      }
+
+      if (specRoute && typeof specRoute.id === "string" && !routesByBackend.get(backend).has(specRoute.id)) {
+        findings.push({
+          ...mismatch({
+            leg: "manifest_route",
+            direction: "manifest_to_route",
+            backend,
+            provider: specRoute.id,
+            modelId: model.id,
+          }),
+          cause: "declared_route_unwitnessed",
+        });
+      }
+
+      const hasContract = sgaEntry.memory?.has_memory_contract === true;
+      const declaredContract = laneEvidence?.memoryStrategyContract;
+      if (hasContract && !declaredContract) {
+        const withheld = Boolean(laneEvidence?.memoryDeclarationWithhold);
+        findings.push({
+          ...mismatch({
+            leg: "engine_manifest",
+            direction: "engine_to_manifest",
+            backend,
+            provider: routeId,
+            modelId: model.id,
+            rung: "resident",
+          }),
+          cause: withheld ? "manifest_declaration_withheld" : "no_engine_contract",
+        });
+      }
+    }
+  }
+
+  for (const [modelId, modelEvidence] of Object.entries(evidence)) {
+    for (const backend of ["mlx", "candle"]) {
+      const declared = modelEvidence?.[backend]?.memoryStrategyContract;
+      if (!declared || typeof declared.provider !== "string") continue;
+      if (!routesByBackend.get(backend).has(declared.provider)) {
+        findings.push({
+          ...mismatch({
+            leg: "manifest_route",
+            direction: "manifest_to_route",
+            backend,
+            provider: declared.provider,
+            modelId,
+          }),
+          cause: "declared_route_unwitnessed",
+        });
+      }
+    }
+  }
+
+  for (const [backend, routeMap] of routesByBackend) {
+    for (const [routeId, entry] of routeMap) {
+      if (entry?.memory?.has_memory_contract !== true) continue;
+      if (hostedProvidersByBackend[backend].has(routeId)) continue;
+      findings.push({
+        ...mismatch({
+          leg: "engine_manifest",
+          direction: "engine_to_manifest",
+          backend,
+          provider: routeId,
+          rung: "resident",
+        }),
+        cause: "engine_provider_unhosted",
+      });
+    }
+  }
+
+  const deduped = [...new Map(findings.map((entry) => [reconciliationMismatchKey(entry), entry])).values()]
+    .sort((left, right) => reconciliationMismatchKey(left).localeCompare(reconciliationMismatchKey(right)));
+
+  return {
+    schemaVersion: "sga.capabilities/2",
+    providers,
+    bespokeWaivers,
+    mismatches: deduped.length,
+    byLeg: Object.fromEntries(
+      [...new Set(deduped.map((entry) => entry.leg))].sort().map((leg) => [
+        leg,
+        deduped.filter((entry) => entry.leg === leg).length,
+      ]),
+    ),
+    findings: deduped,
+  };
+}
+
 export function reconcileMemoryContracts(input) {
+  if (
+    Array.isArray(input?.engineFacts) &&
+    input.engineFacts.length > 0 &&
+    input.engineFacts.every((document) => document?.schema_version === "sga.capabilities/2")
+  ) {
+    return reconcileSgaCapabilityContracts(input);
+  }
   const engine = engineContractIndex(input.engineFacts);
   const declarations = manifestContracts(input.manifest);
   const bespokeWaivers = validateBespokeMemoryRouteWaivers(

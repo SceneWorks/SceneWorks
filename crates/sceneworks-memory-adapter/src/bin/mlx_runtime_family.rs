@@ -1,25 +1,5 @@
-//! MLX runtime hardware probe, telemetry, and exceeded-bound helpers.
-#![allow(dead_code)]
-use super::mlx_ltx_family::{DiagnosticAudioIdentity, LtxCanaryProfile};
+//! MLX runtime hardware probe, telemetry, watchdog, and exceeded-bound helpers (`SW-7069`).
 use super::*;
-
-const EDGES: [u32; 7] = [768, 640, 512, 448, 384, 320, 256];
-
-pub(super) fn planned_qwen_tier(request: &Value) -> Result<&str, String> {
-    let tier = protocol::planned_tier(request)?;
-    match tier {
-        "bf16" | "q4" | "q8" => Ok(tier),
-        other => Err(format!("unsupported MLX numeric tier {other:?}")),
-    }
-}
-
-pub(super) fn qwen_negative_mutation(image: &Image) -> Image {
-    let mut mutated = image.clone();
-    for channel in &mut mutated.pixels {
-        *channel = channel.wrapping_add(64);
-    }
-    mutated
-}
 
 pub(super) fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
@@ -87,9 +67,7 @@ pub(super) fn resolve_wired_limit(
         });
     }
 
-    // MLX documents its untouched default memory limit as 1.5x the device's
-    // recommendedMaxWorkingSetSize. This is the same real-hardware-validated derivation used by
-    // the worker when the host has no explicit wired policy (sc-12178).
+    // MLX documents its untouched default memory limit as 1.5x recommendedMaxWorkingSetSize.
     let bytes = u64::try_from(mlx_default_memory_limit)
         .map_err(|_| "MLX default memory limit does not fit u64".to_owned())?
         / 3
@@ -157,170 +135,6 @@ pub(super) fn probe() -> Result<Value, String> {
     }))
 }
 
-pub(super) fn scoped_generate(
-    generator: &dyn Generator,
-    request: GenerationRequest,
-    context: &MemoryRunContext,
-    error_phase: Option<MemoryPhase>,
-    on_progress: &mut dyn FnMut(Progress),
-) -> Result<GenerationOutput, String> {
-    let mut observed_failure = None;
-    scoped_generate_observed(
-        generator,
-        request,
-        context,
-        error_phase,
-        &mut observed_failure,
-        on_progress,
-    )
-}
-
-pub(super) fn scoped_generate_observed(
-    generator: &dyn Generator,
-    request: GenerationRequest,
-    context: &MemoryRunContext,
-    error_phase: Option<MemoryPhase>,
-    observed_failure: &mut Option<ScopedGenerationFailureKind>,
-    on_progress: &mut dyn FnMut(Progress),
-) -> Result<GenerationOutput, String> {
-    scoped_generate_observed_after_configuration(
-        generator,
-        request,
-        context,
-        error_phase,
-        observed_failure,
-        on_progress,
-        None,
-    )
-}
-
-pub(super) fn scoped_generate_observed_after_configuration(
-    generator: &dyn Generator,
-    mut request: GenerationRequest,
-    context: &MemoryRunContext,
-    error_phase: Option<MemoryPhase>,
-    observed_failure: &mut Option<ScopedGenerationFailureKind>,
-    on_progress: &mut dyn FnMut(Progress),
-    after_configuration: Option<AfterConfigurationHook>,
-) -> Result<GenerationOutput, String> {
-    use runtime_macos::gen_core::PhaseObserver as _;
-
-    if let MemorySafetyDecision::Reject { reason } = generator.memory_strategy_safety_check(context)
-    {
-        return Err(format!(
-            "provider safety check rejected calibrated request: {reason}"
-        ));
-    }
-    let mut handle = generator
-        .prepare_memory_execution(&request, context, None)
-        .map_err(|error| format!("begin calibrated request: {error}"))?
-        .ok_or_else(|| "optimized request did not prepare a memory execution".to_owned())?;
-    handle
-        .apply_to_request(&mut request)
-        .map_err(|error| format!("configure calibrated request: {error}"))?;
-    if let Some(after_configuration) = after_configuration {
-        if let Err(error) = after_configuration(&mut request) {
-            *observed_failure = Some(ScopedGenerationFailureKind::Error);
-            let finish = handle.finish(MemoryRunOutcome::Error {
-                message: error.clone(),
-            });
-            return match finish {
-                Ok(()) => Err(error),
-                Err(finish) => {
-                    *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-                    Err(format!("{error}; finish calibrated request: {finish}"))
-                }
-            };
-        }
-    }
-    if let Some(phase) = error_phase {
-        // The shared gen-core request floor rejects a fault phase that is not paired with an
-        // explicit harness authorization, so the pair must be set together through gen-core's own
-        // helper. Without this every capture aborts at its first lifecycle injection.
-        request
-            .memory
-            .get_or_insert_with(Default::default)
-            .authorize_calibration_fault(phase);
-    }
-    let (execution, mut guard) = handle.into_parts();
-    let phase_identity = runtime_macos::gen_core::render::RenderPhaseIdentity {
-        pass: 0,
-        phase: 0,
-        geometry: execution.geometry,
-    };
-    let mut phase_observer = execution.observer();
-    phase_observer
-        .on_enter_phase(MemoryPhase::Conditioning, &phase_identity)
-        .map_err(|error| format!("enter conditioning phase: {error}"))?;
-    let mut current_phase = Some(MemoryPhase::Conditioning);
-    let mut phase_error = None;
-    let coherence_before = gpu_view_retries();
-    let result = generator.generate(&request, &mut |progress| {
-        let next = match progress {
-            Progress::Step { current: 1, .. } => Some(MemoryPhase::Denoise),
-            Progress::Decoding => Some(MemoryPhase::Decode),
-            _ => None,
-        };
-        if phase_error.is_none() {
-            if let Some(next) = next {
-                if current_phase != Some(next) {
-                    if let Some(current) = current_phase {
-                        if let Err(error) = phase_observer.on_leave_phase(current) {
-                            phase_error = Some(format!("leave {current:?} phase: {error}"));
-                        }
-                    }
-                    if phase_error.is_none() {
-                        if let Err(error) = phase_observer.on_enter_phase(next, &phase_identity) {
-                            phase_error = Some(format!("enter {next:?} phase: {error}"));
-                        } else {
-                            current_phase = Some(next);
-                        }
-                    }
-                }
-            }
-        }
-        on_progress(progress);
-    });
-    report_gpu_view_retries(coherence_before);
-    if phase_error.is_none() {
-        if let Some(current) = current_phase {
-            if let Err(error) = phase_observer.on_leave_phase(current) {
-                phase_error = Some(format!("leave {current:?} phase: {error}"));
-            }
-        }
-    }
-    let outcome = match &result {
-        Ok(_) => MemoryRunOutcome::Complete,
-        Err(runtime_macos::gen_core::Error::Canceled) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Canceled);
-            MemoryRunOutcome::Canceled
-        }
-        Err(error) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Error);
-            MemoryRunOutcome::Error {
-                message: error.to_string(),
-            }
-        }
-    };
-    let finish = guard.finish(outcome);
-    if let Some(error) = phase_error {
-        return match finish {
-            Ok(()) => {
-                *observed_failure = Some(ScopedGenerationFailureKind::Error);
-                Err(error)
-            }
-            Err(finish) => {
-                *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-                Err(format!("{error}; finish calibrated request: {finish}"))
-            }
-        };
-    }
-    settle_scoped_generation(result, finish, observed_failure)
-}
-
-/// The two GPU-view coherence retry counters (sc-22414): mlx-gen's and mlx-llm's mirrored guards
-/// each count every time the GPU had to be re-read before it agreed with the CPU on a freshly
-/// loaded buffer. Process-global and monotonic, so a render's incidence is the delta around it.
 pub(super) fn gpu_view_retries() -> (u64, u64) {
     (
         runtime_macos::media::coherence::retries(),
@@ -328,12 +142,6 @@ pub(super) fn gpu_view_retries() -> (u64, u64) {
     )
 }
 
-/// Record the render's GPU-view retry incidence — the harness log is where the Mac2 reproducer's
-/// expected outcome ("pass, with non-zero retries") is read. Always recorded, so a zero reads as
-/// "the guard ran and saw nothing" rather than as silence.
-///
-/// DEFERRED, not printed here (sc-22738). This is informational, and a capture that fails after the
-/// render must be named on stderr by its own failure, not by this line — see [`protocol::fail`].
 pub(super) fn report_gpu_view_retries(before: (u64, u64)) {
     let after = gpu_view_retries();
     protocol::defer_note(format!(
@@ -343,431 +151,94 @@ pub(super) fn report_gpu_view_retries(before: (u64, u64)) {
     ));
 }
 
-/// Combine the generator and request-scope terminals without losing either failure. A provider
-/// generation error does not make `finish` advisory: lifecycle certification requires the scope to
-/// close successfully on complete, canceled, and error outcomes alike.
-pub(super) fn settle_scoped_generation(
-    result: runtime_macos::gen_core::Result<GenerationOutput>,
-    finish: runtime_macos::gen_core::Result<()>,
-    observed_failure: &mut Option<ScopedGenerationFailureKind>,
-) -> Result<GenerationOutput, String> {
-    match (result, finish) {
-        (Ok(output), Ok(())) => Ok(output),
-        (Err(error), Ok(())) => Err(error.to_string()),
-        (Err(error), Err(finish)) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-            Err(format!(
-                "generate calibrated request: {error}; finish calibrated request: {finish}"
-            ))
+/// Generic watchdog attestation handshake for watched canary / campaign-entry actions.
+pub(super) fn read_watchdog_attestation(request: &Value) -> Result<Option<Value>, String> {
+    let required = request.pointer("/planned/_watchdog").is_some();
+    let socket_path = std::env::var("SCENEWORKS_MEMORY_WATCHDOG_SOCKET")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let Some(socket_path) = socket_path else {
+        if required {
+            return Err(
+                "watched canary/campaign action requires SCENEWORKS_MEMORY_WATCHDOG_SOCKET"
+                    .to_owned(),
+            );
         }
-        (Ok(_), Err(error)) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-            Err(format!("finish calibrated request: {error}"))
-        }
-    }
-}
-
-pub(super) fn predicted_ceiling(bytes: u64) -> u64 {
-    let with_margin = bytes.saturating_add(bytes / 20);
-    with_margin
-        .saturating_add(64 * MIB - 1)
-        .saturating_div(64 * MIB)
-        .saturating_mul(64 * MIB)
-}
-
-pub(super) fn predicted_phase_ceiling(phase: PhaseMemory, basis: PredictedPeakBasis) -> u64 {
-    let bytes = match basis {
-        PredictedPeakBasis::HistoricalImageAllocatorBound => phase.allocator_bytes(),
-        PredictedPeakBasis::ResidentActive => phase.active,
+        return Ok(None);
     };
-    predicted_ceiling(bytes)
-}
-
-pub(super) fn predicted_phase_peaks(
-    conditioning: PhaseMemory,
-    denoise: PhaseMemory,
-    decode: PhaseMemory,
-    basis: PredictedPeakBasis,
-) -> PredictedPhasePeaks {
-    let overall = PhaseMemory::overall(&[conditioning, denoise, decode]);
-    PredictedPhasePeaks {
-        conditioning: predicted_phase_ceiling(conditioning, basis),
-        denoise: predicted_phase_ceiling(denoise, basis),
-        decode: predicted_phase_ceiling(decode, basis),
-        overall: predicted_phase_ceiling(overall, basis),
-    }
-}
-
-pub(super) fn video_predicted_peak_bytes(
-    conditioning: PhaseMemory,
-    denoise: PhaseMemory,
-    decode: PhaseMemory,
-) -> PredictedPhasePeaks {
-    predicted_phase_peaks(conditioning, denoise, decode, VIDEO_PREDICTED_PEAK_BASIS)
-}
-
-pub(super) fn planned_memory_strategy(request: &Value) -> Result<MemoryStrategy, String> {
-    protocol::planned_memory_strategy(request, "MLX")
-}
-
-/// The numeric tier's load shape: bf16 is the dense base and carries no quant (the worker's
-/// `tier_to_quant`); q4/q8 name the packed tier, which `with_quant` re-asserts against the
-/// snapshot's own packed width at load (`needs_load_time_quant` — a mismatch hard-errors).
-pub(super) fn tier_precision_quant(tier: &str) -> (Precision, Option<Quant>) {
-    match tier {
-        "q4" => (Precision::Bf16, Some(Quant::Q4)),
-        "q8" => (Precision::Bf16, Some(Quant::Q8)),
-        _ => (Precision::Bf16, None),
-    }
-}
-
-pub(super) fn planned_selection(request: &Value) -> Result<MemorySelection, String> {
-    let strategy = planned_memory_strategy(request)?;
-    let parameters = protocol::strategy_parameters(request)?;
-    let transformer_window_size = protocol::optional_parameter(request, "transformerWindowSize")?;
-    let transformer_window_component = match parameters.get("transformerWindowComponent") {
-        None if transformer_window_size.is_none() => None,
-        None => Some(TransformerComponent::Dit),
-        Some(value) if transformer_window_size.is_none() => {
-            return Err(format!(
-                "planned.strategy.parameters.transformerWindowComponent requires transformerWindowSize, got {value}"
-            ));
-        }
-        Some(value) => match value.as_str() {
-            Some("dit") => Some(TransformerComponent::Dit),
-            // sc-18663: `minimax_h3` publishes `transformer_window_components: [Both]` — its rung 4
-            // streams the text encoder as well as the DiT, and declaring `Dit` alone would leave the
-            // conditioning stage, the taller of the two at every tier, with no lever. This parser is
-            // shared, so accepting the spelling here does NOT widen any other arm: each arm's own
-            // validator still constrains it (`validate_sdxl_selection_parameters` requires an
-            // explicit `Dit`), and `contract.validate_selection` refuses a component the pinned
-            // provider does not declare. `text_encoder` stays unparsed because no pinned MLX
-            // provider declares it.
-            Some("both") => Some(TransformerComponent::Both),
-            _ => {
-                return Err(format!(
-                    "planned.strategy.parameters.transformerWindowComponent must be \"dit\" or \"both\" for the implemented MLX adapter arms, got {value}"
-                ));
-            }
-        },
-    };
-    let (precision, quant) = tier_precision_quant(planned_qwen_tier(request)?);
-    Ok(MemorySelection {
-        strategy,
-        parameters: MemoryStrategyParameters {
-            // SW-F363: explicit staging beside a deeper rung (gen-core never engages it by cost
-            // order). Absent — every row planned before — stays `None`, exactly as before.
-            stage_residency: parameters
-                .get("stageResidency")
-                .map(|value| {
-                    value.as_bool().ok_or_else(|| {
-                        "planned.strategy.parameters.stageResidency must be boolean".to_owned()
-                    })
-                })
-                .transpose()?,
-            decode_tile_edge: protocol::optional_parameter(request, "decodeTileEdge")?,
-            decode_overlap: protocol::optional_parameter(request, "decodeOverlap")?,
-            attention_chunk_size: protocol::optional_parameter(request, "attentionChunkSize")?,
-            transformer_window_size,
-            transformer_window_component,
-        },
-        tier: MemoryNumericTier {
-            precision,
-            quant,
-            component_precision_floors: &[],
-        },
-    })
-}
-
-pub(super) use protocol::strategy_name;
-
-pub(super) fn attested_strategy(
-    request: &Value,
-    selection: &MemorySelection,
-    engaged: &[MemoryStrategy],
-) -> Result<Value, String> {
-    let measured = json!({
-        "rung": strategy_name(selection.strategy),
-        "engagedRungs": engaged.iter().copied().map(strategy_name).collect::<Vec<_>>(),
-        "parameters": protocol::strategy_parameters(request)?,
-    });
-    let planned = protocol::planned(request)?
-        .get("strategy")
-        .ok_or_else(|| "planned.strategy must be present".to_owned())?;
-    if planned != &measured {
-        return Err(format!(
-            "plan/provider strategy mismatch: plan={planned}, pinned provider measured={measured}"
-        ));
-    }
-    Ok(measured)
-}
-
-pub(super) use protocol::load_shape_key;
-
-/// Parse the load shape the capture plan requires. The adapter must execute this shape and then
-/// attest the loaded provider's calibration identity; deriving it from the selected rung silently
-/// rewrites a declared production-shaped capture (the sc-18237 Qwen q8 bounded-attention defect).
-pub(super) fn planned_load_shape(request: &Value) -> Result<LoadShape, String> {
-    match protocol::planned_optional_str(request, "/loadShape")? {
-        Some(protocol::LOAD_SHAPE_EAGER) => Ok(LoadShape::EagerMaterialization),
-        Some(protocol::LOAD_SHAPE_DEFERRED) => Ok(LoadShape::DeferredMaterialization),
-        Some(other) => Err(format!(
-            "planned.loadShape must be {:?} or {:?}, got {other:?}",
-            protocol::LOAD_SHAPE_EAGER,
-            protocol::LOAD_SHAPE_DEFERRED
-        )),
-        None => Err("planned.loadShape must be a string".to_owned()),
-    }
-}
-
-pub(super) fn sweep(parameters: &serde_json::Map<String, Value>, passed: bool) -> Value {
-    let current_edge = parameters
-        .get("decodeTileEdge")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let current_overlap = parameters
-        .get("decodeOverlap")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let mut cases: Vec<Value> = EDGES
-        .into_iter()
-        .map(|edge| {
-            json!({
-                "parameters": { "decodeTileEdge": edge, "decodeOverlap": 64 },
-                "result": if u64::from(edge) == current_edge && current_overlap == 64 {
-                    if passed { "passed" } else { "failed" }
-                } else {
-                    "not_run"
-                }
-            })
-        })
-        .collect();
-    cases.push(json!({
-        "parameters": {
-            "decodeTileEdge": 256,
-            "decodeOverlap": 32,
-            "comparisonOutputBias": 0.05,
-        },
-        "result": if current_edge == 256 && current_overlap == 32 {
-            if passed { "passed" } else { "failed" }
-        } else {
-            "not_run"
-        }
-    }));
-    json!({
-        "axes": [
-            { "parameter": "decodeTileEdge", "testedValues": EDGES },
-            { "parameter": "decodeOverlap", "testedValues": [32, 64] }
-        ],
-        "cases": cases,
-        "rangeVerified": false,
-    })
-}
-
-/// Unwrap the video output, refusing an image-shaped or audio-shaped return.
-pub(super) fn video_frames(output: GenerationOutput) -> Result<(Vec<Image>, u32, bool), String> {
-    match output {
-        GenerationOutput::Video { frames, fps, audio } => {
-            if frames.is_empty() {
-                return Err("MLX LTX-2.3 render returned no frames".to_owned());
-            }
-            Ok((frames, fps, audio.is_some()))
-        }
-        GenerationOutput::Images(_) | GenerationOutput::ImagesRgba(_) => {
-            Err("MLX LTX-2.3 render returned images, not a video clip".to_owned())
-        }
-        GenerationOutput::Audio(_) => {
-            Err("MLX LTX-2.3 render returned an audio track, not a video clip".to_owned())
-        }
-        GenerationOutput::Interleaved { .. } => {
-            Err("MLX LTX-2.3 render returned interleaved output, not a video clip".to_owned())
-        }
-        GenerationOutput::Vector(_) => {
-            Err("MLX LTX-2.3 render returned vector output, not a video clip".to_owned())
-        }
-        GenerationOutput::Latents { .. } => {
-            Err("MLX LTX-2.3 render returned latent output, not a video clip".to_owned())
-        }
-    }
-}
-
-/// Extract a diagnostic clip while retaining enough audio identity to prove the full default-A/V
-/// decoder returned a non-empty track. The samples themselves drop here, before provider cleanup.
-///
-/// `label` names the calibration in every refusal. It became a parameter with the second video arm
-/// (sc-18663): both A/V providers need this exact unwrapping, and a `minimax_h3` capture must not
-/// refuse a misrouted still under an LTX-worded message. Every LTX call site passes
-/// [`LTX_VIDEO_LABEL`], so those refusals are byte-identical to the ones this function shipped with.
-pub(super) fn diagnostic_video_frames(
-    output: GenerationOutput,
-    label: &str,
-) -> Result<(Vec<Image>, u32, Option<DiagnosticAudioIdentity>), String> {
-    match output {
-        GenerationOutput::Video { frames, fps, audio } => {
-            if frames.is_empty() {
-                return Err(format!("{label} render returned no frames"));
-            }
-            let audio = audio
-                .map(|track| {
-                    Ok::<_, String>(DiagnosticAudioIdentity {
-                        samples: u64::try_from(track.samples.len()).map_err(|_| {
-                            format!("{label} diagnostic audio sample count must fit u64")
-                        })?,
-                        sample_rate: track.sample_rate,
-                        channels: track.channels,
-                    })
-                })
-                .transpose()?;
-            Ok((frames, fps, audio))
-        }
-        GenerationOutput::Images(_) | GenerationOutput::ImagesRgba(_) => {
-            Err(format!("{label} render returned images, not a video clip"))
-        }
-        GenerationOutput::Audio(_) => Err(format!(
-            "{label} render returned an audio track, not a video clip"
-        )),
-        GenerationOutput::Interleaved { .. } => Err(format!(
-            "{label} render returned interleaved output, not a video clip"
-        )),
-        GenerationOutput::Vector(_) => Err(format!(
-            "{label} render returned vector output, not a video clip"
-        )),
-        GenerationOutput::Latents { .. } => Err(format!(
-            "{label} render returned latent output, not a video clip"
-        )),
-    }
-}
-
-pub(super) fn validate_diagnostic_audio(
-    profile: LtxCanaryProfile,
-    audio: Option<DiagnosticAudioIdentity>,
-) -> Result<(), String> {
-    match (profile, audio) {
-        (LtxCanaryProfile::Safety, None) => Ok(()),
-        (LtxCanaryProfile::ProductEnvelope, Some(audio))
-            if audio.samples > 0 && audio.sample_rate > 0 && audio.channels > 0 =>
-        {
-            Ok(())
-        }
-        _ => Err(format!(
-            "LTX diagnostic canary returned invalid {:?} audio identity {audio:?}",
-            profile
-        )),
-    }
-}
-
-/// Maximum, mean, and root-mean-square absolute error over EVERY frame of two clips, in [0,1]
-/// units. Per-frame aggregation rather than a first-frame spot check: a temporal divergence that
-/// leaves frame 0 identical is exactly the failure a video determinism contract has to catch.
-pub(super) fn video_max_mean_rms_abs(
-    left: &[Image],
-    right: &[Image],
-) -> Result<(f64, f64, f64), String> {
-    if left.len() != right.len() {
-        return Err(format!(
-            "video frame-count mismatch: measured={} repeat={}",
-            left.len(),
-            right.len()
-        ));
-    }
-    let mut maximum = 0.0_f64;
-    let mut sum = 0.0_f64;
-    let mut sum_squares = 0.0_f64;
-    let mut samples = 0_usize;
-    for (index, (left, right)) in left.iter().zip(right).enumerate() {
-        if left.width != right.width || left.height != right.height {
-            return Err(format!(
-                "video frame {index} changed dimensions between renders"
-            ));
-        }
-        if left.pixels.len() != right.pixels.len() {
-            return Err(format!(
-                "video frame {index} changed pixel length between renders"
-            ));
-        }
-        for (&left, &right) in left.pixels.iter().zip(&right.pixels) {
-            let difference = (f64::from(left) - f64::from(right)).abs() / 255.0;
-            maximum = maximum.max(difference);
-            sum += difference;
-            sum_squares += difference * difference;
-            samples += 1;
-        }
-    }
-    if samples == 0 {
-        return Err("video comparison had no samples".to_owned());
-    }
-    Ok((
-        maximum,
-        sum / samples as f64,
-        (sum_squares / samples as f64).sqrt(),
-    ))
-}
-
-/// Total bytes of the `.safetensors` shards directly under `directory`, following the HF cache's
-/// blob symlinks. Used to bound the staged-residency claim against the real component footprints
-/// rather than against a comment.
-pub(super) fn safetensors_bytes(directory: &Path) -> Result<u64, String> {
-    let entries = std::fs::read_dir(directory)
-        .map_err(|error| format!("read {}: {error}", directory.display()))?;
-    let mut total = 0_u64;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("read {}: {error}", directory.display()))?;
-        let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("safetensors") {
-            continue;
-        }
-        let metadata = std::fs::metadata(&path)
-            .map_err(|error| format!("stat {}: {error}", path.display()))?;
-        total = total.saturating_add(metadata.len());
-    }
-    if total == 0 {
-        return Err(format!(
-            "no .safetensors weights under {}",
-            directory.display()
-        ));
-    }
-    Ok(total)
-}
-
-pub(super) fn read_watchdog_line(stream: &mut UnixStream) -> Result<String, String> {
+    let mut stream = UnixStream::connect(&socket_path)
+        .map_err(|error| format!("connect watchdog socket {socket_path}: {error}"))?;
     let mut payload = Vec::new();
     for _ in 0..4096 {
         let mut byte = [0_u8; 1];
         stream
             .read_exact(&mut byte)
-            .map_err(|error| format!("read LTX canary watchdog attestation: {error}"))?;
+            .map_err(|error| format!("read watchdog attestation: {error}"))?;
         if byte[0] == b'\n' {
-            return String::from_utf8(payload)
-                .map_err(|error| format!("LTX canary watchdog attestation is not UTF-8: {error}"));
+            let line = String::from_utf8(payload)
+                .map_err(|error| format!("watchdog attestation is not UTF-8: {error}"))?;
+            let attestation: Value = serde_json::from_str(&line)
+                .map_err(|error| format!("parse watchdog attestation JSON: {error}"))?;
+            return Ok(Some(attestation));
         }
         payload.push(byte[0]);
     }
-    Err("LTX canary watchdog attestation exceeded 4096 bytes".to_owned())
+    Err("watchdog attestation exceeded 4096 bytes".to_owned())
 }
 
-pub(super) fn campaign_entry_diagnostic(fragment: &Value, name: &str) -> Result<u64, String> {
-    fragment
-        .pointer("/diagnostics/measurements")
-        .and_then(Value::as_array)
-        .and_then(|measurements| {
-            measurements
-                .iter()
-                .find(|measurement| measurement.get("name").and_then(Value::as_str) == Some(name))
-        })
-        .and_then(|measurement| measurement.get("value"))
+/// Apply optional generic MLX footprint/wired limits declared on `planned._watchdog`.
+pub(super) fn apply_watchdog_mlx_limits(request: &Value) -> Result<Option<Value>, String> {
+    let Some(max_footprint) = request
+        .pointer("/planned/_watchdog/maxFootprintBytes")
         .and_then(Value::as_u64)
-        .ok_or_else(|| format!("contained LTX campaign omitted diagnostic {name}"))
+    else {
+        return Ok(None);
+    };
+    if max_footprint == 0 {
+        return Err("planned._watchdog.maxFootprintBytes must be positive".to_owned());
+    }
+    let limit = usize::try_from(max_footprint)
+        .map_err(|_| "planned._watchdog.maxFootprintBytes overflows usize".to_owned())?;
+    let untouched = get_memory_limit();
+    let wired = limit.min(untouched / 3 * 2).max(1);
+    let _ = mlx_rs::memory::set_memory_limit(limit);
+    let _ = mlx_rs::memory::set_wired_limit(wired);
+    Ok(Some(json!({
+        "memoryLimitBytes": max_footprint,
+        "wiredLimitBytes": wired as u64,
+    })))
 }
 
-/// The activation allowance the worker's video admission charges on top of a measured lower bound
-/// (sc-22738): `mlx_fit_gate::spec_headroom_bytes` for a generic engine, less the fixed unified
-/// reserve, which is exactly `video_jobs/wan.rs`'s `admission_headroom_bytes`. Both terms come from
-/// the shared declarations, so the mirror moves with production or not at all.
-///
-/// The GENERIC allowance specifically: an engine that declares its own `HeadroomAllowance` gets a
-/// different number in the worker, and this arm cannot resolve one — it has no `LoadSpec`. That
-/// makes the mirror's requirement a floor on production's, which is the safe direction for a
-/// capture-side refusal: it never refuses a capture production would refuse harder.
+/// Generic watched route execution: runs any registered route through `generic_runner` while
+/// enforcing watchdog attestation and MLX footprint caps when requested.
+pub(super) fn run_watched_registered_route(action: &str, request: &Value) -> Result<Value, String> {
+    let watchdog = read_watchdog_attestation(request)?;
+    let mlx_limits = apply_watchdog_mlx_limits(request)?;
+    let mut run_request = request.clone();
+    run_request["action"] = json!("run");
+    let fragment = run(&run_request)?;
+    if matches!(action, "campaign_entry" | "bounded_campaign_entry") {
+        return Ok(fragment);
+    }
+    // Non-ingestible diagnostic canary envelope derived solely from generic `planned` fields.
+    let planned = protocol::planned(request)?;
+    Ok(json!({
+        "schemaVersion": 1,
+        "action": action,
+        "diagnosticOnly": true,
+        "promotable": false,
+        "ingestible": false,
+        "inferenceRevision": protocol::INFERENCE_PIN,
+        "calibrationFingerprint": planned.get("calibrationFingerprint").cloned().unwrap_or(Value::Null),
+        "fixture": planned.get("fixture").cloned().unwrap_or(Value::Null),
+        "target": planned.get("target").cloned().unwrap_or(Value::Null),
+        "strategy": planned.get("strategy").cloned().unwrap_or(Value::Null),
+        "watchdog": watchdog.unwrap_or_else(|| json!({ "required": false })),
+        "mlxLimits": mlx_limits,
+        "result": fragment,
+    }))
+}
+
 pub(super) fn exceeded_bound_headroom_bytes() -> u64 {
     sceneworks_core::memory_anchor::gib_to_bytes(
         (sceneworks_core::memory_anchor::MLX_GENERIC_HEADROOM_GB
@@ -776,9 +247,6 @@ pub(super) fn exceeded_bound_headroom_bytes() -> u64 {
     )
 }
 
-/// The checked-in loader-closure declarations, parsed for THIS binary's currency question.
-/// `sceneworks-core` deliberately exposes no packaged accessor — the runtime must never read the
-/// declarations (sc-22738) — so the parse lives here, in the tooling that owns the question.
 pub(super) fn packaged_anchor_loader_closures(
 ) -> Result<sceneworks_core::memory_anchor::AnchorLoaderClosures, String> {
     sceneworks_core::memory_anchor::load_anchor_loader_closures(
@@ -787,10 +255,6 @@ pub(super) fn packaged_anchor_loader_closures(
     .map_err(|error| format!("packaged anchor loader closures: {error}"))
 }
 
-/// The runner's currency rule, restated for the store the adapter refuses from
-/// (`measure-memory-catalog.mjs` `readExceededBounds`): current iff the lane is declared and the
-/// declared digest equals the bound's. An undeclared lane is NOT current — exactly as the runner
-/// reads it — so a bound on a lane the declarations no longer name is re-measured, not refused.
 pub(super) fn exceeded_bound_is_current(
     bound: &sceneworks_core::memory_anchor::ExceededBound,
     closures: &sceneworks_core::memory_anchor::AnchorLoaderClosures,
@@ -799,51 +263,6 @@ pub(super) fn exceeded_bound_is_current(
         == Some(bound.source.loader_closure_digest.as_str())
 }
 
-/// PRODUCTION'S measured-lower-bound refusal, mirrored on the capture side (sc-22738, epic 22723).
-///
-/// THE INCIDENT THIS EXISTS FOR. `bernini:bf16:mlx` at 848x480x49 was admitted by production,
-/// rendered for 72 minutes on a 128 GiB Mac, and was killed by the harness's footprint watchdog at
-/// 97,147,294,328 bytes — still climbing, mid-VAE-decode. Nothing in the pipeline learned anything:
-/// the capture stamped nothing, and the next campaign would have queued the identical render. Now
-/// the stop is packaged as an [`sceneworks_core::memory_anchor::ExceededBound`], and this check —
-/// at the ONE seam every arm passes through, before any provider is named or any weight is
-/// touched — refuses the re-run in seconds instead of burning another 72 minutes and putting the
-/// host's GPU at risk again.
-///
-/// It is not a measurement gate (epic 22723 E5). It refuses exactly one thing: re-running a render
-/// this host has already proven it cannot finish UNDER THE LOADER CLOSURE THIS RUN LOADS. A host
-/// large enough to carry the bound is admitted and measures normally, and so is every cell no hard
-/// stop has ever bounded — which is all of them until one is.
-///
-/// ONLY A CURRENT BOUND REFUSES HERE — THIS IS TOOLING, NOT THE RUNTIME (sc-22738). The runner
-/// (`measure-memory-catalog.mjs`, `readExceededBounds`/`classifyAnchor`) and this seam state ONE
-/// contract: a bound whose `source.loaderClosureDigest` still equals the digest
-/// `config/anchor-loader-closures.json` declares for its `(model, lane)` at the pinned inference
-/// revision is CURRENT — the cell classifies `exceeded_current`, is never scheduled, and is refused
-/// here in milliseconds if a campaign hands it over anyway. A bound that has STALED — the loader
-/// closure moved under a pin bump or a closure edit — classifies nothing in the runner and refuses
-/// nothing here: the capture proceeds under the footprint watchdog, and its outcome SUPERSEDES the
-/// bound as evidence (a completed capture retires it in `extract-memory-anchors.mjs`; a new stop
-/// records a new bound at the new closure). Before this conjunct existed the runner listed a
-/// stale-bounded cell `runnable` and this seam refused it on `ExceededBound::refuses_host` alone,
-/// so the runner reported `capture_failed` (`bernini_image:bf16:mlx` at e16c6a55e, bound
-/// `exc-55ce757827be31846a13` recorded at 3b922bac6) and NO bound could ever be lifted by
-/// re-measurement after an engine fix — which is the only mechanism the standing rule leaves for
-/// lifting one.
-///
-/// Production is deliberately NOT mirrored on the currency conjunct. The runtime never demotes a
-/// stale measurement: `video_admission`, `mlx_fit_gate` and `candle_memory_strategy` apply
-/// `ExceededBound::refuses_host` with no currency check and keep refusing on a stale bound until a
-/// re-measurement retires it from the store. Currency is the probe tooling's cue to re-capture,
-/// and this seam is probe tooling.
-///
-/// The budget presented is the WHOLE host less the fixed unified reserve, i.e. the most generous
-/// budget a capture could ever be given: the runner starts each anchor on a quiet machine, and a
-/// refusal must mean "not even an empty host can carry this", never "the host was busy".
-///
-/// `run` drives this over the packaged store and the packaged declarations; the tests drive it
-/// over a stated store so the decision can be graded on a stated store rather than on whatever the
-/// packaged one happens to carry at the current pin.
 pub(super) fn exceeded_bound_capture_refusal_in(
     store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
     closures: &sceneworks_core::memory_anchor::AnchorLoaderClosures,
@@ -881,11 +300,6 @@ pub(super) fn exceeded_bound_capture_refusal_in(
         Some("diffvae") => Some(sceneworks_core::memory_calibration::Ltx25Decoder::DiffVae),
         _ => None,
     };
-    // The currency conjunct is applied BEFORE the binding lookup, not after it: `binding_exceeded_bound`
-    // returns the largest footprint among the bounds that cover the request, and grading currency
-    // on that one alone would let a stale wider stop shadow a current narrower one (the current
-    // bound would then refuse nothing while the runner classified the cell `exceeded_current`).
-    // Only the store's CURRENT bounds are consulted, so the two tools answer the same question.
     let current = sceneworks_core::memory_anchor::MemoryAnchorStore {
         schema_version: store.schema_version,
         anchors: Vec::new(),
@@ -903,8 +317,6 @@ pub(super) fn exceeded_bound_capture_refusal_in(
     let Some(bound) =
         current.binding_exceeded_bound(sceneworks_core::memory_anchor::ExceededBoundQuery {
             model_id,
-            // See `ExceededBoundQuery`: a capture plan carries no catalog resolution, and both
-            // omitted axes are functions of ones graded above.
             model_family: None,
             route: None,
             provider,
@@ -934,9 +346,6 @@ pub(super) fn exceeded_bound_capture_refusal_in(
     ));
     let headroom_bytes = exceeded_bound_headroom_bytes();
     let required_bytes = bound.required_bytes(headroom_bytes);
-    // The SAME predicate production applies (`ExceededBound::refuses_host`), over this host's own
-    // figures: `hardware.memoryBytes` as the physical ceiling, and that ceiling less the fixed
-    // unified reserve as the most generous budget a capture could ever be given.
     if !bound.refuses_host(hardware_bytes, budget_bytes, headroom_bytes) {
         return Ok(None);
     }

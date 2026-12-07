@@ -156,6 +156,10 @@ pub trait BackendAdapterHooks {
         request: &Value,
     ) -> Result<Box<dyn CaptureTelemetrySession>, String>;
     fn after_render_notes(&self) {}
+    /// Optional hook to retain/inspect a rendered RGB8 image (e.g. generic endpoint capture).
+    fn on_measured_image(&self, _request: &Value, _image: &Image) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
 }
 
 /// Execute `"probe"`: preserve the exact backend `hardware` payload and attach typed
@@ -777,10 +781,18 @@ fn execute_loaded_generator(
     let predicted_overall = predicted_peaks["overall"].as_u64().unwrap_or(MIB);
     let admission = run_generator_admission_probes(generator, &cold_context, predicted_overall);
 
+    let retained_output = match &measured.generation.output {
+        Some(GenerationOutput::Images(images)) => match images.first() {
+            Some(first) => hooks.on_measured_image(request, first)?,
+            None => None,
+        },
+        _ => None,
+    };
+
     let (quality, warm_repeat_scenario) =
         evaluate_generator_quality(policy, &measured, warm_outputs.first())?;
 
-    assemble_runtime_complete_fragment(
+    let mut fragment = assemble_runtime_complete_fragment(
         hooks,
         request,
         plan,
@@ -791,7 +803,11 @@ fn execute_loaded_generator(
         admission,
         quality,
         warm_repeat_scenario,
-    )
+    )?;
+    if let Some(receipt) = retained_output {
+        fragment["retainedOutput"] = receipt;
+    }
+    Ok(fragment)
 }
 
 #[allow(clippy::too_many_arguments)]
