@@ -73,6 +73,7 @@ sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference",
 quote = "1.0"
 proc-macro2 = "1.0"
 syn = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 toml = "0.8"
 tower = { workspace = true }
 # Dev-only stdout subscriber so the residency/fit-gate tests can surface their `tracing::info!`
