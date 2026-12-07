@@ -4964,6 +4964,77 @@
       }
     },
     {
+      "id": "illustrious_xl_v2:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-ad62892012de277c2a1b",
+      "modelQuantId": "illustrious_xl_v2:mlx:q4",
+      "modelId": "illustrious_xl_v2",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/illustrious-xl-v2-q4-mlx-evidence.json",
+        "sha256": "7d58cd2f070ed362a1ab3ce6f3c593dd5c5e46c1586110d73f97e3c22fd61572",
+        "recordId": "imc-ad62892012de277c2a1b",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "84a38311e387a9c584197e2a1da41e314d9320e625f2b7a70ad6cae87fa15229"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 4909925776,
+        "denoise": 4909991312,
+        "decode": 12978298576
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 7312933974,
+        "denoise": 7313534086,
+        "decode": 12978298576
+      },
+      "overallAllocatorEnvelopeBytes": 15381841350,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 861048593,
+        "transformer": 2882640943,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-8a22fa05fc612e4ab577",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
@@ -16259,17 +16330,6 @@
       "route": "flux3_klein_base",
       "backend": "mlx",
       "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:illustrious_xl_v2:mlx:q4",
-      "modelId": "illustrious_xl_v2",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "backend": "mlx",
-      "tier": "q4",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
