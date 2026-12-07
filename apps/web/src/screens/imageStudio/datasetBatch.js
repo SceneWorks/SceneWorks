@@ -1,20 +1,15 @@
-import { apiFetch } from "../../api.js";
 import { assetsApi } from "../../api/assetsResources.js";
-import { datasetItemProjectPath } from "../../training/datasetPaths.js";
 
-// Read the saved dataset image, rather than its original Library asset: cropping and other
-// dataset edits may have changed it. Keep the imported source for output lineage and replay.
-export async function importDatasetBatchImage({ projectId, datasetId, item, token, signal }) {
-  const path = datasetItemProjectPath({ id: datasetId }, item);
-  if (!path) throw new Error("The dataset image has no saved file.");
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  const blob = await apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodedPath}`, token, {
-    responseType: "blob", signal,
-  });
-  const body = new FormData();
-  body.append("file", new File([blob], path.split("/").pop(), { type: blob.type }));
-  body.append("provenance", JSON.stringify({ datasetId, datasetItemId: item.id }));
-  const asset = await assetsApi.list(projectId, token, { method: "POST", body, signal });
-  if (!asset?.id) throw new Error("Could not import the dataset image.");
+// The read-only asset ID for a saved dataset item. It always names the dataset's own file, never
+// the Library asset the item was added from: cropping and other dataset edits may have changed it.
+export const datasetSourceAssetId = (datasetId, item) => `dataset-item:${datasetId}:${item.id}`;
+
+// Resolve a dataset item as an edit source where it lives, without copying it into Workspace
+// Assets. The server's view carries the current file's measured dimensions and refuses a missing
+// file before any job is queued; jobs then reference the item by the same ID for lineage and replay.
+export async function resolveDatasetBatchSource({ projectId, datasetId, item, token, signal }) {
+  const id = datasetSourceAssetId(datasetId, item);
+  const asset = await assetsApi.item(projectId, id, token, { signal });
+  if (asset?.id !== id) throw new Error("Could not read the dataset image.");
   return asset;
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot, click, setSelect } from "../testUtils/dom.js";
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
-import { importDatasetBatchImage } from "./imageStudio/datasetBatch.js";
+import { resolveDatasetBatchSource } from "./imageStudio/datasetBatch.js";
 import { apiFetch, ApiError } from "../api.js";
 import { emptyCaption, serializeCaption } from "../ideogramCaption.js";
 import { openSettingsTab } from "./imageStudio/studioTestUtils.js";
@@ -15,7 +15,7 @@ vi.mock("../portableValidation.js", async (original) => ({
   validatePortableRequestNow: vi.fn(() => ({ state: "server-required" })),
   validatePortableBatch: vi.fn(async ({ requests }) => requests.map(() => ({ state: "valid" }))),
 }));
-vi.mock("./imageStudio/datasetBatch.js", () => ({ importDatasetBatchImage: vi.fn() }));
+vi.mock("./imageStudio/datasetBatch.js", () => ({ resolveDatasetBatchSource: vi.fn() }));
 
 const prompt = "[16:9] Change {{red|blue}} to gold\nKeep the subject";
 const items = [{ id: "one", path: "one.png", width: 1000, height: 1000 }, { id: "two", path: "two.png", width: 1000, height: 1000 }];
@@ -32,7 +32,7 @@ beforeEach(() => {
     sourceAssetId: "old-source", referenceAssetIds: ["old-source"], editSecondAssetId: "old-second",
     count: 3, batchPromptsText: "{{unfilled}}", batchTagsText: "edited",
   }));
-  vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => ({ id: `source-${item.id}`, file: { width: 1000, height: 1000 } }));
+  vi.mocked(resolveDatasetBatchSource).mockReset().mockImplementation(async ({ datasetId, item }) => ({ id: `dataset-item:${datasetId}:${item.id}`, file: { width: 1000, height: 1000 } }));
   vi.mocked(apiFetch).mockReset().mockResolvedValue({});
   ({ root, container } = mountRoot());
 });
@@ -66,19 +66,21 @@ it.each([false, true])("edits the dataset with one prompt and one image per job 
   await vi.waitFor(() => expect(generate().disabled).toBe(false));
   expect(generate().textContent).toContain("Generate · 2");
   await click(generate());
-  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  // Every image is queued without waiting for the first edit to finish.
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
   const first = value.createImageJob.mock.calls[0][0];
   expect(first).toMatchObject({ prompt, mode: "edit_image", count: 1, tags: ["edited"], width: 1024, height: 1024 });
-  expect(first.sourceAssetId || first.referenceAssetIds[0]).toBe("source-one");
+  expect(first.sourceAssetId || first.referenceAssetIds[0]).toBe("dataset-item:photos:one");
   expect(JSON.stringify(first)).not.toContain("old-source");
   expect(JSON.stringify(first)).not.toContain("old-second");
-  expect(generate().disabled).toBe(true);
-  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
-  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  // Dataset images are edited where they live: nothing is copied into Workspace Assets.
+  expect(value.importAsset).not.toHaveBeenCalled();
+  expect(resolveDatasetBatchSource.mock.calls.map(([call]) => [call.datasetId, call.item.id])).toEqual([["photos", "one"], ["photos", "two"]]);
+  await render({ ...value, jobs: [{ id: "dataset-item:photos:one", status: "completed" }] });
   const second = value.createImageJob.mock.calls[1][0];
   expect(second.prompt).toBe(prompt);
-  expect(second.sourceAssetId || second.referenceAssetIds[0]).toBe("source-two");
-  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  expect(second.sourceAssetId || second.referenceAssetIds[0]).toBe("dataset-item:photos:two");
+  await render({ ...value, jobs: [{ id: "dataset-item:photos:two", status: "completed" }] });
   await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
 });
 
@@ -101,7 +103,7 @@ it("blocks Generate while loading and ignores the late response of an earlier da
 it.each([false, true])("automatically sizes portrait and landscape edits from their saved files (structured: %s)", async (structuredPrompt) => {
   const caption = { ...emptyCaption(), high_level_description: "Make it gold" };
   const supported = ["1024x1024", "1536x1024", "1664x1152", "1024x1536", "1152x1664", "2048x1024"];
-  vi.mocked(importDatasetBatchImage).mockImplementation(async ({ item }) => ({ id: `source-${item.id}`,
+  vi.mocked(resolveDatasetBatchSource).mockImplementation(async ({ datasetId, item }) => ({ id: `dataset-item:${datasetId}:${item.id}`,
     file: item.id === "one" ? { width: 300, height: 200 } : { width: 200, height: 300 },
   }));
   const value = context({ imageModels: [{ ...model, structuredPrompt, limits: { resolutions: supported } }],
@@ -114,12 +116,10 @@ it.each([false, true])("automatically sizes portrait and landscape edits from th
   expect([...container.querySelectorAll("label")].some((node) => node.textContent.startsWith("Width override"))).toBe(false);
   await vi.waitFor(() => expect(generate().disabled).toBe(false));
   await click(generate());
-  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
-  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1664, height: 1152 });
-  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
   await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1664, height: 1152 });
   expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ width: 1152, height: 1664 });
-  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  await render({ ...value, jobs: [{ id: "dataset-item:photos:one", status: "completed" }, { id: "dataset-item:photos:two", status: "completed" }] });
   await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
 });
 
@@ -173,14 +173,12 @@ it("edits from the visible instruction on a structured model with an initially e
   expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
   await vi.waitFor(() => expect(generate().disabled).toBe(false));
   await click(generate());
-  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
-  expect(magicPrompt).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
-  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "source-one" });
-  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
   await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
-  expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "source-two" });
+  expect(magicPrompt).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "dataset-item:photos:one" });
+  expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "dataset-item:photos:two" });
   expect(magicPrompt).toHaveBeenCalledTimes(1);
-  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  await render({ ...value, jobs: [{ id: "dataset-item:photos:one", status: "completed" }, { id: "dataset-item:photos:two", status: "completed" }] });
   await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
 });
 
@@ -199,6 +197,7 @@ it("keeps selected RefMods without sending dataset item IDs to the asset-backed 
   expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === "/api/v1/video/ref-mods/compose")).toBe(false);
   await vi.waitFor(() => expect(generate().disabled).toBe(false));
   await click(generate());
-  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
-  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ sourceAssetId: "source-one", refModIds });
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ sourceAssetId: "dataset-item:photos:one", refModIds });
+  expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ sourceAssetId: "dataset-item:photos:two", refModIds });
 });
