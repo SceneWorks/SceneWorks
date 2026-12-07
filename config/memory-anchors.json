@@ -1716,7 +1716,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-11684b48bf42c7321ae1",
+      "id": "flux2_klein_9b:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-70de37dd6d42a1ea53e8",
       "modelQuantId": "flux2_klein_9b:candle:bf16",
       "modelId": "flux2_klein_9b",
       "modelFamily": "flux2-klein",
@@ -1744,11 +1744,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-bf16-candle-evidence.json",
-        "sha256": "472624a06e2a884c58ea9843a7be074d0baffeec2e4e1391e731d3de8d511e67",
-        "recordId": "imc-11684b48bf42c7321ae1",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-evidence.json",
+        "sha256": "588df2dfe1046f1ac4ff750a33c9f374c509b9bab1166753c2c38a4ac6fde9b6",
+        "recordId": "imc-70de37dd6d42a1ea53e8",
         "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
-        "loaderClosureDigest": "7e06e22ef9ea7ba32ffb717cc5128872177ac6105b64f8a8f0eee197efbde55d"
+        "loaderClosureDigest": "e225a81ee8a2697944442e38e1557a3bcc1e59b6107c1da99e3a351ea400b71f"
       },
       "geometry": {
         "width": 1024,
@@ -1757,16 +1757,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24726470656,
-        "denoise": 48013246464,
-        "decode": 57207160832
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24726470656,
-        "denoise": 48013246464,
-        "decode": 57207160832
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
-      "overallAllocatorEnvelopeBytes": 57207160832,
+      "overallAllocatorEnvelopeBytes": 51731496960,
       "componentBytes": {
         "conditioning": 16104294170,
         "transformer": 18160161510,
@@ -2148,7 +2148,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b_kv:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-d0f4f5d27d14f0ffbffc",
+      "id": "flux2_klein_9b_kv:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-80cf0c08488c031b2328",
       "modelQuantId": "flux2_klein_9b_kv:candle:bf16",
       "modelId": "flux2_klein_9b_kv",
       "modelFamily": "flux2-klein",
@@ -2176,11 +2176,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-kv-bf16-candle-evidence.json",
-        "sha256": "b0154a60b2e6a749c8ab91d2a350b01bf6c7e8a1fce850fcc06f6a9ed9a5276a",
-        "recordId": "imc-d0f4f5d27d14f0ffbffc",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-evidence.json",
+        "sha256": "1d4ab84c770352f8cbf41c94f4d45762ef5161a8f2b7c4cc273d64d45576f5eb",
+        "recordId": "imc-80cf0c08488c031b2328",
         "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
-        "loaderClosureDigest": "a0a7abc22eddf0a4189389e3417461c145398187a219dd37dde15d2e792dff65"
+        "loaderClosureDigest": "87f9c181a9b965c15ebe8f57b875dfb96e560fb49cd2a197ef707a79c69a3f9e"
       },
       "geometry": {
         "width": 1024,
@@ -2189,16 +2189,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24725422080,
-        "denoise": 48012197888,
-        "decode": 57206112256
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24725422080,
-        "denoise": 48012197888,
-        "decode": 57206112256
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
-      "overallAllocatorEnvelopeBytes": 57206112256,
+      "overallAllocatorEnvelopeBytes": 51731496960,
       "componentBytes": {
         "conditioning": 16104294170,
         "transformer": 18160161510,
@@ -2580,7 +2580,7 @@
       }
     },
     {
-      "id": "flux_dev:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-87f517952e8742223c16",
+      "id": "flux_dev:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-8e41851c2f2eb558948b",
       "modelQuantId": "flux_dev:candle:bf16",
       "modelId": "flux_dev",
       "modelFamily": "flux",
@@ -2608,11 +2608,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux-dev-bf16-candle-evidence.json",
-        "sha256": "3241d5fb670b9bcf72fa0a15207dc8e8be5bc10b3ddfba8f76a3d5bd31418c0f",
-        "recordId": "imc-87f517952e8742223c16",
+        "path": "docs/calibration/sw-f398/flux-dev-bf16-candle-evidence.json",
+        "sha256": "494991a5a9c68e7631e798a9f76e1599b59aeacf5f14e1e03aed829862b49626",
+        "recordId": "imc-8e41851c2f2eb558948b",
         "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
-        "loaderClosureDigest": "a1fea0f76ceef1c1f354462ca7491e32ef15baa20dd2d49db643405285b353ad"
+        "loaderClosureDigest": "ea927189495946a7b5ed1103281e8b09adfa6a02241d9c9940116dfcb9ece5b7"
       },
       "geometry": {
         "width": 1024,
@@ -2621,16 +2621,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10606346240,
-        "denoise": 28155314176,
-        "decode": 35405168640
+        "conditioning": 10658775040,
+        "denoise": 25391267840,
+        "decode": 32907460608
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10606346240,
-        "denoise": 28155314176,
-        "decode": 35405168640
+        "conditioning": 10658775040,
+        "denoise": 25391267840,
+        "decode": 32907460608
       },
-      "overallAllocatorEnvelopeBytes": 35405168640,
+      "overallAllocatorEnvelopeBytes": 32907460608,
       "componentBytes": {
         "conditioning": 11416734204,
         "transformer": 22161895809,
@@ -3003,7 +3003,7 @@
       }
     },
     {
-      "id": "flux_schnell:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-a8923dd83eccb18d8fc4",
+      "id": "flux_schnell:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-3b9818e38f58f972d00c",
       "modelQuantId": "flux_schnell:candle:bf16",
       "modelId": "flux_schnell",
       "modelFamily": "flux",
@@ -3031,11 +3031,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux-schnell-bf16-candle-evidence.json",
-        "sha256": "d549bc35c14cbd1785db9e3c47077b24d135ca6cc87f4fe7e544f2b96b45b546",
-        "recordId": "imc-a8923dd83eccb18d8fc4",
+        "path": "docs/calibration/sw-f398/flux-schnell-bf16-candle-evidence.json",
+        "sha256": "3dc688e50926609a546c512b1bfa814b7608ce0e997ff6fbdd7f182fbefe9db4",
+        "recordId": "imc-3b9818e38f58f972d00c",
         "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
-        "loaderClosureDigest": "6ec1516e2324d822b07ee23e9d6b1fbd4f9b72b9312f84343da3d10693983959"
+        "loaderClosureDigest": "99cbce9b7e6791ba58d1dc32df60e43db469e17bbe8cbfb9bf4b28816ebf9c99"
       },
       "geometry": {
         "width": 1024,
@@ -3044,16 +3044,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10438574080,
-        "denoise": 27819769856,
-        "decode": 35338059776
+        "conditioning": 10491002880,
+        "denoise": 25391267840,
+        "decode": 33041678336
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10438574080,
-        "denoise": 27819769856,
-        "decode": 35338059776
+        "conditioning": 10491002880,
+        "denoise": 25391267840,
+        "decode": 33041678336
       },
-      "overallAllocatorEnvelopeBytes": 35338059776,
+      "overallAllocatorEnvelopeBytes": 33041678336,
       "componentBytes": {
         "conditioning": 11409771286,
         "transformer": 22148379556,
@@ -4680,7 +4680,7 @@
       }
     },
     {
-      "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-8a22fa05fc612e4ab577",
+      "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-e2216427d9fb892374c8",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
       "modelFamily": "iris",
@@ -4708,11 +4708,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-25690/iris-3b-bf16-candle-evidence.json",
-        "sha256": "9d7fe5acff9a375df4ea1fa42df99e6f965aae0642bacc4c597cf715f8c5c72d",
-        "recordId": "imc-8a22fa05fc612e4ab577",
+        "path": "docs/calibration/sw-f398/iris-3b-bf16-candle-evidence.json",
+        "sha256": "25dd157bff973be25d18360a53f866ab4f870b1e25cb80a8b1632d98e75241a4",
+        "recordId": "imc-e2216427d9fb892374c8",
         "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
-        "loaderClosureDigest": "7d053cb4b3967609c5aae6af8b3335467047dc7109b78899417ac67ff3be47a3"
+        "loaderClosureDigest": "f66668c05091b9357e1da444b13ee15b279b93382def45768bf855d0587a0d93"
       },
       "geometry": {
         "width": 1024,
@@ -4721,16 +4721,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 8837398528,
-        "denoise": 12360613888,
-        "decode": 12360613888
+        "conditioning": 8821669888,
+        "denoise": 9226420224,
+        "decode": 2851078144
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 8837398528,
-        "denoise": 12360613888,
-        "decode": 12360613888
+        "conditioning": 8821669888,
+        "denoise": 9226420224,
+        "decode": 2851078144
       },
-      "overallAllocatorEnvelopeBytes": 12360613888,
+      "overallAllocatorEnvelopeBytes": 9226420224,
       "componentBytes": {
         "conditioning": 8882829131,
         "transformer": 11950114087,
@@ -5014,7 +5014,7 @@
       }
     },
     {
-      "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
+      "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
       "modelQuantId": "krea_2_raw:candle:bf16",
       "modelId": "krea_2_raw",
       "modelFamily": "krea_2",
@@ -5042,11 +5042,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/krea-2-raw-bf16-candle-evidence.json",
-        "sha256": "34c864f010f905baa82fc027a8e089716ec3a1d4cc0a6f0a36276e4faf2cf924",
-        "recordId": "imc-53a4bb4226f6d5cf35ff",
+        "path": "docs/calibration/sw-f398/krea-2-raw-bf16-candle-evidence.json",
+        "sha256": "b8e1df1e8906026b9d5a3124dbcec1a0d3dbc4a26750244e1f56722a96caef89",
+        "recordId": "imc-7c0998f90220cce660ac",
         "calibrationFingerprint": "krea-2-raw-bf16-cuda-staged-residency-v1",
-        "loaderClosureDigest": "edf9dbc5a89f09d769d0ed81c1a5af9bc4fb728948586992a715189eb0a605ce"
+        "loaderClosureDigest": "62a9be7d5305d68d5468c4624f239a84a945cfef7a626242177b9c73e19dfa87"
       },
       "geometry": {
         "width": 768,
@@ -5055,16 +5055,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 8693743616,
-        "denoise": 28526510080,
-        "decode": 34633416704
+        "conditioning": 8679063552,
+        "denoise": 27270316032,
+        "decode": 33779875840
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 8693743616,
-        "denoise": 28526510080,
-        "decode": 34633416704
+        "conditioning": 8679063552,
+        "denoise": 27270316032,
+        "decode": 33779875840
       },
-      "overallAllocatorEnvelopeBytes": 34633416704,
+      "overallAllocatorEnvelopeBytes": 33779875840,
       "componentBytes": {
         "conditioning": 7457173394,
         "transformer": 28053176103,
@@ -5434,7 +5434,7 @@
       }
     },
     {
-      "id": "krea_2_turbo:candle:bf16:base:base:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-c9323d73137e799fdfc7",
+      "id": "krea_2_turbo:candle:bf16:base:base:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-e95aa24ad70d0e16e994",
       "modelQuantId": "krea_2_turbo:candle:bf16",
       "modelId": "krea_2_turbo",
       "modelFamily": "krea_2",
@@ -5462,11 +5462,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/krea-2-turbo-bf16-candle-evidence.json",
-        "sha256": "b53216e1b2ffd9f6219a0e79fce435c470abf662e3ff1de400e26560cdfb0d7e",
-        "recordId": "imc-c9323d73137e799fdfc7",
+        "path": "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-evidence.json",
+        "sha256": "1a59523ebb1f0d0269626280a67422b67a0ebff6e8605cb67c34542e2ce9c777",
+        "recordId": "imc-e95aa24ad70d0e16e994",
         "calibrationFingerprint": "krea-2-turbo-bf16-cuda-phase-curves-v1",
-        "loaderClosureDigest": "3e5eb1737f71c79e529451971c972d44232bc385782508d1ebcd4200f72c358b"
+        "loaderClosureDigest": "298ad4fe70803d37ca4b3f49f4e959e47d8739d82e18ee2a00b7e72b67cae63c"
       },
       "geometry": {
         "width": 768,
@@ -5475,16 +5475,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 8693743616,
-        "denoise": 28524412928,
-        "decode": 34633416704
+        "conditioning": 8679063552,
+        "denoise": 27270316032,
+        "decode": 33813430272
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 8693743616,
-        "denoise": 28524412928,
-        "decode": 34633416704
+        "conditioning": 8679063552,
+        "denoise": 27270316032,
+        "decode": 33813430272
       },
-      "overallAllocatorEnvelopeBytes": 34633416704,
+      "overallAllocatorEnvelopeBytes": 33813430272,
       "componentBytes": {
         "conditioning": 7457173029,
         "transformer": 28053174729,
@@ -5504,7 +5504,7 @@
       }
     },
     {
-      "id": "krea_2_turbo:candle:q4:base:base:krea-turbo-cuda-phase-curves-v1:imc-7f1a63e5459300aed47c",
+      "id": "krea_2_turbo:candle:q4:base:base:krea-turbo-cuda-phase-curves-v1:imc-df17e5648c50db96f2a7",
       "modelQuantId": "krea_2_turbo:candle:q4",
       "modelId": "krea_2_turbo",
       "modelFamily": "krea_2",
@@ -5532,38 +5532,29 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/generated/krea-candle-five-rung-sc-11045.json",
-        "sha256": "a890d20e0236702535c6701d22ce8db7aa87ed42820490901bdc003c232fc18b",
-        "recordId": "imc-7f1a63e5459300aed47c",
+        "path": "docs/calibration/sw-f398/krea-2-turbo-q4-candle-evidence.json",
+        "sha256": "d38e9e64c06adec7acbd99f8784ac51aa82313ba75152f785413f86834f67714",
+        "recordId": "imc-df17e5648c50db96f2a7",
         "calibrationFingerprint": "krea-turbo-cuda-phase-curves-v1",
-        "loaderClosureDigest": "eb5bcb200901fd8981ad3d05d59e5d4668a441f54e6f51fd8d8fd3e0c659a786",
-        "currencyAttestation": {
-          "measuredRevision": "3cd86ba2165f35db7c4fceecbeb7fbd12bca1c0c",
-          "attestedRevision": "8e2d9671fd28ab1b34aa22c8fc49de221d43b000",
-          "attestedAt": "2026-09-16",
-          "story": "sc-22723, sc-22738, sc-23026, sc-23053, sc-23108, sc-23187, sc-23026 final capture repairs, sc-23207, sc-23234, sc-23402, sc-23584, sc-23648",
-          "class": "witnessed-unchanged",
-          "why": "3cd86ba2..c6d6a4db DOES touch the Krea loader path (candle-gen-krea loader.rs / pipeline.rs / transformer/mod.rs / control*.rs, candle-gen quant/mod.rs + quant/adapt.rs, candle-gen-boogu, candle-gen-qwen-image and candle-gen-pid files the closure reaches), so the diff alone cannot classify this anchor. It is attested on a MEASURED witness instead: the E6 falsification fixture re-measured krea_2_turbo q4 at a5f643ae (22 first-parent merges after 3cd86ba2) on the same GPU and the cold staged control reproduces the packaged anchor per phase. The remaining a5f643ae..c6d6a4db range is accounting-only: gen-core lib.rs (re-export), memory_strategy.rs (contract types), weightsmeta.rs (walker hidden-cache skip) and candle-gen quant/sidecar.rs (CACHE_DIR constant re-homed, same value). Extended to 8a65db2a (sc-22723 feature pin, inference PRs #946-#958): c6d6a4db..8a65db2a touches four files of this closure and none is a load or device path - gen-core encoder_contract.rs (packed-marker struct kept whole, a stale-marker allowance only mlx-gen-flux2 calls, the hf_cache_discovery_roots authorization helper, tests), gen-core lib.rs (its re-export), gen-core wan_i2v_memory.rs (Wan-only identity tokens) and candle-gen-krea lib.rs (the per-(route, proven tier) identity table and weights-free surfaces; the q4 turbo identity this anchor is keyed to is unchanged, and the new provable-tier read consults the marker the loader already validated). loader.rs, pipeline.rs, transformer/, control*.rs, candle-gen quant/ and every device path are untouched. Extended to 563c44e1 (sc-22738, the epic final pin = inference main, merge of feature PR #960 over main 1cd0e393): 8a65db2a..563c44e1 changes nine inference files and exactly two are in this closure, gen-core encoder_contract.rs and lib.rs. Both are a REMOVAL, not a change of behaviour: inference PR #961 (sync of main into the feature branch) drops the sc-22727 stale-packed-marker tolerance that sc-22760 made unnecessary - the two entry points `source_for_load_with_stale_packed_marker` / `validate_source_for_discovery_with_stale_packed_marker`, the `RequiredWithStalePackedMarker` policy arm and its `stale_packed_marker()` reader, the `declared_quant` rewrite in `validate_source_with_policy` that was the identity for every other policy, `PackedQuantization` back to crate-private, and the allowance test; lib.rs drops the matching re-export. The only production caller of the removed surface was mlx-gen-flux2 (the FLUX.2 Klein turnkey inventory), which this closure does not reach; `source_for_load`, `validate_source_for_discovery`, `requires_config` for `Required` and every shard/header/quantization-evidence check this model executes are byte-for-byte the same code path before and after. The remaining seven files (mlx-gen-flux2 artifact_inventory.rs / loader.rs / memory_strategy.rs / model.rs, its two test files, release/real-weight-models.toml) are outside this closure. No load or device path this anchor reaches changed. Extended to 3b922bac (sc-22738, inference main = the merge of PR #962 over 563c44e1, its first parent): 563c44e1..3b922bac changes fourteen inference files, all under crates/media/mlx-gen/mlx-gen-krea and crates/media/mlx-gen/mlx-gen-krea-realtime (the harness-authorized calibration_fault hooks at every phase exit of the MLX krea base and realtime generators, their memory_strategy.rs helpers and tests), and the intersection with this closure's closureFiles is EMPTY - this is the CANDLE krea closure (candle-gen-krea and candle-gen), which never links mlx-gen-krea or mlx-gen-krea-realtime. The closure digest is byte-identical across the range (config/anchor-loader-closures.json records the same digest for this model at 563c44e1 and 3b922bac; only krea_2_raw:mlx and krea_2_turbo:mlx moved), so this is the trivial extension the bump script's remediation names: nothing this anchor loads or executes changed, and no file is added to filesChangedSinceMeasurement. Extended to e16c6a55 (sc-22738 fourth terminal pin, 2026-09-07; inference main = the merge of PR #965 fix/sc-22738-wan-rehost-tolerance over #964 fix/sc-22738-wan-t2v-memory-contract over #963 fix/sc-22738-mlx-progress-boundaries over 3b922bac): 3b922bac..e16c6a55 changes eleven inference files (gen-core residency.rs and wan_i2v_memory.rs; mlx-gen-bernini bernini.rs and its conformance test; mlx-gen-mage model.rs and pipeline.rs; mlx-gen-wan config.rs, i2v_memory_strategy.rs, memory_strategy.rs and model.rs; one mlx-gen-flux real-weight test) and the intersection with this closure's closureFiles is exactly ONE file, crates/contracts/gen-core/src/residency.rs. That diff is instrumentation-only (+195/-8, of which 147 lines are new unit tests): ensure_warm_locked drops its on_progress parameter and no longer emits Loading(TextEncoder)/Loading(Renderer) itself; the two warm (!stage_residency) arms of run_request_scoped and run_staged_request_scoped emit Loading(TextEncoder) before the warm load and Loading(Renderer) AFTER the prompt encode, both gated on the new warm_needs_load; the staged arms, run_two_phase, the components loaded, their order, their devices and the offload policy are byte-identical. This anchor was measured on the STAGED arm (measuredRegime.staged = true: the 3cd86ba2 capture drove candle-gen-krea's run_request_scoped with stage_residency), which the diff does not touch, so neither what it loads nor where the phase boundaries it was cut on fall changed. No file is added to filesChangedSinceMeasurement. EXTENDED to e34d7b46 (sc-22738, fifth terminal pin; inference main = PR #966 fix/sc-22738-sensenova-measurable over e16c6a55): the e16c6a55..e34d7b46 range changes five inference files, all under crates/media/mlx-gen/mlx-gen-sensenova (src/memory_strategy.rs, src/model.rs, src/t2i.rs and the two parity tests), and the intersection with this closure's closureFiles (143 files) is EMPTY - the closure is byte-identical across the range and derives the same currency key at e34d7b46 as at e16c6a55. The trivial extension the doctrine names; no file is added to filesChangedSinceMeasurement and no re-measure was taken. EXTENDED to e11fd9f0 (sc-22738, sixth terminal pin; inference main = PR #967 fix/sc-22738-candle-kolors-ideogram-predicates over e34d7b46, its first parent): the e34d7b46..e11fd9f0 range changes exactly three inference files, all a candle-gen memory_strategy.rs - candle-gen-kolors (dense/non-packed tensors may be F16 as well as BF16, since the shipped rehost's shards are F16 and every dense tensor is read at F32), candle-gen-ideogram (the VAE's rank-0 I32/I64 BatchNorm counter is priced at zero, and the turbo id stops refusing the co-located unconditional_transformer/ its loader never opens) and candle-gen-bernini (contract_for_loaded and validate_loaded_contract publish the calibration identity memory_strategy_contract already computed). The intersection with this closure's closureFiles (143 files) is EMPTY, and stronger than empty: this closure reaches no file of ANY of the three crates (grep over closureFiles for candle-gen-kolors / candle-gen-ideogram / candle-gen-bernini: 0 hits), so the closure is byte-identical across the range and derives the same currency key at e11fd9f0 as at e34d7b46 (config/anchor-loader-closures.json records the same digest for this model at both pins; only bernini:candle, bernini_image:candle, ideogram_4:candle, ideogram_4_turbo:candle and kolors:candle moved). The trivial extension the doctrine names; no file is added to filesChangedSinceMeasurement and no re-measure was taken. sc-23026 pin extension (e11fd9f0fd26..81fda3bd5a9d): reviewed the changed inference files (crates/media/candle-gen/candle-gen-flux2/src/lib.rs, crates/media/candle-gen/candle-gen-ltx/src/lib.rs, crates/media/candle-gen/candle-gen-ltx/src/memory_strategy.rs, crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs). None intersects this model/backend's old or new closureFiles, and its derived loader digest is unchanged. The existing witness and accounting classification therefore extend without another measurement. sc-23053 pin extension (81fda3bd5a9d..8fb95eb05cee): the changed inference files have an EMPTY intersection with this Candle model loader closure. The shared MLX native read-completion repair is not linked into this Candle path. Its first-party loader digest is unchanged; the existing classification extends without a new measurement. sc-23108 pin extension (8fb95eb05cee..e3de348f4dde): reviewed all five changed files, exclusively MiniMax-H3 MLX AdaLN evaluation and its tests. Their intersection with this model/backend loader closure is EMPTY; its closureFiles and derived digest are byte-identical across the range. The existing classification extends without a new measurement. Extended to 8b43c354 (inference PR #972, sc-23187): e3de348f..8b43c354 changes only the MLX SDXL tokenizer, three MLX Flux2 files, and a diagnostic document. The intersection with this Candle loader closure is empty and its derived digest is byte-identical; no load or device path reachable by this anchor changed. Extended to 290fa1f3 (inference PRs #973 and #974): The two intersecting Qwen files were reviewed: edit.rs changes only the private Lightning snapshot-path predicate and its test; memory_strategy.rs separately declares the existing nonzero Qwen Edit adapter bytes as a typed component, with zero-overlay formulas unchanged. Krea uses the Qwen VAE and preview helpers, not either Qwen Edit admission or its provider contract. Those VAE/preview files and every Krea load/device path are unchanged. The new MLX Flux2 fix is outside this Candle closure; the existing witness extends without another measurement. Extended from 290fa1f3 to fff98b05 (merged inference PRs #974/#975, sc-23207/sc-23234): the additional files are the two SenseNova calibration-identity implementations and their diagnostic document. Their intersection with the old and new inventories of this Candle loader closure is EMPTY and the derived digest is unchanged. The Qwen classification above is preserved; no new measurement is claimed. fff98b05..e497db468 (this pin, sc-23402 / epic 23401) intersects this closure in exactly two files - crates/contracts/gen-core/src/generator.rs and crates/contracts/gen-core/src/lib.rs - and in nothing else: the rest of the range is the StarVector contracts/llm crates and the MiniMax-H3 media crates, none of which this closure reaches. Both intersecting files are accounting-only, classified individually in filesChangedSinceMeasurement: one new `Option<u32>` request field defaulting to None with a range validator and a resolver, plus the re-exports and tests. Nothing on this closure reads the field, so no load, device, allocation or residency behaviour can have moved. e497db468..8e2d9671f (this pin, the epic-23401 main sync) leaves the release lineage: the app's previous main pin ebc97be15 sits on inference release/next and does not contain the epic's inference work, while 8e2d9671f is inference main and contains BOTH e497db468 and the forward-ports of the sc-23584 and sc-23648 fixes ebc97be15 carried. The range changes 66 files and intersects this closure in only the files classified individually in filesChangedSinceMeasurement; the rest is the StarVector contracts/llm crates (sc-22261), the other providers' memory_strategy.rs files, mlx-gen asset_facts.rs and CI/release scripts, none of which this closure reaches. Every intersecting file is accounting-only: a new fact-TYPE module, its re-exports, a `phase_facts: None` initializer per provider, and an optional `stage_residency: Option<bool>` selection parameter that is None on every existing construction and whose every new branch is guarded on Some. No load, device, allocation or residency behaviour can have moved.",
-          "witness": "docs/calibration/sc-22657/candle-five-rung-falsification-sc-22667.json krea_2_turbo q4 coldStagedControl at a5f643ae against the packaged anchor: conditioning 3.694 GB vs 3.828 (-3.5%, under), denoise 15.099 vs 15.103 (-0.02%), decode 22.349 vs 22.352 (-0.01%). The batch's resident rung (12.73 GB conditioning) also brackets the contract's 11.73 GB component total, as the E6 test asserts. No re-measure for c6d6a4db..8a65db2a: that segment carries no load or device path change (files listed), so the classification stands on the diff, as the doctrine allows. The fff98b05..e497db468 leg needs no re-measure either: its ONLY intersection with this closure is gen-core generator.rs + lib.rs, both request-contract surface (a new inert Option<u32> field, its range validator, its resolver, re-exports and tests) with no load or device path change, so the classification stands on the diff, as the doctrine allows. The e497db468..8e2d9671f leg needs no re-measure either: its whole intersection with this closure is gen-core contract surface (a new fact-type module, its re-exports, an Option<bool> selection parameter inert at its Default None, an Option<MemoryPhaseFacts> field this provider passes None for) plus one-line `phase_facts: None` initializers in the provider crates, with no load or device path change, so the classification stands on the diff, as the doctrine allows."
-        }
+        "loaderClosureDigest": "298ad4fe70803d37ca4b3f49f4e959e47d8739d82e18ee2a00b7e72b67cae63c"
       },
       "geometry": {
-        "width": 1024,
-        "height": 1024,
+        "width": 768,
+        "height": 768,
         "frames": 1,
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 3828350976,
-        "denoise": 15102640128,
-        "decode": 22352494592
+        "conditioning": 3813670912,
+        "denoise": 10795089920,
+        "decode": 16935550976
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 3828350976,
-        "denoise": 15102640128,
-        "decode": 22352494592
+        "conditioning": 3813670912,
+        "denoise": 10795089920,
+        "decode": 16935550976
       },
-      "overallAllocatorEnvelopeBytes": 22352494592,
+      "overallAllocatorEnvelopeBytes": 16935550976,
       "componentBytes": {
         "conditioning": 2799101709,
         "transformer": 10529954050,
@@ -7053,7 +7044,7 @@
       }
     },
     {
-      "id": "minimax_h3_image:candle:bf16:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-98a5935a8cf92c69fd05",
+      "id": "minimax_h3_image:candle:bf16:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-12ab0ab21550238c38d1",
       "modelQuantId": "minimax_h3_image:candle:bf16",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -7081,11 +7072,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-evidence.json",
-        "sha256": "e4af93ee06cb0fc6bc1eb7f3abfc81379dda54ae6c8630a915e2d6c9591c1b4b",
-        "recordId": "imc-98a5935a8cf92c69fd05",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-evidence.json",
+        "sha256": "5644e51c5ccdfd336389761f1302d932bb04df37929d88f7255564d03332cdb0",
+        "recordId": "imc-12ab0ab21550238c38d1",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -7094,16 +7085,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 67080552448,
-        "denoise": 43591401472,
-        "decode": 2599419904
+        "conditioning": 67063775232,
+        "denoise": 43745542144,
+        "decode": 2440036352
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 67080552448,
-        "denoise": 43591401472,
-        "decode": 2599419904
+        "conditioning": 67063775232,
+        "denoise": 43745542144,
+        "decode": 2440036352
       },
-      "overallAllocatorEnvelopeBytes": 67080552448,
+      "overallAllocatorEnvelopeBytes": 67063775232,
       "componentBytes": {
         "conditioning": 66726510529,
         "transformer": 66301884924,
@@ -7124,7 +7115,7 @@
       }
     },
     {
-      "id": "minimax_h3_image:candle:q4:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-dbc52c47956bb3134827",
+      "id": "minimax_h3_image:candle:q4:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-65ce2ca07a8fe68dae75",
       "modelQuantId": "minimax_h3_image:candle:q4",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -7152,11 +7143,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-evidence.json",
-        "sha256": "c33fb8db33f41a9f46066725834fd36685b3d94ff58152cc0b9c175df429e574",
-        "recordId": "imc-dbc52c47956bb3134827",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q4-candle-evidence.json",
+        "sha256": "dcd00865c969df47350ada95405dcd1dc20ef6a97c9031582cb9b05f20220ddf",
+        "recordId": "imc-65ce2ca07a8fe68dae75",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -7165,16 +7156,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 40109080576,
-        "denoise": 21184380928,
-        "decode": 2630877184
+        "conditioning": 40119566336,
+        "denoise": 20827865088,
+        "decode": 2607808512
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 40109080576,
-        "denoise": 21184380928,
-        "decode": 2630877184
+        "conditioning": 40119566336,
+        "denoise": 20827865088,
+        "decode": 2607808512
       },
-      "overallAllocatorEnvelopeBytes": 40109080576,
+      "overallAllocatorEnvelopeBytes": 40119566336,
       "componentBytes": {
         "conditioning": 20597623690,
         "transformer": 18789037468,
@@ -7195,7 +7186,7 @@
       }
     },
     {
-      "id": "minimax_h3_image:candle:q8:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-67e75c771b4bdd82aeb6",
+      "id": "minimax_h3_image:candle:q8:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-f8326dd5d6887a9f3c53",
       "modelQuantId": "minimax_h3_image:candle:q8",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -7223,11 +7214,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-evidence.json",
-        "sha256": "2e796db883ccf617971afeba7c074bd0f10d0194b5a2f7f37d4feac018f74803",
-        "recordId": "imc-67e75c771b4bdd82aeb6",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q8-candle-evidence.json",
+        "sha256": "030f88b30e5b547febf941de43def7cf80b6fdb73bd1969e5c931faba11c1e55",
+        "recordId": "imc-f8326dd5d6887a9f3c53",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -7236,16 +7227,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 74735157248,
-        "denoise": 31415336960,
-        "decode": 2594177024
+        "conditioning": 74747740160,
+        "denoise": 31464620032,
+        "decode": 2607808512
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 74735157248,
-        "denoise": 31415336960,
-        "decode": 2594177024
+        "conditioning": 74747740160,
+        "denoise": 31464620032,
+        "decode": 2607808512
       },
-      "overallAllocatorEnvelopeBytes": 74735157248,
+      "overallAllocatorEnvelopeBytes": 74747740160,
       "componentBytes": {
         "conditioning": 33723542738,
         "transformer": 35310991850,
@@ -7482,7 +7473,7 @@
       "stagedResidencyUnconditional": true
     },
     {
-      "id": "qwen_image:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-42edaceeb6d5f29dc2ce",
+      "id": "qwen_image:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-610d97db76b2ccf55586",
       "modelQuantId": "qwen_image:candle:bf16",
       "modelId": "qwen_image",
       "modelFamily": "qwen-image",
@@ -7510,11 +7501,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/qwen-image-bf16-candle-evidence.json",
-        "sha256": "aaf7f71c7b90a97af94101f9f793aef74266d365198cde4b7ac0916d49313a09",
-        "recordId": "imc-42edaceeb6d5f29dc2ce",
+        "path": "docs/calibration/sw-f398/qwen-image-bf16-candle-evidence.json",
+        "sha256": "3e86a494c2a836c8d58cda62698863f7903bb48c67a1eecfebabddc76dd965d8",
+        "recordId": "imc-610d97db76b2ccf55586",
         "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "5f1135bb07164900859142b2262e76d623dc89310ccbdd277b0d8ea7d8065a84"
+        "loaderClosureDigest": "3945fca7afa6a33928df50efe9707a401bd9ae261c938ae87a33b96bd44483a6"
       },
       "geometry": {
         "width": 1024,
@@ -7523,16 +7514,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 29699866624,
-        "denoise": 45101350912,
-        "decode": 55975084032
+        "conditioning": 29717692416,
+        "denoise": 42906681344,
+        "decode": 52939456512
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 29699866624,
-        "denoise": 45101350912,
-        "decode": 55975084032
+        "conditioning": 29717692416,
+        "denoise": 42906681344,
+        "decode": 52939456512
       },
-      "overallAllocatorEnvelopeBytes": 55975084032,
+      "overallAllocatorEnvelopeBytes": 52939456512,
       "componentBytes": {
         "conditioning": 20117286291,
         "transformer": 37360674541,
@@ -8100,7 +8091,7 @@
       }
     },
     {
-      "id": "qwen_image_2_1_turbo:candle:bf16:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-c7d704ad8f171b58e07a",
+      "id": "qwen_image_2_1_turbo:candle:bf16:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-526e7769b05a9ab7b2c2",
       "modelQuantId": "qwen_image_2_1_turbo:candle:bf16",
       "modelId": "qwen_image_2_1_turbo",
       "modelFamily": "qwen-image-2-1",
@@ -8128,11 +8119,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-candle-evidence.json",
-        "sha256": "b6eeb8be364fb541817d20c1cd8b0923adf82dbed41079e027cf9f7931a5ca94",
-        "recordId": "imc-c7d704ad8f171b58e07a",
+        "path": "docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-candle-evidence.json",
+        "sha256": "a7962768949c6cef6a807fde4b82b2d2a10b56d72b5394acf4838438239c120e",
+        "recordId": "imc-526e7769b05a9ab7b2c2",
         "calibrationFingerprint": "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1",
-        "loaderClosureDigest": "1375273fecabd5d5561a2dd8a4bf5bc68d82d2a009d759d39ce2039c4475b098"
+        "loaderClosureDigest": "8e5064f392a7599ccebe01bfcd8e2eefefacf804c2464d1616757c937d6a9622"
       },
       "geometry": {
         "width": 2048,
@@ -8141,16 +8132,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 19260243968,
-        "denoise": 23353884672,
-        "decode": 40233861120
+        "conditioning": 19282264064,
+        "denoise": 19684917248,
+        "decode": 39920336896
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 19260243968,
-        "denoise": 23353884672,
-        "decode": 40233861120
+        "conditioning": 19282264064,
+        "denoise": 19684917248,
+        "decode": 39920336896
       },
-      "overallAllocatorEnvelopeBytes": 40233861120,
+      "overallAllocatorEnvelopeBytes": 39920336896,
       "componentBytes": {
         "conditioning": 11571597845,
         "transformer": 20571729503,
@@ -8526,7 +8517,7 @@
       }
     },
     {
-      "id": "qwen_image_edit_2511:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-5478897bb3fa0e0761d4",
+      "id": "qwen_image_edit_2511:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-b2416fbcb075ee1e31d7",
       "modelQuantId": "qwen_image_edit_2511:candle:bf16",
       "modelId": "qwen_image_edit_2511",
       "modelFamily": "qwen-image",
@@ -8554,11 +8545,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/qwen-image-edit-2511-bf16-candle-evidence.json",
-        "sha256": "2952e7f2cbcafa5af6a4636e89074af26f039eb6c797693f0ab4353fe168f41c",
-        "recordId": "imc-5478897bb3fa0e0761d4",
+        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-evidence.json",
+        "sha256": "f6e70b5c8c40a6e12afd503313e8274d057bc1a4f039f02dae07179bd2c8fd21",
+        "recordId": "imc-b2416fbcb075ee1e31d7",
         "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "e9372e3b358bc392075c21613a99cc46f938e2396b0cdd5417499b24ebc50480"
+        "loaderClosureDigest": "cf8a3e041aa8cebf0a5f97fc7445104292fdd2e247670b573fd7132a12e3f661"
       },
       "geometry": {
         "width": 1024,
@@ -8567,16 +8558,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 32216449024,
-        "denoise": 45170556928,
-        "decode": 56042192896
+        "conditioning": 33276559360,
+        "denoise": 43980423168,
+        "decode": 54046752768
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 32216449024,
-        "denoise": 45170556928,
-        "decode": 56042192896
+        "conditioning": 33276559360,
+        "denoise": 43980423168,
+        "decode": 54046752768
       },
-      "overallAllocatorEnvelopeBytes": 56042192896,
+      "overallAllocatorEnvelopeBytes": 54046752768,
       "componentBytes": {
         "conditioning": 20117286291,
         "transformer": 37360674541,
@@ -8949,7 +8940,7 @@
       }
     },
     {
-      "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+      "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
       "modelQuantId": "realvisxl:candle:bf16",
       "modelId": "realvisxl",
       "modelFamily": "sdxl",
@@ -8977,11 +8968,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/realvisxl-bf16-candle-evidence.json",
-        "sha256": "bfd22dff9fc9b695105f0186e9ac653cfcd233f2b2bf87945e1771df5f4e8b5f",
-        "recordId": "imc-d9140dd24bd6d78372b4",
-        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "2bb264f768f90b84fac735df6954ae879016c11f76cc152f6f26da856ad071d0"
+        "path": "docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json",
+        "sha256": "243341780edab9c8aee48611b0475e0f691e9c9e57760cdf08b78be399fa66e2",
+        "recordId": "imc-f4f88ba5ab85ab59e559",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "3aa885166588d93cab1535f200ed0b380acd95a5c679684fc7cab9190946b2c5"
       },
       "geometry": {
         "width": 1024,
@@ -8990,16 +8981,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8010072064
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8010072064
       },
-      "overallAllocatorEnvelopeBytes": 17923309568,
+      "overallAllocatorEnvelopeBytes": 8010072064,
       "componentBytes": {
         "conditioning": 1596411748,
         "transformer": 5344508896,
@@ -11261,7 +11252,7 @@
       }
     },
     {
-      "id": "sdxl:candle:bf16:base:base:sdxl-candle-sdxl-staged-decode-attention-v1:imc-cda64646109c3a9bae98",
+      "id": "sdxl:candle:bf16:base:base:sdxl-candle-sdxl-staged-decode-attention-v3:imc-8c2eaaa60f6242024439",
       "modelQuantId": "sdxl:candle:bf16",
       "modelId": "sdxl",
       "modelFamily": "sdxl",
@@ -11289,11 +11280,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sdxl-bf16-candle-evidence.json",
-        "sha256": "3895e3a26ddb2e247345c1c916c276d799f595a2be5bbeb89b72bacf37710d96",
-        "recordId": "imc-cda64646109c3a9bae98",
-        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "d255bf5acbd4a403b49f519be008fcdc14f2061a0071f67287dd80dc48b46293"
+        "path": "docs/calibration/sw-f398/sdxl-bf16-candle-evidence.json",
+        "sha256": "51ca5097d97c9629d790931bb760a797d6fafece594c287ad8d3f75ebb314573",
+        "recordId": "imc-8c2eaaa60f6242024439",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
       },
       "geometry": {
         "width": 1024,
@@ -11302,16 +11293,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 6169821184,
-        "denoise": 13184794624,
-        "decode": 17915969536
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8211398656
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6169821184,
-        "denoise": 13184794624,
-        "decode": 17915969536
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8211398656
       },
-      "overallAllocatorEnvelopeBytes": 17915969536,
+      "overallAllocatorEnvelopeBytes": 8211398656,
       "componentBytes": {
         "conditioning": 1557885536,
         "transformer": 5215529840,
@@ -11331,7 +11322,7 @@
       }
     },
     {
-      "id": "sdxl:candle:q4:base:base:sdxl-candle-sdxl-staged-decode-attention-v1:imc-9947eef659d23d6abb9d",
+      "id": "sdxl:candle:q4:base:base:sdxl-candle-sdxl-staged-decode-attention-v3:imc-cae5a402d7c8df988d5f",
       "modelQuantId": "sdxl:candle:q4",
       "modelId": "sdxl",
       "modelFamily": "sdxl",
@@ -11359,11 +11350,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sdxl-q4-candle-evidence.json",
-        "sha256": "dce90d7ae1546fdbd66bfcc37acb56aa7f32a20f3b39948f25b687b02bf1712a",
-        "recordId": "imc-9947eef659d23d6abb9d",
-        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "d255bf5acbd4a403b49f519be008fcdc14f2061a0071f67287dd80dc48b46293"
+        "path": "docs/calibration/sw-f398/sdxl-q4-candle-evidence.json",
+        "sha256": "64da20db2d4d49e938775d6954a3524317ee09fdc77e4eef483eec2dfd7c86ce",
+        "recordId": "imc-cae5a402d7c8df988d5f",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
       },
       "geometry": {
         "width": 768,
@@ -11372,16 +11363,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2848980992,
-        "denoise": 4897898496,
-        "decode": 11675893760
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 6399459328
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2848980992,
-        "denoise": 4897898496,
-        "decode": 11675893760
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 6399459328
       },
-      "overallAllocatorEnvelopeBytes": 11675893760,
+      "overallAllocatorEnvelopeBytes": 6399459328,
       "componentBytes": {
         "conditioning": 583148879,
         "transformer": 1952281029,
@@ -11401,7 +11392,7 @@
       }
     },
     {
-      "id": "sdxl:candle:q8:base:base:sdxl-candle-sdxl-staged-decode-attention-v1:imc-9b702b220ed72ac402e5",
+      "id": "sdxl:candle:q8:base:base:sdxl-candle-sdxl-staged-decode-attention-v3:imc-fe60f5723baa17093e95",
       "modelQuantId": "sdxl:candle:q8",
       "modelId": "sdxl",
       "modelFamily": "sdxl",
@@ -11429,11 +11420,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sdxl-q8-candle-evidence.json",
-        "sha256": "f93a3b24e6c586baf54a04a39eb01dfbdbd4c6cfe73ee48f1b6fc98ab9787790",
-        "recordId": "imc-9b702b220ed72ac402e5",
-        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "d255bf5acbd4a403b49f519be008fcdc14f2061a0071f67287dd80dc48b46293"
+        "path": "docs/calibration/sw-f398/sdxl-q8-candle-evidence.json",
+        "sha256": "d44dc0e403468087205e044f6a7c981578194d8ec9b809f634e440e741b3511f",
+        "recordId": "imc-fe60f5723baa17093e95",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
       },
       "geometry": {
         "width": 1024,
@@ -11442,16 +11433,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4023386112,
-        "denoise": 9964617728,
-        "decode": 14796455936
+        "conditioning": 3880779776,
+        "denoise": 4621074432,
+        "decode": 8110735360
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4023386112,
-        "denoise": 9964617728,
-        "decode": 14796455936
+        "conditioning": 3880779776,
+        "denoise": 4621074432,
+        "decode": 8110735360
       },
-      "overallAllocatorEnvelopeBytes": 14796455936,
+      "overallAllocatorEnvelopeBytes": 8110735360,
       "componentBytes": {
         "conditioning": 922211389,
         "transformer": 3087403347,
@@ -14211,7 +14202,7 @@
       }
     },
     {
-      "id": "z_image:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-0b154783eee307ac1ad8",
+      "id": "z_image:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-77368bd5bc1d2af78b98",
       "modelQuantId": "z_image:candle:bf16",
       "modelId": "z_image",
       "modelFamily": "z-image",
@@ -14239,11 +14230,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-bf16-candle-evidence.json",
-        "sha256": "9350602c4b9895a5bd98666b19308cb28127a5cc1db8b1105958a3c8d059ab52",
-        "recordId": "imc-0b154783eee307ac1ad8",
+        "path": "docs/calibration/sw-f398/z-image-bf16-candle-evidence.json",
+        "sha256": "45d51a9b98ae1c8d88265d8c5f62c933c631f9f62edeef65a54bac1b7c27f603",
+        "recordId": "imc-77368bd5bc1d2af78b98",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "875f85c97ad82545ab4202e4814b1a1c84cad7efbbec2e233ba3165c3f7f5193"
+        "loaderClosureDigest": "1874397a757f06c72829004aca686e9391ae3f381d46086c499348be5ff21ae2"
       },
       "geometry": {
         "width": 1024,
@@ -14252,16 +14243,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 8721006592,
-        "denoise": 16539189248,
-        "decode": 12982419456
+        "conditioning": 8511291392,
+        "denoise": 13680771072,
+        "decode": 13009682432
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 8721006592,
-        "denoise": 16539189248,
-        "decode": 12982419456
+        "conditioning": 8511291392,
+        "denoise": 13680771072,
+        "decode": 13009682432
       },
-      "overallAllocatorEnvelopeBytes": 16539189248,
+      "overallAllocatorEnvelopeBytes": 13680771072,
       "componentBytes": {
         "conditioning": 7947581012,
         "transformer": 12430831840,
@@ -14613,7 +14604,7 @@
       }
     },
     {
-      "id": "z_image_edit:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-dee3a878c25d4157317f",
+      "id": "z_image_edit:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-29e6e3a8c570d2fa5e0c",
       "modelQuantId": "z_image_edit:candle:bf16",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -14641,11 +14632,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-edit-bf16-candle-evidence.json",
-        "sha256": "41c11645e5ab4d06dc994ff9d644699458168416c370856d747a933cd4a1c5ff",
-        "recordId": "imc-dee3a878c25d4157317f",
+        "path": "docs/calibration/sw-f398/z-image-edit-bf16-candle-evidence.json",
+        "sha256": "75fe9beedad169ef3cbf20c320cfceae6f5117d624041cd0b0ad8af61627f5b6",
+        "recordId": "imc-29e6e3a8c570d2fa5e0c",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "662e94f38b19b80fc62f28bf26a5dd5cb4f876cb18563103f4a091fe16c0fdc7"
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
       },
       "geometry": {
         "width": 1024,
@@ -14654,16 +14645,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 510656512,
-        "denoise": 13088325632,
-        "decode": 16538140672
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 13680771072
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 510656512,
-        "denoise": 13088325632,
-        "decode": 16538140672
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 13680771072
       },
-      "overallAllocatorEnvelopeBytes": 16538140672,
+      "overallAllocatorEnvelopeBytes": 13680771072,
       "componentBytes": {
         "conditioning": 7947578672,
         "transformer": 12430828179,
@@ -14683,7 +14674,7 @@
       }
     },
     {
-      "id": "z_image_edit:candle:q4:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-8106384a2874406acfe9",
+      "id": "z_image_edit:candle:q4:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-8f091cd9715d9154d988",
       "modelQuantId": "z_image_edit:candle:q4",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -14711,11 +14702,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-edit-q4-candle-evidence.json",
-        "sha256": "5ec975cfc6e827baa28a996757bc792728a4b52fcd4e389b4e7a2f93c0a44c18",
-        "recordId": "imc-8106384a2874406acfe9",
+        "path": "docs/calibration/sw-f398/z-image-edit-q4-candle-evidence.json",
+        "sha256": "ae3a3847de92b4883e126033291d6a0db47a608305aadda3a4ad160d4f9d6234",
+        "recordId": "imc-8f091cd9715d9154d988",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "662e94f38b19b80fc62f28bf26a5dd5cb4f876cb18563103f4a091fe16c0fdc7"
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
       },
       "geometry": {
         "width": 1024,
@@ -14725,15 +14716,15 @@
       },
       "phaseActivePeakBytes": {
         "conditioning": 512753664,
-        "denoise": 13296992256,
-        "decode": 13420724224
+        "denoise": 12995002368,
+        "decode": 7506755584
       },
       "phaseAllocatorEnvelopeBytes": {
         "conditioning": 512753664,
-        "denoise": 13296992256,
-        "decode": 13420724224
+        "denoise": 12995002368,
+        "decode": 7506755584
       },
-      "overallAllocatorEnvelopeBytes": 13420724224,
+      "overallAllocatorEnvelopeBytes": 12995002368,
       "componentBytes": {
         "conditioning": 2242268530,
         "transformer": 3507137957,
@@ -14753,7 +14744,7 @@
       }
     },
     {
-      "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+      "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
       "modelQuantId": "z_image_edit:candle:q8",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -14781,11 +14772,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-edit-q8-candle-evidence.json",
-        "sha256": "fc1a41db270572c149fb0b2dd6da20d8176ba88d80779e6d399d452d0d4ae8b4",
-        "recordId": "imc-e331f361edcabbd304c0",
+        "path": "docs/calibration/sw-f398/z-image-edit-q8-candle-evidence.json",
+        "sha256": "7732962d66f196d2e6661fa8d7da9b25878c90781a1fb02e930b027a21865ce2",
+        "recordId": "imc-67354d82e318df6bed8c",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "662e94f38b19b80fc62f28bf26a5dd5cb4f876cb18563103f4a091fe16c0fdc7"
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
       },
       "geometry": {
         "width": 1024,
@@ -14795,15 +14786,15 @@
       },
       "phaseActivePeakBytes": {
         "conditioning": 512753664,
-        "denoise": 13296992256,
-        "decode": 14158921728
+        "denoise": 12995002368,
+        "decode": 8748269568
       },
       "phaseAllocatorEnvelopeBytes": {
         "conditioning": 512753664,
-        "denoise": 13296992256,
-        "decode": 14158921728
+        "denoise": 12995002368,
+        "decode": 8748269568
       },
-      "overallAllocatorEnvelopeBytes": 14158921728,
+      "overallAllocatorEnvelopeBytes": 12995002368,
       "componentBytes": {
         "conditioning": 4227024230,
         "transformer": 6611499436,
@@ -15033,7 +15024,7 @@
       }
     },
     {
-      "id": "z_image_turbo:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-3cd69f2fee9e91e83b58",
+      "id": "z_image_turbo:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a7dd33f187caffa17eb3",
       "modelQuantId": "z_image_turbo:candle:bf16",
       "modelId": "z_image_turbo",
       "modelFamily": "z-image",
@@ -15061,11 +15052,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-15859/z-image-turbo-bf16-candle-anchor.json",
-        "sha256": "124f7d4f9988c1626d3e914edfa3faa620115f8775781e2456dc130f6c482e5b",
-        "recordId": "imc-3cd69f2fee9e91e83b58",
+        "path": "docs/calibration/sw-f398/z-image-turbo-bf16-candle-evidence.json",
+        "sha256": "acd27ebc4450f04346a709e87969bc624c1ca3377fe9b792fdb394d3e35499ee",
+        "recordId": "imc-a7dd33f187caffa17eb3",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "d898a646af0d63830df11c8174499d068b4de867f2c5f5c7c4aa0737f3c711fe"
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
       },
       "geometry": {
         "width": 1024,
@@ -15074,16 +15065,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 8727298048,
-        "denoise": 16545480704,
-        "decode": 12988710912
+        "conditioning": 8511291392,
+        "denoise": 13680771072,
+        "decode": 13009682432
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 8727298048,
-        "denoise": 16545480704,
-        "decode": 12988710912
+        "conditioning": 8511291392,
+        "denoise": 13680771072,
+        "decode": 13009682432
       },
-      "overallAllocatorEnvelopeBytes": 16545480704,
+      "overallAllocatorEnvelopeBytes": 13680771072,
       "componentBytes": {
         "conditioning": 7947578672,
         "transformer": 12430828179,
@@ -15100,7 +15091,7 @@
       }
     },
     {
-      "id": "z_image_turbo:candle:q4:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-b8064416c974b5008509",
+      "id": "z_image_turbo:candle:q4:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-467f9d13fdca90eab361",
       "modelQuantId": "z_image_turbo:candle:q4",
       "modelId": "z_image_turbo",
       "modelFamily": "z-image",
@@ -15128,20 +15119,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-15859/z-image-turbo-q4-candle-anchor.json",
-        "sha256": "1732064045f417bb421de01e1379cf15a3322653e21e8515ff751d654b0a35d6",
-        "recordId": "imc-b8064416c974b5008509",
+        "path": "docs/calibration/sw-f398/z-image-turbo-q4-candle-evidence.json",
+        "sha256": "e1c0d592df65fea99c48f8a38ee8946cb9aaf6760ce1f05b2c320f3d9bf3a961",
+        "recordId": "imc-467f9d13fdca90eab361",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "227d039408c425313ed8c7ce8289e2dad3868a9d0a9e118a53c02e3d666aa677",
-        "currencyAttestation": {
-          "measuredRevision": "670dc1f4418859cf241471987a0a050fedc108c5",
-          "attestedRevision": "8e2d9671fd28ab1b34aa22c8fc49de221d43b000",
-          "attestedAt": "2026-09-16",
-          "story": "sc-22723, sc-22738, sc-23026, sc-23053, sc-23108, sc-23187, sc-23026 final capture repairs, sc-23207, sc-23234, sc-23402, sc-23584, sc-23648",
-          "class": "accounting-only",
-          "why": "Every file the z_image_turbo:candle loader closure changed in 670dc1f4..c6d6a4db carries contract ACCOUNTING, not load or device behaviour: candle-gen-z-image/src/memory_strategy.rs grew the per-component asset facts, architecture facts and loaded-path pricing the sc-22657 law reads; candle-gen/src/architecture_facts.rs is a new snapshot-config reader for those facts; gen-core's memory_strategy.rs / weightsmeta.rs / wan_i2v_memory.rs carry the contract types and the tensor-free byte walkers (materialized_* readers; the .candle-device-format-v1 hidden-cache skip) that price the checkpoint without touching the loader; gen-core lib.rs and candle-gen lib.rs are re-export / `pub mod` lines for those; gen-core registry.rs and runtime.rs move a #[cfg(test)] helper and fix a Windows-only test fixture; candle-gen-pid/src/engine.rs names the f32 load dtype and merged-file constants it already used (same values, and PiD is not on the Z-Image path); candle-gen/src/quant/sidecar.rs re-homes the `.candle-device-format-v1` CACHE_DIR literal to gen-core's constant with the same value. No loader, pipeline, weights, kernel, quant or device-format code path changed. Extended to 8a65db2a (sc-22723 feature pin, inference PRs #946-#958): c6d6a4db..8a65db2a touches four files of this closure and none is a load or device path - gen-core encoder_contract.rs (packed-marker struct kept whole with same-value accessors, a stale-marker allowance only mlx-gen-flux2 calls, the hf_cache_discovery_roots authorization helper, tests), gen-core lib.rs (its re-export), gen-core wan_i2v_memory.rs (Wan-only identity tokens) and candle-gen-z-image memory_strategy.rs, whose selected_encoder_discovery_roots now authorizes the HF-cache repository dir as a symlink target for the text-encoder planning-facts readers - a validation gate, not a load: the same bytes reach the same device the same way. pipeline.rs, model.rs, the loader and every device-format path are untouched. Extended to 563c44e1 (sc-22738, the epic final pin = inference main, merge of feature PR #960 over main 1cd0e393): 8a65db2a..563c44e1 changes nine inference files and exactly two are in this closure, gen-core encoder_contract.rs and lib.rs. Both are a REMOVAL, not a change of behaviour: inference PR #961 (sync of main into the feature branch) drops the sc-22727 stale-packed-marker tolerance that sc-22760 made unnecessary - the two entry points `source_for_load_with_stale_packed_marker` / `validate_source_for_discovery_with_stale_packed_marker`, the `RequiredWithStalePackedMarker` policy arm and its `stale_packed_marker()` reader, the `declared_quant` rewrite in `validate_source_with_policy` that was the identity for every other policy, `PackedQuantization` back to crate-private, and the allowance test; lib.rs drops the matching re-export. The only production caller of the removed surface was mlx-gen-flux2 (the FLUX.2 Klein turnkey inventory), which this closure does not reach; `source_for_load`, `validate_source_for_discovery`, `requires_config` for `Required` and every shard/header/quantization-evidence check this model executes are byte-for-byte the same code path before and after. The remaining seven files (mlx-gen-flux2 artifact_inventory.rs / loader.rs / memory_strategy.rs / model.rs, its two test files, release/real-weight-models.toml) are outside this closure. No load or device path this anchor reaches changed. Extended to 3b922bac (sc-22738, inference main = the merge of PR #962 over 563c44e1, its first parent): 563c44e1..3b922bac changes fourteen inference files, all under crates/media/mlx-gen/mlx-gen-krea and crates/media/mlx-gen/mlx-gen-krea-realtime (the harness-authorized calibration_fault hooks at every phase exit of the MLX krea base and realtime generators, their memory_strategy.rs helpers and tests), and the intersection with this closure's closureFiles is EMPTY - the Z-Image candle closure (candle-gen-z-image) never links either krea crate. The closure digest is byte-identical across the range (config/anchor-loader-closures.json records the same digest for this model at 563c44e1 and 3b922bac; only krea_2_raw:mlx and krea_2_turbo:mlx moved), so this is the trivial extension the bump script's remediation names: nothing this anchor loads or executes changed, and no file is added to filesChangedSinceMeasurement. Extended to e16c6a55 (sc-22738 fourth terminal pin, 2026-09-07; inference main = the merge of PR #965 fix/sc-22738-wan-rehost-tolerance over #964 fix/sc-22738-wan-t2v-memory-contract over #963 fix/sc-22738-mlx-progress-boundaries over 3b922bac): 3b922bac..e16c6a55 changes eleven inference files (gen-core residency.rs and wan_i2v_memory.rs; mlx-gen-bernini bernini.rs and its conformance test; mlx-gen-mage model.rs and pipeline.rs; mlx-gen-wan config.rs, i2v_memory_strategy.rs, memory_strategy.rs and model.rs; one mlx-gen-flux real-weight test) and the intersection with this closure's closureFiles is exactly ONE file, crates/contracts/gen-core/src/residency.rs. That diff is instrumentation-only (+195/-8, of which 147 lines are new unit tests): ensure_warm_locked drops its on_progress parameter and no longer emits Loading(TextEncoder)/Loading(Renderer) itself; the two warm (!stage_residency) arms of run_request_scoped and run_staged_request_scoped emit Loading(TextEncoder) before the warm load and Loading(Renderer) AFTER the prompt encode, both gated on the new warm_needs_load; the staged arms, run_two_phase, the components loaded, their order, their devices and the offload policy are byte-identical. candle-gen-z-image links gen-core but never drives gen_core::residency::Residency (the crate has no run_request_scoped, run_staged_request_scoped or run_two_phase call); residency.rs is in this closure only as a gen-core module and is unreached by the Z-Image Candle load and render path. No file is added to filesChangedSinceMeasurement. EXTENDED to e34d7b46 (sc-22738, fifth terminal pin; inference main = PR #966 fix/sc-22738-sensenova-measurable over e16c6a55): the e16c6a55..e34d7b46 range changes five inference files, all under crates/media/mlx-gen/mlx-gen-sensenova (src/memory_strategy.rs, src/model.rs, src/t2i.rs and the two parity tests), and the intersection with this closure's closureFiles (109 files) is EMPTY - the closure is byte-identical across the range and derives the same currency key at e34d7b46 as at e16c6a55. The trivial extension the doctrine names; no file is added to filesChangedSinceMeasurement and no re-measure was taken. EXTENDED to e11fd9f0 (sc-22738, sixth terminal pin; inference main = PR #967 fix/sc-22738-candle-kolors-ideogram-predicates over e34d7b46, its first parent): the e34d7b46..e11fd9f0 range changes exactly three inference files, all a candle-gen memory_strategy.rs - candle-gen-kolors (dense/non-packed tensors may be F16 as well as BF16, since the shipped rehost's shards are F16 and every dense tensor is read at F32), candle-gen-ideogram (the VAE's rank-0 I32/I64 BatchNorm counter is priced at zero, and the turbo id stops refusing the co-located unconditional_transformer/ its loader never opens) and candle-gen-bernini (contract_for_loaded and validate_loaded_contract publish the calibration identity memory_strategy_contract already computed). The intersection with this closure's closureFiles (109 files) is EMPTY, and stronger than empty: this closure reaches no file of ANY of the three crates (grep over closureFiles for candle-gen-kolors / candle-gen-ideogram / candle-gen-bernini: 0 hits), so the closure is byte-identical across the range and derives the same currency key at e11fd9f0 as at e34d7b46 (config/anchor-loader-closures.json records the same digest for this model at both pins; only bernini:candle, bernini_image:candle, ideogram_4:candle, ideogram_4_turbo:candle and kolors:candle moved). The trivial extension the doctrine names; no file is added to filesChangedSinceMeasurement and no re-measure was taken. sc-23026 pin extension (e11fd9f0fd26..81fda3bd5a9d): reviewed the changed inference files (crates/media/candle-gen/candle-gen-flux2/src/lib.rs, crates/media/candle-gen/candle-gen-ltx/src/lib.rs, crates/media/candle-gen/candle-gen-ltx/src/memory_strategy.rs, crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs). None intersects this model/backend's old or new closureFiles, and its derived loader digest is unchanged. The existing witness and accounting classification therefore extend without another measurement. sc-23053 pin extension (81fda3bd5a9d..8fb95eb05cee): the changed inference files have an EMPTY intersection with this Candle model loader closure. The shared MLX native read-completion repair is not linked into this Candle path. Its first-party loader digest is unchanged; the existing classification extends without a new measurement. sc-23108 pin extension (8fb95eb05cee..e3de348f4dde): reviewed all five changed files, exclusively MiniMax-H3 MLX AdaLN evaluation and its tests. Their intersection with this model/backend loader closure is EMPTY; its closureFiles and derived digest are byte-identical across the range. The existing classification extends without a new measurement. Extended to 8b43c354 (inference PR #972, sc-23187): e3de348f..8b43c354 changes only the MLX SDXL tokenizer, three MLX Flux2 files, and a diagnostic document. The intersection with this Candle loader closure is empty and its derived digest is byte-identical; no load or device path reachable by this anchor changed. Extended to 290fa1f3 (inference PRs #973 and #974): The changed-file intersection with this Candle loader closure is empty. All changes belong to Qwen Edit admission/accounting, MLX Flux2 deferred residency, their tests, and a diagnostic document. The loader closure is byte-identical; the existing classification extends without another measurement. Extended from 290fa1f3 to fff98b05 (merged inference PRs #974/#975, sc-23207/sc-23234): the additional files are the two SenseNova calibration-identity implementations and their diagnostic document. Their intersection with the old and new inventories of this Candle loader closure is EMPTY and the derived digest is unchanged. The Qwen classification above is preserved; no new measurement is claimed. fff98b05..e497db468 (this pin, sc-23402 / epic 23401) intersects this closure in exactly two files - crates/contracts/gen-core/src/generator.rs and crates/contracts/gen-core/src/lib.rs - and in nothing else: the rest of the range is the StarVector contracts/llm crates and the MiniMax-H3 media crates, none of which this closure reaches. Both intersecting files are accounting-only, classified individually in filesChangedSinceMeasurement: one new `Option<u32>` request field defaulting to None with a range validator and a resolver, plus the re-exports and tests. Nothing on this closure reads the field, so no load, device, allocation or residency behaviour can have moved. e497db468..8e2d9671f (this pin, the epic-23401 main sync) leaves the release lineage: the app's previous main pin ebc97be15 sits on inference release/next and does not contain the epic's inference work, while 8e2d9671f is inference main and contains BOTH e497db468 and the forward-ports of the sc-23584 and sc-23648 fixes ebc97be15 carried. The range changes 66 files and intersects this closure in only the files classified individually in filesChangedSinceMeasurement; the rest is the StarVector contracts/llm crates (sc-22261), the other providers' memory_strategy.rs files, mlx-gen asset_facts.rs and CI/release scripts, none of which this closure reaches. Every intersecting file is accounting-only: a new fact-TYPE module, its re-exports, a `phase_facts: None` initializer per provider, and an optional `stage_residency: Option<bool>` selection parameter that is None on every existing construction and whose every new branch is guarded on Some. No load, device, allocation or residency behaviour can have moved.",
-          "witness": "docs/calibration/sc-22657/candle-five-rung-falsification-sc-22667.json: the same tier re-measured at a5f643ae on the same GPU (memory-candle-adapter run_batch, coldStagedControl) lands on the packaged anchor within the lane's recapture spread - denoise +0.07%, decode +0.04%, conditioning -3.5% (the phase's own cold-start jitter, under the anchor). a5f643ae..c6d6a4db then touches only gen-core lib.rs / memory_strategy.rs / weightsmeta.rs, candle-gen quant/sidecar.rs (constant re-home) and candle-gen-z-image memory_strategy.rs. No re-measure for c6d6a4db..8a65db2a: that segment carries no load or device path change (files listed), so the classification stands on the diff, as the doctrine allows. The fff98b05..e497db468 leg needs no re-measure either: its ONLY intersection with this closure is gen-core generator.rs + lib.rs, both request-contract surface (a new inert Option<u32> field, its range validator, its resolver, re-exports and tests) with no load or device path change, so the classification stands on the diff, as the doctrine allows. The e497db468..8e2d9671f leg needs no re-measure either: its whole intersection with this closure is gen-core contract surface (a new fact-type module, its re-exports, an Option<bool> selection parameter inert at its Default None, an Option<MemoryPhaseFacts> field this provider passes None for) plus one-line `phase_facts: None` initializers in the provider crates, with no load or device path change, so the classification stands on the diff, as the doctrine allows."
-        }
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
       },
       "geometry": {
         "width": 1024,
@@ -15150,16 +15132,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 3097493504,
-        "denoise": 8050966528,
-        "decode": 11741954048
+        "conditioning": 3075473408,
+        "denoise": 5392826368,
+        "decode": 7372537856
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 3097493504,
-        "denoise": 8050966528,
-        "decode": 11741954048
+        "conditioning": 3075473408,
+        "denoise": 5392826368,
+        "decode": 7372537856
       },
-      "overallAllocatorEnvelopeBytes": 11741954048,
+      "overallAllocatorEnvelopeBytes": 7372537856,
       "componentBytes": {
         "conditioning": 2242268530,
         "transformer": 3507137957,
@@ -15176,7 +15158,7 @@
       }
     },
     {
-      "id": "z_image_turbo:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-8cda4f70f78dd33f5330",
+      "id": "z_image_turbo:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-bbe672c9a83853efa20d",
       "modelQuantId": "z_image_turbo:candle:q8",
       "modelId": "z_image_turbo",
       "modelFamily": "z-image",
@@ -15204,20 +15186,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-15859/z-image-turbo-q8-candle-anchor.json",
-        "sha256": "1291f34ddfbb84de15327a814121a9f622bbaf342e52c95296e6b5870ae93581",
-        "recordId": "imc-8cda4f70f78dd33f5330",
+        "path": "docs/calibration/sw-f398/z-image-turbo-q8-candle-evidence.json",
+        "sha256": "8ad30181d6aff47bd1fef15fc891ed5399e5a6ccca140079cf2cae42b1da872f",
+        "recordId": "imc-bbe672c9a83853efa20d",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "227d039408c425313ed8c7ce8289e2dad3868a9d0a9e118a53c02e3d666aa677",
-        "currencyAttestation": {
-          "measuredRevision": "670dc1f4418859cf241471987a0a050fedc108c5",
-          "attestedRevision": "8e2d9671fd28ab1b34aa22c8fc49de221d43b000",
-          "attestedAt": "2026-09-16",
-          "story": "sc-22723, sc-22738, sc-23026, sc-23053, sc-23108, sc-23187, sc-23026 final capture repairs, sc-23207, sc-23234, sc-23402, sc-23584, sc-23648",
-          "class": "accounting-only",
-          "why": "Every file the z_image_turbo:candle loader closure changed in 670dc1f4..c6d6a4db carries contract ACCOUNTING, not load or device behaviour: candle-gen-z-image/src/memory_strategy.rs grew the per-component asset facts, architecture facts and loaded-path pricing the sc-22657 law reads; candle-gen/src/architecture_facts.rs is a new snapshot-config reader for those facts; gen-core's memory_strategy.rs / weightsmeta.rs / wan_i2v_memory.rs carry the contract types and the tensor-free byte walkers (materialized_* readers; the .candle-device-format-v1 hidden-cache skip) that price the checkpoint without touching the loader; gen-core lib.rs and candle-gen lib.rs are re-export / `pub mod` lines for those; gen-core registry.rs and runtime.rs move a #[cfg(test)] helper and fix a Windows-only test fixture; candle-gen-pid/src/engine.rs names the f32 load dtype and merged-file constants it already used (same values, and PiD is not on the Z-Image path); candle-gen/src/quant/sidecar.rs re-homes the `.candle-device-format-v1` CACHE_DIR literal to gen-core's constant with the same value. No loader, pipeline, weights, kernel, quant or device-format code path changed. Extended to 8a65db2a (sc-22723 feature pin, inference PRs #946-#958): c6d6a4db..8a65db2a touches four files of this closure and none is a load or device path - gen-core encoder_contract.rs (packed-marker struct kept whole with same-value accessors, a stale-marker allowance only mlx-gen-flux2 calls, the hf_cache_discovery_roots authorization helper, tests), gen-core lib.rs (its re-export), gen-core wan_i2v_memory.rs (Wan-only identity tokens) and candle-gen-z-image memory_strategy.rs, whose selected_encoder_discovery_roots now authorizes the HF-cache repository dir as a symlink target for the text-encoder planning-facts readers - a validation gate, not a load: the same bytes reach the same device the same way. pipeline.rs, model.rs, the loader and every device-format path are untouched. Extended to 563c44e1 (sc-22738, the epic final pin = inference main, merge of feature PR #960 over main 1cd0e393): 8a65db2a..563c44e1 changes nine inference files and exactly two are in this closure, gen-core encoder_contract.rs and lib.rs. Both are a REMOVAL, not a change of behaviour: inference PR #961 (sync of main into the feature branch) drops the sc-22727 stale-packed-marker tolerance that sc-22760 made unnecessary - the two entry points `source_for_load_with_stale_packed_marker` / `validate_source_for_discovery_with_stale_packed_marker`, the `RequiredWithStalePackedMarker` policy arm and its `stale_packed_marker()` reader, the `declared_quant` rewrite in `validate_source_with_policy` that was the identity for every other policy, `PackedQuantization` back to crate-private, and the allowance test; lib.rs drops the matching re-export. The only production caller of the removed surface was mlx-gen-flux2 (the FLUX.2 Klein turnkey inventory), which this closure does not reach; `source_for_load`, `validate_source_for_discovery`, `requires_config` for `Required` and every shard/header/quantization-evidence check this model executes are byte-for-byte the same code path before and after. The remaining seven files (mlx-gen-flux2 artifact_inventory.rs / loader.rs / memory_strategy.rs / model.rs, its two test files, release/real-weight-models.toml) are outside this closure. No load or device path this anchor reaches changed. Extended to 3b922bac (sc-22738, inference main = the merge of PR #962 over 563c44e1, its first parent): 563c44e1..3b922bac changes fourteen inference files, all under crates/media/mlx-gen/mlx-gen-krea and crates/media/mlx-gen/mlx-gen-krea-realtime (the harness-authorized calibration_fault hooks at every phase exit of the MLX krea base and realtime generators, their memory_strategy.rs helpers and tests), and the intersection with this closure's closureFiles is EMPTY - the Z-Image candle closure (candle-gen-z-image) never links either krea crate. The closure digest is byte-identical across the range (config/anchor-loader-closures.json records the same digest for this model at 563c44e1 and 3b922bac; only krea_2_raw:mlx and krea_2_turbo:mlx moved), so this is the trivial extension the bump script's remediation names: nothing this anchor loads or executes changed, and no file is added to filesChangedSinceMeasurement. Extended to e16c6a55 (sc-22738 fourth terminal pin, 2026-09-07; inference main = the merge of PR #965 fix/sc-22738-wan-rehost-tolerance over #964 fix/sc-22738-wan-t2v-memory-contract over #963 fix/sc-22738-mlx-progress-boundaries over 3b922bac): 3b922bac..e16c6a55 changes eleven inference files (gen-core residency.rs and wan_i2v_memory.rs; mlx-gen-bernini bernini.rs and its conformance test; mlx-gen-mage model.rs and pipeline.rs; mlx-gen-wan config.rs, i2v_memory_strategy.rs, memory_strategy.rs and model.rs; one mlx-gen-flux real-weight test) and the intersection with this closure's closureFiles is exactly ONE file, crates/contracts/gen-core/src/residency.rs. That diff is instrumentation-only (+195/-8, of which 147 lines are new unit tests): ensure_warm_locked drops its on_progress parameter and no longer emits Loading(TextEncoder)/Loading(Renderer) itself; the two warm (!stage_residency) arms of run_request_scoped and run_staged_request_scoped emit Loading(TextEncoder) before the warm load and Loading(Renderer) AFTER the prompt encode, both gated on the new warm_needs_load; the staged arms, run_two_phase, the components loaded, their order, their devices and the offload policy are byte-identical. candle-gen-z-image links gen-core but never drives gen_core::residency::Residency (the crate has no run_request_scoped, run_staged_request_scoped or run_two_phase call); residency.rs is in this closure only as a gen-core module and is unreached by the Z-Image Candle load and render path. No file is added to filesChangedSinceMeasurement. EXTENDED to e34d7b46 (sc-22738, fifth terminal pin; inference main = PR #966 fix/sc-22738-sensenova-measurable over e16c6a55): the e16c6a55..e34d7b46 range changes five inference files, all under crates/media/mlx-gen/mlx-gen-sensenova (src/memory_strategy.rs, src/model.rs, src/t2i.rs and the two parity tests), and the intersection with this closure's closureFiles (109 files) is EMPTY - the closure is byte-identical across the range and derives the same currency key at e34d7b46 as at e16c6a55. The trivial extension the doctrine names; no file is added to filesChangedSinceMeasurement and no re-measure was taken. EXTENDED to e11fd9f0 (sc-22738, sixth terminal pin; inference main = PR #967 fix/sc-22738-candle-kolors-ideogram-predicates over e34d7b46, its first parent): the e34d7b46..e11fd9f0 range changes exactly three inference files, all a candle-gen memory_strategy.rs - candle-gen-kolors (dense/non-packed tensors may be F16 as well as BF16, since the shipped rehost's shards are F16 and every dense tensor is read at F32), candle-gen-ideogram (the VAE's rank-0 I32/I64 BatchNorm counter is priced at zero, and the turbo id stops refusing the co-located unconditional_transformer/ its loader never opens) and candle-gen-bernini (contract_for_loaded and validate_loaded_contract publish the calibration identity memory_strategy_contract already computed). The intersection with this closure's closureFiles (109 files) is EMPTY, and stronger than empty: this closure reaches no file of ANY of the three crates (grep over closureFiles for candle-gen-kolors / candle-gen-ideogram / candle-gen-bernini: 0 hits), so the closure is byte-identical across the range and derives the same currency key at e11fd9f0 as at e34d7b46 (config/anchor-loader-closures.json records the same digest for this model at both pins; only bernini:candle, bernini_image:candle, ideogram_4:candle, ideogram_4_turbo:candle and kolors:candle moved). The trivial extension the doctrine names; no file is added to filesChangedSinceMeasurement and no re-measure was taken. sc-23026 pin extension (e11fd9f0fd26..81fda3bd5a9d): reviewed the changed inference files (crates/media/candle-gen/candle-gen-flux2/src/lib.rs, crates/media/candle-gen/candle-gen-ltx/src/lib.rs, crates/media/candle-gen/candle-gen-ltx/src/memory_strategy.rs, crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs). None intersects this model/backend's old or new closureFiles, and its derived loader digest is unchanged. The existing witness and accounting classification therefore extend without another measurement. sc-23053 pin extension (81fda3bd5a9d..8fb95eb05cee): the changed inference files have an EMPTY intersection with this Candle model loader closure. The shared MLX native read-completion repair is not linked into this Candle path. Its first-party loader digest is unchanged; the existing classification extends without a new measurement. sc-23108 pin extension (8fb95eb05cee..e3de348f4dde): reviewed all five changed files, exclusively MiniMax-H3 MLX AdaLN evaluation and its tests. Their intersection with this model/backend loader closure is EMPTY; its closureFiles and derived digest are byte-identical across the range. The existing classification extends without a new measurement. Extended to 8b43c354 (inference PR #972, sc-23187): e3de348f..8b43c354 changes only the MLX SDXL tokenizer, three MLX Flux2 files, and a diagnostic document. The intersection with this Candle loader closure is empty and its derived digest is byte-identical; no load or device path reachable by this anchor changed. Extended to 290fa1f3 (inference PRs #973 and #974): The changed-file intersection with this Candle loader closure is empty. All changes belong to Qwen Edit admission/accounting, MLX Flux2 deferred residency, their tests, and a diagnostic document. The loader closure is byte-identical; the existing classification extends without another measurement. Extended from 290fa1f3 to fff98b05 (merged inference PRs #974/#975, sc-23207/sc-23234): the additional files are the two SenseNova calibration-identity implementations and their diagnostic document. Their intersection with the old and new inventories of this Candle loader closure is EMPTY and the derived digest is unchanged. The Qwen classification above is preserved; no new measurement is claimed. fff98b05..e497db468 (this pin, sc-23402 / epic 23401) intersects this closure in exactly two files - crates/contracts/gen-core/src/generator.rs and crates/contracts/gen-core/src/lib.rs - and in nothing else: the rest of the range is the StarVector contracts/llm crates and the MiniMax-H3 media crates, none of which this closure reaches. Both intersecting files are accounting-only, classified individually in filesChangedSinceMeasurement: one new `Option<u32>` request field defaulting to None with a range validator and a resolver, plus the re-exports and tests. Nothing on this closure reads the field, so no load, device, allocation or residency behaviour can have moved. e497db468..8e2d9671f (this pin, the epic-23401 main sync) leaves the release lineage: the app's previous main pin ebc97be15 sits on inference release/next and does not contain the epic's inference work, while 8e2d9671f is inference main and contains BOTH e497db468 and the forward-ports of the sc-23584 and sc-23648 fixes ebc97be15 carried. The range changes 66 files and intersects this closure in only the files classified individually in filesChangedSinceMeasurement; the rest is the StarVector contracts/llm crates (sc-22261), the other providers' memory_strategy.rs files, mlx-gen asset_facts.rs and CI/release scripts, none of which this closure reaches. Every intersecting file is accounting-only: a new fact-TYPE module, its re-exports, a `phase_facts: None` initializer per provider, and an optional `stage_residency: Option<bool>` selection parameter that is None on every existing construction and whose every new branch is guarded on Some. No load, device, allocation or residency behaviour can have moved.",
-          "witness": "No hardware re-measure of the q8 tier itself; the classification stands on the diff alone, which is the same file set as the q4 anchor's (the closure is per model, not per tier) and carries no load or device path change. The q4 tier's cold-staged re-measure at a5f643ae (docs/calibration/sc-22657/candle-five-rung-falsification-sc-22667.json) witnesses that the shared loader's memory behaviour did not move across the larger half of this range. No re-measure for c6d6a4db..8a65db2a: that segment carries no load or device path change (files listed), so the classification stands on the diff, as the doctrine allows. The fff98b05..e497db468 leg needs no re-measure either: its ONLY intersection with this closure is gen-core generator.rs + lib.rs, both request-contract surface (a new inert Option<u32> field, its range validator, its resolver, re-exports and tests) with no load or device path change, so the classification stands on the diff, as the doctrine allows. The e497db468..8e2d9671f leg needs no re-measure either: its whole intersection with this closure is gen-core contract surface (a new fact-type module, its re-exports, an Option<bool> selection parameter inert at its Default None, an Option<MemoryPhaseFacts> field this provider passes None for) plus one-line `phase_facts: None` initializers in the provider crates, with no load or device path change, so the classification stands on the diff, as the doctrine allows."
-        }
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
       },
       "geometry": {
         "width": 1024,
@@ -15226,16 +15199,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 5030019072,
-        "denoise": 11237588992,
-        "decode": 10230956032
+        "conditioning": 4954521600,
+        "denoise": 8781824000,
+        "decode": 9016705024
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 5030019072,
-        "denoise": 11237588992,
-        "decode": 10230956032
+        "conditioning": 4954521600,
+        "denoise": 8781824000,
+        "decode": 9016705024
       },
-      "overallAllocatorEnvelopeBytes": 11237588992,
+      "overallAllocatorEnvelopeBytes": 9016705024,
       "componentBytes": {
         "conditioning": 4227024230,
         "transformer": 6611499436,
@@ -17892,6 +17865,292 @@
       }
     },
     {
+      "id": "regime:flux2_klein_9b:candle:bf16:base:base:resident:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-2a3af729d9650effb2a7",
+      "modelQuantId": "flux2_klein_9b:candle:bf16",
+      "modelId": "flux2_klein_9b",
+      "modelFamily": "flux2-klein",
+      "route": "flux2_klein_9b",
+      "provider": "flux2_klein_9b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-resident-evidence.json",
+        "sha256": "0143b8c80b80e54e8e743ad7778e20c388e36dd2c416aeefa935c97850a2d319",
+        "recordId": "imc-2a3af729d9650effb2a7",
+        "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+        "loaderClosureDigest": "e225a81ee8a2697944442e38e1557a3bcc1e59b6107c1da99e3a351ea400b71f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 62299045888,
+        "denoise": 71392296960,
+        "decode": 75622252544
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 62299045888,
+        "denoise": 71392296960,
+        "decode": 75622252544
+      },
+      "overallAllocatorEnvelopeBytes": 75622252544,
+      "componentBytes": {
+        "conditioning": 16104294170,
+        "transformer": 18160161510,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
+      "modelQuantId": "krea_2_raw:candle:bf16",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-raw-bf16-candle-resident-evidence.json",
+        "sha256": "1a9c00b8f3a3e3bbc9b2de9fbdd3fb4955de33ae30f805dc85d72bb4bc875e4b",
+        "recordId": "imc-596fc324bcdc2c01d6e0",
+        "calibrationFingerprint": "krea-2-raw-bf16-cuda-staged-residency-v1",
+        "loaderClosureDigest": "62a9be7d5305d68d5468c4624f239a84a945cfef7a626242177b9c73e19dfa87"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34954280960,
+        "decode": 41463840768
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34954280960,
+        "decode": 41463840768
+      },
+      "overallAllocatorEnvelopeBytes": 41463840768,
+      "componentBytes": {
+        "conditioning": 7457173394,
+        "transformer": 28053176103,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
+      "modelQuantId": "krea_2_turbo:candle:bf16",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-optimized-evidence.json",
+        "sha256": "348d4b8339286c5750544ecab1b7e31519d65b60b2b6587f0253b64437e43573",
+        "recordId": "imc-7c475c5e78e212771270",
+        "calibrationFingerprint": "krea-2-turbo-bf16-cuda-phase-curves-v1",
+        "loaderClosureDigest": "298ad4fe70803d37ca4b3f49f4e959e47d8739d82e18ee2a00b7e72b67cae63c"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8544845824,
+        "denoise": 8546942976,
+        "decode": 4822401024
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8544845824,
+        "denoise": 8546942976,
+        "decode": 4822401024
+      },
+      "overallAllocatorEnvelopeBytes": 8546942976,
+      "componentBytes": {
+        "conditioning": 7457173029,
+        "transformer": 28053174729,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:krea_2_turbo:candle:bf16:base:base:resident:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7bcff597896214b7ab63",
+      "modelQuantId": "krea_2_turbo:candle:bf16",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-resident-evidence.json",
+        "sha256": "4c39764ba00e51067c2b8ede64d681c4f0915fe6bbfa6de7b2dd13f7f1b8071c",
+        "recordId": "imc-7bcff597896214b7ab63",
+        "calibrationFingerprint": "krea-2-turbo-bf16-cuda-phase-curves-v1",
+        "loaderClosureDigest": "298ad4fe70803d37ca4b3f49f4e959e47d8739d82e18ee2a00b7e72b67cae63c"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34920726528,
+        "decode": 41430286336
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34920726528,
+        "decode": 41430286336
+      },
+      "overallAllocatorEnvelopeBytes": 41430286336,
+      "componentBytes": {
+        "conditioning": 7457173029,
+        "transformer": 28053174729,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_turbo:candle:q4:base:base:optimized:krea-turbo-cuda-phase-curves-v1:imc-06fbd2ff6dcba95f8555",
       "modelQuantId": "krea_2_turbo:candle:q4",
       "modelId": "krea_2_turbo",
@@ -18185,7 +18444,7 @@
       }
     },
     {
-      "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-222d3f0e9b45c3fb5c60",
+      "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ee36de7651c9ca8dd41a",
       "modelQuantId": "minimax_h3_image:candle:bf16",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -18214,11 +18473,11 @@
         "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-optimized-evidence.json",
-        "sha256": "353fe0f434c15fcc0f015660eafe427214f26420489b27be8ab32355b5cc5ce5",
-        "recordId": "imc-222d3f0e9b45c3fb5c60",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-optimized-evidence.json",
+        "sha256": "d886f3905dcf6eb1ea5be5cbaca39570935060ac24c3fe14366ed5b31203fd95",
+        "recordId": "imc-ee36de7651c9ca8dd41a",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -18227,16 +18486,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 3830448128,
-        "denoise": 3895459840,
-        "decode": 2454716416
+        "conditioning": 3916431360,
+        "denoise": 4017094656,
+        "decode": 2440036352
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 3830448128,
-        "denoise": 3895459840,
-        "decode": 2454716416
+        "conditioning": 3916431360,
+        "denoise": 4017094656,
+        "decode": 2440036352
       },
-      "overallAllocatorEnvelopeBytes": 3895459840,
+      "overallAllocatorEnvelopeBytes": 4017094656,
       "componentBytes": {
         "conditioning": 66726510529,
         "transformer": 66301884924,
@@ -18257,7 +18516,79 @@
       }
     },
     {
-      "id": "regime:minimax_h3_image:candle:q4:base:base:lora:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-f01770f2b7b1a5015c5d",
+      "id": "regime:minimax_h3_image:candle:bf16:base:base:resident:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-59f6ad4debb27ee75485",
+      "modelQuantId": "minimax_h3_image:candle:bf16",
+      "modelId": "minimax_h3_image",
+      "modelFamily": "minimax-h3-image",
+      "route": "minimax_h3_image",
+      "provider": "minimax_h3_image",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-resident-evidence.json",
+        "sha256": "73fbf34ddafea428914307cf3dfd5199abeef3c42cb26db276a8b0bbcb0617e7",
+        "recordId": "imc-59f6ad4debb27ee75485",
+        "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 67063775232,
+        "denoise": 43745542144,
+        "decode": 2607808512
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 67063775232,
+        "denoise": 43745542144,
+        "decode": 2607808512
+      },
+      "overallAllocatorEnvelopeBytes": 67063775232,
+      "componentBytes": {
+        "conditioning": 66726510529,
+        "transformer": 66301884924,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "edit_image": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 1,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_image:candle:q4:base:base:lora:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-414cfa2499ffed86cfb2",
       "modelQuantId": "minimax_h3_image:candle:q4",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -18286,11 +18617,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-lora-evidence.json",
-        "sha256": "8919db4348a899d91c87019ef2997f480c817eee859cd9ebf56081eae7e32dc7",
-        "recordId": "imc-f01770f2b7b1a5015c5d",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q4-candle-lora-evidence.json",
+        "sha256": "64dc240e3bc6869d975546e9bd701bfaa7a9145fce8c39d150ef5c6070180543",
+        "recordId": "imc-414cfa2499ffed86cfb2",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -18299,16 +18630,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 40106983424,
-        "denoise": 21081620480,
-        "decode": 2494562304
+        "conditioning": 40119566336,
+        "denoise": 20727201792,
+        "decode": 2607808512
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 40106983424,
-        "denoise": 21081620480,
-        "decode": 2494562304
+        "conditioning": 40119566336,
+        "denoise": 20727201792,
+        "decode": 2607808512
       },
-      "overallAllocatorEnvelopeBytes": 40106983424,
+      "overallAllocatorEnvelopeBytes": 40119566336,
       "componentBytes": {
         "conditioning": 20597623690,
         "transformer": 18789037468,
@@ -18329,7 +18660,7 @@
       }
     },
     {
-      "id": "regime:minimax_h3_image:candle:q4:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-906fac2ff8f32598d837",
+      "id": "regime:minimax_h3_image:candle:q4:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ba1c76dd7bbf9bcb0797",
       "modelQuantId": "minimax_h3_image:candle:q4",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -18358,11 +18689,11 @@
         "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-optimized-evidence.json",
-        "sha256": "8ef6a8604ecd11dcd6cb11b5675431edd900deca195609ec8f68802c600081c0",
-        "recordId": "imc-906fac2ff8f32598d837",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q4-candle-optimized-evidence.json",
+        "sha256": "a0a8eb5ccab89913e67c3cac4f82fb65ee701d6b6d1878917815d546720e427e",
+        "recordId": "imc-ba1c76dd7bbf9bcb0797",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -18371,16 +18702,88 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 3602907136,
-        "denoise": 3429892096,
-        "decode": 2532311040
+        "conditioning": 3645898752,
+        "denoise": 3413114880,
+        "decode": 2473590784
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 3602907136,
-        "denoise": 3429892096,
-        "decode": 2532311040
+        "conditioning": 3645898752,
+        "denoise": 3413114880,
+        "decode": 2473590784
       },
-      "overallAllocatorEnvelopeBytes": 3602907136,
+      "overallAllocatorEnvelopeBytes": 3645898752,
+      "componentBytes": {
+        "conditioning": 20597623690,
+        "transformer": 18789037468,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "edit_image": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 1,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_image:candle:q4:base:base:resident:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-4c9068ef4b2e404c7132",
+      "modelQuantId": "minimax_h3_image:candle:q4",
+      "modelId": "minimax_h3_image",
+      "modelFamily": "minimax-h3-image",
+      "route": "minimax_h3_image",
+      "provider": "minimax_h3_image",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q4-candle-resident-evidence.json",
+        "sha256": "9fa0e409c34bef5f95bd8756caf64ba8e40b0e70692a29cff3b3379839cbe0f4",
+        "recordId": "imc-4c9068ef4b2e404c7132",
+        "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 55353278464,
+        "denoise": 35457597440,
+        "decode": 34450964480
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 55353278464,
+        "denoise": 35457597440,
+        "decode": 34450964480
+      },
+      "overallAllocatorEnvelopeBytes": 55353278464,
       "componentBytes": {
         "conditioning": 20597623690,
         "transformer": 18789037468,
@@ -18453,6 +18856,78 @@
         "decode": 2597322752
       },
       "overallAllocatorEnvelopeBytes": 4038066176,
+      "componentBytes": {
+        "conditioning": 33723542738,
+        "transformer": 35310991850,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "edit_image": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 1,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:minimax_h3_image:candle:q8:base:base:resident:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-9e752890237fec5d5176",
+      "modelQuantId": "minimax_h3_image:candle:q8",
+      "modelId": "minimax_h3_image",
+      "modelFamily": "minimax-h3-image",
+      "route": "minimax_h3_image",
+      "provider": "minimax_h3_image",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q8-candle-resident-evidence.json",
+        "sha256": "1ed5f5419238ba2efc35c34e95f478ff0c4125f4d80349986796cd0226720ddc",
+        "recordId": "imc-9e752890237fec5d5176",
+        "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 100685316096,
+        "denoise": 56663998464,
+        "decode": 55187603456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 100685316096,
+        "denoise": 56663998464,
+        "decode": 55187603456
+      },
+      "overallAllocatorEnvelopeBytes": 100685316096,
       "componentBytes": {
         "conditioning": 33723542738,
         "transformer": 35310991850,
@@ -18766,6 +19241,74 @@
         "activationDtypeWidth": 2
       },
       "stagedResidencyUnconditional": true
+    },
+    {
+      "id": "regime:qwen_image:candle:bf16:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-c2320bfef5d51420e445",
+      "modelQuantId": "qwen_image:candle:bf16",
+      "modelId": "qwen_image",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image",
+      "provider": "qwen_image",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-bf16-candle-resident-evidence.json",
+        "sha256": "43bd2d511af72ca4aa93d2da6da1dafeca9db92203664cf5abd4858ab2afec1f",
+        "recordId": "imc-c2320bfef5d51420e445",
+        "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "3945fca7afa6a33928df50efe9707a401bd9ae261c938ae87a33b96bd44483a6"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 70419218432,
+        "denoise": 70958186496,
+        "decode": 80990961664
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 70419218432,
+        "denoise": 70958186496,
+        "decode": 80990961664
+      },
+      "overallAllocatorEnvelopeBytes": 80990961664,
+      "componentBytes": {
+        "conditioning": 20117286291,
+        "transformer": 37360674541,
+        "decoder": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
     },
     {
       "id": "regime:qwen_image:candle:q4:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-d017b26921a1da9d41b6",
@@ -19111,6 +19654,290 @@
       }
     },
     {
+      "id": "regime:realvisxl:candle:bf16:base:base:resident:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-e1b9ad49e2c1aa1c3173",
+      "modelQuantId": "realvisxl:candle:bf16",
+      "modelId": "realvisxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/realvisxl-bf16-candle-resident-evidence.json",
+        "sha256": "1926cf04e7bb086627b313477987e051b30ccf7c9c2003f7869dbcde7ae550e0",
+        "recordId": "imc-e1b9ad49e2c1aa1c3173",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "3aa885166588d93cab1535f200ed0b380acd95a5c679684fc7cab9190946b2c5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 6162481152,
+        "denoise": 6902775808,
+        "decode": 8110735360
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 6162481152,
+        "denoise": 6902775808,
+        "decode": 8110735360
+      },
+      "overallAllocatorEnvelopeBytes": 8110735360,
+      "componentBytes": {
+        "conditioning": 1596411748,
+        "transformer": 5344508896,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:sdxl:candle:bf16:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-c8ea7f3fc9b0fc761b66",
+      "modelQuantId": "sdxl:candle:bf16",
+      "modelId": "sdxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sdxl-bf16-candle-resident-evidence.json",
+        "sha256": "0b1cf94c018508912ad0cc2ccd6f1fb0e9fb161e65e862d66637007e43822cba",
+        "recordId": "imc-c8ea7f3fc9b0fc761b66",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 6128926720,
+        "denoise": 6869221376,
+        "decode": 8110735360
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 6128926720,
+        "denoise": 6869221376,
+        "decode": 8110735360
+      },
+      "overallAllocatorEnvelopeBytes": 8110735360,
+      "componentBytes": {
+        "conditioning": 1557885536,
+        "transformer": 5215529840,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:sdxl:candle:q4:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-ed157c866b8d8012fbd1",
+      "modelQuantId": "sdxl:candle:q4",
+      "modelId": "sdxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sdxl-q4-candle-resident-evidence.json",
+        "sha256": "35946305c4bfbd3f13d8ae2dde8d061597e7bc55605cf259a5bffff591361b29",
+        "recordId": "imc-ed157c866b8d8012fbd1",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 6399459328
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 6399459328
+      },
+      "overallAllocatorEnvelopeBytes": 6399459328,
+      "componentBytes": {
+        "conditioning": 583148879,
+        "transformer": 1952281029,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:sdxl:candle:q8:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-14586ccd073969f9827c",
+      "modelQuantId": "sdxl:candle:q8",
+      "modelId": "sdxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sdxl-q8-candle-resident-evidence.json",
+        "sha256": "b26a8a4170505e43d6c2a9261d8411ac7e571513f8bcb3af9811c1ae42b2b3aa",
+        "recordId": "imc-14586ccd073969f9827c",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3880779776,
+        "denoise": 4621074432,
+        "decode": 8177844224
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3880779776,
+        "denoise": 4621074432,
+        "decode": 8177844224
+      },
+      "overallAllocatorEnvelopeBytes": 8177844224,
+      "componentBytes": {
+        "conditioning": 922211389,
+        "transformer": 3087403347,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:resident:supra2-img-candle-resident-v1:imc-720c45380d2ce4058aa0",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
@@ -19174,6 +20001,908 @@
         "transformerBlocks": 24,
         "patchSize": 2,
         "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image:candle:bf16:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-ab2ad865911d61831494",
+      "modelQuantId": "z_image:candle:bf16",
+      "modelId": "z_image",
+      "modelFamily": "z-image",
+      "route": "z_image",
+      "provider": "z_image",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-bf16-candle-resident-evidence.json",
+        "sha256": "a27710e5d41d1bf111da1032b2f3a0593225668f61731f867509f56b353766ce",
+        "recordId": "imc-ab2ad865911d61831494",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "1874397a757f06c72829004aca686e9391ae3f381d46086c499348be5ff21ae2"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20993540096,
+        "denoise": 21700280320,
+        "decode": 29216473088
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20993540096,
+        "denoise": 21700280320,
+        "decode": 29216473088
+      },
+      "overallAllocatorEnvelopeBytes": 29216473088,
+      "componentBytes": {
+        "conditioning": 7947581012,
+        "transformer": 12430831840,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-efed9c406488b59bacf9",
+      "modelQuantId": "z_image_edit:candle:bf16",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-bf16-candle-optimized-evidence.json",
+        "sha256": "d66064947f2ae3d3e3dc916326bf507b6af8004b356d5e4b78e547d9726b6890",
+        "recordId": "imc-efed9c406488b59bacf9",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 8513388544
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 8513388544
+      },
+      "overallAllocatorEnvelopeBytes": 12995002368,
+      "componentBytes": {
+        "conditioning": 7947578672,
+        "transformer": 12430828179,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:bf16:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-600af0ab1152ece30e8c",
+      "modelQuantId": "z_image_edit:candle:bf16",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-bf16-candle-resident-evidence.json",
+        "sha256": "fd129a77692d23548e5e482a5afd264ad3b830d715f464e0485e491bb4b305bd",
+        "recordId": "imc-600af0ab1152ece30e8c",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 33511440384,
+        "denoise": 33511440384,
+        "decode": 33511440384
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 33511440384,
+        "denoise": 33511440384,
+        "decode": 33511440384
+      },
+      "overallAllocatorEnvelopeBytes": 33511440384,
+      "componentBytes": {
+        "conditioning": 7947578672,
+        "transformer": 12430828179,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e9a9135ae33d307cfb01",
+      "modelQuantId": "z_image_edit:candle:q4",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-q4-candle-optimized-evidence.json",
+        "sha256": "4104fcab62ef67dee9ccaa0507cc603d57fd2f9cd131183557075e570de42500",
+        "recordId": "imc-e9a9135ae33d307cfb01",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 2943352832
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 2943352832
+      },
+      "overallAllocatorEnvelopeBytes": 12995002368,
+      "componentBytes": {
+        "conditioning": 2242268530,
+        "transformer": 3507137957,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:q4:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-02675c817427b8094070",
+      "modelQuantId": "z_image_edit:candle:q4",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-q4-candle-resident-evidence.json",
+        "sha256": "8a2687833431fabcbfa2f39dbf0dae4291debd1a41cfc97f1d7b84d5ecbc6404",
+        "recordId": "imc-02675c817427b8094070",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19385024512,
+        "denoise": 19385024512,
+        "decode": 19385024512
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19385024512,
+        "denoise": 19385024512,
+        "decode": 19385024512
+      },
+      "overallAllocatorEnvelopeBytes": 19385024512,
+      "componentBytes": {
+        "conditioning": 2242268530,
+        "transformer": 3507137957,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:q8:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-5048f925a118e00249c1",
+      "modelQuantId": "z_image_edit:candle:q8",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-q8-candle-optimized-evidence.json",
+        "sha256": "7fa8ce7e2dfcb2e2918a3168a326f0073cb8a4a73d9f7ccb6e468cbdeebf28ba",
+        "recordId": "imc-5048f925a118e00249c1",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 4889509888
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 4889509888
+      },
+      "overallAllocatorEnvelopeBytes": 12995002368,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:q8:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-9d9503af20f4136fa0df",
+      "modelQuantId": "z_image_edit:candle:q8",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-q8-candle-resident-evidence.json",
+        "sha256": "e111d4dc8a4c089f7d86330e4386075ed0bc815c87663077e3f4355ec25b1af7",
+        "recordId": "imc-9d9503af20f4136fa0df",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 24418189312,
+        "denoise": 24418189312,
+        "decode": 24418189312
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 24418189312,
+        "denoise": 24418189312,
+        "decode": 24418189312
+      },
+      "overallAllocatorEnvelopeBytes": 24418189312,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-8506d568cfc4dcc51975",
+      "modelQuantId": "z_image_turbo:candle:bf16",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-bf16-candle-optimized-evidence.json",
+        "sha256": "274d53c7a6259d68191b1c065970465c939d7574a98cdc67f42af256fe91978a",
+        "recordId": "imc-8506d568cfc4dcc51975",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8511291392,
+        "denoise": 8511291392,
+        "decode": 2171600896
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8511291392,
+        "denoise": 8511291392,
+        "decode": 2171600896
+      },
+      "overallAllocatorEnvelopeBytes": 8511291392,
+      "componentBytes": {
+        "conditioning": 7947578672,
+        "transformer": 12430828179,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:bf16:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-7ca84806641f9dc0210e",
+      "modelQuantId": "z_image_turbo:candle:bf16",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-bf16-candle-resident-evidence.json",
+        "sha256": "aba02a9156e45fb7d543ba53f7f609830f6dcc86d4eb23e9c62cc03c92b95d66",
+        "recordId": "imc-7ca84806641f9dc0210e",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20993540096,
+        "denoise": 21700280320,
+        "decode": 29216473088
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20993540096,
+        "denoise": 21700280320,
+        "decode": 29216473088
+      },
+      "overallAllocatorEnvelopeBytes": 29216473088,
+      "componentBytes": {
+        "conditioning": 7947578672,
+        "transformer": 12430828179,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-ed1192db7a514c638d9c",
+      "modelQuantId": "z_image_turbo:candle:q4",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-q4-candle-optimized-evidence.json",
+        "sha256": "0830229b6eb48a60d9107dc6ba056ed553feeafd70eeb1005c6d395888097435",
+        "recordId": "imc-ed1192db7a514c638d9c",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3075473408,
+        "denoise": 2907701248,
+        "decode": 1198522368
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3075473408,
+        "denoise": 2907701248,
+        "decode": 1198522368
+      },
+      "overallAllocatorEnvelopeBytes": 3075473408,
+      "componentBytes": {
+        "conditioning": 2242268530,
+        "transformer": 3507137957,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:q4:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-72d1739d5707ffb1148e",
+      "modelQuantId": "z_image_turbo:candle:q4",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-q4-candle-resident-evidence.json",
+        "sha256": "6a097aee73d7e0ffc9e1772ba0e4340e47c27f6e0d848219114fd7e8dffd705d",
+        "recordId": "imc-72d1739d5707ffb1148e",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 7236222976,
+        "denoise": 7741636608,
+        "decode": 13177454592
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 7236222976,
+        "denoise": 7741636608,
+        "decode": 13177454592
+      },
+      "overallAllocatorEnvelopeBytes": 13177454592,
+      "componentBytes": {
+        "conditioning": 2242268530,
+        "transformer": 3507137957,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:q8:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-0b6a01daf9b619bedc73",
+      "modelQuantId": "z_image_turbo:candle:q8",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-q8-candle-optimized-evidence.json",
+        "sha256": "50d409586a5fc473077315f7a4b7968a4217346212ecd3c9bf6a36176d107246",
+        "recordId": "imc-0b6a01daf9b619bedc73",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 4954521600,
+        "denoise": 4853858304,
+        "decode": 1768947712
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 4954521600,
+        "denoise": 4853858304,
+        "decode": 1768947712
+      },
+      "overallAllocatorEnvelopeBytes": 4954521600,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:q8:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-01fc3730c7e6e9ca66ab",
+      "modelQuantId": "z_image_turbo:candle:q8",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-q8-candle-resident-evidence.json",
+        "sha256": "46ade50dee1b3aff17852087e4c01405153fc7b4a1b8df1ef4b489b7c36529bb",
+        "recordId": "imc-01fc3730c7e6e9ca66ab",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "eda4553966b5acb4dadcc820e58d4c2dbbff93e3e76b4e2737f4662687fe7d94"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12504268800,
+        "denoise": 12976128000,
+        "decode": 18411945984
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12504268800,
+        "denoise": 12976128000,
+        "decode": 18411945984
+      },
+      "overallAllocatorEnvelopeBytes": 18411945984,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
         "vaeSpatialScale": 8,
         "activationDtypeWidth": 2
       }
