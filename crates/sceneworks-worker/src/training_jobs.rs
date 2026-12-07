@@ -2794,6 +2794,9 @@ fn map_training_config_resolved(
         cache_text_embeddings: resolved.cache_text_embeddings,
         memory_limit_bytes: resolved.memory_limit_bytes,
         memory_limit_fraction: resolved.memory_limit_fraction,
+        block_residency: Default::default(),
+        qlora_quantized_base: false,
+        optimizer_precision: Default::default(),
         control_type: resolved.control_type.clone(),
         sample_prompts: resolved.sample_prompts.clone(),
     })

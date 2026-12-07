@@ -258,6 +258,7 @@ pub fn iris_depth_request(width: u32, height: u32) -> gen_core_iris::depth::Dept
     gen_core_iris::depth::DepthRequest {
         image: reference_image(width, height),
         resolution: gen_core_iris::depth::DepthResolution::Capped(width.max(height)),
+        memory: Default::default(),
         cancel: Default::default(),
     }
 }

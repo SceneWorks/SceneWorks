@@ -266,6 +266,7 @@ where
                 pixels: rgb.into_raw(),
             },
             resolution,
+            memory: Default::default(),
             cancel: task_cancel,
         };
         let output = estimator
