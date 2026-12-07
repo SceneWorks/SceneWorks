@@ -1716,7 +1716,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-11684b48bf42c7321ae1",
+      "id": "flux2_klein_9b:candle:bf16:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-70de37dd6d42a1ea53e8",
       "modelQuantId": "flux2_klein_9b:candle:bf16",
       "modelId": "flux2_klein_9b",
       "modelFamily": "flux2-klein",
@@ -1744,11 +1744,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-bf16-candle-evidence.json",
-        "sha256": "472624a06e2a884c58ea9843a7be074d0baffeec2e4e1391e731d3de8d511e67",
-        "recordId": "imc-11684b48bf42c7321ae1",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-evidence.json",
+        "sha256": "588df2dfe1046f1ac4ff750a33c9f374c509b9bab1166753c2c38a4ac6fde9b6",
+        "recordId": "imc-70de37dd6d42a1ea53e8",
         "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
-        "loaderClosureDigest": "7e06e22ef9ea7ba32ffb717cc5128872177ac6105b64f8a8f0eee197efbde55d"
+        "loaderClosureDigest": "e225a81ee8a2697944442e38e1557a3bcc1e59b6107c1da99e3a351ea400b71f"
       },
       "geometry": {
         "width": 1024,
@@ -1757,16 +1757,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24726470656,
-        "denoise": 48013246464,
-        "decode": 57207160832
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24726470656,
-        "denoise": 48013246464,
-        "decode": 57207160832
+        "conditioning": 24751636480,
+        "denoise": 47837085696,
+        "decode": 51731496960
       },
-      "overallAllocatorEnvelopeBytes": 57207160832,
+      "overallAllocatorEnvelopeBytes": 51731496960,
       "componentBytes": {
         "conditioning": 16104294170,
         "transformer": 18160161510,
