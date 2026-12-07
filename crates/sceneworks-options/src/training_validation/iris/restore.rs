@@ -58,9 +58,9 @@ pub const RESTORE_TRAINING_RESOURCE_MODELS: [(&str, &str); 3] = [
     ("iris_restore_train_critic_trunk", "critic_trunk"),
 ];
 
-/// Every engine restoration option a client may set: the engine's 26 `RestoreOptions` keys minus
+/// Every engine restoration option a client may set: the engine's 28 `RestoreOptions` keys minus
 /// `resume_from` (SceneWorks resolves it from a trusted previous job).
-pub const RESTORE_CLIENT_OPTION_KEYS: [&str; 25] = [
+pub const RESTORE_CLIENT_OPTION_KEYS: [&str; 27] = [
     "loss_l2",
     "loss_lpips",
     "loss_gan",
@@ -86,6 +86,8 @@ pub const RESTORE_CLIENT_OPTION_KEYS: [&str; 25] = [
     "export_dtype",
     "preview_weights",
     "lora_init",
+    "optimizer_offload",
+    "optimizer_precision",
 ];
 
 /// The restoration objective's micro-step fields (whole `2 × gradientAccumulation` steps).
@@ -467,6 +469,8 @@ fn validate_option(key: &str, value: &Value) -> Result<(), TrainingPlanError> {
             one_of(key, value, &["ema", "raw"]).map_err(|e| rename(e, key))
         }
         "export_dtype" => one_of(key, value, &["fp32", "bf16"]).map_err(|e| rename(e, key)),
+        "optimizer_offload" => one_of(key, value, &["none", "cpu"]).map_err(|e| rename(e, key)),
+        "optimizer_precision" => one_of(key, value, &["fp32", "int8"]).map_err(|e| rename(e, key)),
         "num_epochs" => whole(key, value, 1).map(drop).map_err(|e| rename(e, key)),
         "nan_loss_tolerance" | "keep_last_checkpoints" => {
             whole(key, value, 0).map(drop).map_err(|e| rename(e, key))
@@ -573,6 +577,7 @@ pub fn validate_restore_config(config: &TrainingConfig) -> Result<(), TrainingPl
             validate_option(key, value)?;
         }
     }
+    super::validate_iris_optimizer_precision_consistency(config, RESTORE_OPTIONS_KEY, &options)?;
     let full = network_type(config) == "full";
     if full
         && options

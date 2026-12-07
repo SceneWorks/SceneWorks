@@ -2795,11 +2795,29 @@ fn map_training_config_resolved(
         memory_limit_bytes: resolved.memory_limit_bytes,
         memory_limit_fraction: resolved.memory_limit_fraction,
         block_residency: Default::default(),
-        qlora_quantized_base: false,
-        optimizer_precision: Default::default(),
+        qlora_quantized_base: resolved.qlora_quantized_base,
+        optimizer_precision: map_optimizer_precision(&resolved.optimizer_precision)?,
         control_type: resolved.control_type.clone(),
         sample_prompts: resolved.sample_prompts.clone(),
     })
+}
+
+/// Map the validated `optimizerPrecision` string (`"fp32"` default | `"int8"`) onto the engine's
+/// typed [`gen_core::OptimizerPrecision`] (`SW-7436` / `OPT-9`, explicit user opt-in only).
+#[cfg(native_lane)]
+fn map_optimizer_precision(value: &str) -> WorkerResult<gen_core::OptimizerPrecision> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case(sceneworks_core::training::OPTIMIZER_PRECISION_FP32)
+    {
+        Ok(gen_core::OptimizerPrecision::Fp32)
+    } else if trimmed.eq_ignore_ascii_case(sceneworks_core::training::OPTIMIZER_PRECISION_INT8) {
+        Ok(gen_core::OptimizerPrecision::Int8)
+    } else {
+        Err(WorkerError::InvalidPayload(format!(
+            "optimizerPrecision {trimmed:?} is unsupported (use \"fp32\" or \"int8\")."
+        )))
+    }
 }
 
 /// Map the owner's validated square buckets onto the engine ABI.
@@ -3122,6 +3140,9 @@ pub(crate) struct TrainerLoadInputs {
     /// The staged tier's load quant (MiniMax-H3-Image's packed q8/q4 DiT, SW-7103); `None` for
     /// every dense base.
     quantize: Option<gen_core::Quant>,
+    /// Explicit user opt-in QLoRA flag (`SW-7436` / `OPT-9`): allows loading a packed Q4/Q8 frozen
+    /// base on supported large DiT trainers. Always `false` by default and never auto-enabled.
+    allow_quantized_base: bool,
 }
 
 #[cfg(native_lane)]
@@ -3131,6 +3152,15 @@ impl TrainerLoadInputs {
         plan: &TrainingPlan,
         engine_id: &str,
     ) -> WorkerResult<Self> {
+        let allow_quantized_base =
+            sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
+                &plan.config,
+                &plan.target.kernel,
+                &plan.target.base_model,
+            )
+            .map_err(WorkerError::InvalidPayload)?
+            .common
+            .qlora_quantized_base;
         // MiniMax-H3-Image (SW-7103): the base is a tier the catalog rows resolve — the upstream
         // snapshot root for bf16, the re-host's `{tier}/` for q8/q4 — plus MiniMax-H3's text encoder
         // at that tier, staged exactly as a render of the same tier stages them. The plan's
@@ -3150,6 +3180,7 @@ impl TrainerLoadInputs {
                 text_encoder: None,
                 components: spec.components,
                 quantize: spec.quantize,
+                allow_quantized_base: false,
             });
         }
         let weights_dir = resolve_app_managed_model_dir(
@@ -3278,6 +3309,7 @@ impl TrainerLoadInputs {
             text_encoder,
             components,
             quantize: None,
+            allow_quantized_base,
         })
     }
 
@@ -3293,6 +3325,7 @@ impl TrainerLoadInputs {
             weights_dir,
             components,
             quantize: None,
+            allow_quantized_base: false,
         }
     }
 
@@ -3306,7 +3339,8 @@ impl TrainerLoadInputs {
     /// harmless.
     pub(crate) fn load_spec(self, engine_id: &str, train_dtype: &str) -> LoadSpec {
         let load_precision = training_load_precision(engine_id, train_dtype);
-        let mut spec = LoadSpec::new(WeightsSource::Dir(self.weights_dir));
+        let mut spec = LoadSpec::new(WeightsSource::Dir(self.weights_dir))
+            .with_allow_quantized_base(self.allow_quantized_base);
         spec.precision = load_precision;
         spec.quantize = self.quantize;
         // LTX-2.3's bundled Gemma-3 TE (sc-9989); `None` for every other family.
@@ -9239,6 +9273,7 @@ mod tests {
                             WeightsSource::Dir(shared.clone()),
                         )]),
                         quantize: None,
+                        allow_quantized_base: false,
                     };
                     let spec = inputs.load_spec(engine, &request.config.train_dtype);
                     assert!(
@@ -10614,6 +10649,159 @@ mod tests {
         // them trains exactly as before (no previews) rather than erroring.
         assert_eq!(cfg.sample_every, 0);
         assert!(cfg.sample_prompts.is_empty());
+        // SW-7436 (OPT-9 / E11): QLoRA is OFF and optimizer precision is FP32 by default.
+        assert!(!cfg.qlora_quantized_base);
+        assert_eq!(cfg.optimizer_precision, gen_core::OptimizerPrecision::Fp32);
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn sw7436_opt9_qlora_and_optimizer_precision_require_explicit_opt_in_and_thread_to_engine() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let models_dir = dir.path().join("models").join("qwen_image_2_1");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        let settings = test_settings(dir.path());
+        let image = dir.path().join("datasets").join("ds-1").join("x.png");
+
+        // 1. Default (no opt-in): qlora_quantized_base = false, allow_quantized_base = false,
+        //    optimizer_precision = Fp32.
+        let mut default_val = plan_json(
+            dir.path(),
+            "qwen_image_2_1_lora",
+            "qwen_image_2_1",
+            "lora",
+            &[&image.display().to_string()],
+        );
+        default_val["target"]["baseModelPath"] = json!(models_dir.display().to_string());
+        let default_plan = parse(default_val.clone());
+        let default_cfg = engine_training_config(&default_plan).unwrap();
+        assert!(!default_cfg.qlora_quantized_base);
+        assert_eq!(
+            default_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+        let default_spec = TrainerLoadInputs::resolve(&settings, &default_plan, "qwen_image_2_1")
+            .unwrap()
+            .load_spec("qwen_image_2_1", &default_cfg.train_dtype);
+        assert!(!default_spec.allow_quantized_base);
+
+        // 2. Explicit user opt-in: qloraQuantizedBase = true + optimizerPrecision = "int8" ->
+        //    sets TrainingConfig::qlora_quantized_base = true, LoadSpec::allow_quantized_base = true,
+        //    and TrainingConfig::optimizer_precision = OptimizerPrecision::Int8.
+        let mut opt_in_val = default_val.clone();
+        opt_in_val["config"]["advanced"]["qloraQuantizedBase"] = json!(true);
+        opt_in_val["config"]["advanced"]["optimizerPrecision"] = json!("int8");
+        let opt_in_plan = parse(opt_in_val);
+        let opt_in_cfg = engine_training_config(&opt_in_plan).unwrap();
+        assert!(opt_in_cfg.qlora_quantized_base);
+        assert_eq!(
+            opt_in_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Int8
+        );
+        let opt_in_spec = TrainerLoadInputs::resolve(&settings, &opt_in_plan, "qwen_image_2_1")
+            .unwrap()
+            .load_spec("qwen_image_2_1", &opt_in_cfg.train_dtype);
+        assert!(opt_in_spec.allow_quantized_base);
+
+        // 3. Snake-case wire aliases also map identically.
+        let mut snake_val = default_val.clone();
+        snake_val["config"]["advanced"]["qlora_quantized_base"] = json!(true);
+        snake_val["config"]["advanced"]["optimizer_precision"] = json!("int8");
+        let snake_plan = parse(snake_val);
+        let snake_cfg = engine_training_config(&snake_plan).unwrap();
+        assert!(snake_cfg.qlora_quantized_base);
+        assert_eq!(
+            snake_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Int8
+        );
+
+        // 4. Iris-3B nested `iris.optimizer_precision = "int8"` resolves onto
+        //    `TrainingConfig::optimizer_precision = Int8` AND stays consistent with
+        //    `gen_core_iris::train::resolve_optimizer_precision`.
+        let targets = sceneworks_core::training::builtin_training_targets().targets;
+        let find_target = |id: &str| {
+            targets
+                .iter()
+                .find(|t| t.id == id)
+                .unwrap_or_else(|| panic!("missing builtin target {id}"))
+        };
+        let mut iris_val = plan_json(
+            dir.path(),
+            "iris_train",
+            "iris_3b",
+            "full",
+            &[&image.display().to_string()],
+        );
+        iris_val["target"]["targetId"] = json!("iris_3b_generation");
+        let mut iris_defaults = find_target("iris_3b_generation").defaults.clone();
+        iris_defaults
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        iris_defaults.advanced["iris"]["optimizer_precision"] = json!("int8");
+        iris_val["config"] = serde_json::to_value(iris_defaults).unwrap();
+        let iris_plan = parse(iris_val);
+        let iris_cfg = engine_training_config(&iris_plan).unwrap();
+        assert_eq!(
+            iris_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Int8
+        );
+        assert_eq!(
+            gen_core_iris::train::resolve_optimizer_precision(
+                "iris training",
+                iris_cfg.optimizer_precision,
+                iris_cfg.model_options["iris"]["optimizer_precision"].as_str(),
+            )
+            .unwrap(),
+            gen_core::OptimizerPrecision::Int8
+        );
+
+        // 5. CRITICAL E11 INVARIANT: optimized composition NEVER auto-enables
+        //    `qlora_quantized_base` or `optimizer_precision = Int8` for ANY target or lane.
+        for lane in ["candle", "mlx"] {
+            for target_id in [
+                "qwen_image_2_1_lora",
+                "wan_t2v_14b_lora",
+                "sd3_5_large_lora",
+                "krea_2_raw_lora",
+                "z_image_turbo_lora",
+                "flux3_klein_lora",
+                "iris_3b_generation",
+                "iris_3b_depth",
+                "iris_3b_restore",
+            ] {
+                let target = find_target(target_id);
+                let mut val = plan_json(
+                    dir.path(),
+                    &target.kernel,
+                    &target.base_model,
+                    "lora",
+                    &[&image.display().to_string()],
+                );
+                val["target"]["targetId"] = json!(target.id);
+                let mut defaults = target.defaults.clone();
+                if target.id == "iris_3b_generation" {
+                    defaults
+                        .advanced
+                        .insert("networkType".into(), json!("full"));
+                    defaults.advanced["iris"]["repa"] = json!({ "weight": 0.5 });
+                }
+                val["config"] = serde_json::to_value(defaults).unwrap();
+                let plan = parse(val);
+                let mut cfg = engine_training_config(&plan).unwrap();
+                let _ = crate::admission::training::apply_optimized_training_composition(
+                    &mut cfg, &plan, lane,
+                );
+                assert!(
+                    !cfg.qlora_quantized_base,
+                    "E11 violation: {target_id} on {lane} auto-enabled qlora_quantized_base"
+                );
+                assert_eq!(
+                    cfg.optimizer_precision,
+                    gen_core::OptimizerPrecision::Fp32,
+                    "E11 violation: {target_id} on {lane} auto-enabled int8 optimizer"
+                );
+            }
+        }
     }
 
     #[cfg(native_lane)]

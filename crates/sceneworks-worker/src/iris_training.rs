@@ -311,6 +311,18 @@ pub(crate) fn iris_plan_memory_decision(
             reason: "non_iris_training_base_model".to_owned(),
         };
     };
+    if let Some(refusal) =
+        sceneworks_core::training::iris::iris_optimizer_offload_refusal(objective, lane, config)
+    {
+        return crate::admission::AdmissionDecision::Refuse(
+            crate::admission::AdmissionRefusal::invalid_plan(
+                base_model,
+                crate::admission::AdmissionPhase::Plan,
+                domain,
+                refusal,
+            ),
+        );
+    }
     if objective == IrisObjective::Generation {
         let options = match sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
             config,
@@ -522,6 +534,113 @@ where
         ));
     }
     smallest.ok_or_else(|| "no GPU memory reading".to_owned())
+}
+
+/// Apply the engine's numerically equivalent OPT-8 / MMA-6 memory reductions to an Iris-3B
+/// runtime [`gen_core::TrainingConfig`] when admission selects the **optimized composition**
+/// (`SW-7435` / `OPT-8`, `SW-7422` / `E6`).
+///
+/// - **Generation (`iris_3b`)**:
+///   - Enforces `model_options["iris"]["text_conditioning"] = "cached"` (precompute-and-drop
+///     Qwen3-VL text encoder before step 0) on both Candle and MLX, for full and adapter runs.
+///   - When REPA is enabled (`repa.weight > 0`), enforces
+///     `model_options["iris"]["repa_conditioning"] = "cached"` (precompute-and-drop DINOv2
+///     teacher before step 0) on both Candle and MLX, for full and adapter runs.
+///   - For full fine-tune runs (`config.full_finetune`): upgrades `activation_checkpointing` to
+///     `"full"` (clearing any stale `ac_selective_every`), and on **Candle/CUDA discrete VRAM
+///     ONLY** (`lane == "candle"`, NEVER on MLX unified memory!) enforces
+///     `model_options["iris"]["optimizer_offload"] = "cpu"`.
+/// - **Depth (`iris_3b_depth`) & Restoration (`iris_3b_restore`)**:
+///   - Enables `config.gradient_checkpointing = true` on lanes that implement it.
+///   - For full fine-tune runs (`config.full_finetune`) on **Candle/CUDA discrete VRAM ONLY**
+///     (`lane == "candle"`, NEVER on MLX!), enforces `optimizer_offload = "cpu"` in that
+///     objective's options bag (`"iris"` for depth, `"iris_restore"` for restoration).
+///
+/// **E11 invariant**: never enables output-changing OPT-9 controls (`qlora_quantized_base` or
+/// `optimizer_precision = Int8`); those remain strictly explicit user opt-ins.
+pub(crate) fn apply_iris_optimized_composition(
+    config: &mut gen_core::TrainingConfig,
+    objective: sceneworks_core::training::iris::IrisObjective,
+    lane: &str,
+) -> bool {
+    use sceneworks_core::training::iris::{
+        curricula::iris_repa_enabled, iris_gradient_checkpointing_lanes, IrisObjective,
+    };
+    use serde_json::Value;
+
+    match objective {
+        IrisObjective::Generation => {
+            let iris = config
+                .model_options
+                .entry("iris".to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+            let Some(iris_obj) = iris.as_object_mut() else {
+                return false;
+            };
+            let mut changed = false;
+            // OPT-8 Part 1a: precompute-and-drop Qwen3-VL text encoder on both Candle and MLX.
+            if iris_obj.get("text_conditioning").and_then(Value::as_str) != Some("cached") {
+                iris_obj.insert("text_conditioning".to_owned(), Value::from("cached"));
+                changed = true;
+            }
+            // OPT-8 Part 1b: precompute-and-drop DINOv2 REPA teacher when REPA is enabled.
+            if iris_repa_enabled(iris_obj)
+                && iris_obj.get("repa_conditioning").and_then(Value::as_str) != Some("cached")
+            {
+                iris_obj.insert("repa_conditioning".to_owned(), Value::from("cached"));
+                changed = true;
+            }
+            if config.full_finetune {
+                let current_ac = iris_obj
+                    .get("activation_checkpointing")
+                    .and_then(Value::as_str);
+                if matches!(current_ac, None | Some("none" | "selective_layer")) {
+                    iris_obj.insert("activation_checkpointing".to_owned(), Value::from("full"));
+                    iris_obj.remove("ac_selective_every");
+                    changed = true;
+                }
+                // OPT-8 Part 2: CPU-offloaded FP32 AdamW/EMA is Candle/CUDA discrete VRAM ONLY
+                // (never MLX unified memory, where CPU and GPU share one physical pool).
+                if lane == "candle"
+                    && iris_obj.get("optimizer_offload").and_then(Value::as_str) != Some("cpu")
+                {
+                    iris_obj.insert("optimizer_offload".to_owned(), Value::from("cpu"));
+                    changed = true;
+                }
+            }
+            changed
+        }
+        IrisObjective::Depth | IrisObjective::Restoration => {
+            let mut changed = false;
+            if iris_gradient_checkpointing_lanes(objective).contains(&lane)
+                && !config.gradient_checkpointing
+            {
+                config.gradient_checkpointing = true;
+                changed = true;
+            }
+            // OPT-8 Part 2: Candle/CUDA discrete VRAM ONLY for full fine-tune runs.
+            if config.full_finetune && lane == "candle" {
+                let bag = match objective {
+                    IrisObjective::Depth => config
+                        .model_options
+                        .entry("iris".to_owned())
+                        .or_insert_with(|| serde_json::json!({})),
+                    IrisObjective::Restoration => config
+                        .model_options
+                        .entry("iris_restore".to_owned())
+                        .or_insert_with(|| serde_json::json!({})),
+                    IrisObjective::Generation => unreachable!(),
+                };
+                if let Some(bag_obj) = bag.as_object_mut() {
+                    if bag_obj.get("optimizer_offload").and_then(Value::as_str) != Some("cpu") {
+                        bag_obj.insert("optimizer_offload".to_owned(), Value::from("cpu"));
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4103,5 +4222,237 @@ mod job_tests {
             .unwrap();
         assert_eq!(iris_c.get("activation_checkpointing"), Some(&json!("full")));
         assert!(!iris_c.contains_key("ac_selective_every"));
+    }
+
+    /// SW-7435 (OPT-8): Optimized composition enforces `text_conditioning: "cached"` and
+    /// `repa_conditioning: "cached"` (when REPA is enabled) on both Candle and MLX, enforces
+    /// `optimizer_offload: "cpu"` on Candle/CUDA discrete VRAM ONLY for full fine-tune runs
+    /// (NEVER on MLX unified memory), preserves user/default values in resident composition,
+    /// refuses explicit `optimizer_offload: "cpu"` on MLX, and NEVER auto-enables OPT-9 options
+    /// (`qlora_quantized_base` / `optimizer_precision = Int8`, E11).
+    #[test]
+    fn sw7435_opt8_iris_optimized_composition_candle_vs_mlx_and_resident() {
+        use super::{apply_iris_optimized_composition, iris_plan_memory_refusal};
+        use sceneworks_core::training::iris::IrisObjective;
+        use serde_json::json;
+
+        let generation_config = |network: &str, resolution: u32, iris: serde_json::Value| {
+            let mut config = sceneworks_core::training::iris::iris_generation_target().defaults;
+            config.resolution = resolution;
+            config
+                .advanced
+                .insert("networkType".into(), serde_json::json!(network));
+            config.advanced.insert("iris".into(), iris);
+            config
+        };
+
+        let make_iris_cfg =
+            |full_finetune: bool, iris_bag: serde_json::Value| gen_core::TrainingConfig {
+                full_finetune,
+                gradient_checkpointing: false,
+                model_options: json!({ "iris": iris_bag }).as_object().cloned().unwrap(),
+                ..Default::default()
+            };
+
+        // (a) Optimized composition on Candle/CUDA (full fine-tune + REPA enabled):
+        //     sets text_conditioning = "cached", repa_conditioning = "cached",
+        //     activation_checkpointing = "full", and optimizer_offload = "cpu".
+        let mut candle_full_repa = make_iris_cfg(
+            true,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 },
+                "repa_conditioning": "on_the_fly",
+                "activation_checkpointing": "none",
+                "optimizer_offload": "none"
+            }),
+        );
+        assert!(apply_iris_optimized_composition(
+            &mut candle_full_repa,
+            IrisObjective::Generation,
+            "candle"
+        ));
+        let iris_candle = candle_full_repa.model_options["iris"].as_object().unwrap();
+        assert_eq!(iris_candle.get("text_conditioning"), Some(&json!("cached")));
+        assert_eq!(iris_candle.get("repa_conditioning"), Some(&json!("cached")));
+        assert_eq!(
+            iris_candle.get("activation_checkpointing"),
+            Some(&json!("full"))
+        );
+        assert_eq!(iris_candle.get("optimizer_offload"), Some(&json!("cpu")));
+        assert!(!candle_full_repa.gradient_checkpointing);
+        // E11: never auto-enable OPT-9 options.
+        assert!(!candle_full_repa.qlora_quantized_base);
+        assert_eq!(
+            candle_full_repa.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+        assert!(!iris_candle.contains_key("optimizer_precision"));
+
+        // (a2) Candle adapter (LoRA) + REPA: sets text_conditioning = "cached" and
+        //      repa_conditioning = "cached", but does NOT set optimizer_offload = "cpu" or full AC.
+        let mut candle_lora_repa = make_iris_cfg(
+            false,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 }
+            }),
+        );
+        assert!(apply_iris_optimized_composition(
+            &mut candle_lora_repa,
+            IrisObjective::Generation,
+            "candle"
+        ));
+        let iris_lora = candle_lora_repa.model_options["iris"].as_object().unwrap();
+        assert_eq!(iris_lora.get("text_conditioning"), Some(&json!("cached")));
+        assert_eq!(iris_lora.get("repa_conditioning"), Some(&json!("cached")));
+        assert!(
+            iris_lora.get("optimizer_offload").is_none(),
+            "adapter run must not force CPU optimizer offload"
+        );
+        assert!(iris_lora.get("activation_checkpointing").is_none());
+
+        // (a3) Candle depth & restoration full fine-tunes set gradient_checkpointing = true and
+        //      optimizer_offload = "cpu" in their own options bag (no text_conditioning/repa_conditioning).
+        let mut candle_depth = gen_core::TrainingConfig {
+            full_finetune: true,
+            gradient_checkpointing: false,
+            ..Default::default()
+        };
+        assert!(apply_iris_optimized_composition(
+            &mut candle_depth,
+            IrisObjective::Depth,
+            "candle"
+        ));
+        assert!(candle_depth.gradient_checkpointing);
+        let depth_bag = candle_depth.model_options["iris"].as_object().unwrap();
+        assert_eq!(depth_bag.get("optimizer_offload"), Some(&json!("cpu")));
+        assert!(!depth_bag.contains_key("text_conditioning"));
+        assert!(!depth_bag.contains_key("repa_conditioning"));
+
+        let mut candle_restore = gen_core::TrainingConfig {
+            full_finetune: true,
+            gradient_checkpointing: false,
+            ..Default::default()
+        };
+        assert!(apply_iris_optimized_composition(
+            &mut candle_restore,
+            IrisObjective::Restoration,
+            "candle"
+        ));
+        assert!(candle_restore.gradient_checkpointing);
+        let restore_bag = candle_restore.model_options["iris_restore"]
+            .as_object()
+            .unwrap();
+        assert_eq!(restore_bag.get("optimizer_offload"), Some(&json!("cpu")));
+        assert!(!restore_bag.contains_key("text_conditioning"));
+        assert!(!restore_bag.contains_key("repa_conditioning"));
+
+        // (b) Optimized composition on MLX (full fine-tune + REPA enabled):
+        //     sets text_conditioning = "cached", repa_conditioning = "cached",
+        //     activation_checkpointing = "full", and NEVER sets optimizer_offload = "cpu"!
+        let mut mlx_full_repa = make_iris_cfg(
+            true,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 },
+                "repa_conditioning": "on_the_fly",
+                "activation_checkpointing": "none"
+            }),
+        );
+        assert!(apply_iris_optimized_composition(
+            &mut mlx_full_repa,
+            IrisObjective::Generation,
+            "mlx"
+        ));
+        let iris_mlx = mlx_full_repa.model_options["iris"].as_object().unwrap();
+        assert_eq!(iris_mlx.get("text_conditioning"), Some(&json!("cached")));
+        assert_eq!(iris_mlx.get("repa_conditioning"), Some(&json!("cached")));
+        assert_eq!(
+            iris_mlx.get("activation_checkpointing"),
+            Some(&json!("full"))
+        );
+        assert_ne!(
+            iris_mlx.get("optimizer_offload"),
+            Some(&json!("cpu")),
+            "MLX unified memory must NEVER enable optimizer_offload = cpu"
+        );
+        assert!(!mlx_full_repa.qlora_quantized_base);
+        assert_eq!(
+            mlx_full_repa.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+
+        // MLX depth & restoration full fine-tunes NEVER set optimizer_offload = "cpu".
+        for (objective, bag_key) in [
+            (IrisObjective::Depth, "iris"),
+            (IrisObjective::Restoration, "iris_restore"),
+        ] {
+            let mut mlx_task = gen_core::TrainingConfig {
+                full_finetune: true,
+                gradient_checkpointing: false,
+                ..Default::default()
+            };
+            assert!(apply_iris_optimized_composition(
+                &mut mlx_task,
+                objective,
+                "mlx"
+            ));
+            assert!(mlx_task.gradient_checkpointing);
+            let offload = mlx_task
+                .model_options
+                .get(bag_key)
+                .and_then(|v| v.get("optimizer_offload"));
+            assert_ne!(
+                offload,
+                Some(&json!("cpu")),
+                "{objective:?} on MLX must NEVER set optimizer_offload = cpu"
+            );
+        }
+
+        // (c) Resident composition preserves user/default values untouched.
+        let resident_user = generation_config(
+            "full",
+            512,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 },
+                "repa_conditioning": "on_the_fly",
+                "optimizer_offload": "none"
+            }),
+        );
+        let resident_mapped = crate::training_jobs::map_engine_config(&resident_user)
+            .expect("resident user config maps cleanly");
+        let resident_iris = resident_mapped.model_options["iris"].as_object().unwrap();
+        assert_eq!(
+            resident_iris.get("text_conditioning"),
+            Some(&json!("on_the_fly"))
+        );
+        assert_eq!(
+            resident_iris.get("repa_conditioning"),
+            Some(&json!("on_the_fly"))
+        );
+        assert_eq!(resident_iris.get("optimizer_offload"), Some(&json!("none")));
+        assert!(!resident_mapped.qlora_quantized_base);
+        assert_eq!(
+            resident_mapped.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+
+        // (d) Explicit optimizer_offload = "cpu" is refused on MLX unified memory before load
+        //     and accepted on Candle/CUDA.
+        let cpu_offload_cfg = generation_config("full", 512, json!({ "optimizer_offload": "cpu" }));
+        let mlx_refusal =
+            iris_plan_memory_refusal("mlx", "iris_3b", &cpu_offload_cfg, 1, Some(512.0))
+                .expect("MLX must refuse explicit optimizer_offload = cpu");
+        assert!(
+            mlx_refusal.contains("optimizer_offload") && mlx_refusal.contains("MLX"),
+            "{mlx_refusal}"
+        );
+        assert_eq!(
+            iris_plan_memory_refusal("candle", "iris_3b", &cpu_offload_cfg, 1, Some(512.0)),
+            None,
+            "Candle/CUDA must accept explicit optimizer_offload = cpu"
+        );
     }
 }

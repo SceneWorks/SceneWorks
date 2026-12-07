@@ -9217,3 +9217,60 @@ async fn sw7423_dataset_subject_mask_and_upscale_http_submit_persist_memory_warn
         "ample capacity must not warn on DatasetUpscale: {upscale_ok}"
     );
 }
+
+/// SW-7436 (OPT-9): explicit QLoRA opt-in resolves installed packed Q8/Q4 tiers for supported
+/// large DiT trainers while default (non-QLoRA) training base checks still require dense `bf16`.
+#[test]
+fn sw7436_resolve_qlora_packed_base_dir_selects_q8_or_q4_only_on_explicit_opt_in() {
+    let _env = isolate_hf_cache();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path();
+
+    // 1. Split-repo Qwen-Image-2.1 with only packed q4 installed:
+    //    default dense gate reports TrainingTierMissing, while explicit QLoRA resolves q4.
+    let qwen_target = sceneworks_core::training::builtin_training_targets()
+        .targets
+        .into_iter()
+        .find(|t| t.id == "qwen_image_2_1_lora")
+        .expect("qwen_image_2_1_lora target");
+    let qwen_repo = if cfg!(target_os = "macos") {
+        "SceneWorks/qwen-image-2-1-mlx"
+    } else {
+        "SceneWorks/qwen-image-2-1-candle"
+    };
+    let rehost = seed_hf_snapshot(data_dir, qwen_repo, "rev1");
+    let qwen_q4 = rehost.join("q4");
+    std::fs::create_dir_all(qwen_q4.join("transformer")).unwrap();
+    assert_eq!(
+        training_base_model_status(data_dir, &qwen_target),
+        TrainingBaseStatus::TrainingTierMissing,
+        "default (non-QLoRA) Qwen-Image-2.1 check must still require dense bf16"
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &qwen_target, None),
+        Some(qwen_q4.clone())
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &qwen_target, Some("q4")),
+        Some(qwen_q4)
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &qwen_target, Some("q8")),
+        None
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &qwen_target, Some("bf16")),
+        None
+    );
+
+    // 2. Unsupported target (SDXL) never resolves a packed QLoRA base directory.
+    let sdxl_target = sceneworks_core::training::builtin_training_targets()
+        .targets
+        .into_iter()
+        .find(|t| t.id == "sdxl_lora")
+        .expect("sdxl_lora target");
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &sdxl_target, None),
+        None
+    );
+}

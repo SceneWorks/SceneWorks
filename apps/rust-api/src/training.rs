@@ -2630,6 +2630,8 @@ struct ValidatedTrainingSubmission {
     subject_mask_consumer: Option<&'static str>,
     is_control: bool,
     is_base_checkpoint: bool,
+    qlora_quantized_base: bool,
+    qlora_base_tier: Option<String>,
     preset_metadata: Option<TrainingPresetProvenance>,
     output_name: String,
 }
@@ -2733,6 +2735,8 @@ fn validate_training_submission(
     let controls = execution.iris;
     let training_adapter = execution.training_adapter;
     let subject_mask_consumer = execution.subject_mask_consumer;
+    let qlora_quantized_base = execution.common.qlora_quantized_base;
+    let qlora_base_tier = execution.common.qlora_base_tier;
     // ControlNet training (epic 10159) reuses this submit path — same target registry, dataset
     // resolution, plan build, and output/guardrail plumbing — but produces a control branch, not a
     // LoRA. A `ControlBranch` target enqueues the orchestrated `control_training` job (render the
@@ -2797,6 +2801,8 @@ fn validate_training_submission(
         subject_mask_consumer,
         is_control,
         is_base_checkpoint,
+        qlora_quantized_base,
+        qlora_base_tier,
         preset_metadata,
         output_name,
     })
@@ -2825,6 +2831,8 @@ async fn prepare_training_submission(
         subject_mask_consumer,
         is_control,
         is_base_checkpoint,
+        qlora_quantized_base,
+        qlora_base_tier,
         preset_metadata,
         output_name,
     } = validated;
@@ -2869,6 +2877,21 @@ async fn prepare_training_submission(
     // is pre-allocated so the plan can embed its own `jobId`/`sourceJobId`.
     let data_dir = state.settings.data_dir.clone();
     let mut base_model_path = resolve_base_model_path(target, &data_dir);
+    // Explicit user opt-in QLoRA (SW-7436 / OPT-9): when `qloraQuantizedBase = true` on a
+    // supported large DiT trainer, allow selecting an installed packed Q8/Q4 tier directory
+    // instead of requiring the dense `bf16/` tier. Never runs when `qloraQuantizedBase = false`.
+    let qlora_packed_base_dir = if qlora_quantized_base
+        && sceneworks_core::training::supports_qlora_quantized_base(
+            &target.kernel,
+            &target.base_model,
+        ) {
+        resolve_qlora_packed_base_dir(&data_dir, target, qlora_base_tier.as_deref())
+    } else {
+        None
+    };
+    if let Some(ref packed_dir) = qlora_packed_base_dir {
+        base_model_path = packed_dir.display().to_string();
+    }
     // MiniMax-H3-Image (SW-7103) trains over an installed tier, which may be a packed q8/q4
     // directory of the re-host rather than the bf16 snapshot `resolve_base_model_path` names.
     // Freeze the tier the trainer will load (`advanced.baseTier`) and its directory into the plan,
@@ -3029,6 +3052,8 @@ async fn prepare_training_submission(
             ) {
                 return Err(ApiError::bad_request(message));
             }
+        } else if qlora_packed_base_dir.is_some() {
+            // Explicit user opt-in QLoRA resolved a complete packed Q4/Q8 tier on disk (SW-7436).
         } else if let Some(message) = training_base_unavailable_message(
             training_base_model_status(&data_dir, target),
             &target.base_model,
@@ -4277,6 +4302,113 @@ pub(crate) fn quantized_generation_repos(base_model: &str) -> &'static [&'static
         ],
         _ => &[],
     }
+}
+
+/// Resolve an installed packed `q8`/`q4` base directory for an explicitly opted-in QLoRA DiT
+/// training run (`SW-7436` / `OPT-9`).
+///
+/// Only called when the user explicitly set `qloraQuantizedBase = true` on a supported large DiT
+/// trainer (`qwen_image_2_1`, `wan`, `ltx`, `sd3_5`, `krea`, `z_image`, `flux3`). Never called
+/// when `qloraQuantizedBase = false` (the default), preserving exact dense `bf16` resolution and
+/// `TrainingTierMissing` behavior.
+pub(crate) fn resolve_qlora_packed_base_dir(
+    data_dir: &FsPath,
+    target: &TrainingTarget,
+    preferred_tier: Option<&str>,
+) -> Option<PathBuf> {
+    if !sceneworks_core::training::supports_qlora_quantized_base(&target.kernel, &target.base_model)
+    {
+        return None;
+    }
+    if preferred_tier.is_some_and(|tier| tier.eq_ignore_ascii_case("bf16")) {
+        return None;
+    }
+    let candidates: &[&str] = match preferred_tier {
+        Some(tier) if tier.eq_ignore_ascii_case("q8") => &["q8"],
+        Some(tier) if tier.eq_ignore_ascii_case("q4") => &["q4"],
+        None => &["q8", "q4"],
+        Some(_) => return None,
+    };
+
+    // 1. Split-repo quantized models (e.g. Qwen Image 2.1): check the platform-matched quantized
+    //    re-host first, then the sibling re-host.
+    let split_repos = quantized_generation_repos(&target.base_model);
+    if !split_repos.is_empty() {
+        let mut ordered: Vec<&str> = split_repos.to_vec();
+        #[cfg(target_os = "macos")]
+        ordered.sort_by_key(|repo| if repo.ends_with("-mlx") { 0 } else { 1 });
+        #[cfg(not(target_os = "macos"))]
+        ordered.sort_by_key(|repo| if repo.ends_with("-candle") { 0 } else { 1 });
+        for repo in ordered {
+            if let Some(cache_path) = huggingface_repo_cache_path(data_dir, repo) {
+                for snapshot in huggingface_snapshot_dirs(&cache_path) {
+                    for tier in candidates {
+                        let dir = snapshot.join(tier);
+                        if has_backbone_dir(&dir) {
+                            return Some(dir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. macOS Wan MLX turnkeys (`SceneWorks/wan2.2-*-mlx`): check packed `q8/` or `q4/` subdirs.
+    #[cfg(target_os = "macos")]
+    if let Some(snapshot) = macos_wan_turnkey_snapshot(data_dir, &target.base_model) {
+        for tier in candidates {
+            let dir = snapshot.join(tier);
+            if sceneworks_core::mlx_tier_completeness::wan_tier_complete(&dir) {
+                return Some(dir);
+            }
+        }
+    }
+
+    // 3. LTX already resolves packed `q4/` (`dev/q4/` for 2.5) by default; only override if the
+    //    user explicitly asked for `q8` and it is present on disk.
+    if target.kernel == "ltx_mlx_lora" {
+        if preferred_tier.is_some_and(|tier| tier.eq_ignore_ascii_case("q8")) {
+            if let Some(repo) = target.base_model_repo.as_deref() {
+                if let Some(cache_path) = huggingface_repo_cache_path(data_dir, repo) {
+                    for snapshot in huggingface_snapshot_dirs(&cache_path) {
+                        let dir = if target.base_model == "ltx_2_5" {
+                            snapshot.join("dev").join("q8")
+                        } else {
+                            snapshot.join("q8")
+                        };
+                        if dir.join("transformer.safetensors").is_file() {
+                            return Some(dir);
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
+    // 4. Tiered-turnkey re-host repos (`krea_2_raw`, `sd3_5_*`, `z_image_turbo`, Candle `wan_*`):
+    //    check `q8/` or `q4/` tier subdirectories inside the resolved snapshot.
+    if let Some(repo) = target
+        .base_model_repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|repo| !repo.is_empty())
+    {
+        if let Some(cache_path) = huggingface_repo_cache_path(data_dir, repo) {
+            for snapshot in huggingface_snapshot_dirs(&cache_path) {
+                if snapshot_is_tiered_turnkey(&snapshot) {
+                    for tier in candidates {
+                        let dir = snapshot.join(tier);
+                        if bf16_component_tree_present(&dir) {
+                            return Some(dir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Thin boolean wrapper over [`training_base_model_status`]: `true` only when the dense training
