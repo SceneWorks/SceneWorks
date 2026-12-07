@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8e46fa0111250b9f6f6d04fd6b29abc7ad50dee88824390cb7a322d259bea0d1",
+    "sceneWorksRevision": "source-tree:6f695c1d75208e85b8fc0177795af9cc5ec85c91be57c773fd649e0291185ff6",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "dd0c78dc620f13c87a932b175fe8555e7b62a853bc1a2c656132547e6cbfa76a"
+        "sha256": "33f684457d0e8eda1de81bce63444853c92fa46fbc784d3d10888e4250b78035"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "8f9b06fbfc6af0effd7976ec285d052138d46317f0fee0fbd4a7f7c313ae9606"
+        "sha256": "833b528af5b76fb86aec589ab1ed4ad38a496b217e03939570f8c6af4b10f4f3"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -238083,11 +238083,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 8679063552,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#krea_2_turbo:candle:bf16:base:base:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-e95aa24ad70d0e16e994",
+      "optimizedAnchorId": "regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
+      "optimizedPeakBytes": 8546942976,
+      "minimumBytes": 8546942976,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
