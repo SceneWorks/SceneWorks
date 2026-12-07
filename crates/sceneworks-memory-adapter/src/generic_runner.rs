@@ -141,6 +141,15 @@ impl ObservedPhaseMemory {
 
 /// Platform-specific live memory sampling session opened around a capture run.
 pub trait CaptureTelemetrySession {
+    /// Start measuring the model-loading window immediately before `registry.load*`.
+    fn begin_load_window(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Close the model-loading window immediately after `registry.load*`, returning the measured
+    /// load peak in bytes when the backend observes it separately from generation phases.
+    fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
     fn begin_phase_window(&mut self) -> Result<(), String>;
     fn on_progress(&mut self, progress: Progress);
     fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String>;
@@ -262,18 +271,28 @@ pub fn assemble_endpoint_measurement(
         }
     }
 
-    let whole_run_peak = fragment
+    let executed = fragment
+        .as_object_mut()
+        .and_then(|obj| obj.remove("_endpointExecution"));
+    let measured_load_peak = executed
+        .as_ref()
+        .and_then(|v| v.get("loadPeakBytes"))
+        .and_then(Value::as_u64);
+    let observed_overall = fragment
         .pointer("/observedMemory/overall/activeBytes")
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    let whole_run_peak = observed_overall.max(measured_load_peak.unwrap_or(0));
     if whole_run_peak == 0 {
         return Err("endpoint capture observed zero observedMemory.overall.activeBytes".to_owned());
     }
-    let load_peak = fragment
-        .pointer("/observedMemory/conditioning/activeBytes")
-        .and_then(Value::as_u64)
-        .unwrap_or(whole_run_peak)
-        .min(whole_run_peak);
+    let load_peak = measured_load_peak.unwrap_or_else(|| {
+        fragment
+            .pointer("/observedMemory/conditioning/activeBytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(whole_run_peak)
+            .min(whole_run_peak)
+    });
 
     let retained_output = fragment
         .as_object_mut()
@@ -283,10 +302,6 @@ pub fn assemble_endpoint_measurement(
             "endpoint capture requested outputPath but did not retain an output receipt".to_owned(),
         );
     }
-
-    let executed = fragment
-        .as_object_mut()
-        .and_then(|obj| obj.remove("_endpointExecution"));
 
     let offload_policy = executed
         .as_ref()
@@ -796,10 +811,13 @@ fn build_source_capture_receipt(
 }
 
 /// Prepare a validated production single-use reservation input if an invocation permit env var or
-/// explicit resource request flag is active. Fails closed before loading any model weights.
+/// explicit resource request flag is active. Computes the canonical `requestSha256` from the actual
+/// resolved generation inputs (`resourceCase` or resource-anchor `GenerationRequest`) and fails
+/// closed before loading any model weights.
 fn prepare_production_permit(
     backend: &str,
     request: &Value,
+    plan: &ResolvedRoutePlan<'_>,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<Value>, String> {
     let raw_invocation = native_boundary::active_invocation_env(env);
@@ -814,23 +832,35 @@ fn prepare_production_permit(
         }
         return Ok(None);
     };
-    let expected_case_id = request
-        .pointer("/resourceCase/caseId")
-        .and_then(Value::as_str);
-    let expected_kind = if request.get("resourceCase").is_some() {
-        Some("resource_supplemental")
-    } else if request.get("resourceEnvelope") == Some(&Value::Bool(true)) {
-        Some("resource_anchor")
+    let (expected_case_id, expected_kind, computed_digest) = if let Some(bound) =
+        &plan.resource_case
+    {
+        (
+            Some(bound.case_id.as_str()),
+            Some("resource_supplemental"),
+            bound.request_sha256.clone(),
+        )
     } else {
-        None
+        let Some(SynthesizedRequest::Generation(gen_req)) = &plan.request else {
+            return Err(
+                "BLOCKED: native-boundary: single-use resource permits apply to Generator routes only"
+                    .to_owned(),
+            );
+        };
+        let digest = native_boundary::anchor_request_digest(
+            backend,
+            &plan.target.provider,
+            &plan.target.tier,
+            gen_req,
+        )?;
+        (None, Some("resource_anchor"), digest)
     };
-    let expected_digest = request.get("requestSha256").and_then(Value::as_str);
     let input = native_boundary::parse_production_reservation_input(
         &raw,
         backend,
         expected_case_id,
         expected_kind,
-        expected_digest,
+        Some(&computed_digest),
     )?;
     Ok(Some(input))
 }
@@ -914,7 +944,7 @@ pub fn run_registered_route_with_env_keys_and_reserve(
     }
 
     // Validate production permit & raw-log provenance prerequisites BEFORE loading weights.
-    let permit_input = prepare_production_permit(hooks.backend_name(), request, env)?;
+    let permit_input = prepare_production_permit(hooks.backend_name(), request, &plan, env)?;
     let source_capture_plan = prepare_source_capture(request, env)?;
 
     if !plan.artifact.weights_exist() {
@@ -1084,9 +1114,15 @@ fn run_registered_batch_with_env_keys(
         .registry(lane)
         .ok_or_else(|| format!("catalog missing {:?} lane", lane))?;
     let mut telemetry = hooks.open_telemetry_session(&per_rung_requests[0])?;
-    let generator = registry
-        .load(load_id, &batch_load_spec)
-        .map_err(|error| format!("load registered generator {load_id:?}: {error}"))?;
+    telemetry.begin_load_window()?;
+    let generator = match registry.load(load_id, &batch_load_spec) {
+        Ok(generator) => generator,
+        Err(error) => {
+            let _ = telemetry.end_load_window();
+            return Err(format!("load registered generator {load_id:?}: {error}"));
+        }
+    };
+    let load_peak_bytes = telemetry.end_load_window()?;
 
     let mut noop_transport = |_: &Value| -> Result<Value, String> {
         Err("BLOCKED: run_batch does not support single-use resource permits".to_owned())
@@ -1103,6 +1139,8 @@ fn run_registered_batch_with_env_keys(
             per_rung_request,
             rung_plan,
             telemetry.as_mut(),
+            load_peak_bytes,
+            None,
             None,
             None,
             &mut noop_transport,
@@ -1235,11 +1273,31 @@ fn execute_loaded_plan(
         .registry(plan.dispatch.lane())
         .ok_or_else(|| format!("catalog missing {:?} lane", plan.dispatch.lane()))?;
 
+    let needs_load_spec_snapshot = permit_input.is_some()
+        || plan.resource_case.is_some()
+        || request.get("resourceEnvelope") == Some(&Value::Bool(true));
+
     match &plan.dispatch {
         ResolvedDispatch::Generator { route_id, .. } => {
-            let generator = registry
-                .load(route_id, &plan.load_spec)
-                .map_err(|error| format!("load registered generator {route_id:?}: {error}"))?;
+            let actual_load_spec = if needs_load_spec_snapshot {
+                Some(native_boundary::actual_load_spec_observation(
+                    hooks.backend_name(),
+                    &plan.target.provider,
+                    &plan.target.tier,
+                    &plan.load_spec,
+                )?)
+            } else {
+                None
+            };
+            telemetry.begin_load_window()?;
+            let generator = match registry.load(route_id, &plan.load_spec) {
+                Ok(generator) => generator,
+                Err(error) => {
+                    let _ = telemetry.end_load_window();
+                    return Err(format!("load registered generator {route_id:?}: {error}"));
+                }
+            };
+            let load_peak_bytes = telemetry.end_load_window()?;
             execute_loaded_generator(
                 hooks,
                 registry,
@@ -1249,6 +1307,8 @@ fn execute_loaded_plan(
                 request,
                 plan,
                 telemetry,
+                load_peak_bytes,
+                actual_load_spec,
                 source_capture_plan,
                 permit_input,
                 permit_transport,
@@ -1259,13 +1319,27 @@ fn execute_loaded_plan(
             base_route_id,
             ..
         } => {
-            let generator = registry
-                .load(base_route_id, &plan.load_spec)
-                .map_err(|error| {
-                    format!(
+            let actual_load_spec = if needs_load_spec_snapshot {
+                Some(native_boundary::actual_load_spec_observation(
+                    hooks.backend_name(),
+                    &plan.target.provider,
+                    &plan.target.tier,
+                    &plan.load_spec,
+                )?)
+            } else {
+                None
+            };
+            telemetry.begin_load_window()?;
+            let generator = match registry.load(base_route_id, &plan.load_spec) {
+                Ok(generator) => generator,
+                Err(error) => {
+                    let _ = telemetry.end_load_window();
+                    return Err(format!(
                         "load base generator {base_route_id:?} for feature route {route_id:?}: {error}"
-                    )
-                })?;
+                    ));
+                }
+            };
+            let load_peak_bytes = telemetry.end_load_window()?;
             execute_loaded_generator(
                 hooks,
                 registry,
@@ -1275,6 +1349,8 @@ fn execute_loaded_plan(
                 request,
                 plan,
                 telemetry,
+                load_peak_bytes,
+                actual_load_spec,
                 source_capture_plan,
                 permit_input,
                 permit_transport,
@@ -1287,10 +1363,23 @@ fn execute_loaded_plan(
                         .to_owned(),
                 );
             }
-            let transform = registry
-                .load_transform(route_id, &plan.load_spec)
-                .map_err(|error| format!("load registered transform {route_id:?}: {error}"))?;
-            execute_loaded_transform(hooks, transform.as_ref(), request, plan, telemetry)
+            telemetry.begin_load_window()?;
+            let transform = match registry.load_transform(route_id, &plan.load_spec) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let _ = telemetry.end_load_window();
+                    return Err(format!("load registered transform {route_id:?}: {error}"));
+                }
+            };
+            let load_peak_bytes = telemetry.end_load_window()?;
+            execute_loaded_transform(
+                hooks,
+                transform.as_ref(),
+                request,
+                plan,
+                telemetry,
+                load_peak_bytes,
+            )
         }
         ResolvedDispatch::AudioTransform { route_id, .. } => {
             if permit_input.is_some() {
@@ -1299,12 +1388,25 @@ fn execute_loaded_plan(
                         .to_owned(),
                 );
             }
-            let transform = registry
-                .load_audio_transform(route_id, &plan.load_spec)
-                .map_err(|error| {
-                    format!("load registered audio transform {route_id:?}: {error}")
-                })?;
-            execute_loaded_audio_transform(hooks, transform.as_ref(), request, plan, telemetry)
+            telemetry.begin_load_window()?;
+            let transform = match registry.load_audio_transform(route_id, &plan.load_spec) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let _ = telemetry.end_load_window();
+                    return Err(format!(
+                        "load registered audio transform {route_id:?}: {error}"
+                    ));
+                }
+            };
+            let load_peak_bytes = telemetry.end_load_window()?;
+            execute_loaded_audio_transform(
+                hooks,
+                transform.as_ref(),
+                request,
+                plan,
+                telemetry,
+                load_peak_bytes,
+            )
         }
         ResolvedDispatch::UtilityUnsupported { reason, .. } => Err(reason.clone()),
     }
@@ -1419,6 +1521,8 @@ fn execute_loaded_generator(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
+    load_peak_bytes: Option<u64>,
+    actual_load_spec: Option<Value>,
     source_capture_plan: Option<&SourceCapturePlan>,
     permit_input: Option<Value>,
     permit_transport: &mut dyn FnMut(&Value) -> Result<Value, String>,
@@ -1496,7 +1600,19 @@ fn execute_loaded_generator(
 
     let mut reservation_event: Option<Value> = None;
     let mut pending_permit = permit_input;
-    let mut reserve_once = || -> Result<Value, String> {
+    let intended_observation =
+        has_resource_permit.then(|| native_boundary::actual_request_observation(&base_request));
+    let mut reserve_once = |configured_req: &GenerationRequest| -> Result<Value, String> {
+        if let Some(expected_obs) = &intended_observation {
+            if configured_req.count != 1
+                || native_boundary::actual_request_observation(configured_req) != *expected_obs
+            {
+                return Err(
+                    "BLOCKED: native-boundary: configured generation differs from approved inputs"
+                        .to_owned(),
+                );
+            }
+        }
         let Some(input) = pending_permit.take() else {
             return Err("BLOCKED: native-boundary: single-use permit already consumed".to_owned());
         };
@@ -1521,7 +1637,11 @@ fn execute_loaded_generator(
         },
     )?;
     hooks.after_render_notes();
-    let observed = telemetry.finish_phase_window()?;
+    let mut observed = telemetry.finish_phase_window()?;
+    if let Some(load_peak) = load_peak_bytes {
+        observed.overall.active_bytes = observed.overall.active_bytes.max(load_peak);
+        observed.overall.allocator_bytes = observed.overall.allocator_bytes.max(load_peak);
+    }
 
     let mut warm_outputs = Vec::new();
     if policy.warm_passes > 0 {
@@ -1605,9 +1725,6 @@ fn execute_loaded_generator(
         }
         fragment["sourceCapture"] = source_receipt;
     }
-    if let Some(event) = reservation_event {
-        fragment["reservation"] = event;
-    }
     if is_endpoint_capture(request) {
         let flash_attn = request
             .pointer("/planned/strategy/parameters/flashAttn")
@@ -1615,11 +1732,41 @@ fn execute_loaded_generator(
             .unwrap_or(true);
         fragment["_endpointExecution"] = json!({
             "offloadPolicy": offload_policy_key(loaded_spec.offload_policy),
+            "loadPeakBytes": load_peak_bytes,
             "settings": executed_settings_json(&executed_request, flash_attn),
         });
     }
+    if let Some(event) = reservation_event {
+        let retained_for_receipt = fragment.get("retainedOutput").cloned();
+        let native_output = native_boundary::build_native_output_receipt(
+            measured.generation.output.as_ref(),
+            &executed_request,
+            event,
+            retained_for_receipt.as_ref(),
+        )?;
+        let load_spec_obs = match actual_load_spec {
+            Some(obs) => obs,
+            None => native_boundary::actual_load_spec_observation(
+                hooks.backend_name(),
+                &plan.target.provider,
+                &plan.target.tier,
+                loaded_spec,
+            )?,
+        };
+        return native_boundary::assemble_resource_capture_envelope(
+            request,
+            plan.resource_case.as_ref(),
+            fragment,
+            &executed_request,
+            native_output,
+            load_spec_obs,
+            generator,
+        );
+    }
     Ok(fragment)
 }
+
+type ReserveBeforeGenerate<'a> = &'a mut dyn FnMut(&GenerationRequest) -> Result<Value, String>;
 
 #[allow(clippy::too_many_arguments)]
 fn run_one_generator_pass(
@@ -1630,7 +1777,7 @@ fn run_one_generator_pass(
     video_plan: Option<&VideoRenderPlan>,
     render_plan: Option<&RenderPlan>,
     on_progress: &mut dyn FnMut(Progress),
-    reserve_before_generate: Option<&mut dyn FnMut() -> Result<Value, String>>,
+    reserve_before_generate: Option<ReserveBeforeGenerate<'_>>,
 ) -> Result<(CompletedGeneration, GenerationRequest), String> {
     let handle = generator
         .prepare_memory_execution(&req, context, render_plan)
@@ -1654,7 +1801,7 @@ fn run_one_generator_pass(
         }
         let (execution, mut guard) = handle.into_parts();
         if let Some(reserve) = reserve_before_generate {
-            if let Err(error) = reserve() {
+            if let Err(error) = reserve(&req) {
                 let _ = guard.finish(MemoryRunOutcome::Error {
                     message: error.clone(),
                 });
@@ -1713,7 +1860,7 @@ fn run_one_generator_pass(
         }
     } else {
         if let Some(reserve) = reserve_before_generate {
-            reserve()?;
+            reserve(&req)?;
         }
         let result = if let Some(video_plan) = video_plan {
             video_plan
@@ -1748,6 +1895,7 @@ fn execute_loaded_transform(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
+    load_peak_bytes: Option<u64>,
 ) -> Result<Value, String> {
     let req = match &plan.request {
         Some(SynthesizedRequest::Transform(req)) => req.clone(),
@@ -1763,7 +1911,11 @@ fn execute_loaded_transform(
         .apply_with_execution_report(&req, &mut |progress| telemetry.on_progress(progress))
         .map_err(|error| format!("apply transform: {error}"))?;
     hooks.after_render_notes();
-    let observed = telemetry.finish_phase_window()?;
+    let mut observed = telemetry.finish_phase_window()?;
+    if let Some(load_peak) = load_peak_bytes {
+        observed.overall.active_bytes = observed.overall.active_bytes.max(load_peak);
+        observed.overall.allocator_bytes = observed.overall.allocator_bytes.max(load_peak);
+    }
 
     let mut warm_image = None;
     for _ in 0..policy.warm_passes {
@@ -1805,6 +1957,7 @@ fn execute_loaded_audio_transform(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
+    load_peak_bytes: Option<u64>,
 ) -> Result<Value, String> {
     let req = match &plan.request {
         Some(SynthesizedRequest::AudioTransform(req)) => req.clone(),
@@ -1819,7 +1972,11 @@ fn execute_loaded_audio_transform(
         .apply_with_execution_report(&req, &mut |progress| telemetry.on_progress(progress))
         .map_err(|error| format!("apply audio transform: {error}"))?;
     hooks.after_render_notes();
-    let observed = telemetry.finish_phase_window()?;
+    let mut observed = telemetry.finish_phase_window()?;
+    if let Some(load_peak) = load_peak_bytes {
+        observed.overall.active_bytes = observed.overall.active_bytes.max(load_peak);
+        observed.overall.allocator_bytes = observed.overall.allocator_bytes.max(load_peak);
+    }
 
     let policy = crate::CapturePolicy::for_lane(crate::CaptureLane::Video);
     let quality = policy.not_run_quality(
@@ -3980,32 +4137,43 @@ mod tests {
         let weights_dir = temp_dir.path().join("weights");
         std::fs::create_dir_all(&weights_dir).unwrap();
 
-        let make_invocation = |backend: &str, invocation_id: &str| {
+        let mut req = mock_request("permit_route", "text_to_image", &weights_dir);
+        req["resourceEnvelope"] = json!(true);
+
+        // Compute the exact canonical anchor request digest from the resolved GenerationRequest.
+        let base_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let resolved_plan = resolve_planned_route_with_env(&catalog, &req, &base_env).unwrap();
+        let expected_request_sha = match &resolved_plan.request {
+            Some(SynthesizedRequest::Generation(gen_req)) => {
+                assert_eq!(gen_req.prompt, native_boundary::RESOURCE_ANCHOR_PROMPT);
+                native_boundary::anchor_request_digest("mlx", "permit_route", "bf16", gen_req)
+                    .unwrap()
+            }
+            _ => panic!("expected GenerationRequest for permit_route"),
+        };
+
+        let make_invocation = |backend: &str, invocation_id: &str, request_sha: &str| {
             json!({
-                "approvalFile": "/tmp/approval.json",
-                "admissionFile": "/tmp/admission.json",
+                "approvalFile": temp_dir.path().join("approval.json"),
+                "admissionFile": temp_dir.path().join("admission.json"),
                 "sourceSha": "1".repeat(40),
                 "binarySha256": "2".repeat(64),
-                "ledgerRoot": "/tmp/ledger",
+                "ledgerRoot": temp_dir.path().join("ledger"),
                 "ledgerId": "ledger-1",
                 "approvedPlanSha256": "3".repeat(64),
                 "invocationId": invocation_id,
                 "backend": backend,
                 "caseId": "mlx.distilled.resource-native.bf16",
                 "kind": "resource_anchor",
-                "requestSha256": "4".repeat(64),
+                "requestSha256": request_sha,
             })
             .to_string()
         };
 
-        let mut req = mock_request("permit_route", "text_to_image", &weights_dir);
-        req["resourceEnvelope"] = json!(true);
-
         // 1. Missing permit when resourceEnvelope=true fails closed before generate.
-        let missing_env = |name: &str| match name {
-            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
-            _ => None,
-        };
         let mut unused_transport = |_: &Value| -> Result<Value, String> {
             unreachable!("transport must not be called when permit env is absent")
         };
@@ -4013,7 +4181,7 @@ mod tests {
             &hooks,
             &catalog,
             &req,
-            &missing_env,
+            &base_env,
             None,
             &mut unused_transport,
         )
@@ -4022,7 +4190,8 @@ mod tests {
         assert_eq!(gen_calls.load(Ordering::SeqCst), 0);
 
         // 2. Mismatched backend in SCENEWORKS_FLUX3_INVOCATION fails closed before generate.
-        let wrong_backend_inv = make_invocation("candle", "inv-wrong-backend");
+        let wrong_backend_inv =
+            make_invocation("candle", "inv-wrong-backend", &expected_request_sha);
         let wrong_env = |name: &str| match name {
             "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
             "SCENEWORKS_FLUX3_INVOCATION" => Some(wrong_backend_inv.clone()),
@@ -4040,8 +4209,31 @@ mod tests {
         assert!(err.contains("backend differs"), "{err}");
         assert_eq!(gen_calls.load(Ordering::SeqCst), 0);
 
-        // 3. Valid single-use permit reserves BEFORE calling generate, and reuse refuses cleanly.
-        let valid_inv = make_invocation("mlx", "inv-valid-1");
+        // 2b. Mismatched requestSha256 fails closed BEFORE generate.
+        let wrong_digest_inv = make_invocation("mlx", "inv-wrong-digest", &"4".repeat(64));
+        let wrong_digest_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(wrong_digest_inv.clone()),
+            _ => None,
+        };
+        let err = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &req,
+            &wrong_digest_env,
+            None,
+            &mut unused_transport,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("differs from actual native invocation"),
+            "{err}"
+        );
+        assert_eq!(gen_calls.load(Ordering::SeqCst), 0);
+
+        // 3. Valid single-use permit reserves BEFORE calling generate, emits full signed resource
+        // capture envelope, and reuse refuses cleanly.
+        let valid_inv = make_invocation("mlx", "inv-valid-1", &expected_request_sha);
         let valid_env = |name: &str| match name {
             "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
             "SCENEWORKS_FLUX3_INVOCATION" => Some(valid_inv.clone()),
@@ -4069,7 +4261,7 @@ mod tests {
             Ok(event)
         };
 
-        let fragment = run_registered_route_with_env_keys_and_reserve(
+        let envelope = run_registered_route_with_env_keys_and_reserve(
             &hooks,
             &catalog,
             &req,
@@ -4080,7 +4272,49 @@ mod tests {
         .unwrap();
         assert_eq!(gen_calls.load(Ordering::SeqCst), 1);
         assert_eq!(*events.lock().unwrap(), vec!["reserve", "generate"]);
-        assert_eq!(fragment["reservation"]["invocationId"], "inv-valid-1");
+        assert_eq!(
+            envelope["evidenceKind"],
+            "flux3_native_resource_capture_envelope_v1"
+        );
+        assert_eq!(envelope["anchorEligible"], false);
+        assert_eq!(envelope["captureId"], "inv-valid-1");
+        assert_eq!(envelope["caseId"], "mlx.distilled.resource-native.bf16");
+        assert_eq!(envelope["requestSha256"], expected_request_sha);
+        assert_eq!(
+            envelope["nativeOutput"]["reservation"]["invocationId"],
+            "inv-valid-1"
+        );
+        assert_eq!(
+            envelope["nativeOutput"]["actualGenerationRequest"]["prompt"],
+            native_boundary::RESOURCE_ANCHOR_PROMPT
+        );
+        assert_eq!(
+            envelope["actualLoadSpec"]["provenanceKind"],
+            "actual_borrowed_load_spec_before_catalog_load"
+        );
+        assert_eq!(
+            envelope["loadedGenerator"],
+            json!({ "provider": "permit_route", "backend": "mlx" })
+        );
+        assert!(
+            envelope["anchorFragment"].get("reservation").is_none(),
+            "canonical anchorFragment must not carry reservation receipt"
+        );
+        let expected_anchor_sha = native_boundary::json_digest(
+            b"flux3_canonical_anchor_fragment_v1\0",
+            &envelope["anchorFragment"],
+        )
+        .unwrap();
+        assert_eq!(envelope["anchorFragmentSha256"], expected_anchor_sha);
+        let mut without_binding = envelope.clone();
+        without_binding
+            .as_object_mut()
+            .unwrap()
+            .remove("captureBindingSha256");
+        let expected_binding_sha =
+            native_boundary::json_digest(b"flux3_native_capture_binding_v1\0", &without_binding)
+                .unwrap();
+        assert_eq!(envelope["captureBindingSha256"], expected_binding_sha);
 
         // Reused permit must fail BEFORE calling generate again.
         events.lock().unwrap().clear();
@@ -4854,5 +5088,809 @@ mod tests {
             0,
             "registry.load must never be invoked when any batch rung has a stale calibrationFingerprint"
         );
+    }
+
+    #[test]
+    fn resource_case_binds_generation_inputs_load_spec_permit_digest_and_verifies_envelope() {
+        static CAPTURED_SPEC: Mutex<Option<LoadSpec>> = Mutex::new(None);
+        static CAPTURED_REQ: Mutex<Option<GenerationRequest>> = Mutex::new(None);
+        static GEN_COUNT: AtomicUsize = AtomicUsize::new(0);
+        *CAPTURED_SPEC.lock().unwrap() = None;
+        *CAPTURED_REQ.lock().unwrap() = None;
+        GEN_COUNT.store(0, Ordering::SeqCst);
+
+        fn base_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "flux3_klein_base",
+                family: "flux3",
+                backend: "candle",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 2048,
+                    max_count: 1,
+                    supports_guidance: true,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        struct CapturingGenerator {
+            descriptor: ModelDescriptor,
+        }
+        impl Generator for CapturingGenerator {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.descriptor
+            }
+            fn memory_strategy_safety_check(&self, _: &MemoryRunContext) -> MemorySafetyDecision {
+                MemorySafetyDecision::Accept
+            }
+            fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                GEN_COUNT.fetch_add(1, Ordering::SeqCst);
+                *CAPTURED_REQ.lock().unwrap() = Some(req.clone());
+                on_progress(Progress::ConditioningComplete);
+                on_progress(Progress::Step {
+                    current: 1,
+                    total: req.steps.unwrap_or(1),
+                });
+                on_progress(Progress::Decoding);
+                Ok(GenerationOutput::Images(vec![Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels: crate::synthetic_reference_rgb(req.width, req.height),
+                }]))
+            }
+        }
+        fn load_capturing(spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            *CAPTURED_SPEC.lock().unwrap() = Some(spec.clone());
+            Ok(Box::new(CapturingGenerator {
+                descriptor: base_desc(),
+            }))
+        }
+
+        let mut structure = RouteStructure::default();
+        structure.sampling.supports_guidance = true;
+        let route = RouteRecord {
+            route_id: "flux3_klein_base",
+            family: "flux3",
+            backend: "candle",
+            modality: Modality::Image,
+            mac_only: false,
+            structure,
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 2048,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(50),
+                guidance: Some(3.5),
+                dimensions: Some((1024, 1024)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(base_desc, load_capturing),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "candle",
+            platform: "windows",
+            media: &media,
+            audio: None,
+        };
+        struct CandleFakeHooks;
+        impl BackendAdapterHooks for CandleFakeHooks {
+            fn backend_name(&self) -> &'static str {
+                "candle"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "memory-candle-adapter"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                Ok(json!({ "hardware": { "memoryBytes": 32_u64 * 1024 * MIB } }))
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                _: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                Ok(Box::new(FakeTelemetry))
+            }
+        }
+        let hooks = CandleFakeHooks;
+
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-resource-case-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        let input_root = temp_dir.path().join("inputs");
+        let refs_dir = input_root.join("references");
+        let adapters_dir = input_root.join("adapters");
+        let pup_dir = input_root.join("prompt_upsampler");
+        for dir in [&weights_dir, &refs_dir, &adapters_dir, &pup_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        // Write real local reference PNG, LoRA adapter, and complete PUP directory.
+        let ref_path = refs_dir.join("ref-0.png");
+        let ref_pixels = [255_u8, 10, 20, 30, 240, 40].repeat(32 * 16 / 2);
+        image::save_buffer(&ref_path, &ref_pixels, 32, 16, image::ColorType::Rgb8).unwrap();
+        let ref_sha = format!("{:x}", Sha256::digest(std::fs::read(&ref_path).unwrap()));
+
+        let adapter_path = adapters_dir.join("style.safetensors");
+        std::fs::write(&adapter_path, b"tiny lora fixture bytes").unwrap();
+        let adapter_sha = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&adapter_path).unwrap())
+        );
+
+        let pup_files = [
+            "config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "chat_template.jinja",
+            "preprocessor_config.json",
+        ];
+        let mut pup_inventory = Vec::new();
+        for name in pup_files {
+            let p = pup_dir.join(name);
+            let content = format!("fixture-{name}");
+            std::fs::write(&p, content.as_bytes()).unwrap();
+            pup_inventory.push(json!({
+                "path": name,
+                "bytes": content.len(),
+                "sha256": format!("{:x}", Sha256::digest(content.as_bytes())),
+            }));
+        }
+
+        // Verify the canonical supplemental digest witness matches Node's resourceCaseDigest.
+        let witness_case = json!({
+            "schemaVersion": 1,
+            "caseId": "candle.distilled.lora.bf16",
+            "backend": "candle",
+            "modelId": "flux3_klein",
+            "tier": "bf16",
+            "scenario": "lora",
+            "generation": {
+                "prompt": "specific non-default scene",
+                "width": 1536,
+                "height": 768,
+                "seed": 9182,
+                "steps": 7,
+                "pup": false
+            },
+            "references": [],
+            "adapters": [],
+            "components": {}
+        });
+        let witness_bound = native_boundary::bind_resource_case(
+            &witness_case,
+            "candle",
+            "flux3_klein",
+            "flux3_klein",
+            "bf16",
+            false,
+            Some(16),
+            None,
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(
+            witness_bound.request_sha256,
+            "4ec330d847867e0973d3cf263ee8f314cb67f17be62f65daf4da152116e747b9"
+        );
+
+        let planned_base = json!({
+            "logicalCaseId": "implan-flux3-base-bf16",
+            "evidenceScope": "authoritative",
+            "backend": "candle",
+            "loadShape": "eager_materialization",
+            "target": {
+                "modelId": "flux3_klein_base",
+                "provider": "flux3_klein_base",
+                "tier": "bf16",
+                "mode": "text_to_image",
+                "overlay": "none",
+                "geometry": { "width": 1024, "height": 1024, "batch": 1, "frames": 1 },
+            },
+            "strategy": {
+                "rung": "staged_residency",
+                "engagedRungs": ["resident", "staged_residency"],
+                "parameters": {},
+            },
+            "calibrationFingerprint": "flux3-klein-base-candle-cfg-source-v1",
+            "fixture": "flux3-klein-base-candle-bf16-1024-seed26243-step50",
+        });
+
+        let gpu_uuid = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
+        let source_sha = "a".repeat(40);
+        let inference_sha = "b".repeat(40);
+        let binary_sha = "d".repeat(64);
+        let approved_plan_sha = "c".repeat(64);
+        let ledger_id = "rust-resource-contract-ledger";
+        let adapter_pid = std::process::id();
+
+        let make_transport = |last_ledger_event: Arc<Mutex<Option<Value>>>| {
+            let gpu_uuid = gpu_uuid.to_owned();
+            let inference_sha = inference_sha.clone();
+            let binary_sha = binary_sha.clone();
+            move |input: &Value| -> Result<Value, String> {
+                let mut ledger_event = input.clone();
+                ledger_event["eventSha256"] = json!("f".repeat(64));
+                *last_ledger_event.lock().unwrap() = Some(ledger_event.clone());
+                let mut event = ledger_event;
+                event["hardwareObservation"] = json!({
+                    "kind": "flux3-resource-producer-hardware-observation",
+                    "backend": "candle",
+                    "adapterPid": input["adapterPid"],
+                    "caseId": input["caseId"],
+                    "invocationId": input["invocationId"],
+                    "requestSha256": input["requestSha256"],
+                    "sourceSha": input["sourceSha"],
+                    "inferenceMainSha": inference_sha,
+                    "binarySha256": input["binarySha256"],
+                    "buildReceiptSha256": binary_sha,
+                    "approvedPlanSha256": input["approvedPlanSha256"],
+                    "observedAt": "2026-10-20T00:00:00.000Z",
+                    "adapterProcess": {
+                        "pid": input["adapterPid"],
+                        "startedAt": "2026-10-20T00:00:00.000Z",
+                    },
+                    "proof": {
+                        "physicalGpuId": "1",
+                        "gpuUuid": gpu_uuid,
+                        "logicalCudaOrdinal": 0,
+                        "ownComputePids": [input["adapterPid"]],
+                        "foreignGraphics": {
+                            "processes": 0,
+                            "totalBytes": 0,
+                        },
+                    },
+                });
+                Ok(event)
+            }
+        };
+
+        // --- Part 1: productionResourceRequest resource_anchor capture ---
+        let anchor_request = json!({
+            "action": "run",
+            "hardware": { "memoryBytes": 32_u64 * 1024 * MIB },
+            "planned": planned_base,
+            "resourceEnvelope": true,
+        });
+        let anchor_expected_sha =
+            "a5a90974bf6d058f30e6ca9899c3b58ca6053b006234fbd28b83237f19543760";
+        let anchor_inv = json!({
+            "approvalFile": temp_dir.path().join("approval.json"),
+            "admissionFile": temp_dir.path().join("admission.json"),
+            "sourceSha": source_sha,
+            "binarySha256": binary_sha,
+            "ledgerRoot": temp_dir.path().join("ledger"),
+            "ledgerId": ledger_id,
+            "approvedPlanSha256": approved_plan_sha,
+            "invocationId": "candle.base.resource-native.bf16.generation-1",
+            "backend": "candle",
+            "caseId": "candle.base.resource-native.bf16",
+            "kind": "resource_anchor",
+            "requestSha256": anchor_expected_sha,
+        })
+        .to_string();
+        let anchor_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(anchor_inv.clone()),
+            _ => None,
+        };
+        let anchor_ledger = Arc::new(Mutex::new(None));
+        let mut anchor_transport = make_transport(anchor_ledger.clone());
+        let anchor_envelope = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &anchor_request,
+            &anchor_env,
+            None,
+            &mut anchor_transport,
+        )
+        .unwrap();
+        assert_eq!(GEN_COUNT.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            anchor_envelope["evidenceKind"],
+            "flux3_native_resource_capture_envelope_v1"
+        );
+        assert_eq!(anchor_envelope["anchorEligible"], false);
+        assert_eq!(anchor_envelope["requestSha256"], anchor_expected_sha);
+        assert_eq!(
+            anchor_envelope["captureId"],
+            "candle.base.resource-native.bf16.generation-1"
+        );
+        let captured_anchor_req = CAPTURED_REQ.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            captured_anchor_req.prompt,
+            "a portrait of a person in a sunlit studio, editorial photograph"
+        );
+        assert_eq!(captured_anchor_req.steps, Some(50));
+        assert_eq!(captured_anchor_req.guidance, Some(3.5));
+        assert_eq!(captured_anchor_req.seed, Some(26_243));
+
+        // --- Part 2: productionResourceRequest resource_supplemental capture ---
+        let resource_case = json!({
+            "schemaVersion": 1,
+            "caseId": "candle.base.custom_combo.bf16",
+            "backend": "candle",
+            "modelId": "flux3_klein_base",
+            "tier": "bf16",
+            "scenario": "custom_combo",
+            "generation": {
+                "prompt": "specific supplemental scene with reference and lora",
+                "width": 128,
+                "height": 64,
+                "seed": 9182,
+                "steps": 7,
+                "guidance": 4.25,
+                "pup": true,
+                "layout": {
+                    "version": 1,
+                    "boxes": [{
+                        "id": "box-1",
+                        "from": "ref_image_1",
+                        "reference_id": "inst-0",
+                        "src_bbox": [0.0, 0.0, 1.0, 1.0],
+                        "tgt_bbox": [0.0, 0.0, 1.0, 1.0],
+                    }],
+                },
+            },
+            "references": [{
+                "instanceId": "inst-0",
+                "assetId": "asset-0",
+                "index": 0,
+                "path": "references/ref-0.png",
+                "sha256": ref_sha,
+            }],
+            "adapters": [{
+                "path": "adapters/style.safetensors",
+                "sha256": adapter_sha,
+                "scale": 0.625,
+            }],
+            "components": {
+                "prompt_upsampler": {
+                    "root": "prompt_upsampler",
+                    "repository": "black-forest-labs/flux-3-image-klein-pup",
+                    "resolvedRevision": "8b069751eb5dcab23829d9c5eccb470eb8b8a4ed",
+                    "inventory": pup_inventory,
+                }
+            },
+        });
+        let supp_request = json!({
+            "action": "run",
+            "hardware": { "memoryBytes": 32_u64 * 1024 * MIB },
+            "planned": planned_base,
+            "resourceCase": resource_case,
+            "resourceEnvelope": false,
+        });
+        let supp_sha = native_boundary::json_digest(
+            b"sceneworks-flux3-supplemental-request-v1\0",
+            &resource_case,
+        )
+        .unwrap();
+
+        // Wrong permit digest MUST refuse BEFORE calling generate.
+        let bad_supp_inv = json!({
+            "approvalFile": temp_dir.path().join("approval.json"),
+            "admissionFile": temp_dir.path().join("admission.json"),
+            "sourceSha": source_sha,
+            "binarySha256": binary_sha,
+            "ledgerRoot": temp_dir.path().join("ledger"),
+            "ledgerId": ledger_id,
+            "approvedPlanSha256": approved_plan_sha,
+            "invocationId": "candle.base.custom_combo.bf16.generation-1",
+            "backend": "candle",
+            "caseId": "candle.base.custom_combo.bf16",
+            "kind": "resource_supplemental",
+            "requestSha256": "0".repeat(64),
+        })
+        .to_string();
+        let bad_supp_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_RESOURCE_INPUT_ROOT" => {
+                Some(input_root.to_string_lossy().into_owned())
+            }
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(bad_supp_inv.clone()),
+            _ => None,
+        };
+        let mut refuse_transport = |_: &Value| -> Result<Value, String> {
+            unreachable!("mismatched supplemental digest must refuse before ledger transport")
+        };
+        let err = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &supp_request,
+            &bad_supp_env,
+            None,
+            &mut refuse_transport,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("differs from actual native invocation"),
+            "{err}"
+        );
+        assert_eq!(GEN_COUNT.load(Ordering::SeqCst), 1);
+
+        // Matching permit executes with actual resourceCase generation + LoadSpec inputs.
+        let valid_supp_inv = json!({
+            "approvalFile": temp_dir.path().join("approval.json"),
+            "admissionFile": temp_dir.path().join("admission.json"),
+            "sourceSha": source_sha,
+            "binarySha256": binary_sha,
+            "ledgerRoot": temp_dir.path().join("ledger"),
+            "ledgerId": ledger_id,
+            "approvedPlanSha256": approved_plan_sha,
+            "invocationId": "candle.base.custom_combo.bf16.generation-1",
+            "backend": "candle",
+            "caseId": "candle.base.custom_combo.bf16",
+            "kind": "resource_supplemental",
+            "requestSha256": supp_sha,
+        })
+        .to_string();
+        let valid_supp_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_RESOURCE_INPUT_ROOT" => {
+                Some(input_root.to_string_lossy().into_owned())
+            }
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(valid_supp_inv.clone()),
+            _ => None,
+        };
+        let supp_ledger = Arc::new(Mutex::new(None));
+        let mut supp_transport = make_transport(supp_ledger.clone());
+        let supp_envelope = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &supp_request,
+            &valid_supp_env,
+            None,
+            &mut supp_transport,
+        )
+        .unwrap();
+        assert_eq!(GEN_COUNT.load(Ordering::SeqCst), 2);
+
+        // Verify the generator actually received the supplemental generation inputs & references.
+        let captured_req = CAPTURED_REQ.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            captured_req.prompt,
+            "specific supplemental scene with reference and lora"
+        );
+        assert_eq!((captured_req.width, captured_req.height), (128, 64));
+        assert_eq!(captured_req.seed, Some(9182));
+        assert_eq!(captured_req.steps, Some(7));
+        assert_eq!(captured_req.guidance, Some(4.25));
+        assert!(captured_req.enhance_prompt);
+        assert_eq!(captured_req.conditioning.len(), 1);
+        let flux3_ext = captured_req
+            .extensions
+            .flux3
+            .as_ref()
+            .expect("layout attaches flux3 extension");
+        assert!(flux3_ext.layout.is_some());
+        assert_eq!(flux3_ext.layout_bindings.len(), 1);
+        assert_eq!(flux3_ext.layout_bindings[0].id, "inst-0");
+        assert_eq!(flux3_ext.layout_bindings[0].original_size, (32, 16));
+
+        // Verify LoadSpec received bound adapter and prompt_upsampler component.
+        let captured_spec = CAPTURED_SPEC.lock().unwrap().clone().unwrap();
+        assert_eq!(captured_spec.adapters.len(), 1);
+        assert_eq!(captured_spec.adapters[0].scale, 0.625);
+        assert!(captured_spec.components.contains_key("prompt_upsampler"));
+
+        // Verify supplemental observation envelope structure.
+        assert_eq!(
+            supp_envelope["evidenceKind"],
+            "flux3_supplemental_resource_observation_v1"
+        );
+        assert_eq!(supp_envelope["anchorEligible"], false);
+        assert_eq!(
+            supp_envelope["captureId"],
+            "candle.base.custom_combo.bf16.generation-1"
+        );
+        assert_eq!(supp_envelope["caseId"], "candle.base.custom_combo.bf16");
+        assert_eq!(supp_envelope["requestSha256"], supp_sha);
+        assert!(supp_envelope.get("anchorFragment").is_none());
+
+        // Validate BOTH actual runner envelopes directly through Node's verifyNativeResourceCapture.
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let verify_script = r#"
+import { verifyNativeResourceCapture } from './scripts/lib/flux3-resource-contract.mjs';
+let raw = '';
+for await (const chunk of process.stdin) raw += chunk;
+const payload = JSON.parse(raw);
+const anchorRes = verifyNativeResourceCapture(payload.anchor.envelope, payload.anchor.context);
+if (!anchorRes.anchorFragment || anchorRes.supplementalObservation !== null) {
+  throw new Error('anchor verification returned unexpected shape');
+}
+const suppRes = verifyNativeResourceCapture(payload.supplemental.envelope, payload.supplemental.context);
+if (!suppRes.supplementalObservation || suppRes.anchorFragment !== null) {
+  throw new Error('supplemental verification returned unexpected shape');
+}
+console.log('VERIFIED_BOTH');
+"#;
+        let admission_json = json!({
+            "backend": "candle",
+            "ledgerId": ledger_id,
+            "approvedPlanSha256": approved_plan_sha,
+            "sourceSha": source_sha,
+            "inferenceMainSha": inference_sha,
+            "binarySha256": binary_sha,
+            "binaryBuildReceipt": { "sha256": binary_sha },
+            "gpuUuid": gpu_uuid,
+            "physicalGpuId": "1",
+            "approvedPlan": {},
+        });
+        let node_payload = json!({
+            "anchor": {
+                "envelope": anchor_envelope,
+                "context": {
+                    "admission": admission_json,
+                    "invocation": {
+                        "invocationId": "candle.base.resource-native.bf16.generation-1",
+                        "caseId": "candle.base.resource-native.bf16",
+                        "kind": "resource_anchor",
+                        "backend": "candle",
+                        "modelId": "flux3_klein_base",
+                        "tier": "bf16",
+                        "requestSha256": anchor_expected_sha,
+                    },
+                    "adapterPid": adapter_pid,
+                    "ledgerEvent": anchor_ledger.lock().unwrap().clone().unwrap(),
+                },
+            },
+            "supplemental": {
+                "envelope": supp_envelope,
+                "context": {
+                    "admission": admission_json,
+                    "invocation": {
+                        "invocationId": "candle.base.custom_combo.bf16.generation-1",
+                        "caseId": "candle.base.custom_combo.bf16",
+                        "kind": "resource_supplemental",
+                        "backend": "candle",
+                        "modelId": "flux3_klein_base",
+                        "tier": "bf16",
+                        "requestSha256": supp_sha,
+                    },
+                    "adapterPid": adapter_pid,
+                    "ledgerEvent": supp_ledger.lock().unwrap().clone().unwrap(),
+                },
+            },
+        });
+        let node_cmd = std::process::Command::new("node")
+            .current_dir(&repo_root)
+            .args(["--input-type=module", "-e", verify_script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn();
+        if let Ok(mut child) = node_cmd {
+            use std::io::Write;
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(&serde_json::to_vec(&node_payload).unwrap())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                output.status.success(),
+                "verifyNativeResourceCapture rejected live runner JSON: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("VERIFIED_BOTH"));
+        }
+    }
+
+    #[test]
+    fn endpoint_measurement_uses_measured_load_window_when_load_peaks_above_generation() {
+        let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        static LOAD_LOG: Mutex<Option<Arc<Mutex<Vec<&'static str>>>>> = Mutex::new(None);
+        *LOAD_LOG.lock().unwrap() = Some(log.clone());
+
+        fn ep_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "load_peak_route",
+                family: "load_peak_family",
+                backend: "candle",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 16,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn load_ep(_: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            if let Some(l) = LOAD_LOG.lock().unwrap().as_ref() {
+                l.lock().unwrap().push("load");
+            }
+            Ok(Box::new(MockGenerator {
+                descriptor: ep_desc(),
+                reject_safety: false,
+                ignore_budget: false,
+                drift_on_warm: false,
+                call_count: Cell::new(0),
+            }))
+        }
+
+        let route = RouteRecord {
+            route_id: "load_peak_route",
+            family: "load_peak_family",
+            backend: "candle",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 16,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(2),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(ep_desc, load_ep),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "candle",
+            platform: "windows",
+            media: &media,
+            audio: None,
+        };
+
+        const LOAD_PEAK_BYTES: u64 = 9 * 1024 * MIB;
+        const COND_PEAK_BYTES: u64 = 2 * 1024 * MIB;
+        const DENOISE_PEAK_BYTES: u64 = 4 * 1024 * MIB;
+        const DECODE_PEAK_BYTES: u64 = 3 * 1024 * MIB;
+        const BASELINE_BYTES: u64 = 512 * MIB;
+
+        struct LoadDominatedTelemetry {
+            log: Arc<Mutex<Vec<&'static str>>>,
+        }
+        impl CaptureTelemetrySession for LoadDominatedTelemetry {
+            fn begin_load_window(&mut self) -> Result<(), String> {
+                self.log.lock().unwrap().push("begin_load_window");
+                Ok(())
+            }
+            fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+                self.log.lock().unwrap().push("end_load_window");
+                Ok(Some(LOAD_PEAK_BYTES))
+            }
+            fn begin_phase_window(&mut self) -> Result<(), String> {
+                self.log.lock().unwrap().push("begin_phase_window");
+                Ok(())
+            }
+            fn on_progress(&mut self, _: Progress) {}
+            fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String> {
+                self.log.lock().unwrap().push("finish_phase_window");
+                let sample = |b: u64| PhaseMemorySample {
+                    active_bytes: b,
+                    allocator_bytes: b,
+                    reclaimable_bytes: 0,
+                };
+                Ok(ObservedPhaseMemory {
+                    conditioning: sample(COND_PEAK_BYTES),
+                    denoise: sample(DENOISE_PEAK_BYTES),
+                    decode: sample(DECODE_PEAK_BYTES),
+                    overall: sample(DENOISE_PEAK_BYTES),
+                })
+            }
+            fn clear_cache(&mut self) {}
+            fn settled_bytes(&self) -> Result<u64, String> {
+                Ok(BASELINE_BYTES)
+            }
+        }
+        struct LoadDominatedHooks {
+            log: Arc<Mutex<Vec<&'static str>>>,
+        }
+        impl BackendAdapterHooks for LoadDominatedHooks {
+            fn backend_name(&self) -> &'static str {
+                "candle"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "memory-candle-adapter"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                Ok(json!({ "hardware": { "memoryBytes": 32_u64 * 1024 * MIB } }))
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                _: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                Ok(Box::new(LoadDominatedTelemetry {
+                    log: self.log.clone(),
+                }))
+            }
+        }
+
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-load-peak-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+
+        let mut req = mock_request("load_peak_route", "text_to_image", &weights_dir);
+        req["planned"]["backend"] = json!("candle");
+        req["endpoint"] = json!("resident");
+        let env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let hooks = LoadDominatedHooks { log: log.clone() };
+        let raw_fragment = run_registered_route_with_env(&hooks, &catalog, &req, &env).unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                "begin_load_window",
+                "load",
+                "end_load_window",
+                "begin_phase_window",
+                "finish_phase_window",
+            ]
+        );
+        assert_eq!(
+            raw_fragment["observedMemory"]["overall"]["activeBytes"], LOAD_PEAK_BYTES,
+            "observedMemory.overall must include the load window when load peaks above generation"
+        );
+
+        let assembled = assemble_endpoint_measurement(
+            &req,
+            raw_fragment,
+            &EndpointMeasurementContext {
+                endpoint: "resident",
+                device_uuid: "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+                cuda_context_uuid: "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+                baseline_bytes: BASELINE_BYTES,
+                after_bytes: BASELINE_BYTES,
+                adapter_candle_feature: true,
+                inventory_sha256: None,
+            },
+        )
+        .unwrap();
+        let em = &assembled["endpointMeasurement"];
+        assert_eq!(
+            em["loadPeakBytes"], LOAD_PEAK_BYTES,
+            "loadPeakBytes must equal the measured load window peak"
+        );
+        assert_eq!(
+            em["wholeRunPeakBytes"], LOAD_PEAK_BYTES,
+            "wholeRunPeakBytes must reflect load_peak.max(generation_overall)"
+        );
+        assert_eq!(em["wholeDevicePeakBytes"], BASELINE_BYTES + LOAD_PEAK_BYTES);
     }
 }

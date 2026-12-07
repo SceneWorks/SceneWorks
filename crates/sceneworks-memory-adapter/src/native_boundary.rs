@@ -5,19 +5,22 @@
 //! `flux3_owned_process_memory.rs` modules with a backend- and model-agnostic implementation that
 //! carries zero per-family model constants or loader arms.
 
+use gen_core::flux3::layouts::{Layout, ReferenceBinding};
 use gen_core::{
-    Capabilities, GenerationOutput, GenerationRequest, Generator, Image, MemoryBudget,
-    MemoryCacheState, MemoryCalibrationIdentity, MemoryGeometry, MemoryMode, MemoryNumericTier,
-    MemoryProviderContract, MemoryRunContext, MemoryRunHandle, MemoryRunOutcome, MemorySelection,
-    MemoryStrategy, MemoryStrategyParameters, MemoryStrategySupport, Modality, ModelDescriptor,
-    PhaseObserver, Precision, PreparedMemoryExecution, Progress, RenderPlan, RequestExecutionGuard,
+    AdapterKind, AdapterSpec, Capabilities, Conditioning, GenerationOutput, GenerationRequest,
+    Generator, Image, LoadSpec, MemoryBudget, MemoryCacheState, MemoryCalibrationIdentity,
+    MemoryGeometry, MemoryMode, MemoryNumericTier, MemoryProviderContract,
+    MemoryReferenceResourceFacts, MemoryRunContext, MemoryRunHandle, MemoryRunOutcome,
+    MemorySelection, MemoryStrategy, MemoryStrategyParameters, MemoryStrategySupport, Modality,
+    ModelDescriptor, PhaseObserver, Precision, PreparedMemoryExecution, Progress, RenderPlan,
+    RequestExecutionGuard, RgbaImage, WeightsSource,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read, Seek, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
@@ -41,6 +44,22 @@ pub const LEGACY_FLUX3_INVOCATION_ENV: &str = "SCENEWORKS_FLUX3_INVOCATION";
 pub const RESOURCE_BUDGET_NODE_ENV: &str = "SCENEWORKS_RESOURCE_BUDGET_NODE";
 /// Legacy FLUX3 Node executable binding alias for the production reservation transport.
 pub const LEGACY_FLUX3_BUDGET_NODE_ENV: &str = "SCENEWORKS_FLUX3_BUDGET_NODE";
+/// Generic local input root for caller-provisioned supplemental resource inputs.
+pub const RESOURCE_INPUT_ROOT_ENV: &str = "SCENEWORKS_RESOURCE_INPUT_ROOT";
+/// Legacy FLUX3 local input root alias for caller-provisioned supplemental resource inputs.
+pub const LEGACY_FLUX3_RESOURCE_INPUT_ROOT_ENV: &str = "SCENEWORKS_FLUX3_RESOURCE_INPUT_ROOT";
+/// Canonical resource-anchor prompt shared with `scripts/lib/flux3-resource-contract.mjs`.
+pub const RESOURCE_ANCHOR_PROMPT: &str =
+    "a portrait of a person in a sunlit studio, editorial photograph";
+
+const MAX_SAFE_JSON_INTEGER: u64 = 9_007_199_254_740_991;
+const DEFAULT_RESOURCE_SEED: u64 = 26_243;
+const MAX_RESOURCE_REFERENCES: usize = 10;
+const SINGLE_REF_MAX_PIXELS: u64 = 4 * 1024 * 1024;
+const MULTI_REF_MAX_PIXELS: u64 = 1024 * 1024;
+const REF_GRID: u32 = 16;
+const REF_MIN_SIDE: u32 = 64;
+const REF_MAX_SIDE: u32 = 4096;
 
 /// Present on production resource runs; never allowed in self-test mode.
 const PRODUCTION_ENV: [&str; 4] = [
@@ -151,6 +170,1068 @@ pub fn json_digest(domain: &[u8], value: &Value) -> Result<String, String> {
     hash.update(domain);
     hash.update(canonical_bytes(value)?);
     Ok(format!("{:x}", hash.finalize()))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared supplemental & anchor resource-case binding, digests, and capture envelopes
+// ---------------------------------------------------------------------------------------------
+
+/// Validated, caller-bound supplemental resource case applied to both `GenerationRequest` and
+/// `LoadSpec` before model loading and permit reservation.
+#[derive(Clone, Debug)]
+pub struct BoundResourceCase {
+    pub case_id: String,
+    pub normalized_value: Value,
+    pub request_sha256: String,
+    pub input_inventory: Vec<Value>,
+    pub generation_request: GenerationRequest,
+    pub adapters: Vec<AdapterSpec>,
+    pub components: Vec<(String, WeightsSource)>,
+    pub reference_resources: Option<MemoryReferenceResourceFacts>,
+}
+
+fn allowed_keys(value: &Value, allowed: &[&str], label: &str) -> Result<(), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| blocked(format!("{label} must be an object")))?;
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(blocked(format!("unknown {label}.{key}")));
+    }
+    Ok(())
+}
+
+fn nonempty_str<'a>(value: &'a Value, key: &str, label: &str) -> Result<&'a str, String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| blocked(format!("{label}.{key} must be a nonempty string")))
+}
+
+fn confined_local_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    if raw.contains("://") || raw.starts_with("//") || raw.starts_with("\\\\") {
+        return Err(blocked(
+            "only caller-provided local paths are allowed for resource inputs",
+        ));
+    }
+    let resolved = std::fs::canonicalize(root.join(raw)).map_err(blocked)?;
+    if !resolved.starts_with(root) {
+        return Err(blocked("resource input escaped caller-provided root"));
+    }
+    Ok(resolved)
+}
+
+fn hash_local_file(path: &Path) -> Result<(u64, String), String> {
+    let mut file = std::fs::File::open(path).map_err(blocked)?;
+    let meta = file.metadata().map_err(blocked)?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(blocked(format!(
+            "resource input {} must be a nonempty regular file",
+            path.display()
+        )));
+    }
+    let mut hasher = Sha256::new();
+    let mut total: u64 = 0;
+    let mut buf = [0_u8; 65_536];
+    loop {
+        let n = file.read(&mut buf).map_err(blocked)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total = total.saturating_add(n as u64);
+    }
+    let after = file.metadata().map_err(blocked)?;
+    if after.len() != total || after.len() != meta.len() {
+        return Err(blocked(format!(
+            "resource input {} changed while hashing",
+            path.display()
+        )));
+    }
+    Ok((total, format!("{:x}", hasher.finalize())))
+}
+
+fn bind_local_file(root: &Path, entry: &Value, label: &str) -> Result<(PathBuf, Value), String> {
+    let raw_path = nonempty_str(entry, "path", label)?;
+    let expected_sha = nonempty_str(entry, "sha256", label)?;
+    crate::validate_lowercase_sha256(expected_sha, &format!("{label}.sha256")).map_err(blocked)?;
+    let path = confined_local_path(root, raw_path)?;
+    let (actual_bytes, actual_sha) = hash_local_file(&path)?;
+    if actual_sha != expected_sha
+        || entry
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .is_some_and(|expected_bytes| expected_bytes != actual_bytes)
+    {
+        return Err(blocked(format!(
+            "{label} bytes/checksum differ from declared inventory"
+        )));
+    }
+    let inventory = json!({
+        "path": path,
+        "bytes": actual_bytes,
+        "sha256": actual_sha,
+    });
+    Ok((path, inventory))
+}
+
+fn collect_component_file_names(
+    root: &Path,
+    prefix: &Path,
+    names: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    for entry in std::fs::read_dir(root.join(prefix)).map_err(blocked)? {
+        let entry = entry.map_err(blocked)?;
+        let relative = prefix.join(entry.file_name());
+        let ty = entry.file_type().map_err(blocked)?;
+        if ty.is_dir() {
+            collect_component_file_names(root, &relative, names)?;
+        } else {
+            let rel_str = relative
+                .to_str()
+                .ok_or_else(|| blocked("non-UTF8 component inventory path"))?;
+            let resolved = confined_local_path(root, rel_str)?;
+            if !resolved.is_file() {
+                return Err(blocked("directory links are not component inventory files"));
+            }
+            names.insert(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(())
+}
+
+fn decode_local_reference_file(path: &Path) -> Result<(Conditioning, (u32, u32)), String> {
+    use image::ImageDecoder;
+    let mut file = std::fs::File::open(path).map_err(blocked)?;
+    let mut header = Vec::with_capacity(26);
+    Read::by_ref(&mut file)
+        .take(26)
+        .read_to_end(&mut header)
+        .map_err(blocked)?;
+    file.rewind().map_err(blocked)?;
+    let png = if header.len() == 26
+        && header.starts_with(b"\x89PNG\r\n\x1a\n")
+        && &header[12..16] == b"IHDR"
+    {
+        Some((header[24], header[25]))
+    } else {
+        None
+    };
+    let reader = image::ImageReader::new(BufReader::new(file))
+        .with_guessed_format()
+        .map_err(blocked)?;
+    let mut decoder = reader.into_decoder().map_err(blocked)?;
+    let orientation = decoder.orientation().map_err(blocked)?;
+    let mut decoded = image::DynamicImage::from_decoder(decoder).map_err(blocked)?;
+    decoded.apply_orientation(orientation);
+    let (width, height) = (decoded.width(), decoded.height());
+    if width == 0 || height == 0 {
+        return Err(blocked("reference image has zero dimensions"));
+    }
+    let rgb = |pixels: Vec<u8>| {
+        (
+            Conditioning::Reference {
+                image: Image {
+                    width,
+                    height,
+                    pixels,
+                },
+                strength: None,
+            },
+            (width, height),
+        )
+    };
+    let rgba = |pixels: Vec<u8>| {
+        (
+            Conditioning::ReferenceRgba {
+                image: RgbaImage {
+                    width,
+                    height,
+                    pixels,
+                },
+                strength: None,
+            },
+            (width, height),
+        )
+    };
+    match png {
+        Some((16, 0)) => {
+            return Ok(rgb(decoded
+                .to_luma16()
+                .into_raw()
+                .into_iter()
+                .flat_map(|v| [v.min(255) as u8; 3])
+                .collect()));
+        }
+        Some((16, 2)) => {
+            return Ok(rgb(decoded
+                .to_rgb16()
+                .into_raw()
+                .into_iter()
+                .map(|v| (v >> 8) as u8)
+                .collect()));
+        }
+        Some((16, 4 | 6)) => {
+            return Ok(rgba(
+                decoded
+                    .to_rgba16()
+                    .into_raw()
+                    .into_iter()
+                    .map(|v| (v >> 8) as u8)
+                    .collect(),
+            ));
+        }
+        _ => {}
+    }
+    if !matches!(
+        decoded.color(),
+        image::ColorType::L8
+            | image::ColorType::La8
+            | image::ColorType::Rgb8
+            | image::ColorType::Rgba8
+    ) {
+        return Err(blocked(format!(
+            "reference {} uses unsupported {:?} pixels",
+            path.display(),
+            decoded.color()
+        )));
+    }
+    let keep_alpha = decoded.color().has_alpha() && !matches!(png, Some((_, 0 | 2)));
+    Ok(if keep_alpha {
+        rgba(decoded.to_rgba8().into_raw())
+    } else {
+        rgb(decoded.to_rgb8().into_raw())
+    })
+}
+
+fn reference_canvas_dims(width: u32, height: u32, multi: bool) -> Result<(u32, u32), String> {
+    if width == 0 || height == 0 {
+        return Err(blocked("empty reference dimensions"));
+    }
+    if multi {
+        let fit = if u64::from(width) * u64::from(height) > MULTI_REF_MAX_PIXELS {
+            let scale =
+                (MULTI_REF_MAX_PIXELS as f64 / (f64::from(width) * f64::from(height))).sqrt();
+            (
+                (f64::from(width) * scale) as u32,
+                (f64::from(height) * scale) as u32,
+            )
+        } else {
+            (width, height)
+        };
+        let (w, h) = (fit.0 / REF_GRID * REF_GRID, fit.1 / REF_GRID * REF_GRID);
+        if w == 0 || h == 0 {
+            return Err(blocked("multi-reference becomes empty on 16px grid"));
+        }
+        return Ok((w, h));
+    }
+    let mut scale = 1.0_f64
+        .min((SINGLE_REF_MAX_PIXELS as f64 / (f64::from(width) * f64::from(height))).sqrt())
+        .min(f64::from(REF_MAX_SIDE) / f64::from(width.max(height)));
+    loop {
+        let fit = (
+            (f64::from(width) * scale).round_ties_even().max(1.0) as u32,
+            (f64::from(height) * scale).round_ties_even().max(1.0) as u32,
+        );
+        let canvas = (
+            fit.0
+                .div_ceil(REF_GRID)
+                .saturating_mul(REF_GRID)
+                .clamp(REF_MIN_SIDE, REF_MAX_SIDE),
+            fit.1
+                .div_ceil(REF_GRID)
+                .saturating_mul(REF_GRID)
+                .clamp(REF_MIN_SIDE, REF_MAX_SIDE),
+        );
+        if u64::from(canvas.0) * u64::from(canvas.1) <= SINGLE_REF_MAX_PIXELS {
+            return Ok(canvas);
+        }
+        scale *= 0.995;
+    }
+}
+
+fn plan_reference_resources(
+    dimensions: &[(u32, u32)],
+) -> Result<Option<MemoryReferenceResourceFacts>, String> {
+    if dimensions.is_empty() {
+        return Ok(None);
+    }
+    let multi = dimensions.len() > 1;
+    let mut canvases = Vec::with_capacity(dimensions.len());
+    let mut tokens: u64 = 0;
+    for &(w, h) in dimensions {
+        let (cw, ch) = reference_canvas_dims(w, h, multi)?;
+        canvases.push((cw, ch));
+        let ref_tokens = u64::from(cw / REF_GRID) * u64::from(ch / REF_GRID);
+        tokens = tokens
+            .checked_add(ref_tokens)
+            .ok_or_else(|| blocked("reference token sum overflow"))?;
+    }
+    Ok(Some(MemoryReferenceResourceFacts {
+        conditioning_tokens: tokens,
+        prepared_canvases: canvases,
+    }))
+}
+
+fn validate_layout_reference_ids(node: &Value, instances: &BTreeSet<String>) -> Result<(), String> {
+    match node {
+        Value::Array(items) => {
+            for item in items {
+                validate_layout_reference_ids(item, instances)?;
+            }
+        }
+        Value::Object(map) => {
+            if let Some(reference_id) = map.get("reference_id") {
+                let id = reference_id
+                    .as_str()
+                    .ok_or_else(|| blocked("layout reference_id must be a string"))?;
+                if !instances.contains(id) {
+                    return Err(blocked(
+                        "layout reference_id must bind a request instanceId",
+                    ));
+                }
+            }
+            for child in map.values() {
+                validate_layout_reference_ids(child, instances)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Bind and normalize a supplemental `request.resourceCase` payload into concrete
+/// `GenerationRequest` inputs, `LoadSpec` adapters/components, canonical `requestSha256`, and
+/// verified local file inventory.
+#[allow(clippy::too_many_arguments)]
+pub fn bind_resource_case(
+    case: &Value,
+    expected_backend: &str,
+    expected_model_id: &str,
+    expected_provider: &str,
+    expected_tier: &str,
+    supports_guidance: bool,
+    default_steps: Option<u32>,
+    default_guidance: Option<f32>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<BoundResourceCase, String> {
+    allowed_keys(
+        case,
+        &[
+            "schemaVersion",
+            "caseId",
+            "backend",
+            "modelId",
+            "tier",
+            "scenario",
+            "generation",
+            "references",
+            "adapters",
+            "components",
+        ],
+        "resourceCase",
+    )?;
+    if case.get("schemaVersion").and_then(Value::as_u64) != Some(1) {
+        return Err(blocked("resourceCase.schemaVersion must be 1"));
+    }
+    let backend = nonempty_str(case, "backend", "resourceCase")?;
+    let case_model_id = nonempty_str(case, "modelId", "resourceCase")?;
+    let tier = nonempty_str(case, "tier", "resourceCase")?;
+    if backend != expected_backend
+        || (case_model_id != expected_model_id && case_model_id != expected_provider)
+        || tier != expected_tier
+    {
+        return Err(blocked(
+            "resourceCase backend/modelId/tier differs from planned target",
+        ));
+    }
+    let scenario = nonempty_str(case, "scenario", "resourceCase")?;
+    let mut scenario_bytes = scenario.bytes();
+    let scenario_valid = scenario_bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase())
+        && scenario_bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if !scenario_valid {
+        return Err(blocked(
+            "resourceCase.scenario must match ^[a-z][a-z0-9_]*$",
+        ));
+    }
+    let case_id = nonempty_str(case, "caseId", "resourceCase")?.to_owned();
+
+    let generation = case
+        .get("generation")
+        .ok_or_else(|| blocked("resourceCase.generation must be an object"))?;
+    allowed_keys(
+        generation,
+        &[
+            "prompt",
+            "negativePrompt",
+            "width",
+            "height",
+            "seed",
+            "steps",
+            "guidance",
+            "pup",
+            "layout",
+        ],
+        "resourceCase.generation",
+    )?;
+    let prompt = nonempty_str(generation, "prompt", "resourceCase.generation")?.to_owned();
+    let negative_prompt = match generation.get("negativePrompt") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(_) => {
+            return Err(blocked(
+                "resourceCase.generation.negativePrompt must be a string",
+            ));
+        }
+    };
+    let parse_axis = |axis: &str| -> Result<u32, String> {
+        let value = generation
+            .get(axis)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| blocked(format!("resourceCase.generation.{axis} must be u32")))?;
+        if value < REF_MIN_SIDE || !value.is_multiple_of(REF_GRID) {
+            return Err(blocked(format!(
+                "resourceCase.generation.{axis} must be >= {REF_MIN_SIDE} and a multiple of {REF_GRID}"
+            )));
+        }
+        Ok(value)
+    };
+    let width = parse_axis("width")?;
+    let height = parse_axis("height")?;
+    let seed = match generation.get("seed") {
+        None => DEFAULT_RESOURCE_SEED,
+        Some(val) => {
+            let n = val.as_u64().ok_or_else(|| {
+                blocked("resourceCase.generation.seed must be a non-negative integer")
+            })?;
+            if n > MAX_SAFE_JSON_INTEGER {
+                return Err(blocked(
+                    "resourceCase.generation.seed exceeds safe integer range",
+                ));
+            }
+            n
+        }
+    };
+    let steps = match generation.get("steps") {
+        None => {
+            default_steps.ok_or_else(|| blocked("resourceCase.generation.steps is required"))?
+        }
+        Some(val) => val
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| blocked("resourceCase.generation.steps must be a positive integer"))?,
+    };
+    if steps == 0 {
+        return Err(blocked("resourceCase.generation.steps must be positive"));
+    }
+    let (guidance, normalized_guidance_json): (Option<f32>, Option<Value>) = match generation
+        .get("guidance")
+    {
+        None => {
+            if supports_guidance {
+                match default_guidance {
+                    Some(default_g) => (Some(default_g), Some(json!(f64::from(default_g)))),
+                    None => (None, None),
+                }
+            } else {
+                (None, None)
+            }
+        }
+        Some(val) => {
+            if !supports_guidance {
+                return Err(blocked(
+                        "resourceCase.generation.guidance must be omitted for routes without guidance support",
+                    ));
+            }
+            let g = val
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| {
+                    blocked("resourceCase.generation.guidance must be a finite non-negative number")
+                })?;
+            (Some(g as f32), Some(val.clone()))
+        }
+    };
+    let pup = match generation.get("pup") {
+        None => false,
+        Some(val) => val
+            .as_bool()
+            .ok_or_else(|| blocked("resourceCase.generation.pup must be a boolean"))?,
+    };
+    let layout_json = generation.get("layout").cloned();
+
+    let empty_vec = Vec::new();
+    let references = match case.get("references") {
+        None => empty_vec.as_slice(),
+        Some(val) => val
+            .as_array()
+            .ok_or_else(|| blocked("resourceCase.references must be an array"))?
+            .as_slice(),
+    };
+    if references.len() > MAX_RESOURCE_REFERENCES {
+        return Err(blocked(
+            "resourceCase.references supports at most 10 entries",
+        ));
+    }
+    let mut instance_ids = BTreeSet::new();
+    for (index, reference) in references.iter().enumerate() {
+        allowed_keys(
+            reference,
+            &["instanceId", "assetId", "index", "path", "sha256"],
+            "resourceCase.reference",
+        )?;
+        if reference.get("index").and_then(Value::as_u64) != Some(index as u64) {
+            return Err(blocked(
+                "resourceCase.reference index must preserve request order",
+            ));
+        }
+        let id = nonempty_str(reference, "instanceId", "resourceCase.reference")?;
+        if !instance_ids.insert(id.to_owned()) {
+            return Err(blocked("duplicate resourceCase.reference instanceId"));
+        }
+        nonempty_str(reference, "assetId", "resourceCase.reference")?;
+        nonempty_str(reference, "path", "resourceCase.reference")?;
+        let sha = nonempty_str(reference, "sha256", "resourceCase.reference")?;
+        crate::validate_lowercase_sha256(sha, "resourceCase.reference.sha256").map_err(blocked)?;
+    }
+
+    let parsed_layout = if let Some(layout_val) = &layout_json {
+        validate_layout_reference_ids(layout_val, &instance_ids)?;
+        Some(Layout::from_json(layout_val.clone()).map_err(blocked)?)
+    } else {
+        None
+    };
+
+    let adapters_raw = match case.get("adapters") {
+        None => empty_vec.as_slice(),
+        Some(val) => val
+            .as_array()
+            .ok_or_else(|| blocked("resourceCase.adapters must be an array"))?
+            .as_slice(),
+    };
+    for adapter in adapters_raw {
+        allowed_keys(
+            adapter,
+            &["path", "sha256", "scale"],
+            "resourceCase.adapter",
+        )?;
+        nonempty_str(adapter, "path", "resourceCase.adapter")?;
+        let sha = nonempty_str(adapter, "sha256", "resourceCase.adapter")?;
+        crate::validate_lowercase_sha256(sha, "resourceCase.adapter.sha256").map_err(blocked)?;
+        let scale = adapter
+            .get("scale")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| blocked("resourceCase.adapter.scale must be a finite number"))?;
+        if !(scale as f32).is_finite() {
+            return Err(blocked("resourceCase.adapter.scale overflows f32"));
+        }
+    }
+
+    let empty_components = Map::new();
+    let components_map = match case.get("components") {
+        None => &empty_components,
+        Some(val) => {
+            allowed_keys(val, &["prompt_upsampler"], "resourceCase.components")?;
+            val.as_object()
+                .ok_or_else(|| blocked("resourceCase.components must be an object"))?
+        }
+    };
+    let has_pup_component = components_map.contains_key("prompt_upsampler");
+    if pup != has_pup_component {
+        return Err(blocked(
+            "resourceCase.generation.pup requires components.prompt_upsampler iff true",
+        ));
+    }
+    if let Some(pup_comp) = components_map.get("prompt_upsampler") {
+        allowed_keys(
+            pup_comp,
+            &["root", "repository", "resolvedRevision", "inventory"],
+            "resourceCase.components.prompt_upsampler",
+        )?;
+        nonempty_str(pup_comp, "root", "prompt_upsampler")?;
+        nonempty_str(pup_comp, "repository", "prompt_upsampler")?;
+        nonempty_str(pup_comp, "resolvedRevision", "prompt_upsampler")?;
+        let inventory = pup_comp
+            .get("inventory")
+            .and_then(Value::as_array)
+            .filter(|items| !items.is_empty())
+            .ok_or_else(|| blocked("prompt_upsampler.inventory must be a nonempty array"))?;
+        let mut names = BTreeSet::new();
+        for file in inventory {
+            allowed_keys(file, &["path", "bytes", "sha256"], "prompt_upsampler.file")?;
+            let path_str = nonempty_str(file, "path", "prompt_upsampler.file")?;
+            if !names.insert(path_str.to_owned()) {
+                return Err(blocked("duplicate prompt_upsampler.inventory path"));
+            }
+            let bytes = file
+                .get("bytes")
+                .and_then(Value::as_u64)
+                .filter(|b| *b > 0 && *b <= MAX_SAFE_JSON_INTEGER)
+                .ok_or_else(|| blocked("prompt_upsampler.file.bytes must be a positive integer"))?;
+            let _ = bytes;
+            let sha = nonempty_str(file, "sha256", "prompt_upsampler.file")?;
+            crate::validate_lowercase_sha256(sha, "prompt_upsampler.file.sha256")
+                .map_err(blocked)?;
+        }
+    }
+
+    let mut norm_gen = Map::new();
+    norm_gen.insert("prompt".to_owned(), json!(prompt));
+    if let Some(neg) = &negative_prompt {
+        norm_gen.insert("negativePrompt".to_owned(), json!(neg));
+    }
+    norm_gen.insert("width".to_owned(), json!(width));
+    norm_gen.insert("height".to_owned(), json!(height));
+    norm_gen.insert("seed".to_owned(), json!(seed));
+    norm_gen.insert("steps".to_owned(), json!(steps));
+    if let Some(g_val) = normalized_guidance_json {
+        norm_gen.insert("guidance".to_owned(), g_val);
+    }
+    norm_gen.insert("pup".to_owned(), json!(pup));
+    if let Some(layout_val) = &layout_json {
+        norm_gen.insert("layout".to_owned(), layout_val.clone());
+    }
+
+    let normalized_value = json!({
+        "schemaVersion": 1,
+        "caseId": case_id,
+        "backend": backend,
+        "modelId": case_model_id,
+        "tier": tier,
+        "scenario": scenario,
+        "generation": Value::Object(norm_gen),
+        "references": Value::Array(references.to_vec()),
+        "adapters": Value::Array(adapters_raw.to_vec()),
+        "components": Value::Object(components_map.clone()),
+    });
+    let request_sha256 = json_digest(
+        b"sceneworks-flux3-supplemental-request-v1\0",
+        &normalized_value,
+    )?;
+
+    let mut generation_request = GenerationRequest {
+        prompt,
+        negative_prompt,
+        width,
+        height,
+        count: 1,
+        seed: Some(seed),
+        steps: Some(steps),
+        guidance,
+        enhance_prompt: pup,
+        ..Default::default()
+    };
+    if let Some(layout) = parsed_layout {
+        generation_request.extensions.flux3_mut().layout = Some(layout);
+    }
+
+    let mut input_inventory = Vec::new();
+    let mut bound_adapters = Vec::new();
+    let mut bound_components = Vec::new();
+    let mut ref_dimensions = Vec::new();
+
+    if !references.is_empty() || !adapters_raw.is_empty() || has_pup_component {
+        let raw_root = env(RESOURCE_INPUT_ROOT_ENV)
+            .or_else(|| env(LEGACY_FLUX3_RESOURCE_INPUT_ROOT_ENV))
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| {
+                blocked(format!(
+                    "supplemental resource inputs require {RESOURCE_INPUT_ROOT_ENV} or {LEGACY_FLUX3_RESOURCE_INPUT_ROOT_ENV}"
+                ))
+            })?;
+        let canonical_root = std::fs::canonicalize(&raw_root).map_err(blocked)?;
+
+        for (index, reference) in references.iter().enumerate() {
+            let instance_id = nonempty_str(reference, "instanceId", "resourceCase.reference")?;
+            let (path, mut inventory) =
+                bind_local_file(&canonical_root, reference, "resourceCase.reference")?;
+            let (conditioning, size) = decode_local_reference_file(&path)?;
+            ref_dimensions.push(size);
+            if layout_json.is_some() {
+                generation_request
+                    .extensions
+                    .flux3_mut()
+                    .layout_bindings
+                    .push(ReferenceBinding::oriented(instance_id, size));
+            }
+            let carrier = reference_carrier(&conditioning)
+                .ok_or_else(|| blocked("missing decoded reference carrier"))?;
+            inventory["decodedCarrier"] = carrier;
+            inventory["role"] = json!("reference");
+            inventory["instanceId"] = json!(instance_id);
+            inventory["assetId"] = reference["assetId"].clone();
+            inventory["index"] = json!(index);
+            generation_request.conditioning.push(conditioning);
+            input_inventory.push(inventory);
+        }
+
+        for (index, adapter) in adapters_raw.iter().enumerate() {
+            let (path, mut inventory) =
+                bind_local_file(&canonical_root, adapter, "resourceCase.adapter")?;
+            let scale = adapter["scale"].as_f64().unwrap_or(1.0) as f32;
+            bound_adapters.push(AdapterSpec::new(path, scale, AdapterKind::Lora));
+            inventory["role"] = json!("adapter");
+            inventory["index"] = json!(index);
+            inventory["scale"] = adapter["scale"].clone();
+            input_inventory.push(inventory);
+        }
+
+        if let Some(pup_comp) = components_map.get("prompt_upsampler") {
+            let comp_root = confined_local_path(
+                &canonical_root,
+                nonempty_str(pup_comp, "root", "prompt_upsampler")?,
+            )?;
+            let inventory_entries = pup_comp["inventory"]
+                .as_array()
+                .ok_or_else(|| blocked("prompt_upsampler.inventory must be an array"))?;
+            let mut declared_names = BTreeSet::new();
+            for file in inventory_entries {
+                let rel_path = nonempty_str(file, "path", "prompt_upsampler.file")?;
+                declared_names.insert(rel_path.to_owned());
+                let (_, mut inv) = bind_local_file(&comp_root, file, "prompt_upsampler.file")?;
+                inv["role"] = json!("prompt_upsampler");
+                input_inventory.push(inv);
+            }
+            let mut actual_names = BTreeSet::new();
+            collect_component_file_names(&comp_root, Path::new(""), &mut actual_names)?;
+            if actual_names != declared_names {
+                return Err(blocked(
+                    "prompt_upsampler.inventory does not cover complete actual directory",
+                ));
+            }
+            bound_components.push(("prompt_upsampler".to_owned(), WeightsSource::Dir(comp_root)));
+        }
+    }
+
+    let reference_resources = plan_reference_resources(&ref_dimensions)?;
+
+    Ok(BoundResourceCase {
+        case_id,
+        normalized_value,
+        request_sha256,
+        input_inventory,
+        generation_request,
+        adapters: bound_adapters,
+        components: bound_components,
+        reference_resources,
+    })
+}
+
+/// Canonical digest over a normalized resource-anchor `GenerationRequest`, matching
+/// `flux3AnchorRequestDigest` in `scripts/lib/flux3-resource-contract.mjs`.
+pub fn anchor_request_digest(
+    backend: &str,
+    provider_id: &str,
+    tier: &str,
+    request: &GenerationRequest,
+) -> Result<String, String> {
+    let value = json!({
+        "backend": backend,
+        "provider": provider_id,
+        "tier": tier,
+        "prompt": request.prompt,
+        "width": request.width,
+        "height": request.height,
+        "count": request.count,
+        "seed": request.seed,
+        "steps": request.steps,
+        "guidance": request.guidance,
+        "enhancePrompt": request.enhance_prompt,
+    });
+    json_digest(b"sceneworks-flux3-anchor-request-v1\0", &value)
+}
+
+fn reference_carrier(value: &Conditioning) -> Option<Value> {
+    let (kind, width, height, pixels) = match value {
+        Conditioning::Reference { image, .. } => {
+            ("RGB8", image.width, image.height, image.pixels.as_slice())
+        }
+        Conditioning::ReferenceRgba { image, .. } => {
+            ("RGBA8", image.width, image.height, image.pixels.as_slice())
+        }
+        _ => return None,
+    };
+    let mut hash = Sha256::new();
+    hash.update(b"flux3_native_reference_carrier_v1\0");
+    hash.update(kind.as_bytes());
+    hash.update([0]);
+    hash.update(width.to_le_bytes());
+    hash.update(height.to_le_bytes());
+    hash.update((pixels.len() as u64).to_le_bytes());
+    hash.update(pixels);
+    Some(json!({
+        "kind": kind,
+        "width": width,
+        "height": height,
+        "bytes": pixels.len(),
+        "sha256": format!("{:x}", hash.finalize()),
+    }))
+}
+
+/// Exact observation of the executed `GenerationRequest` attached to `nativeOutput` and checked
+/// immediately before permit consumption so memory execution cannot alter approved inputs.
+pub fn actual_request_observation(request: &GenerationRequest) -> Value {
+    json!({
+        "prompt": request.prompt,
+        "negativePrompt": request.negative_prompt,
+        "width": request.width,
+        "height": request.height,
+        "count": request.count,
+        "seed": request.seed,
+        "steps": request.steps,
+        "guidance": request.guidance,
+        "trueCfg": request.true_cfg,
+        "sampler": request.sampler,
+        "scheduler": request.scheduler,
+        "schedulerShift": request.scheduler_shift,
+        "enhancePrompt": request.enhance_prompt,
+        "layout": request
+            .extensions
+            .flux3
+            .as_ref()
+            .and_then(|flux3| flux3.layout.as_ref())
+            .map(|layout| layout.to_json()),
+        "layoutBindings": request
+            .extensions
+            .flux3
+            .as_ref()
+            .map(|flux3| flux3.layout_bindings.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|binding| {
+                json!({
+                    "instanceId": binding.id,
+                    "originalSize": binding.original_size,
+                    "orientation": binding.orientation,
+                })
+            })
+            .collect::<Vec<_>>(),
+        "referenceCarriers": request
+            .conditioning
+            .iter()
+            .filter_map(reference_carrier)
+            .collect::<Vec<_>>(),
+        "conditioningCount": request.conditioning.len(),
+    })
+}
+
+/// Snapshot the borrowed `LoadSpec` immediately before `registry.load`, matching
+/// `verifyNativeResourceCapture`'s `actualLoadSpec` contract.
+pub fn actual_load_spec_observation(
+    backend: &str,
+    provider_id: &str,
+    tier: &str,
+    spec: &LoadSpec,
+) -> Result<Value, String> {
+    fn source_json(value: &WeightsSource) -> Value {
+        match value {
+            WeightsSource::Dir(path) => json!({ "kind": "Dir", "path": path }),
+            WeightsSource::File(path) => json!({ "kind": "File", "path": path }),
+        }
+    }
+    let components = spec
+        .components
+        .iter()
+        .map(|(name, value)| (name.clone(), source_json(value)))
+        .collect::<Map<_, _>>();
+    let adapters: Vec<Value> = spec
+        .adapters
+        .iter()
+        .map(|adapter| {
+            json!({
+                "path": adapter.path,
+                "scale": adapter.scale,
+                "kind": format!("{:?}", adapter.kind),
+                "passScales": adapter.pass_scales,
+                "moeExpert": format!("{:?}", adapter.moe_expert),
+            })
+        })
+        .collect();
+    let mut value = json!({
+        "schemaVersion": 1,
+        "provenanceKind": "actual_borrowed_load_spec_before_catalog_load",
+        "backend": backend,
+        "provider": provider_id,
+        "tier": tier,
+        "weights": source_json(&spec.weights),
+        "components": components,
+        "adapters": adapters,
+        "precision": format!("{:?}", spec.precision),
+        "quantization": format!("{:?}", spec.quantize),
+        "offloadPolicy": format!("{:?}", spec.offload_policy),
+        "loadShape": format!("{:?}", spec.load_shape),
+        "nativeDebugFormatVersion": 1,
+        "nativeDebugSha256": format!("{:x}", Sha256::digest(format!("{spec:?}").as_bytes())),
+    });
+    value["sha256"] = json!(json_digest(b"flux3_actual_load_spec_v1\0", &value)?);
+    Ok(value)
+}
+
+/// Build the `nativeOutput` receipt binding the actual returned RGB8 carrier, the executed
+/// `GenerationRequest`, optional retained image metadata, and the immutable reservation event.
+pub fn build_native_output_receipt(
+    output: Option<&GenerationOutput>,
+    executed_request: &GenerationRequest,
+    reservation: Value,
+    retained_output: Option<&Value>,
+) -> Result<Value, String> {
+    let Some(GenerationOutput::Images(images)) = output else {
+        return Err(blocked("resource capture did not return an image carrier"));
+    };
+    if images.len() != 1 {
+        return Err(blocked(
+            "resource capture did not return exactly one real image",
+        ));
+    }
+    let image = &images[0];
+    let expected = u64::from(executed_request.width)
+        .checked_mul(u64::from(executed_request.height))
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(|| blocked("resource RGB8 byte length overflow"))?;
+    if image.width != executed_request.width
+        || image.height != executed_request.height
+        || image.pixels.len() as u64 != expected
+    {
+        return Err(blocked(
+            "resource capture image geometry/byte length differs from executed request",
+        ));
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"flux3_native_output_v1\0Images\0RGB8\0interleaved_host_u8\0");
+    hash.update(image.width.to_le_bytes());
+    hash.update(image.height.to_le_bytes());
+    hash.update(expected.to_le_bytes());
+    hash.update(&image.pixels);
+    let mut receipt = json!({
+        "schemaVersion": 1,
+        "kind": "Images",
+        "width": image.width,
+        "height": image.height,
+        "format": "RGB8",
+        "representation": "interleaved_host_u8",
+        "bytes": expected,
+        "sha256": format!("{:x}", hash.finalize()),
+        "identityDomain": "flux3_native_output_v1",
+        "reservation": reservation,
+        "actualGenerationRequest": actual_request_observation(executed_request),
+    });
+    if let Some(retained) = retained_output {
+        receipt["retainedOutput"] = retained.clone();
+    }
+    Ok(receipt)
+}
+
+/// Assemble the signed resource capture envelope verified by `verifyNativeResourceCapture` in
+/// `scripts/lib/flux3-resource-contract.mjs` (for both `resource_anchor` and
+/// `resource_supplemental` captures).
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_resource_capture_envelope(
+    request: &Value,
+    bound_case: Option<&BoundResourceCase>,
+    anchor_fragment: Value,
+    executed_request: &GenerationRequest,
+    native_output: Value,
+    actual_load_spec: Value,
+    generator: &dyn Generator,
+) -> Result<Value, String> {
+    let invocation_id = native_output
+        .pointer("/reservation/invocationId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| blocked("resource capture reservation missing invocationId"))?
+        .to_owned();
+    let case_id = native_output
+        .pointer("/reservation/caseId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| blocked("resource capture reservation missing caseId"))?
+        .to_owned();
+    let request_sha256 = native_output
+        .pointer("/reservation/requestSha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| blocked("resource capture reservation missing requestSha256"))?
+        .to_owned();
+    let loaded_generator = json!({
+        "provider": generator.descriptor().id,
+        "backend": generator.descriptor().backend,
+    });
+
+    let mut envelope = if let Some(bound) = bound_case {
+        if case_id != bound.case_id || request_sha256 != bound.request_sha256 {
+            return Err(blocked(
+                "supplemental resource capture reservation identity differs from bound case",
+            ));
+        }
+        json!({
+            "schemaVersion": 1,
+            "evidenceKind": "flux3_supplemental_resource_observation_v1",
+            "anchorEligible": false,
+            "captureId": invocation_id,
+            "caseId": bound.case_id,
+            "status": "OBSERVED",
+            "resourceCase": bound.normalized_value,
+            "requestSha256": bound.request_sha256,
+            "inputInventory": bound.input_inventory,
+            "nativeOutput": native_output,
+            "actualRequest": {
+                "prompt": executed_request.prompt,
+                "negativePrompt": executed_request.negative_prompt,
+                "width": executed_request.width,
+                "height": executed_request.height,
+                "count": executed_request.count,
+                "seed": executed_request.seed,
+                "steps": executed_request.steps,
+                "guidance": executed_request.guidance,
+                "enhancePrompt": executed_request.enhance_prompt,
+                "referenceCount": executed_request.image_reference_count(),
+                "layout": bound
+                    .normalized_value
+                    .pointer("/generation/layout")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "adapters": bound.normalized_value["adapters"].clone(),
+            },
+            "actualLoadSpec": actual_load_spec,
+            "loadedGenerator": loaded_generator,
+            "artifact": anchor_fragment["artifact"].clone(),
+            "observedMemory": anchor_fragment["observedMemory"].clone(),
+            "strategy": anchor_fragment["strategy"].clone(),
+            "diagnostics": anchor_fragment["diagnostics"].clone(),
+            "captureRequest": request,
+            "inferencePin": crate::INFERENCE_PIN,
+            "capturedAt": anchor_fragment["capturedAt"].clone(),
+            "notAttested": [
+                "saved product assets",
+                "quality acceptance",
+                "canonical calibration anchor",
+                "warm repeat/cancellation/error scenarios",
+            ],
+        })
+    } else {
+        let anchor_fragment_sha256 =
+            json_digest(b"flux3_canonical_anchor_fragment_v1\0", &anchor_fragment)?;
+        json!({
+            "schemaVersion": 1,
+            "evidenceKind": "flux3_native_resource_capture_envelope_v1",
+            "anchorEligible": false,
+            "captureId": invocation_id,
+            "caseId": case_id,
+            "requestSha256": request_sha256,
+            "anchorFragmentSha256": anchor_fragment_sha256,
+            "anchorFragment": anchor_fragment,
+            "nativeOutput": native_output,
+            "actualLoadSpec": actual_load_spec,
+            "loadedGenerator": loaded_generator,
+        })
+    };
+
+    envelope["captureBindingSha256"] = json!(json_digest(
+        b"flux3_native_capture_binding_v1\0",
+        &envelope,
+    )?);
+    Ok(envelope)
 }
 
 /// Refuse unless an explicit self-test guard is set, the device is hidden, and no production

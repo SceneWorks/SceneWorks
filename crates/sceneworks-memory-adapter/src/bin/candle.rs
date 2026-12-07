@@ -138,10 +138,27 @@ impl NvidiaSmi {
 }
 
 type VramPhaseCloser = Box<dyn FnOnce(&VramProbe) -> f64>;
+type VramWindowCloser = Box<dyn FnOnce(&mut VramProbe) -> f64>;
 
 fn start_vram_phase(vram: &VramProbe) -> VramPhaseCloser {
     let phase = vram.phase();
     Box::new(move |probe: &VramProbe| probe.end_observed(phase))
+}
+
+fn start_vram_load_phase(vram: &VramProbe) -> VramWindowCloser {
+    let phase = vram.phase();
+    Box::new(move |probe: &mut VramProbe| {
+        probe.end_load(phase);
+        probe.report().load_peak_gb
+    })
+}
+
+fn start_vram_gen_phase(vram: &VramProbe) -> VramWindowCloser {
+    let phase = vram.phase();
+    Box::new(move |probe: &mut VramProbe| {
+        probe.end_gen(phase);
+        probe.report().peak_gb
+    })
 }
 
 fn cuda_sample(device_bytes: u64) -> PhaseMemorySample {
@@ -156,7 +173,9 @@ struct CandleTelemetrySession {
     vram: VramProbe,
     smi: NvidiaSmi,
     current_phase: MemoryPhase,
-    overall_closer: Option<VramPhaseCloser>,
+    load_closer: Option<VramWindowCloser>,
+    load_peak_bytes: Option<u64>,
+    overall_closer: Option<VramWindowCloser>,
     phase_closer: Option<VramPhaseCloser>,
     conditioning_bytes: Option<u64>,
     denoise_bytes: Option<u64>,
@@ -175,6 +194,8 @@ impl CandleTelemetrySession {
             vram,
             smi,
             current_phase: MemoryPhase::Conditioning,
+            load_closer: None,
+            load_peak_bytes: None,
             overall_closer: None,
             phase_closer: None,
             conditioning_bytes: None,
@@ -202,12 +223,27 @@ impl CandleTelemetrySession {
 }
 
 impl CaptureTelemetrySession for CandleTelemetrySession {
+    fn begin_load_window(&mut self) -> Result<(), String> {
+        self.load_peak_bytes = None;
+        self.load_closer = Some(start_vram_load_phase(&self.vram));
+        Ok(())
+    }
+
+    fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+        let bytes = self
+            .load_closer
+            .take()
+            .map(|closer| decimal_gb_to_bytes(closer(&mut self.vram)));
+        self.load_peak_bytes = bytes;
+        Ok(bytes)
+    }
+
     fn begin_phase_window(&mut self) -> Result<(), String> {
         self.current_phase = MemoryPhase::Conditioning;
         self.conditioning_bytes = None;
         self.denoise_bytes = None;
         self.decode_bytes = None;
-        self.overall_closer = Some(start_vram_phase(&self.vram));
+        self.overall_closer = Some(start_vram_gen_phase(&self.vram));
         self.phase_closer = Some(start_vram_phase(&self.vram));
         Ok(())
     }
@@ -225,12 +261,16 @@ impl CaptureTelemetrySession for CandleTelemetrySession {
         let overall_bytes = self
             .overall_closer
             .take()
-            .map(|closer| decimal_gb_to_bytes(closer(&self.vram)))
+            .map(|closer| decimal_gb_to_bytes(closer(&mut self.vram)))
             .unwrap_or(0);
         let conditioning = self.conditioning_bytes.unwrap_or(overall_bytes);
         let denoise = self.denoise_bytes.unwrap_or(conditioning);
         let decode = self.decode_bytes.unwrap_or(denoise);
-        let overall = overall_bytes.max(conditioning).max(denoise).max(decode);
+        let overall = overall_bytes
+            .max(self.load_peak_bytes.unwrap_or(0))
+            .max(conditioning)
+            .max(denoise)
+            .max(decode);
         Ok(ObservedPhaseMemory {
             conditioning: cuda_sample(conditioning),
             denoise: cuda_sample(denoise),

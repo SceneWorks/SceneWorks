@@ -592,3 +592,60 @@ fn endpoint_measurement_assembly_enforces_runtime_complete_and_emits_settings_an
     );
     assert_eq!(m["engineBuild"]["sdxlFlashAttentionKernelCompiled"], false);
 }
+
+#[test]
+fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_live_candle_catalog() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan_json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    let row = &plan_json["anchors"]["pulid_flux_dev:bf16:candle"];
+    let catalog = build_catalog().expect("build live runtime_cuda catalog");
+    let view = catalog_ref(&catalog);
+    let request = json!({
+        "action": "run",
+        "hardware": {
+            "probe": "synthetic CUDA unit test",
+            "memoryBytes": 32_u64 * 1024 * 1024 * 1024,
+        },
+        "planned": {
+            "backend": "candle",
+            "loadShape": row["loadShape"],
+            "calibrationFingerprint": row["calibrationFingerprint"],
+            "fixture": row["fixture"],
+            "target": {
+                "modelId": "pulid_flux_dev",
+                "provider": row["provider"],
+                "tier": "bf16",
+                "mode": row["mode"],
+                "overlay": row["overlay"],
+                "geometry": row["geometry"],
+            },
+            "strategy": {
+                "rung": "resident",
+                "engagedRungs": ["resident"],
+                "parameters": {},
+            },
+        },
+    });
+    let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+    let gen_req = match &resolved.request {
+        Some(SynthesizedRequest::Generation(req)) => req,
+        other => panic!("expected GenerationRequest for pulid_flux_dev, got {other:?}"),
+    };
+    assert!(
+        gen_req.conditioning.iter().any(|c| matches!(
+            c,
+            runtime_cuda::gen_core::Conditioning::Reference { image, .. }
+                if image.width == 1024 && image.height == 1024
+        )),
+        "pulid_flux_dev character_image must attach Reference conditioning"
+    );
+    let ctx = resolved.build_memory_run_context(
+        32_u64 * 1024 * 1024 * 1024,
+        runtime_cuda::gen_core::MemoryCacheState::Cold,
+        None,
+    );
+    assert!(ctx.has_reference);
+    assert!(ctx.geometry.reference_count >= 1);
+}

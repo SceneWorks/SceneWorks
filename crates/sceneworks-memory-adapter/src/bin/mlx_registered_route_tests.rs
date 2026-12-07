@@ -929,3 +929,60 @@ fn watched_route_envelopes_satisfy_all_five_canary_and_campaign_contracts() {
         "{err}"
     );
 }
+
+#[test]
+fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_live_mlx_catalog() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan_json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    let row = &plan_json["anchors"]["pulid_flux_dev:q4:mlx"];
+    let catalog = build_catalog().expect("build live runtime_macos catalog");
+    let view = catalog_ref(&catalog);
+    let request = json!({
+        "action": "run",
+        "hardware": {
+            "probe": "synthetic unit test",
+            "memoryBytes": 128_u64 * 1024 * 1024 * 1024,
+        },
+        "planned": {
+            "backend": "mlx",
+            "loadShape": row["loadShape"],
+            "calibrationFingerprint": row["calibrationFingerprint"],
+            "fixture": row["fixture"],
+            "target": {
+                "modelId": "pulid_flux_dev",
+                "provider": row["provider"],
+                "tier": "q4",
+                "mode": row["mode"],
+                "overlay": row["overlay"],
+                "geometry": row["geometry"],
+            },
+            "strategy": {
+                "rung": "resident",
+                "engagedRungs": ["resident"],
+                "parameters": {},
+            },
+        },
+    });
+    let resolved = resolve_planned_route_with_env(&view, &request, &empty_env).unwrap();
+    let gen_req = match &resolved.request {
+        Some(SynthesizedRequest::Generation(req)) => req,
+        other => panic!("expected GenerationRequest for pulid_flux_dev, got {other:?}"),
+    };
+    assert!(
+        gen_req.conditioning.iter().any(|c| matches!(
+            c,
+            runtime_macos::gen_core::Conditioning::Reference { image, .. }
+                if image.width == 1024 && image.height == 1024
+        )),
+        "pulid_flux_dev character_image must attach Reference conditioning"
+    );
+    let ctx = resolved.build_memory_run_context(
+        128_u64 * 1024 * 1024 * 1024,
+        runtime_macos::gen_core::MemoryCacheState::Cold,
+        None,
+    );
+    assert!(ctx.has_reference);
+    assert!(ctx.geometry.reference_count >= 1);
+}

@@ -451,6 +451,8 @@ pub struct ResolvedRoutePlan<'a> {
     pub memory_contract: Option<MemoryProviderContract>,
     pub selection: MemorySelection,
     pub request: Option<SynthesizedRequest>,
+    /// Caller-bound supplemental resource case when `request.resourceCase` is present.
+    pub resource_case: Option<crate::native_boundary::BoundResourceCase>,
 }
 
 impl ResolvedRoutePlan<'_> {
@@ -481,10 +483,13 @@ impl ResolvedRoutePlan<'_> {
         let load_shape = calibration
             .map(|c| c.load_shape)
             .unwrap_or(self.target.load_shape);
-        let reference_count = match &self.request {
+        let mut reference_count = match &self.request {
             Some(SynthesizedRequest::Generation(req)) => count_request_references(req),
             _ => 0,
         };
+        if self.target.mode == "character_image" && reference_count == 0 {
+            reference_count = 1;
+        }
         let optimization_authority = if !self.selection.strategy.is_optimized() {
             MemoryOptimizationAuthority::Resident
         } else if calibration.is_some() {
@@ -494,14 +499,14 @@ impl ResolvedRoutePlan<'_> {
         };
         let reserved_headroom_bytes = DEFAULT_HEADROOM_BYTES.min(total_bytes / 4);
         let predicted_peak_bytes = total_bytes.saturating_sub(reserved_headroom_bytes).max(1);
-        MemoryRunContext {
+        let mut context = MemoryRunContext {
             selection: self.selection,
             optimization_authority,
             calibration_abi,
             calibration_fingerprint,
             load_shape,
             mode: memory_mode_from_str(&self.target.mode),
-            has_reference: reference_count > 0,
+            has_reference: reference_count > 0 || self.target.mode == "character_image",
             use_pid: false,
             has_phases: false,
             geometry: MemoryGeometry {
@@ -523,7 +528,26 @@ impl ResolvedRoutePlan<'_> {
             cache_state,
             evidence_revision: format!("sw-7068-registered-route@{}", crate::INFERENCE_PIN),
             low_res_start: None,
+        };
+        if let Some(case) = &self.resource_case {
+            let count = case.generation_request.image_reference_count();
+            context.mode = if count == 0 {
+                MemoryMode::TextToImage
+            } else {
+                MemoryMode::Edit
+            };
+            context.has_reference = count > 0;
+            context.geometry.width = case.generation_request.width;
+            context.geometry.height = case.generation_request.height;
+            context.geometry.reference_count = count;
+            context.reference_resources = case.reference_resources.clone();
+            if !case.adapters.is_empty() {
+                context.overlay = Some("lora".to_owned());
+            }
+            context.evidence_revision =
+                format!("supplemental:{}:{}", case.case_id, case.request_sha256);
         }
+        context
     }
 }
 
@@ -820,7 +844,7 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         }
     }
 
-    let artifact = resolve_artifact_source(
+    let mut artifact = resolve_artifact_source(
         request,
         &target,
         catalog.backend,
@@ -830,6 +854,48 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         env,
         env_keys,
     )?;
+
+    let resource_case = if let Some(case_value) = request.get("resourceCase") {
+        let descriptor = dispatch.model_descriptor().ok_or_else(|| {
+            "BLOCKED: native-boundary: resourceCase applies to Generator routes only".to_owned()
+        })?;
+        let (_, fixture_steps) = parse_fixture_seed_and_steps(&target.fixture);
+        let default_steps = route_record
+            .and_then(|r| r.defaults.steps)
+            .or(fixture_steps);
+        let default_guidance = descriptor
+            .capabilities
+            .supports_guidance
+            .then(|| route_record.and_then(|r| r.defaults.guidance))
+            .flatten();
+        let bound = crate::native_boundary::bind_resource_case(
+            case_value,
+            catalog.backend,
+            &target.model_id,
+            &target.provider,
+            &target.tier,
+            descriptor.capabilities.supports_guidance,
+            default_steps,
+            default_guidance,
+            env,
+        )?;
+        validate_spatial_bounds(
+            descriptor,
+            bound.generation_request.width,
+            bound.generation_request.height,
+        )?;
+        if !bound.adapters.is_empty() {
+            artifact.adapters = bound.adapters.clone();
+        }
+        for (name, source) in &bound.components {
+            artifact.components.retain(|(existing, _)| existing != name);
+            artifact.components.push((name.clone(), source.clone()));
+        }
+        Some(bound)
+    } else {
+        None
+    };
+
     let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
     let load_spec = build_load_spec(
         &target,
@@ -842,12 +908,17 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     );
 
     let memory_contract = resolve_memory_contract(catalog, &dispatch, &load_spec)?;
+    let resource_anchor =
+        resource_case.is_none() && request.get("resourceEnvelope") == Some(&Value::Bool(true));
     let synthesized = match &dispatch {
         ResolvedDispatch::Generator { descriptor, .. }
         | ResolvedDispatch::FeatureRoute { descriptor, .. } => {
-            Some(SynthesizedRequest::Generation(Box::new(
-                build_generation_request(&target, route_record, descriptor)?,
-            )))
+            let gen_req = if let Some(bound) = &resource_case {
+                bound.generation_request.clone()
+            } else {
+                build_generation_request(&target, route_record, descriptor, resource_anchor)?
+            };
+            Some(SynthesizedRequest::Generation(Box::new(gen_req)))
         }
         ResolvedDispatch::Transform { descriptor, .. } => Some(SynthesizedRequest::Transform(
             build_transform_request(&target, descriptor)?,
@@ -869,6 +940,7 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         memory_contract,
         selection,
         request: synthesized,
+        resource_case,
     })
 }
 
@@ -1806,6 +1878,7 @@ fn build_generation_request(
     target: &PlannedTarget,
     route: Option<&RouteRecord>,
     descriptor: &ModelDescriptor,
+    resource_anchor: bool,
 ) -> Result<GenerationRequest, String> {
     let modality = descriptor.modality;
     let caps = &descriptor.capabilities;
@@ -1860,7 +1933,13 @@ fn build_generation_request(
     let prompt = match modality {
         Modality::Audio => DEFAULT_AUDIO_PROMPT.to_owned(),
         Modality::Vector => DEFAULT_VECTOR_PROMPT.to_owned(),
-        Modality::Image | Modality::Video | Modality::Both => DEFAULT_CALIBRATION_PROMPT.to_owned(),
+        Modality::Image | Modality::Video | Modality::Both => {
+            if resource_anchor {
+                crate::native_boundary::RESOURCE_ANCHOR_PROMPT.to_owned()
+            } else {
+                DEFAULT_CALIBRATION_PROMPT.to_owned()
+            }
+        }
     };
 
     let mut req = GenerationRequest {
@@ -1970,13 +2049,13 @@ fn attach_mode_conditioning(
     let h = target.geometry.height.max(64);
 
     match target.mode.as_str() {
-        "image_to_image" | "edit_image" | "edit" | "upscale" => {
+        "image_to_image" | "edit_image" | "edit" | "upscale" | "character_image" => {
             let image = synthetic_image(w, h);
+            let strength =
+                default_strength.or_else(|| (target.mode == "character_image").then_some(1.0));
             if accepts(ConditioningKind::Reference) {
-                req.conditioning.push(Conditioning::Reference {
-                    image,
-                    strength: default_strength,
-                });
+                req.conditioning
+                    .push(Conditioning::Reference { image, strength });
             } else if accepts(ConditioningKind::MultiReference) {
                 req.conditioning.push(Conditioning::MultiReference {
                     images: vec![image],
@@ -3366,6 +3445,121 @@ mod tests {
         assert!(
             plain_plan.load_spec.adapters.is_empty(),
             "plain edit route must not inherit Lightning LoRA"
+        );
+    }
+
+    #[test]
+    fn character_image_calibration_plan_row_attaches_reference_conditioning_and_context() {
+        let plan_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/memory-calibration-plan.json");
+        let plan_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+        let row = &plan_json["anchors"]["pulid_flux_dev:q4:mlx"];
+        assert_eq!(row["provider"], "pulid_flux");
+        assert_eq!(row["mode"], "character_image");
+
+        fn pulid_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "pulid_flux",
+                family: "flux",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    max_count: 1,
+                    conditioning: vec![ConditioningKind::Reference],
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        let mut structure = RouteStructure::default();
+        structure.conditioning.kinds = vec![ConditioningKind::Reference];
+        let route = RouteRecord {
+            route_id: "pulid_flux",
+            family: "flux",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure,
+            limits: gen_core::ProductLimits {
+                min_size: 256,
+                max_size: 2048,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(2),
+                dimensions: Some((1024, 1024)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(pulid_desc, dummy_load),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        let request = json!({
+            "action": "run",
+            "hardware": { "memoryBytes": 128_u64 * 1024 * 1024 * 1024 },
+            "planned": {
+                "backend": "mlx",
+                "loadShape": row["loadShape"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "fixture": row["fixture"],
+                "target": {
+                    "modelId": "pulid_flux_dev",
+                    "provider": row["provider"],
+                    "tier": "q4",
+                    "mode": row["mode"],
+                    "overlay": row["overlay"],
+                    "geometry": row["geometry"],
+                },
+                "strategy": {
+                    "rung": "resident",
+                    "engagedRungs": ["resident"],
+                    "parameters": {},
+                },
+            },
+        });
+
+        let resolved = resolve_planned_route_with_env(&catalog, &request, &|_| None).unwrap();
+        let gen_req = match &resolved.request {
+            Some(SynthesizedRequest::Generation(req)) => req,
+            other => panic!("expected synthesized GenerationRequest, got {other:?}"),
+        };
+        assert!(
+            gen_req
+                .conditioning
+                .iter()
+                .any(|c| matches!(c, Conditioning::Reference { image, .. } if image.width == 1024 && image.height == 1024 && image.pixels.len() == 1024 * 1024 * 3)),
+            "character_image route must attach a Reference conditioning image, got {:?}",
+            gen_req.conditioning
+        );
+        let ctx = resolved.build_memory_run_context(
+            128_u64 * 1024 * 1024 * 1024,
+            MemoryCacheState::Cold,
+            None,
+        );
+        assert!(
+            ctx.has_reference,
+            "MemoryRunContext.has_reference must be true for character_image"
+        );
+        assert!(
+            ctx.geometry.reference_count >= 1,
+            "MemoryRunContext.geometry.reference_count must be >= 1 for character_image, got {}",
+            ctx.geometry.reference_count
         );
     }
 }

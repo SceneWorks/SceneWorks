@@ -204,13 +204,16 @@ pub(super) fn endpoint_vram_probe() -> Result<VramProbe, String> {
         || started.elapsed(),
         std::thread::sleep,
     )?;
+    let mut probe = VramProbe::start_rendered();
+    let context_sample = probe.phase();
     let uuid = endpoint_context_uuid()?;
+    probe.end_load(context_sample);
     if uuid != expected {
         return Err(format!(
             "endpoint CUDA context UUID mismatch: expected {expected}, observed {uuid}"
         ));
     }
-    Ok(VramProbe::start_rendered())
+    Ok(probe)
 }
 
 pub(super) fn retain_endpoint_output(request: &Value, output: &Image) -> Result<Value, String> {

@@ -76,6 +76,7 @@ impl PhaseMemory {
 
 struct MlxTelemetrySession {
     current_phase: MemoryPhase,
+    load_peak_bytes: Option<u64>,
     conditioning: Option<PhaseMemory>,
     denoise: Option<PhaseMemory>,
     decode: Option<PhaseMemory>,
@@ -86,6 +87,7 @@ impl MlxTelemetrySession {
     fn new() -> Self {
         Self {
             current_phase: MemoryPhase::Conditioning,
+            load_peak_bytes: None,
             conditioning: None,
             denoise: None,
             decode: None,
@@ -120,6 +122,20 @@ impl MlxTelemetrySession {
 }
 
 impl CaptureTelemetrySession for MlxTelemetrySession {
+    fn begin_load_window(&mut self) -> Result<(), String> {
+        clear_cache();
+        reset_peak_memory();
+        self.load_peak_bytes = None;
+        Ok(())
+    }
+
+    fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+        let captured = PhaseMemory::capture();
+        let peak = captured.allocator_bytes().max(captured.active);
+        self.load_peak_bytes = Some(peak);
+        Ok(Some(peak))
+    }
+
     fn begin_phase_window(&mut self) -> Result<(), String> {
         clear_cache();
         reset_peak_memory();

@@ -7,6 +7,7 @@ publish = false
 autobins = false
 
 [dependencies]
+image = { workspace = true }
 serde_json = { workspace = true }
 # Shared by both lanes: the PuLID identity bundle is named by content digest in every record, and
 # sc-22729's InstantID artifact digest is the worker's own sha256 over the ordered artifact paths,
@@ -25,7 +26,6 @@ mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/ml
 runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f", optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-image = { workspace = true, optional = true }
 runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f", features = ["testkit"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -37,7 +37,7 @@ tempfile = { workspace = true }
 [features]
 default = []
 mlx = ["dep:mlx-rs", "dep:runtime-macos"]
-candle = ["dep:runtime-cuda", "dep:image"]
+candle = ["dep:runtime-cuda"]
 
 [[bin]]
 name = "memory-mlx-adapter"
