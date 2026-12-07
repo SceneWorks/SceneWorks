@@ -65,7 +65,19 @@ export function validateFlux3AnchorPrerequisites({ models, calibrationPlan, arti
     throw new Error("BLOCKED: explicit diagnostic artifact prerequisite inventory required");
   }
   const required = new Set(FLUX3_REQUIRED_CANONICAL_ANCHORS);
-  const active = Object.keys(calibrationPlan.anchors).filter(key => key.startsWith("flux3_"));
+  const active = Object.keys(calibrationPlan.anchors).filter(
+    key => key.startsWith("flux3_") && key.split(":").length === 3,
+  );
+  for (const key of Object.keys(calibrationPlan.anchors)) {
+    if (!key.startsWith("flux3_")) continue;
+    const parts = key.split(":");
+    if (parts.length === 4 && ["resident", "optimized", "lora"].includes(parts[3])) {
+      const base = parts.slice(0, 3).join(":");
+      if (!required.has(base)) throw new Error(`BLOCKED: unknown FLUX3 regime anchor base ${key}`);
+    } else if (parts.length !== 3) {
+      throw new Error(`BLOCKED: malformed FLUX3 anchor key ${key}`);
+    }
+  }
   const blocked = new Map(), activations = new Map();
   const publishedRow = key => {
     const [modelId, tier, backend] = key.split(":");

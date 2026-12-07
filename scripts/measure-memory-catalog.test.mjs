@@ -4249,13 +4249,17 @@ test("the engine's strategy declaration is parsed per rung, and an unreadable sh
     /cannot\s+read/,
   );
   // And the live wiring: candle SCAIL-2's real declaration, when a pinned checkout is reachable.
+  // SW-7443 (OPT-16): candle-gen-scail2 now implements staged_residency; Bernini still declares Missing.
   const closures = JSON.parse(await readFile(path.join(ROOT, "config/anchor-loader-closures.json"), "utf8"));
   const live = await readDeclaredStrategySupport("scail2_14b", "candle", closures);
+  const berniniLive = await readDeclaredStrategySupport("bernini", "candle", closures);
   if (live === null) {
     assert.ok(!process.env.CI, "on CI the pinned inference checkout must supply the SCAIL-2 declaration");
   } else {
     assert.equal(live("resident"), "Implemented");
-    assert.equal(live("staged_residency"), "Missing");
+    assert.equal(live("staged_residency"), "Implemented");
+    assert.equal(berniniLive("resident"), "Implemented");
+    assert.equal(berniniLive("staged_residency"), "Missing");
   }
   // A model the closure does not declare has no entry point to read, so it yields null.
   assert.equal(await readDeclaredStrategySupport("not_a_model", "candle", closures), null);
@@ -4712,9 +4716,14 @@ test("the minimax-h3 family is measurable on every shipped tier of every routed 
   );
   const plan = await readPlan();
   assert.deepEqual(
-    Object.keys(plan.anchors).filter((key) => family.includes(anchorParts(key).modelId)).sort(),
+    Object.keys(plan.anchors)
+      .filter((key) => {
+        const parts = anchorParts(key);
+        return family.includes(parts.modelId) && !parts.regime;
+      })
+      .sort(),
     expected,
-    "every (member, tier, lane) has exactly one plan anchor",
+    "every (member, tier, lane) has exactly one bare plan anchor",
   );
   const rows = new Map();
   for (const backend of ["mlx", "candle"]) {
@@ -4762,9 +4771,9 @@ async function videoFamilyBareTiers() {
   const keys = (entries) => entries.map(([key]) => key).sort();
   const bare = { ltx_2_3: [], minimax_h3: [] };
 
-  const bernini = rows(({ modelId }) => ["bernini", "bernini_image"].includes(modelId));
+  const bernini = rows(({ modelId, regime }) => ["bernini", "bernini_image"].includes(modelId) && !regime);
   assert.deepEqual(keys(bernini), shipped.filter((cell) => ["bernini", "bernini_image"].includes(cell.modelId)).map((cell) => cell.key).sort());
-  for (const [key, row] of bernini) {
+  for (const [key, row] of rows(({ modelId }) => ["bernini", "bernini_image"].includes(modelId))) {
     const { modelId, tier, backend } = anchorParts(key);
     assert.equal(row.provider, "bernini", key);
     assert.equal(row.calibrationFingerprint, `bernini-image-${tier}-${backend}-dual-expert-ladder-v1`, key);
@@ -4774,10 +4783,10 @@ async function videoFamilyBareTiers() {
     if (candleVideo) assert.equal(row.referenceCount, 1, key);
   }
 
-  const ltx = rows(({ modelId }) => modelId === "ltx_2_3");
+  const ltx = rows(({ modelId, regime }) => modelId === "ltx_2_3" && !regime);
   assert.deepEqual(keys(ltx), shipped.filter((cell) => cell.modelId === "ltx_2_3").map((cell) => cell.key).sort());
-  for (const [key, row] of ltx) {
-    const { tier, backend } = anchorParts(key);
+  for (const [key, row] of rows(({ modelId }) => modelId === "ltx_2_3")) {
+    const { tier, backend, regime } = anchorParts(key);
     if (backend === "candle") {
       assert.equal(row.provider, "ltx_2_3_distilled", key);
       assert.equal(row.mode, "image_to_video", key);
@@ -4785,22 +4794,25 @@ async function videoFamilyBareTiers() {
       assert.equal(row.calibrationFingerprint, `sc-20772-ltx-2-3-candle-${tier}-i2v-v1`, key);
     } else {
       assert.equal(row.provider, "ltx_2_3", key);
-      if (row.calibrationFingerprint === LTX_MLX_BARE_KEY) bare.ltx_2_3.push(tier);
-      else assert.equal(row.calibrationFingerprint, `sc-20772-ltx-2-3-${tier}-mlx-memory-ladder-v2`, key);
+      if (row.calibrationFingerprint === LTX_MLX_BARE_KEY) {
+        if (!regime) bare.ltx_2_3.push(tier);
+      } else {
+        assert.equal(row.calibrationFingerprint, `sc-20772-ltx-2-3-${tier}-mlx-memory-ladder-v2`, key);
+      }
     }
   }
   assert.equal(bare.ltx_2_3.length, 1, "exactly one MLX LTX-2.3 tier keeps the engine's retained bare key");
 
-  const minimax = rows(({ modelId }) => ["minimax_h3", "minimax_h3_ref"].includes(modelId));
+  const minimax = rows(({ modelId, regime }) => ["minimax_h3", "minimax_h3_ref"].includes(modelId) && !regime);
   assert.equal(minimax.length, 12, "two members x three tiers x two lanes");
-  for (const [key, row] of minimax) {
-    const { modelId, tier, backend } = anchorParts(key);
+  for (const [key, row] of rows(({ modelId }) => ["minimax_h3", "minimax_h3_ref"].includes(modelId))) {
+    const { modelId, tier, backend, regime } = anchorParts(key);
     assert.equal(row.provider, "minimax_h3", key);
     assert.equal(row.mode, modelId === "minimax_h3" ? "text_to_video" : "reference_to_video", key);
     if (backend === "candle") {
       assert.equal(row.calibrationFingerprint, `minimax-h3-${tier}-candle-staged-joint-av-v1`, key);
     } else if (row.calibrationFingerprint === MINIMAX_MLX_BARE_KEY) {
-      if (modelId === "minimax_h3") bare.minimax_h3.push(tier);
+      if (modelId === "minimax_h3" && !regime) bare.minimax_h3.push(tier);
     } else {
       assert.equal(row.calibrationFingerprint, `minimax-h3-${tier}-mlx-staged-joint-av-eager-abi3-v1`, key);
     }
@@ -5070,9 +5082,9 @@ test("every planned sd3.5 fingerprint is one its lane's declaration can emit", a
   const slugs = { sd3_5_large: "large", sd3_5_large_turbo: "large-turbo", sd3_5_medium: "medium" };
   let seen = 0;
   for (const [key, entry] of Object.entries(plan.anchors)) {
-    const { modelId, tier, backend } = anchorParts(key);
+    const { modelId, tier, backend, regime } = anchorParts(key);
     if (!(modelId in slugs)) continue;
-    seen += 1;
+    if (!regime) seen += 1;
     if (backend === "candle") {
       const model = models.find((candidate) => candidate.id === modelId);
       const declared = new Set(
@@ -5120,9 +5132,9 @@ test("every planned turnkey-still fingerprint is one its lane's declaration can 
   const withheld = [];
   let seen = 0;
   for (const [key, entry] of Object.entries(plan.anchors)) {
-    const { modelId, tier, backend } = anchorParts(key);
+    const { modelId, tier, backend, regime } = anchorParts(key);
     if (!(modelId in mlxIdentity)) continue;
-    seen += 1;
+    if (!regime) seen += 1;
     const model = models.find((candidate) => candidate.id === modelId);
     const declared = new Set(
       (model?.[backend]?.memoryStrategyContract?.implementations ?? [])
@@ -5147,13 +5159,14 @@ test("every planned turnkey-still fingerprint is one its lane's declaration can 
       );
       continue;
     }
-    // Fail-closed: an undeclared candle cell needs a cited withhold that NAMES this anchor.
+    // Fail-closed: an undeclared candle cell needs a cited withhold that NAMES this anchor's bare coordinate.
+    const bareKey = `${modelId}:${tier}:${backend}`;
     const reason = model?.[backend]?.memoryDeclarationWithhold?.reason ?? "";
     assert.ok(
-      reason.includes(key),
+      reason.includes(bareKey),
       `${key}: the candle lane declares no fingerprint for this tier and no memoryDeclarationWithhold names the anchor`,
     );
-    withheld.push(key);
+    if (!regime) withheld.push(bareKey);
   }
   assert.equal(seen, 3 * 3 * 2, "every turnkey still cell is priced by the plan");
   // Stated as data: the withheld set is exactly the three Kolors candle cells, so a lane that
@@ -6369,7 +6382,11 @@ test("--model selects every tier of one model and refuses a model the plan does 
   assert.deepEqual(args.models, ["sdxl", "qwen_image"]);
   const { rows } = await planRun({ ...args, anchors: null, campaign: "sc-catalog-test", hfCache: [] });
   assert.deepEqual([...new Set(rows.map((row) => row.modelId))].sort(), ["qwen_image", "sdxl"]);
-  assert.equal(rows.filter((row) => row.modelId === "sdxl").length, 3, "all three sdxl tiers");
+  assert.deepEqual(
+    [...new Set(rows.filter((row) => row.modelId === "sdxl").map((row) => row.tier))].sort(),
+    ["bf16", "q4", "q8"],
+    "all three sdxl tiers",
+  );
   await assert.rejects(
     planRun({ ...args, models: ["not_a_model"], anchors: null, campaign: "sc-catalog-test", hfCache: [] }),
     /--model not_a_model matches no plan anchor/,

@@ -1064,13 +1064,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
-      "fixture": "ltx-2-5-candle-bf16-768x512-f145-fps24-seed18755",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "ltx-2-5-candle-bf16-768x512-f145-fps24-seed18755"
     },
     "ltx_2_5:bf16:mlx": {
       "provider": "ltx_2_5",
@@ -1104,13 +1098,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
-      "fixture": "ltx-2-5-candle-q4-768x512-f145-fps24-seed18755",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "ltx-2-5-candle-q4-768x512-f145-fps24-seed18755"
     },
     "ltx_2_5:q4:mlx": {
       "provider": "ltx_2_5",
@@ -1144,13 +1132,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
-      "fixture": "ltx-2-5-candle-q8-768x512-f145-fps24-seed18755",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "ltx-2-5-candle-q8-768x512-f145-fps24-seed18755"
     },
     "ltx_2_5:q8:mlx": {
       "provider": "ltx_2_5",
@@ -3027,13 +3009,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "scail2-14b-bf16-candle-resident-eager-v1",
-      "fixture": "scail2-14b-candle-bf16-832x480-f77-fps16-seed22736",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "scail2-14b-candle-bf16-832x480-f77-fps16-seed22736"
     },
     "scail2_14b:bf16:mlx": {
       "provider": "scail2_14b",
@@ -3063,13 +3039,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "scail2-14b-q4-candle-resident-eager-v1",
-      "fixture": "scail2-14b-candle-q4-832x480-f77-fps16-seed22736",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "scail2-14b-candle-q4-832x480-f77-fps16-seed22736"
     },
     "scail2_14b:q4:mlx": {
       "provider": "scail2_14b",
@@ -3099,13 +3069,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
-      "fixture": "scail2-14b-candle-q8-832x480-f77-fps16-seed22736",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "scail2-14b-candle-q8-832x480-f77-fps16-seed22736"
     },
     "scail2_14b:q8:mlx": {
       "provider": "scail2_14b",
@@ -4765,12 +4729,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q4-i2v-v1",
       "fixture": "ltx-2-3-i2v-candle-q4-768x512-f97-fps24-seed22737",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
       "referenceCount": 1
     },
     "ltx_2_3:q4:mlx": {
@@ -4802,12 +4760,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q8-i2v-v1",
       "fixture": "ltx-2-3-i2v-candle-q8-768x512-f97-fps24-seed22737",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      },
       "referenceCount": 1
     },
     "ltx_2_3:q8:mlx": {
@@ -5372,13 +5324,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "supra2-img-candle-resident-v1",
-      "fixture": "supra2-img-candle-bf16-256-seed0-step50",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "supra2-img-candle-bf16-256-seed0-step50"
     },
     "supra2_img:bf16:mlx": {
       "provider": "supra2_img",
@@ -10567,7 +10513,7 @@
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
+          "transformerWindowSize": 10,
           "transformerWindowComponent": "dit"
         }
       }
@@ -10598,7 +10544,7 @@
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
+          "transformerWindowSize": 10,
           "transformerWindowComponent": "dit"
         }
       }
@@ -10629,7 +10575,7 @@
           "decodeTileEdge": 192,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1,
+          "transformerWindowSize": 10,
           "transformerWindowComponent": "dit"
         }
       }
@@ -12189,7 +12135,7 @@
         ],
         "parameters": {
           "stageResidency": true,
-          "decodeTileEdge": 256,
+          "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
@@ -12222,7 +12168,7 @@
         ],
         "parameters": {
           "stageResidency": true,
-          "decodeTileEdge": 256,
+          "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
@@ -12255,7 +12201,7 @@
         ],
         "parameters": {
           "stageResidency": true,
-          "decodeTileEdge": 256,
+          "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
@@ -12288,7 +12234,7 @@
         ],
         "parameters": {
           "stageResidency": true,
-          "decodeTileEdge": 256,
+          "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
@@ -12321,7 +12267,7 @@
         ],
         "parameters": {
           "stageResidency": true,
-          "decodeTileEdge": 256,
+          "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
@@ -12357,7 +12303,8 @@
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12389,7 +12336,8 @@
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12421,7 +12369,8 @@
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864,
-          "transformerWindowSize": 1
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -12615,6 +12564,203 @@
           "attentionChunkSize": 67108864,
           "transformerWindowSize": 1
         }
+      }
+    },
+    "ltx_2_5:bf16:candle:resident": {
+      "provider": "ltx_2_5_distilled",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "batch": 1,
+        "frames": 145
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
+      "fixture": "ltx-2-5-candle-bf16-768x512-f145-fps24-seed18755-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "ltx_2_5:q4:candle:resident": {
+      "provider": "ltx_2_5_distilled",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "batch": 1,
+        "frames": 145
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
+      "fixture": "ltx-2-5-candle-q4-768x512-f145-fps24-seed18755-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "ltx_2_5:q8:candle:resident": {
+      "provider": "ltx_2_5_distilled",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "batch": 1,
+        "frames": 145
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
+      "fixture": "ltx-2-5-candle-q8-768x512-f145-fps24-seed18755-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "ltx_2_3:q4:candle:resident": {
+      "provider": "ltx_2_3_distilled",
+      "mode": "image_to_video",
+      "overlay": "none",
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "batch": 1,
+        "frames": 97
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q4-i2v-v1",
+      "fixture": "ltx-2-3-i2v-candle-q4-768x512-f97-fps24-seed22737-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      },
+      "referenceCount": 1
+    },
+    "ltx_2_3:q8:candle:resident": {
+      "provider": "ltx_2_3_distilled",
+      "mode": "image_to_video",
+      "overlay": "none",
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "batch": 1,
+        "frames": 97
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q8-i2v-v1",
+      "fixture": "ltx-2-3-i2v-candle-q8-768x512-f97-fps24-seed22737-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      },
+      "referenceCount": 1
+    },
+    "scail2_14b:bf16:candle:resident": {
+      "provider": "scail2_14b",
+      "mode": "animation",
+      "overlay": "none",
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 77
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "scail2-14b-bf16-candle-resident-eager-v1",
+      "fixture": "scail2-14b-candle-bf16-832x480-f77-fps16-seed22736-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "scail2_14b:q4:candle:resident": {
+      "provider": "scail2_14b",
+      "mode": "animation",
+      "overlay": "none",
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 77
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "scail2-14b-q4-candle-resident-eager-v1",
+      "fixture": "scail2-14b-candle-q4-832x480-f77-fps16-seed22736-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "scail2_14b:q8:candle:resident": {
+      "provider": "scail2_14b",
+      "mode": "animation",
+      "overlay": "none",
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "batch": 1,
+        "frames": 77
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
+      "fixture": "scail2-14b-candle-q8-832x480-f77-fps16-seed22736-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
+    "supra2_img:bf16:candle:resident": {
+      "provider": "supra2_img",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 256,
+        "height": 256,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "supra2-img-candle-resident-v1",
+      "fixture": "supra2-img-candle-bf16-256-seed0-step50-resident",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
       }
     }
   }
