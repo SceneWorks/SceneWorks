@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:26549afcfaa184a99b878f8a9130b96abbb8b1e182cbb23647c5329a037bc10a",
+    "sceneWorksRevision": "source-tree:6ad1c91d65bee98393711170a0f4af7691102e19d699527ceb2f26b2d2196617",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "312073cae5e1c6b6d5687d2dbac1d3585934b46f0bf98dda5ae9456c67f8208c"
+        "sha256": "93421372580dbfc52fd193b7dc8d707dee7c17f790fa8b292660ad71cd08d9b7"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "0020095babcb3078f14b40aaba654322116d9cb732b56dfbf4a2916e61fa97a5"
+        "sha256": "9feb52f60cd27bfae0328ee38d5481959bbfd9c8106978d9140d366995bb5531"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 224,
     "analyticOnlyCells": 107,
     "anchoredCells": 3917,
-    "staleAnchors": 187,
+    "staleAnchors": 186,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6168,7 +6168,7 @@
       "cells": 10
     },
     {
-      "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+      "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
       "modelId": "krea_2_turbo",
       "backend": "mlx",
       "tier": "bf16",
@@ -6180,8 +6180,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/krea-2-turbo-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/krea-2-turbo-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 22
     },
@@ -107143,10 +107143,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -107164,7 +107164,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -107210,10 +107210,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -107231,7 +107231,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -107271,10 +107271,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -107292,7 +107292,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -107338,10 +107338,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -107359,7 +107359,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -108186,10 +108186,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -108207,7 +108207,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -108260,10 +108260,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -108281,7 +108281,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -108346,10 +108346,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -108367,7 +108367,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -108407,10 +108407,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -108428,7 +108428,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -108474,10 +108474,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -108495,7 +108495,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111087,10 +111087,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111108,7 +111108,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111148,10 +111148,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111169,7 +111169,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111215,10 +111215,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111236,7 +111236,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111293,10 +111293,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111314,7 +111314,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111367,10 +111367,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111388,7 +111388,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111453,10 +111453,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111474,7 +111474,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111514,10 +111514,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111535,7 +111535,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111581,10 +111581,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111602,7 +111602,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111659,10 +111659,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111680,7 +111680,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111733,10 +111733,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111754,7 +111754,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111819,10 +111819,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111840,7 +111840,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111880,10 +111880,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111901,7 +111901,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -111947,10 +111947,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
+        "id": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -111968,7 +111968,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de"
           }
         ]
       }
@@ -248251,8 +248251,8 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-21df4ccb39c644c3c819",
-      "residentPeakBytes": 43042940156,
+      "residentAnchorId": "krea_2_turbo:mlx:bf16:base:base:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-d02ce9d0aa0bf61e50de",
+      "residentPeakBytes": 43256027372,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,
