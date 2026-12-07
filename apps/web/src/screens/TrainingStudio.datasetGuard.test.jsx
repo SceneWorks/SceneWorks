@@ -134,6 +134,27 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     expect(button.disabled).toBe(true);
   });
 
+  it("keeps an earlier move failure out of the Move dialog after a declined confirm", async () => {
+    const moveTrainingDataset = vi.fn().mockRejectedValue(new Error("Dataset is in use"));
+    const context = baseContext({ projects: [{ id: "project-b", name: "B" }], moveTrainingDataset });
+    root = createRoot(container);
+    await act(async () => root.render(<AppContext.Provider value={context}><TrainingDataSetsLibrary /></AppContext.Provider>));
+    // The first attempt fails, leaving its error on the panel.
+    const first = await selectMoveDestination();
+    await act(async () => first.click());
+    const dialogTitle = '[aria-labelledby="dataset-move-title"]';
+    expect(document.body.querySelector(dialogTitle).querySelector('[role="alert"]')?.textContent).toBe("Dataset is in use");
+    const close = [...document.body.querySelector(dialogTitle).querySelectorAll("button")].find((node) => node.textContent === "Cancel");
+    await act(async () => close.click());
+    expect(container.textContent, "the panel still holds the failure").toContain("Dataset is in use");
+    // Reopen with that error still on the panel, try again and decline the confirm.
+    const button = await selectMoveDestination();
+    appConfirmMock.mockResolvedValueOnce(false);
+    await act(async () => button.click());
+    expect(moveTrainingDataset).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector(dialogTitle).querySelector('[role="alert"]'), "no stale error after a declined confirm").toBeNull();
+  });
+
 
   it("does NOT prompt when auto-opening a dataset with no unsaved draft", async () => {
     const context = baseContext();

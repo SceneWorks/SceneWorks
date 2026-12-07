@@ -28,7 +28,7 @@ import { setServerValidatorVersion } from "./portableValidationState.js";
 
 import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
-import { lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
+import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -46,7 +46,7 @@ import { usePersonTracks } from "./hooks/usePersonTracks.js";
 import { useTimelines } from "./hooks/useTimelines.js";
 import { useAccessGate } from "./hooks/useAccessGate.js";
 import { useDropNavigationGuard } from "./hooks/useDropNavigationGuard.js";
-import { useWorkflowDrop } from "./hooks/useWorkflowDrop.js";
+import { useWorkflowDropRequests } from "./hooks/useWorkflowDropRequests.js";
 import {
   persistWorkflowEmbedPreference,
   readEmbedWorkflowInImages,
@@ -238,11 +238,6 @@ const WorkflowEmbedDecisionModal = lazyInteraction(
   () => import("./components/WorkflowEmbedNotice.jsx"),
   "WorkflowEmbedDecisionModal",
   "Workflow sharing choice",
-);
-const WorkflowDropPanel = lazyInteraction(
-  () => import("./components/WorkflowDropPanel.jsx"),
-  "WorkflowDropPanel",
-  "Workflow details",
 );
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
@@ -1583,7 +1578,9 @@ export function App() {
         .map((job) => job.id),
     [jobs],
   );
-  const workflowDrop = useWorkflowDrop({
+  // The offer's controller (`useWorkflowDrop`) and its panel load on the first drop or asset
+  // request (see useWorkflowDropRequests.js); these are that hook's options, unchanged.
+  const workflowDropOptions = {
     // Inspecting needs a live, authenticated API. Before the gate opens every request 401s, and
     // a drop on the login screen has nothing to prefill anyway.
     enabled: gateStatus === "open",
@@ -1607,6 +1604,10 @@ export function App() {
     failedInstallJobIds,
     installModel: createModelDownloadJob,
     installLora: createLoraDownloadJob,
+  };
+  const workflowDrop = useWorkflowDropRequests({
+    enabled: workflowDropOptions.enabled,
+    projectId: workflowDropOptions.projectId,
   });
   // The viewer's "Use this recipe" for an IMPORTED asset. The preview closes first, the way the
   // recorded-recipe path does — the offer is a modal of its own, and stacking it over the viewer
@@ -1622,23 +1623,34 @@ export function App() {
     [closePreview, offerAssetWorkflow],
   );
   useDropNavigationGuard({ onUnclaimedFileDrop: workflowDrop.handleDroppedFile });
-  // Rendered from a single place even though the app has two shells: `Modal` portals to
-  // <body>, so this element does not have to sit inside whichever shell is on screen.
-  const workflowDropPanel = workflowDrop.offer ? (
-    <WorkflowDropPanel
-      assets={workflowInputAssets}
+  // The drop guard runs in both shells, so the offer it opens must render in both; `Modal` portals
+  // to <body>, so the panel does not have to sit inside whichever shell is on screen. Every return
+  // below — the access gate's and the settings refusal's included — renders this host first, through
+  // `withWorkflowDropHost`, so the controller keeps its offer and any launch in flight when the shell
+  // flips or the gate closes, as it did when the hook ran in App. The panel shows only with a shell,
+  // and so does the notice that the host failed to load, whose Try again loads it for the same request.
+  const WorkflowDropHost = workflowDrop.Host;
+  const workflowDropVisible = gateStatus === "open" && !studioSettingsRefusal;
+  const workflowDropHost = WorkflowDropHost ? (
+    <WorkflowDropHost
       canImport={Boolean(activeProject)}
-      importState={workflowDrop.importState}
-      missing={workflowDrop.missing}
-      offer={workflowDrop.offer}
-      onDismiss={workflowDrop.dismiss}
-      onImport={workflowDrop.importImage}
-      onUse={workflowDrop.useWorkflow}
+      options={workflowDropOptions}
+      panelAssets={workflowInputAssets}
+      request={workflowDrop.request}
+      visible={workflowDropVisible}
     />
+  ) : workflowDrop.loadFailed && workflowDropVisible ? (
+    <InteractionLoadError label="Workflow details" onRetry={workflowDrop.retryLoad} />
   ) : null;
+  const withWorkflowDropHost = (content) => (
+    <>
+      {workflowDropHost}
+      {content}
+    </>
+  );
 
   // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
-  // Built once and rendered in BOTH shells for the same reason `workflowDropPanel` is: the handler
+  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
   // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
   // whose library is disconnected would otherwise have their submission swallowed by a dialog that
   // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
@@ -1829,7 +1841,7 @@ export function App() {
   // a fully live, fully empty shell. Placed after the providers' useMemos so the hook
   // order is identical whether or not the gate is up.
   if (gateStatus !== "open") {
-    return (
+    return withWorkflowDropHost(
       <AccessGate
         authError={authError}
         notices={notices}
@@ -1838,7 +1850,7 @@ export function App() {
         passwordDraft={passwordDraft}
         setPasswordDraft={setPasswordDraft}
         status={gateStatus}
-      />
+      />,
     );
   }
 
@@ -1858,10 +1870,10 @@ export function App() {
     />
   );
 
-  if (studioSettingsRefusal) return <SettingsRefusal error={studioSettingsRefusal} />;
+  if (studioSettingsRefusal) return withWorkflowDropHost(<SettingsRefusal error={studioSettingsRefusal} />);
 
   if (showSimpleShell) {
-    return (
+    return withWorkflowDropHost(
       <AppStaticContext.Provider value={appStaticValue}>
         <AppLiveContext.Provider value={appLiveValue}>
           <SimpleShell
@@ -1895,18 +1907,13 @@ export function App() {
               saving={workflowEmbedDecisionSaving}
             />
           ) : null}
-          {/* The dropped-workflow offer (sc-15951). The drop guard is installed at App level
-              and therefore runs in BOTH shells, so the panel it opens has to render in both
-              too — otherwise a Simple-UI user's drop would be inspected and then answered by
-              nothing. It portals to <body>, so it does not disturb this shell's layout. */}
-          {workflowDropPanel}
           {modelLibraryOverlays}
         </AppLiveContext.Provider>
-      </AppStaticContext.Provider>
+      </AppStaticContext.Provider>,
     );
   }
 
-  return (
+  return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
@@ -2196,13 +2203,8 @@ export function App() {
           (sc-19709), built above and rendered in BOTH shells. Renders nothing while the gate is
           idle, which is every normal run. */}
       {modelLibraryOverlays}
-
-      {/* "Workflow found" (sc-15951) — opened by a drop no in-app dropzone claimed, and only
-          after the file turned out to carry a recipe. Renders nothing otherwise, which is the
-          common case for every image that did not come from SceneWorks. */}
-      {workflowDropPanel}
     </main>
     </AppLiveContext.Provider>
-    </AppStaticContext.Provider>
+    </AppStaticContext.Provider>,
   );
 }

@@ -11,7 +11,19 @@ export async function waitForLazyScreenImports() {
   }
 }
 
-class LazyLoadErrorBoundary extends React.Component {
+/** The compact "could not be loaded" notice of an interaction whose code failed to load or render. */
+export function InteractionLoadError({ label, onRetry }) {
+  return (
+    <div className="lazy-interaction-boundary" role="alert">
+      <span>{label} could not be loaded.</span>
+      <button onClick={onRetry} type="button">
+        Try again
+      </button>
+    </div>
+  );
+}
+
+export class LazyLoadErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
     this.state = { error: null };
@@ -34,14 +46,7 @@ class LazyLoadErrorBoundary extends React.Component {
       if (this.props.onClose) {
         return <InteractionModal label={this.props.label} onClose={this.props.onClose} onRetry={this.props.onRetry} />;
       }
-      return (
-        <div className="lazy-interaction-boundary" role="alert">
-          <span>{this.props.label} could not be loaded.</span>
-          <button onClick={this.props.onRetry} type="button">
-            Try again
-          </button>
-        </div>
-      );
+      return <InteractionLoadError label={this.props.label} onRetry={this.props.onRetry} />;
     }
 
     return (
@@ -95,20 +100,25 @@ function InteractionModal({ label, onClose, onRetry }) {
   );
 }
 
+/** Run a dynamic import that `waitForLazyScreenImports` waits for, like the lazy screens'. */
+export async function trackedLazyImport(importModule) {
+  const request = importModule();
+  pendingScreenImports.add(request);
+  try {
+    return await request;
+  } finally {
+    pendingScreenImports.delete(request);
+  }
+}
+
 function createLazyNamedComponent(importComponent, exportName) {
   return React.lazy(async () => {
-    const request = importComponent();
-    pendingScreenImports.add(request);
-    try {
-      const module = await request;
-      const component = module[exportName];
-      if (!component) {
-        throw new Error(`Lazy module does not export ${exportName}`);
-      }
-      return { default: component };
-    } finally {
-      pendingScreenImports.delete(request);
+    const module = await trackedLazyImport(importComponent);
+    const component = module[exportName];
+    if (!component) {
+      throw new Error(`Lazy module does not export ${exportName}`);
     }
+    return { default: component };
   });
 }
 

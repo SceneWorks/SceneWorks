@@ -119,7 +119,9 @@ const nav = (which) => {
   it("visits only the items the Missing filter shows", async () => {
     await openDataset();
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((b) => /^Missing\b/.test(b.textContent.trim())).click();
+      const group = document.body.querySelector('[role="group"][aria-label="Filter images"]');
+      [...group.querySelectorAll("button.dataset-health-tile")]
+        .find((b) => b.querySelector(".dataset-health-tile-label").textContent === "Missing caption").click();
     });
     await settle();
     // Only the two uncaptioned dataset-owned items are left in the grid.

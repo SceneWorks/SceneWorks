@@ -747,7 +747,6 @@ export function DatasetEditorPanel({
           dataset={activeDataset}
           destinationWorkspaces={destinationWorkspaces}
           dirty={dirty}
-          error={datasetError}
           moving={movingDataset}
           onClose={() => setMoveDialogFor(null)}
           onMove={onMoveDataset}
