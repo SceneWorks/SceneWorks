@@ -235,6 +235,19 @@ impl ProjectStore {
         TrainingDatasetStore::new(project_path).update_dataset(project_id, dataset_id, input)
     }
 
+    /// Run the catalog's registered-source check only for a save that would remove owned media.
+    pub fn update_training_dataset_with_video_removal_check(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetUpdateInput,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path.canonicalize()?)
+            .update_dataset_with_video_removal_check(project_id, dataset_id, input, check)
+    }
+
     /// Finalize an empty import against its observed revision under the same
     /// project lock as materialization and the dataset write.
     pub fn finalize_training_dataset_import(

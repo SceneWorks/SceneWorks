@@ -209,6 +209,23 @@ fn dataset_ids(payload: &JsonObject) -> Vec<&str> {
     ids
 }
 
+/// Call with the workspace submission lock held so no new job can pin the dataset meanwhile.
+pub(crate) async fn dataset_has_unfinished_jobs(
+    state: &AppState,
+    project_id: &str,
+    dataset_id: &str,
+) -> Result<bool, ApiError> {
+    Ok(crate::refmods::unfinished_jobs(state)
+        .await?
+        .iter()
+        .any(|job| {
+            (job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload)
+                == Some(project_id)
+                || job.project_id.as_deref() == Some(project_id))
+                && dataset_ids(&job.payload).contains(&dataset_id)
+        }))
+}
+
 pub(crate) async fn move_dataset(
     State(state): State<AppState>,
     Path((project_id, dataset_id)): Path<(String, String)>,
@@ -224,13 +241,7 @@ pub(crate) async fn move_dataset(
     };
     let _first = lock_training_workspace(&state, first).await?;
     let _second = lock_training_workspace(&state, second).await?;
-    let jobs = crate::refmods::unfinished_jobs(&state).await?;
-    if jobs.iter().any(|job| {
-        (job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload)
-            == Some(&project_id)
-            || job.project_id.as_deref() == Some(&project_id))
-            && dataset_ids(&job.payload).contains(&dataset_id.as_str())
-    }) {
+    if dataset_has_unfinished_jobs(&state, &project_id, &dataset_id).await? {
         return Err(conflict(
             "Wait for this dataset's queued or running jobs to finish before moving it",
         ));

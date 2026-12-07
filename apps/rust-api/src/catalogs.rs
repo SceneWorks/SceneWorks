@@ -419,6 +419,27 @@ fn guard_catalog_dataset_output(
     Ok(locations)
 }
 
+pub(crate) fn update_catalog_video_dataset(
+    config: &FsPath,
+    store: &ProjectStore,
+    project_id: &str,
+    dataset_id: &str,
+    input: sceneworks_core::training_store::TrainingDatasetUpdateInput,
+) -> ProjectStoreResult<TrainingDataset> {
+    let _locations = CATALOG_LOCATIONS.read();
+    store.update_training_dataset_with_video_removal_check(
+        project_id,
+        dataset_id,
+        input,
+        |workspace| {
+            let registry = CatalogRegistry::new(config);
+            let [database, datasets] = protected_dataset_write_paths(workspace);
+            validate_catalog_output_path(&registry, &database)?;
+            validate_catalog_output_path(&registry, &datasets.join(dataset_id))
+        },
+    )
+}
+
 fn local_scan_pending() -> CatalogProcessingProgress {
     CatalogProcessingProgress {
         state: CatalogProcessingState::Running,

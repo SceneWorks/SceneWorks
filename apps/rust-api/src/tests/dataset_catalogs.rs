@@ -5559,6 +5559,79 @@ async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offlin
         assert_eq!(std::fs::read(sentinel).unwrap(), b"protected source");
         std::fs::set_permissions(ambient, before.permissions()).unwrap();
     }
+
+    let (_, root, _) = state
+        .project_store
+        .training_dataset_for_plan(project_id, dataset_id)
+        .unwrap();
+    let kept = root.join(updated["items"][0]["path"].as_str().unwrap());
+    let omitted = root.join(updated["items"][1]["path"].as_str().unwrap());
+    let original = temporary.path().join("source-offline").join(
+        updated["items"][1]["videoSource"]["relativePath"]
+            .as_str()
+            .unwrap(),
+    );
+    let kept_bytes = std::fs::read(&kept).unwrap();
+    let source_bytes = std::fs::read(&original).unwrap();
+    assert!(omitted.is_file());
+    let remove = json!({"name":"One clip", "items":[{"id":updated["items"][0]["id"]}]});
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = &registry["targets"][0];
+    let (status, job) = request(app.clone(), "POST", "/api/v1/jobs", json!({
+        "type":"lora_train", "projectId":project_id, "requestedGpu":"auto",
+        "payload":{"dryRun":true, "baseModel":target["baseModel"], "plan":{
+            "target":{"targetId":target["id"],"kernel":target["kernel"],"baseModel":target["baseModel"]},
+            "config":target["defaults"], "dataset":{"datasetId":dataset_id,"items":[]},
+        }},
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let (status, blocked) = request(app.clone(), "PATCH", &dataset_path, remove.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert!(omitted.is_file());
+    let job_id = job["id"].as_str().unwrap();
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+
+    let (status, attached) = request(app.clone(), "POST", "/api/v1/catalogs", json!({
+        "name":"Promoted videos as a read-only source", "path":temporary.path().join("promoted-source-catalog"),
+        "sourceConfig":{"kind":"local_videos", "paths":[root.join("videos")], "options":{}},
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{attached}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 2).await;
+    let omitted_bytes = std::fs::read(&omitted).unwrap();
+    let (status, blocked) = request(app.clone(), "PATCH", &dataset_path, remove.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{blocked}");
+    let (_, unchanged) = request(app.clone(), "GET", &dataset_path, Value::Null).await;
+    assert_eq!(unchanged, updated);
+    assert_eq!(std::fs::read(&kept).unwrap(), kept_bytes);
+    assert_eq!(std::fs::read(&omitted).unwrap(), omitted_bytes);
+    let catalog_id = attached["id"].as_str().unwrap();
+    let (status, detached) = request(
+        app.clone(),
+        "DELETE",
+        &format!("/api/v1/catalogs/{catalog_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detached}");
+
+    let (status, saved) = request(app.clone(), "PATCH", &dataset_path, remove).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["name"], "One clip");
+    assert_eq!(saved["items"], json!([updated["items"][0]]));
+    assert_eq!(std::fs::read(&kept).unwrap(), kept_bytes);
+    assert_eq!(std::fs::read(&original).unwrap(), source_bytes);
+    assert!(!omitted.exists());
+    let (status, reopened) = request(app, "GET", &dataset_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened, saved);
 }
 
 #[tokio::test]

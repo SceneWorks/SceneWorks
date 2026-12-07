@@ -686,9 +686,51 @@ pub(crate) async fn update_training_dataset(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<TrainingDatasetUpdateInput>,
 ) -> Result<Json<TrainingDataset>, ApiError> {
+    use sceneworks_core::training_store::is_catalog_video_dataset;
+
+    let current = project_call(state.clone(), {
+        let project_id = project_id.clone();
+        let dataset_id = dataset_id.clone();
+        move |store| store.get_training_dataset(&project_id, &dataset_id)
+    })
+    .await?;
+    let catalog_video = is_catalog_video_dataset(&current);
+    let removes_clips = catalog_video
+        && payload.items.as_ref().is_some_and(|items| {
+            let retained = items
+                .iter()
+                .filter_map(|item| item.id.as_deref())
+                .collect::<std::collections::HashSet<_>>();
+            current
+                .items
+                .iter()
+                .any(|item| !retained.contains(item.id.as_str()))
+        });
+    let _submission_guard = if removes_clips {
+        let guard = crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
+        if crate::scope_transfers::dataset_has_unfinished_jobs(&state, &project_id, &dataset_id)
+            .await?
+        {
+            return Err(ApiError::conflict("Wait for this dataset's queued or running jobs to finish before removing video clips."));
+        }
+        Some(guard)
+    } else {
+        None
+    };
+    let config = state.settings.config_dir.clone();
     Ok(Json(
         project_call(state, move |store| {
-            store.update_training_dataset(&project_id, &dataset_id, payload)
+            if catalog_video {
+                crate::catalogs::update_catalog_video_dataset(
+                    &config,
+                    &store,
+                    &project_id,
+                    &dataset_id,
+                    payload,
+                )
+            } else {
+                store.update_training_dataset(&project_id, &dataset_id, payload)
+            }
         })
         .await?,
     ))

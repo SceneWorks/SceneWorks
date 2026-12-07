@@ -644,6 +644,9 @@ pub(crate) async fn export_video_dataset(
         Ok(config)
     })
     .await?;
+    // Finish copying the current clips before a Studio save can remove any of them.
+    let dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let (archive, size, filename) = project_call(state, move |store| {
         let (dataset, root, _) = store.training_dataset_for_plan(&project_id, &dataset_id)?;
         if dataset.modality != TrainingModality::Video {
@@ -706,6 +709,7 @@ pub(crate) async fn export_video_dataset(
         Ok((archive, size, format!("{}.zip", dataset.id)))
     })
     .await?;
+    drop(dataset_guard);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/zip")

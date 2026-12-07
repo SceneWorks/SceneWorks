@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,9 @@ use crate::dataset_quality::{
     caption_hash, CachedTier0Scalars, DatasetEmbeddings, DatasetFaceRecords, QualityAck,
     QualityCheck,
 };
-use crate::hashing::{sha256_bytes, sha256_reader_with, ReadEvent};
+use crate::hashing::{
+    sha256_bytes, sha256_digest_from_hex, sha256_reader, sha256_reader_with, ReadEvent,
+};
 use crate::project_store::{connect_project_db_migrated, ProjectStoreError, ProjectStoreResult};
 use crate::store_util::{
     atomic_write, ensure_column, is_safe_id, is_safe_relative_path, parse_string_enum, random_hex,
@@ -520,6 +522,16 @@ impl TrainingDatasetStore {
         dataset_id: &str,
         input: TrainingDatasetUpdateInput,
     ) -> ProjectStoreResult<TrainingDataset> {
+        self.update_dataset_with_video_removal_check(project_id, dataset_id, input, |_| Ok(()))
+    }
+
+    pub(crate) fn update_dataset_with_video_removal_check(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetUpdateInput,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<TrainingDataset> {
         let mut dataset = self.read_dataset_by_id(dataset_id)?;
         ensure_dataset_project(project_id, &dataset)?;
         if let Some(name) = input.name {
@@ -533,14 +545,21 @@ impl TrainingDatasetStore {
         if let Some(character_id) = input.character_id {
             dataset.character_id = Some(character_id);
         }
-        if let Some(mut items) = input.items {
-            if dataset.modality == TrainingModality::Video {
-                update_video_dataset_items(&mut dataset, items, &input.preserve_caption_item_ids)?;
+        if dataset.modality == TrainingModality::Video {
+            let mut removed = Vec::new();
+            if let Some(items) = input.items {
+                removed = update_video_dataset_items(
+                    &mut dataset,
+                    items,
+                    &input.preserve_caption_item_ids,
+                )?;
                 dataset.version = dataset.version.saturating_add(1);
-                dataset.updated_at = utc_now();
-                self.save_dataset(&dataset)?;
-                return Ok(dataset);
             }
+            dataset.updated_at = utc_now();
+            self.save_video_dataset(&mut dataset, removed, check)?;
+            return Ok(dataset);
+        }
+        if let Some(mut items) = input.items {
             // Resolve preservation against the current manifest inside the store mutation,
             // not a frontend GET followed by PATCH that can race a completed caption job.
             for item in &mut items {
@@ -1328,6 +1347,67 @@ impl TrainingDatasetStore {
         let manifest_path = dataset_manifest_path(&self.project_path, &dataset.id);
         write_json(&manifest_path, dataset)?;
         index_dataset(&self.project_path, dataset, &manifest_path)
+    }
+
+    fn save_video_dataset(
+        &self,
+        dataset: &mut TrainingDataset,
+        removed: Vec<TrainingDatasetItem>,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<()> {
+        if !is_catalog_video_dataset(dataset) {
+            return self.save_dataset(dataset);
+        }
+        let mut pending = pending_video_removals(dataset, removed);
+        set_pending_video_removals(dataset, &pending);
+        if pending.is_empty() {
+            return self.save_dataset(dataset);
+        }
+        let workspace = self.project_path.canonicalize()?;
+        check(&workspace)?;
+        let store = TrainingDatasetStore::new(&workspace);
+        // Commit the new references and the cleanup receipt before unlinking any bytes.
+        store.save_dataset(dataset)?;
+        let directory = CatalogDirectory::open(&workspace).and_then(|root| {
+            root.directory(
+                &Path::new("training/datasets")
+                    .join(&dataset.id)
+                    .join("videos"),
+                false,
+            )
+        });
+        let directory = match directory {
+            Ok(directory) => directory,
+            Err(error) => {
+                tracing::warn!(dataset_id = %dataset.id, %error, "could not open dataset video folder for cleanup");
+                return Ok(());
+            }
+        };
+        let previous_count = pending.len();
+        pending.retain(|id, expected_hash| {
+            let name = format!("{id}.mp4");
+            match remove_owned_video(&directory, &name, expected_hash) {
+                Ok(()) => false,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    tracing::warn!(dataset_id = %dataset.id, item_id = %id, %error, "could not remove dataset video");
+                    true
+                }
+            }
+        });
+        if pending.len() != previous_count {
+            // The index already reflects this revision. Only the remaining cleanup receipt changes.
+            let manifest = dataset_manifest_path(&workspace, &dataset.id);
+            let mut saved = dataset.clone();
+            set_pending_video_removals(&mut saved, &pending);
+            match write_json(&manifest, &saved) {
+                Ok(()) => *dataset = saved,
+                Err(error) => {
+                    tracing::warn!(dataset_id = %dataset.id, %error, "could not clear dataset video cleanup receipt")
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2338,7 +2418,7 @@ fn update_video_dataset_items(
     dataset: &mut TrainingDataset,
     inputs: Vec<TrainingDatasetItemInput>,
     preserve_caption_item_ids: &[String],
-) -> ProjectStoreResult<()> {
+) -> ProjectStoreResult<Vec<TrainingDatasetItem>> {
     let ids = assign_item_ids(inputs.iter())?;
     let mut saved: HashMap<_, _> = std::mem::take(&mut dataset.items)
         .into_iter()
@@ -2387,6 +2467,122 @@ fn update_video_dataset_items(
             Ok(item)
         })
         .collect::<ProjectStoreResult<_>>()?;
+    Ok(saved.into_values().collect())
+}
+
+const PENDING_VIDEO_REMOVALS: &str = "pendingVideoRemovals";
+
+/// Catalog promotion owns the normalized clips it writes into the video dataset.
+pub fn is_catalog_video_dataset(dataset: &TrainingDataset) -> bool {
+    dataset.modality == TrainingModality::Video
+        && dataset
+            .extra
+            .get("catalogMaterialization")
+            .and_then(|receipt| receipt.get("mode"))
+            .and_then(Value::as_str)
+            == Some("kept-local-videos")
+}
+
+fn pending_video_removals(
+    dataset: &TrainingDataset,
+    removed: Vec<TrainingDatasetItem>,
+) -> BTreeMap<String, String> {
+    let mut pending = BTreeMap::new();
+    if let Some(receipt) = dataset
+        .extra
+        .get(PENDING_VIDEO_REMOVALS)
+        .and_then(Value::as_object)
+    {
+        for (id, hash) in receipt {
+            if let Some(hash) = hash
+                .as_str()
+                .filter(|hash| sha256_digest_from_hex(hash).is_some())
+            {
+                if is_safe_id(id) {
+                    pending.insert(id.clone(), hash.to_owned());
+                }
+            }
+        }
+    }
+    let catalog = dataset
+        .extra
+        .get("catalogMaterialization")
+        .and_then(|receipt| receipt.pointer("/catalog/id"))
+        .and_then(Value::as_str);
+    for item in removed {
+        let Some(source) = item.extra.get("videoSource") else {
+            continue;
+        };
+        if catalog.is_none()
+            || catalog != source.get("catalogId").and_then(Value::as_str)
+            || item.asset_id.is_some()
+            || !is_safe_id(&item.id)
+            || source.get("recordId").and_then(Value::as_str) != Some(item.id.as_str())
+            || item.path != format!("videos/{}.mp4", item.id)
+        {
+            continue;
+        }
+        if let Some(hash) = item
+            .content_hash
+            .filter(|hash| sha256_digest_from_hex(hash).is_some())
+        {
+            pending.insert(item.id, hash);
+        }
+    }
+    if pending.is_empty() {
+        return pending;
+    }
+    let dataset_prefix = format!("training/datasets/{}/", dataset.id.to_ascii_lowercase());
+    let referenced = dataset
+        .items
+        .iter()
+        .flat_map(|item| {
+            std::iter::once(item.path.as_str())
+                .chain(item.control_image_path.as_deref())
+                .chain(
+                    item.references
+                        .iter()
+                        .map(|reference| reference.path.as_str()),
+                )
+        })
+        .filter_map(|path| crate::safe_path::relative_normal_components(path).ok())
+        .map(|path| {
+            path.to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+        })
+        .map(|path| {
+            path.strip_prefix(&dataset_prefix)
+                .unwrap_or(&path)
+                .to_owned()
+        })
+        .collect::<HashSet<_>>();
+    pending
+        .retain(|id, _| !referenced.contains(&format!("videos/{}.mp4", id.to_ascii_lowercase())));
+    pending
+}
+
+fn set_pending_video_removals(dataset: &mut TrainingDataset, pending: &BTreeMap<String, String>) {
+    if pending.is_empty() {
+        dataset.extra.remove(PENDING_VIDEO_REMOVALS);
+    } else {
+        dataset.extra.insert(
+            PENDING_VIDEO_REMOVALS.to_owned(),
+            serde_json::json!(pending),
+        );
+    }
+}
+
+fn remove_owned_video(
+    directory: &CatalogDirectory,
+    name: &str,
+    expected_hash: &str,
+) -> io::Result<()> {
+    let (hash, _) = sha256_reader(directory.open_file(name)?)?;
+    if hash.eq_ignore_ascii_case(expected_hash.trim().trim_start_matches("sha256:")) {
+        directory.remove_file(name)?;
+    }
+    // A different file has taken this path; the original bytes are already absent.
     Ok(())
 }
 
@@ -3269,6 +3465,105 @@ mod tests {
         let store = TrainingDatasetStore::new(project_path.to_path_buf());
         store.save_dataset(&dataset).expect("save dataset");
         store
+    }
+
+    fn saved_catalog_video_dataset(project_path: &Path) -> (TrainingDatasetStore, PathBuf) {
+        let store = saved_dataset(project_path);
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        dataset.modality = TrainingModality::Video;
+        dataset.extra.insert(
+            "catalogMaterialization".to_owned(),
+            json!({"mode":"kept-local-videos", "catalog":{"id":"cat_test"}}),
+        );
+        let videos = dataset_root(project_path, &dataset.id).join("videos");
+        fs::create_dir(&videos).unwrap();
+        for item in &mut dataset.items {
+            item.path = format!("videos/{}.mp4", item.id);
+            item.content_hash = Some(sha256_bytes(item.id.as_bytes()));
+            item.extra.insert(
+                "videoSource".to_owned(),
+                json!({"catalogId":"cat_test", "recordId": item.id}),
+            );
+            fs::write(videos.join(format!("{}.mp4", item.id)), &item.id).unwrap();
+        }
+        store.save_dataset(&dataset).unwrap();
+        (store, videos)
+    }
+
+    #[test]
+    fn video_dataset_edit_removes_only_unreferenced_owned_clips() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, videos) = saved_catalog_video_dataset(temp.path());
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        let mut alias = dataset.items[0].clone();
+        alias.id = "alias".to_owned();
+        alias.path = "training/datasets/ds_test/videos//./ITEM_1.mp4".to_owned();
+        let mut legacy = item("legacy", &sha256_bytes(b"legacy bytes"));
+        legacy.path = "videos/legacy.mp4".to_owned();
+        fs::write(videos.join("legacy.mp4"), b"legacy bytes").unwrap();
+        dataset.items.extend([alias, legacy]);
+        store.save_dataset(&dataset).unwrap();
+
+        let invalid = serde_json::from_value(json!({"items":[{"id":"missing"}]})).unwrap();
+        assert!(store.update_dataset("proj", "ds_test", invalid).is_err());
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), dataset);
+        assert!(videos.join("item_2.mp4").is_file());
+
+        let edit = serde_json::from_value(json!({"name":"Changed", "characterId":"subject", "items":[{"id":"alias", "caption":{"text":"Visible movement"}}]})).unwrap();
+        let edited = store.update_dataset("proj", "ds_test", edit).unwrap();
+        assert_eq!(edited.name, "Changed");
+        assert_eq!(edited.version, dataset.version + 1);
+        assert_eq!(edited.character_id.as_deref(), Some("subject"));
+        assert_eq!(edited.items.len(), 1);
+        assert_eq!(edited.items[0].caption.text, "Visible movement");
+        assert_eq!(fs::read(videos.join("item_1.mp4")).unwrap(), b"item_1");
+        assert_eq!(
+            fs::read(videos.join("legacy.mp4")).unwrap(),
+            b"legacy bytes"
+        );
+        assert!(!videos.join("item_2.mp4").exists());
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), edited);
+        assert!(!edited.extra.contains_key(PENDING_VIDEO_REMOVALS));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn video_dataset_edit_retries_cleanup_without_unlinking_outside_media() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let (store, videos) = saved_catalog_video_dataset(temp.path());
+        let displaced = videos.with_file_name("saved-videos");
+        fs::rename(&videos, &displaced).unwrap();
+        let source = outside.path().join("item_2.mp4");
+        fs::write(&source, b"item_2").unwrap();
+        std::os::unix::fs::symlink(outside.path(), &videos).unwrap();
+
+        let edit = serde_json::from_value(json!({"items":[{"id":"item_1"}]})).unwrap();
+        let edited = store.update_dataset("proj", "ds_test", edit).unwrap();
+        assert_eq!(edited.items.len(), 1);
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), edited);
+        assert_eq!(
+            edited.extra[PENDING_VIDEO_REMOVALS]["item_2"],
+            sha256_bytes(b"item_2")
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"item_2");
+        assert!(displaced.join("item_2.mp4").is_file());
+
+        fs::remove_file(&videos).unwrap();
+        fs::rename(&displaced, &videos).unwrap();
+        // A later save retries the committed cleanup, without needing a stale copy of the edit.
+        let edit = serde_json::from_value(json!({"name":"Reopened"})).unwrap();
+        let reopened = store.update_dataset("proj", "ds_test", edit).unwrap();
+        assert_eq!(reopened.items, edited.items);
+        assert_eq!(reopened.version, edited.version);
+        assert_eq!(reopened.name, "Reopened");
+        assert_eq!(
+            reopened.extra["catalogMaterialization"],
+            edited.extra["catalogMaterialization"]
+        );
+        assert!(!reopened.extra.contains_key(PENDING_VIDEO_REMOVALS));
+        assert!(!videos.join("item_2.mp4").exists());
+        assert_eq!(fs::read(&source).unwrap(), b"item_2");
     }
 
     #[cfg(unix)]
