@@ -354,6 +354,15 @@ export function App() {
   // character's assets. `null` falls back to "all assets" for any legacy caller
   // that opens the preview without a scope.
   const [previewScopeIds, setPreviewScopeIds] = useState(null);
+  // Scope entries the navigable (non-trashed) catalog lacked WHEN THE VIEWER OPENED, by
+  // id: `{ asset, inCatalog }` with the launcher's own object. Covers dataset-owned
+  // file/Parquet imports (synthetic ids, never in the catalog) and trashed library
+  // members the launcher deliberately showed. Decided once at open, so an asset that
+  // was navigable then and is purged/trashed while the viewer is open drops out.
+  const [previewScopeSnapshot, setPreviewScopeSnapshot] = useState(null);
+  // Latest navigable folded set and catalog ids, read by the stable openPreview.
+  const foldedPreviewAssetsRef = useRef([]);
+  const catalogAssetIdsRef = useRef(new Set());
   // Which way the user last scrolled in the fullscreen preview, so discarding an
   // asset advances in that same direction.
   const previewDirectionRef = useRef("next");
@@ -365,9 +374,19 @@ export function App() {
   const openPreview = useCallback((asset, scopeAssets) => {
     if (!asset) {
       setPreviewScopeIds(null);
+      setPreviewScopeSnapshot(null);
       setPreviewAsset(null);
       return;
     }
+    const fallback = new Map();
+    if (Array.isArray(scopeAssets)) {
+      for (const item of scopeAssets) {
+        if (!findFoldedAssetById(foldedPreviewAssetsRef.current, item.id)) {
+          fallback.set(item.id, { asset: item, inCatalog: catalogAssetIdsRef.current.has(item.id) });
+        }
+      }
+    }
+    setPreviewScopeSnapshot(fallback.size ? fallback : null);
     setPreviewScopeIds(
       Array.isArray(scopeAssets) && scopeAssets.length
         ? scopeAssets.map((item) => item.id)
@@ -377,6 +396,7 @@ export function App() {
   }, []);
   const closePreview = useCallback(() => {
     setPreviewScopeIds(null);
+    setPreviewScopeSnapshot(null);
     setPreviewAsset(null);
   }, []);
   const [studioLaunch, setStudioLaunch] = useState(null);
@@ -1011,6 +1031,8 @@ export function App() {
     () => foldUpscaledAssetVariants(assets.filter((asset) => !asset.status?.trashed)),
     [assets],
   );
+  foldedPreviewAssetsRef.current = foldedPreviewAssets;
+  catalogAssetIdsRef.current = useMemo(() => new Set(assets.map((asset) => asset.id)), [assets]);
   const previewedAsset = useMemo(
     () => (previewAsset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : null),
     [foldedPreviewAssets, previewAsset],
@@ -1026,10 +1048,20 @@ export function App() {
   });
   // The ordered, folded set the preview can navigate — restricted to the launch
   // collection so scrolling never escapes into the Library or another character.
-  const previewScopeAssets = useMemo(
-    () => restrictFoldedToScope(foldedPreviewAssets, previewScopeIds),
-    [foldedPreviewAssets, previewScopeIds],
-  );
+  const previewScopeAssets = useMemo(() => {
+    // Fallback applies only to ids the navigable set lacked at open (see
+    // previewScopeSnapshot). One that was in the catalog then (a trashed member) must
+    // still be there; if it has since been purged it drops out.
+    let fallbackById = null;
+    if (previewScopeSnapshot && previewScopeIds) {
+      const catalogIds = new Set(assets.map((asset) => asset.id));
+      fallbackById = new Map();
+      for (const [id, entry] of previewScopeSnapshot) {
+        if (!entry.inCatalog || catalogIds.has(id)) fallbackById.set(id, entry.asset);
+      }
+    }
+    return restrictFoldedToScope(foldedPreviewAssets, previewScopeIds, fallbackById);
+  }, [assets, foldedPreviewAssets, previewScopeIds, previewScopeSnapshot]);
   // The source image an edit was derived from (asset.lineage.sourceAssetId), resolved
   // from the live asset set so the Image Viewer can offer an Original↔Edited side-by-side
   // compare (the edit stays its own separate tile — this is a view link, not a fold).
