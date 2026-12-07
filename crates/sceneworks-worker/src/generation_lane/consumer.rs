@@ -341,6 +341,48 @@ pub(crate) fn encode_preview_data_url(frame: &PreviewFrame) -> Option<String> {
     ))
 }
 
+/// A finished image is still private until terminal commit. Produce a small display-only
+/// thumbnail from borrowed pixels, without cloning the full image or exposing its staging path.
+pub(crate) fn encode_output_preview_data_url(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Option<String> {
+    let pixel_count = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?;
+    if pixel_count == 0 {
+        return None;
+    }
+    let longest = width.max(height);
+    let edge = longest.min(256);
+    let preview_width = (u64::from(width) * u64::from(edge) / u64::from(longest)).max(1) as u32;
+    let preview_height = (u64::from(height) * u64::from(edge) / u64::from(longest)).max(1) as u32;
+    let thumbnail = if pixels.len() == pixel_count.checked_mul(3)? {
+        let source = image::ImageBuffer::<image::Rgb<u8>, _>::from_raw(width, height, pixels)?;
+        image::imageops::thumbnail(&source, preview_width, preview_height)
+    } else if pixels.len() == pixel_count.checked_mul(4)? {
+        let source = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)?;
+        image::DynamicImage::ImageRgba8(image::imageops::thumbnail(
+            &source,
+            preview_width,
+            preview_height,
+        ))
+        .to_rgb8()
+    } else {
+        return None;
+    };
+    encode_preview_data_url(&PreviewFrame {
+        image: gen_core::Image {
+            width: thumbnail.width(),
+            height: thumbnail.height(),
+            pixels: thumbnail.into_raw(),
+        },
+        current: 1,
+        total: 1,
+    })
+}
+
 fn format_with_auto_tier_disclosure(progress: &str, disclosure: Option<&str>) -> String {
     match disclosure {
         Some(text) => format!("{progress} {text}"),
@@ -852,6 +894,20 @@ where
                     if let Some(stages) = execution_stages.as_ref() {
                         completed_execution_stages.insert(index, stages.clone());
                     }
+                    // Emit one display-only thumbnail after staging succeeds. Full output
+                    // pixels and paths remain private until the attempt's terminal commit.
+                    let (pixels, output_preview) = crate::load_progress::spawn_blocking(move || {
+                        let preview = encode_output_preview_data_url(width, height, &pixels)
+                            .map(|data_url| LivePreviewFrame {
+                                item_index: index,
+                                current: 1,
+                                total: 1,
+                                data_url,
+                            });
+                        (pixels, preview)
+                    })
+                    .await
+                    .map_err(|error| task_join_error("output thumbnail encode task", error))?;
                     let staged = sink
                         .stage_output(StagedOutputInput::ImagePixels {
                             index,
@@ -871,7 +927,7 @@ where
                         progress: 0.1 + 0.85 * ((index + 1) as f64 / total.max(1) as f64),
                         message: format!("Generated image {}/{total}.", index + 1),
                         slim_step: false,
-                        preview: None,
+                        preview: output_preview,
                     })
                     .await?;
                     throttled_control.heartbeat().await?;
