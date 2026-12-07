@@ -1,0 +1,62 @@
+{
+  "exceededBounds": [
+    {
+      "artifact": {
+        "inventorySha256": "64323e949de0ea900ed357fdcbe98e3a9cee69b0a8dfaec03599acd22bbd4e94",
+        "repository": "SceneWorks/flux2-dev-mlx",
+        "resolvedRevision": "2868b1461b2b6e6e05d84e52534df3632b4c7d5d",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
+      "capturedAt": "2026-12-07T17:49:08.113Z",
+      "ceilingBytes": 94822600832,
+      "eventFileSha256": "5bd8ce74bea706e82b3209d204e4394d36d09fbf81e11868f20198b0297f518c",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "exc-fc1c6833dd02faec36a7",
+      "loadShape": "eager_materialization",
+      "logicalCaseId": "implan-b030398ebde9a6e24dd2",
+      "observedFootprintBytes": 95174556536,
+      "reason": "physical_footprint_at_or_above_94822600832:observed_95174556536",
+      "referenceCount": 0,
+      "repositories": {
+        "inference": {
+          "closureDigest": "951802f152b7f89dac634bc5191180b09ff5fbd604f662a1383b561045ea984c",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:f5a89bb781e46862a9ad2602e5517d9f65a8393b2c2b8161343f0b630585a3f1",
+          "revision": "ea5ee52b9dcb86f06c66b8f1ad70e1943ae8e93d"
+        }
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 512,
+          "width": 512
+        },
+        "mode": "text_to_image",
+        "modelId": "flux2_dev",
+        "overlay": "none",
+        "provider": "flux2_dev",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [],
+  "schemaVersion": 6
+}
