@@ -4,13 +4,17 @@ import { createJobSubmissionGroup } from "../../createJob.js";
 import { serializeCaption, validateCaption } from "../../ideogramCaption.js";
 import { PROMPT_REFINE_MODEL_ID, terminalStatuses } from "../../constants.js";
 import { MAX_VALIDATION_BATCH, validatePortableBatch } from "../../portableValidation.js";
-import { importDatasetBatchImage } from "./datasetBatch.js";
+import { resolveDatasetBatchSource } from "./datasetBatch.js";
 
 // Keep batching rules with the background runtime. Importing screen-only sampling
 // controls here makes the lazy runtime fetch the entire Image Studio route.
 // Prompts per native prompt-batch job (sc-25681, `image.maxPromptBatchImages`): 1 = one job each.
 export const promptBatchSize = (model, count) =>
   Math.max(1, Math.floor((model?.image?.maxPromptBatchImages || 1) / Math.max(1, count)));
+
+// Dataset sources are looked up a few at a time per validation window, so a large dataset
+// neither serializes on round trips nor starves the browser's connection pool.
+export const DATASET_SOURCE_CONCURRENCY = 4;
 
 // This factory receives only the publisher, so an asynchronous run cannot pin
 // a retired React render's jobs, catalogs, previews, or component callbacks.
@@ -168,30 +172,53 @@ export function createImageBatchRuntime(setBatchRun) {
     const chunkIterator = chunks();
     let nextChunk = chunkIterator.next();
     // All direct-prompt models share bounded validation windows. Keep structured-caption
-    // refinement just-in-time, so stopping or a refusal never rewrites later prompts.
+    // refinement just-in-time, so stopping or a refusal never rewrites later prompts. A dataset
+    // batch shares one caption, so once it exists its windows are as wide as a direct prompt's.
     let datasetCaption;
+    async function resolveDatasetSources(chunks) {
+      const results = new Array(chunks.length);
+      let next = 0;
+      async function resolveNext() {
+        while (next < chunks.length && !stopped()) {
+          const index = next;
+          next += 1;
+          try {
+            results[index] = { source: await resolveDatasetBatchSource({
+              projectId: owner.projectId, datasetId: datasetBatch.datasetId, item: chunks[index][0].item,
+              token, signal: owner.controller.signal,
+            }) };
+          } catch (error) {
+            results[index] = { error };
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(DATASET_SOURCE_CONCURRENCY, chunks.length) }, resolveNext));
+      return results;
+    }
     async function prepareValidationBatch() {
       const prepared = [];
-      const limit = datasetBatch || structuredPromptModel ? 1 : MAX_VALIDATION_BATCH;
-      for (let index = 0; index < limit && !stopped(); index += 1) {
-        if (nextChunk.done) break;
-        const chunk = nextChunk.value;
+      const limit = structuredPromptModel && !(datasetBatch && datasetCaption) ? 1 : MAX_VALIDATION_BATCH;
+      const window = [];
+      while (window.length < limit && !nextChunk.done) {
+        window.push(nextChunk.value);
         nextChunk = chunkIterator.next();
-        const [{ prompt: cleanPrompt, resolution: promptResolution, item }] = chunk;
+      }
+      const sources = datasetBatch && window.length ? await resolveDatasetSources(window) : null;
+      if (stopped()) return [];
+      for (const [index, chunk] of window.entries()) {
+        if (stopped()) return [];
+        const [{ prompt: cleanPrompt, resolution: promptResolution }] = chunk;
         let resolution = promptResolution;
         const entry = { n: chunk.length };
         prepared.push(entry);
         try {
           let editSourceAssetId;
           if (datasetBatch) {
-            const source = await importDatasetBatchImage({
-              projectId: owner.projectId, datasetId: datasetBatch.datasetId, item,
-              token, signal: owner.controller.signal,
-            });
-            if (stopped()) return [];
+            if (sources[index].error) throw sources[index].error;
+            const { source } = sources[index];
             editSourceAssetId = source.id;
-            // Import measures the saved file, including dataset crops, instead of trusting
-            // the original Library asset or stale dataset metadata.
+            // The server measures the dataset's saved file, including crops, instead of
+            // trusting the original Library asset. The job edits that file where it lives.
             resolution = largestResolutionForRatio(Number(source.file?.width), Number(source.file?.height), resolutionOptions);
             if (!resolution) throw new Error("Could not choose an output size from the dataset image's dimensions and the model's supported resolutions.");
           }
@@ -302,10 +329,12 @@ export function createImageBatchRuntime(setBatchRun) {
       }
     }
     let prepared = [];
-    const submissionLimit = datasetBatch || structuredPromptModel ? 1 : BATCH_SUBMISSION_CONCURRENCY;
+    // Dataset edits queue like prompt jobs: every image is submitted up front (bounded only by
+    // the active-job cap) so the scheduler can spread them across workers and GPUs.
+    const submissionLimit = structuredPromptModel ? 1 : BATCH_SUBMISSION_CONCURRENCY;
     while (!stopped() && !owner.enqueueStopped && (prepared.length || !nextChunk.done)) {
       if (owner.submissions.size >= submissionLimit) await Promise.race(owner.submissions);
-      await waitForBatchSlot(owner, datasetBatch ? 1 : BATCH_ACTIVE_JOB_LIMIT);
+      await waitForBatchSlot(owner, BATCH_ACTIVE_JOB_LIMIT);
       if (stopped() || owner.enqueueStopped) break;
       if (!prepared.length) prepared = await prepareValidationBatch();
       if (stopped() || owner.enqueueStopped || !prepared.length) break;
@@ -321,8 +350,6 @@ export function createImageBatchRuntime(setBatchRun) {
     // A POST already in flight may commit after Stop. Drain every response so its id
     // is accounted for (or cancelled) before releasing this run's submission ownership.
     await Promise.all(owner.submissions);
-    // Keep Stop and run ownership active until the final dataset edit also finishes.
-    if (datasetBatch && !stopped()) await waitForBatchSlot(owner, 1);
     const current = batchRunRef.current;
     if (current && !stopped()) replaceBatchRun({ ...current, submitting: false, expanding: null });
     else if (current && !owner.disposed && batchOwnerRef.current === owner && batchProjectRef.current === owner.projectId) replaceBatchRun({ ...current, submitting: false, expanding: null });

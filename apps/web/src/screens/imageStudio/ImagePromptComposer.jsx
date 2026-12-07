@@ -254,7 +254,7 @@ export function ImagePromptComposer({
         {batchRun?.expanding
           ? H3_IMAGE_EXPAND_COPY.batch.running
           : batchRun?.submitting
-            ? datasetBatchMode ? "Editing…" : "Queueing…"
+            ? "Queueing…"
             : datasetBatchMode
               ? `Generate · ${batchTotal}`
             : h3BatchExpandOn

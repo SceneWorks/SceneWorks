@@ -1,35 +1,26 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { apiFetch } from "../../api.js";
 import { assetsApi } from "../../api/assetsResources.js";
-import { importDatasetBatchImage } from "./datasetBatch.js";
+import { datasetSourceAssetId, resolveDatasetBatchSource } from "./datasetBatch.js";
 
-vi.mock("../../api.js", () => ({ apiFetch: vi.fn() }));
-vi.mock("../../api/assetsResources.js", () => ({ assetsApi: { list: vi.fn() } }));
+vi.mock("../../api/assetsResources.js", () => ({ assetsApi: { item: vi.fn(), list: vi.fn() } }));
 beforeEach(() => vi.clearAllMocks());
 
-it("imports the stored dataset file with auth, abort, exact bytes and dataset provenance", async () => {
-  const blob = new Blob(["saved cropped image"], { type: "image/png" });
-  vi.mocked(apiFetch).mockResolvedValue(blob);
-  const asset = { id: "imported", file: { width: 1000, height: 1500 } };
-  vi.mocked(assetsApi.list).mockResolvedValue(asset);
-  const signal = new AbortController().signal;
-  expect(await importDatasetBatchImage({ projectId: "p/1", datasetId: "ds", item: { id: "i1", path: "images/my photo.png", assetId: "outdated-original" }, token: "secret", signal })).toEqual(asset);
-  expect(apiFetch).toHaveBeenCalledWith("/api/v1/projects/p%2F1/files/training/datasets/ds/images/my%20photo.png", "secret", { responseType: "blob", signal });
-  const [projectId, token, options] = vi.mocked(assetsApi.list).mock.calls[0];
-  expect([projectId, token, options.method, options.signal]).toEqual(["p/1", "secret", "POST", signal]);
-  expect(options.body.get("file").name).toBe("my photo.png");
-  expect(options.body.get("file").type).toBe("image/png");
-  const content = await new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.readAsText(options.body.get("file"));
-  });
-  expect(content).toBe("saved cropped image");
-  expect(JSON.parse(options.body.get("provenance"))).toEqual({ datasetId: "ds", datasetItemId: "i1" });
+it("names the dataset's own file, never the Library asset the item came from", () => {
+  expect(datasetSourceAssetId("ds", { id: "i1", assetId: "outdated-original" })).toBe("dataset-item:ds:i1");
 });
 
-it("does not import if the dataset file cannot be read", async () => {
-  vi.mocked(apiFetch).mockRejectedValueOnce(new Error("Missing file"));
-  await expect(importDatasetBatchImage({ projectId: "p", datasetId: "ds", item: { id: "i", path: "gone.png" } })).rejects.toThrow("Missing file");
+it("resolves the saved dataset item in place with auth and abort, without importing it", async () => {
+  const asset = { id: "dataset-item:ds:i1", datasetOwned: true, file: { width: 1000, height: 1500 } };
+  vi.mocked(assetsApi.item).mockResolvedValue(asset);
+  const signal = new AbortController().signal;
+  expect(await resolveDatasetBatchSource({ projectId: "p/1", datasetId: "ds", item: { id: "i1", assetId: "outdated-original" }, token: "secret", signal })).toEqual(asset);
+  expect(assetsApi.item).toHaveBeenCalledWith("p/1", "dataset-item:ds:i1", "secret", { signal });
   expect(assetsApi.list).not.toHaveBeenCalled();
+});
+
+it("fails the item when the dataset file cannot be resolved", async () => {
+  vi.mocked(assetsApi.item).mockRejectedValueOnce(new Error("Dataset source item not found"));
+  await expect(resolveDatasetBatchSource({ projectId: "p", datasetId: "ds", item: { id: "gone" } })).rejects.toThrow("Dataset source item not found");
+  vi.mocked(assetsApi.item).mockResolvedValueOnce({ id: "something-else" });
+  await expect(resolveDatasetBatchSource({ projectId: "p", datasetId: "ds", item: { id: "i" } })).rejects.toThrow("Could not read the dataset image.");
 });

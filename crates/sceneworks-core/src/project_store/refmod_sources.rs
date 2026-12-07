@@ -86,13 +86,22 @@ impl ProjectStore {
         } else {
             "image"
         };
+        // Dataset image edits size their output from these values, so measure the saved file
+        // (header-only) rather than trusting manifest dimensions a caller may have supplied.
+        let (width, height) = match (media_type == "image")
+            .then(|| crate::media_convert::image_dimensions(&path))
+            .flatten()
+        {
+            Some((width, height)) => (Some(width), Some(height)),
+            None => (item.width, item.height),
+        };
         Ok(json!({
             "schemaVersion": 1, "id": asset_id, "projectId": project_id,
             "origin": "dataset_source", "datasetOwned": true,
             "type": media_type, "displayName": item.display_name,
             "createdAt": item.added_at, "updatedAt": dataset.updated_at,
             "file": { "path": relative, "mimeType": mime,
-                "width": item.width, "height": item.height },
+                "width": width, "height": height },
             "status": { "favorite": false, "rejected": false, "trashed": false },
         }))
     }

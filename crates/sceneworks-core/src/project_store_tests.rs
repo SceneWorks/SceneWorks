@@ -117,6 +117,51 @@ fn dataset_source_assets_reuse_saved_files_without_catalog_entries() {
     );
 }
 
+#[test]
+fn dataset_source_assets_measure_the_saved_file_not_manifest_dimensions() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset source sizes").unwrap();
+    let source = temp.path().join("original.jpg");
+    fs::write(&source, jpeg_fixture([255, 0, 0])).unwrap();
+    let original = store
+        .import_asset(
+            &project.id,
+            UploadAsset {
+                filename: "original.jpg".into(),
+                content_type: Some("image/jpeg".into()),
+                source_path: source,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    // The manifest claims a square image, but the saved file is 3x2 landscape.
+    let dataset = store
+        .create_training_dataset(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Stale sizes",
+                "items": [{ "assetId": original["id"], "width": 1000, "height": 1000 }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let item = &dataset.items[0];
+    assert_eq!((item.width, item.height), (Some(1000), Some(1000)));
+    let root = store.find_project_path(&project.id).unwrap();
+    let saved = crate::training_store::dataset_item_path(&root, &dataset, item).unwrap();
+    let mut landscape = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut landscape, 90)
+        .encode(&[0u8; 3 * 2 * 3], 3, 2, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    fs::write(&saved, landscape).unwrap();
+    let id = format!("dataset-item:{}:{}", dataset.id, item.id);
+    let asset = store.get_asset(&project.id, &id).unwrap();
+    assert_eq!(asset["file"]["width"], 3);
+    assert_eq!(asset["file"]["height"], 2);
+}
+
 #[cfg(unix)]
 fn create_file_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(source, destination)
