@@ -73,7 +73,8 @@ it("bounds the real Studio DOM and renders only the edited card, with no card re
   await render({ ...context, setPreviewAsset: nextPreview, jobs: [{ id: "unrelated", type: "image", status: "running" }] });
   expect(rendered).toEqual([]);
   await act(async () => container.querySelector(".training-caption-card-thumb").click());
-  expect(nextPreview).toHaveBeenCalledWith(assets[0], assets);
+  // SW-7466: the third argument is the dataset preview controller that puts the viewer in dataset mode.
+  expect(nextPreview).toHaveBeenCalledWith(assets[0], assets, expect.objectContaining({ datasetKey: expect.any(String) }));
   expect(nextPreview.mock.calls[0][1]).toHaveLength(COUNT);
 });
 

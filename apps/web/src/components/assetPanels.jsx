@@ -1042,8 +1042,20 @@ function PreviewContextMenu({ x, y, items, submenu, onClose }) {
   );
 }
 
+// SW-7466: the dataset-mode side panel and thumbnail strip, loaded only when a dataset opens the
+// viewer.
+const DatasetPreviewPanel = React.lazy(() =>
+  import("../screens/training/DatasetPreviewPanel.jsx").then((mod) => ({ default: mod.DatasetPreviewPanel })),
+);
+const DatasetStrip = React.lazy(() =>
+  import("../screens/training/DatasetPreviewPanel.jsx").then((mod) => ({ default: mod.DatasetStrip })),
+);
+const noDatasetSubscribe = () => () => {};
+const noDatasetSnapshot = () => null;
+
 function FullscreenPreviewComponent({
   asset,
+  dataset = null,
   deleteAsset,
   nextAsset,
   onClose,
@@ -1059,6 +1071,42 @@ function FullscreenPreviewComponent({
   updateAssetStatus,
 }) {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
+  // Dataset mode (SW-7466): the dataset editor's live drafts and item actions. A null snapshot
+  // means the editor that opened the viewer left (another dataset, another view): close rather
+  // than keep acting on a dataset that is no longer on screen.
+  const datasetState = React.useSyncExternalStore(
+    dataset ? dataset.subscribe : noDatasetSubscribe,
+    dataset ? dataset.getSnapshot : noDatasetSnapshot,
+  );
+  const datasetMode = Boolean(dataset && datasetState);
+  React.useEffect(() => {
+    if (dataset && !datasetState) onClose();
+  }, [dataset, datasetState, onClose]);
+  // Dataset mode steps through the grid's items as they were at open, in grid order, resolved
+  // against the live members: an item removed from the dataset (or purged from the catalog) drops
+  // out of the counter, the strip and next/previous at once.
+  const datasetItems = React.useMemo(
+    () => (datasetMode ? dataset.scopeIds.map((id) => datasetState.memberById.get(id)).filter(Boolean) : null),
+    [datasetMode, dataset, datasetState],
+  );
+  const datasetIndex = datasetItems ? datasetItems.findIndex((item) => item.id === asset.id) : -1;
+  const previousItem = !datasetItems ? previousAsset : datasetIndex > 0 ? datasetItems[datasetIndex - 1] : null;
+  const nextItem = !datasetItems ? nextAsset : datasetIndex >= 0 ? datasetItems[datasetIndex + 1] ?? null : null;
+  // Which way the user last moved, so removing an item advances in that same direction.
+  const directionRef = React.useRef("next");
+  const showItem = (item, direction) => {
+    directionRef.current = direction;
+    onPreviewAsset(item, direction);
+  };
+  const removeFromDataset = (item) => {
+    const target = directionRef.current === "previous" ? previousItem ?? nextItem : nextItem ?? previousItem;
+    datasetState.handlers.removeAsset(item.id);
+    if (target) onPreviewAsset(target);
+    else onClose();
+  };
+  // Library-only actions (send to a studio/editor, re-run a recipe, rate/discard/delete) act on a
+  // Library asset; a dataset item is not one, so dataset mode leaves them out.
+  const libraryActions = !datasetMode;
   const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset);
   const { available: canAnalyze, start: analyze, dialog: analysisDialog } = useImageAiAnalysis({
     asset: assetCanRenderAsImage(displayedAsset) ? displayedAsset : null,
@@ -1103,6 +1151,7 @@ function FullscreenPreviewComponent({
   // the imported one appears where it is the only recipe there is. `hasImportedWorkflow` is also
   // the "and nowhere else" half: no envelope, no button.
   const hasRecordedRecipe = Boolean(
+    libraryActions &&
     onUseRecipe &&
       ["image", "video", "vector", "tensor"].includes(asset.type) &&
       (asset.generationSet?.recipe || asset.recipe),
@@ -1114,7 +1163,8 @@ function FullscreenPreviewComponent({
   // with nothing in between to notice. The guard belongs on the side that decides what the button
   // does.
   const hasImportedWorkflow = Boolean(
-    !hasRecordedRecipe &&
+    libraryActions &&
+      !hasRecordedRecipe &&
       onUseImportedRecipe &&
       asset.type === "image" &&
       assetImportedWorkflow(asset),
@@ -1222,8 +1272,8 @@ function FullscreenPreviewComponent({
 
   const zoomed = view.scale > PREVIEW_MIN_SCALE;
 
-  const goPrevious = previousAsset ? () => onPreviewAsset(previousAsset, "previous") : null;
-  const goNext = nextAsset ? () => onPreviewAsset(nextAsset, "next") : null;
+  const goPrevious = previousItem ? () => showItem(previousItem, "previous") : null;
+  const goNext = nextItem ? () => showItem(nextItem, "next") : null;
 
   // Right-click context menu (sc-8729). Override the native WKWebView menu on the
   // stage for BOTH the <img> and <video> paths and render our own at the cursor.
@@ -1363,10 +1413,10 @@ function FullscreenPreviewComponent({
         items.push({ key: "fit", label: "Fit to View", onSelect: fitToView });
       }
       const submenuItems = [];
-      if (onEditImage && !isVectorAsset(asset) && !isTensor) {
+      if (libraryActions && onEditImage && !isVectorAsset(asset) && !isTensor) {
         submenuItems.push({ key: "image-editor", label: "Image Editor", onSelect: () => onEditImage(displayedAsset) });
       }
-      if (onEditInStudio && !isVectorAsset(asset) && !isTensor) {
+      if (libraryActions && onEditInStudio && !isVectorAsset(asset) && !isTensor) {
         submenuItems.push({ key: "image-studio", label: "Image Studio", onSelect: () => onEditInStudio(asset) });
       }
       const submenu = submenuItems.length ? { label: "Edit in", items: submenuItems } : null;
@@ -1385,6 +1435,7 @@ function FullscreenPreviewComponent({
       zoomIn,
       zoomOut,
       fitToView,
+      libraryActions,
       onEditImage,
       onEditInStudio,
       canCompare,
@@ -1393,14 +1444,27 @@ function FullscreenPreviewComponent({
     ],
   );
 
+  const assetName = asset.displayName ?? asset.file?.path?.split("/").pop() ?? "";
   return (
     <>
     <Modal
-      className={`preview-modal${isFullscreen ? " is-fullscreen" : ""}`}
+      className={`preview-modal${datasetMode ? " is-dataset" : ""}${isFullscreen ? " is-fullscreen" : ""}`}
       label="Asset preview"
       onClose={onClose}
     >
       <div className="preview-modal-topbar">
+        {datasetMode ? (
+          <>
+            <div className="preview-modal-meta preview-dataset-meta">
+              <strong>{assetName}</strong>
+              <span>
+                {datasetIndex >= 0 ? `${datasetIndex + 1} of ${datasetItems.length} · ` : ""}
+                {datasetState.filterLabel} filter · {datasetState.datasetName}
+              </span>
+            </div>
+            <span className="preview-dataset-keys">← → move · Esc close</span>
+          </>
+        ) : null}
         <button
           aria-label="Enter full screen"
           className="preview-fullscreen-button"
@@ -1419,7 +1483,7 @@ function FullscreenPreviewComponent({
           <button
             aria-label="Previous asset"
             className="preview-nav-button previous"
-            disabled={!previousAsset}
+            disabled={!previousItem}
             onClick={() => goPrevious?.()}
             type="button"
           >
@@ -1461,7 +1525,7 @@ function FullscreenPreviewComponent({
           <button
             aria-label="Next asset"
             className="preview-nav-button next"
-            disabled={!nextAsset}
+            disabled={!nextItem}
             onClick={() => goNext?.()}
             type="button"
           >
@@ -1507,11 +1571,18 @@ function FullscreenPreviewComponent({
             </div>
           ) : null}
         </div>
+        {datasetMode && datasetIndex >= 0 ? (
+          <React.Suspense fallback={null}>
+            <DatasetStrip currentIndex={datasetIndex} onSelect={showItem} scope={datasetItems} />
+          </React.Suspense>
+        ) : null}
         <footer>
-          <div className="preview-modal-meta">
-            <strong>{asset.displayName}</strong>
-            <span>{asset.recipe?.model}</span>
-          </div>
+          {datasetMode ? null : (
+            <div className="preview-modal-meta">
+              <strong>{asset.displayName}</strong>
+              <span>{asset.recipe?.model}</span>
+            </div>
+          )}
           <AssetVedaOutcome asset={asset} />
           <AttentionExecutionNote asset={asset} />
           <RefModsUsed asset={asset} />
@@ -1617,20 +1688,27 @@ function FullscreenPreviewComponent({
                 Use this recipe
               </button>
             ) : null}
-            {onEditImage && asset.type === "image" ? (
+            {libraryActions && onEditImage && asset.type === "image" ? (
               <button onClick={() => onEditImage(displayedAsset)} type="button">
                 Edit
               </button>
             ) : null}
-            <AssetStatusActions
-              asset={asset}
-              deleteAsset={deleteAsset}
-              danger
-              purgeAsset={purgeAsset}
-              updateAssetStatus={updateAssetStatus}
-            />
+            {libraryActions ? (
+              <AssetStatusActions
+                asset={asset}
+                deleteAsset={deleteAsset}
+                danger
+                purgeAsset={purgeAsset}
+                updateAssetStatus={updateAssetStatus}
+              />
+            ) : null}
           </div>
         </footer>
+        {datasetMode ? (
+          <React.Suspense fallback={<aside aria-label="Dataset item" className="preview-dataset-panel" />}>
+            <DatasetPreviewPanel asset={asset} onRemove={removeFromDataset} state={datasetState} />
+          </React.Suspense>
+        ) : null}
     </Modal>
     {analysisDialog ? (
       <React.Suspense fallback={null}>

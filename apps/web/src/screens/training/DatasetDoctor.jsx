@@ -60,7 +60,7 @@ const NON_DISMISSABLE = new Set(["decode", "count"]);
 // surface). Shows each flag's plain reason, the measured value vs. threshold, and a per-image
 // override (sc-6534): Dismiss a finding to drop it from the badge/readout/gate, or Undo to restore
 // it. A dismissed finding stays listed, struck-through, so the choice is visible.
-export function ReadinessFlagDetails({ entry, onToggle }) {
+export function ReadinessFlagDetails({ entry, onToggle, dismissLabel = "Dismiss" }) {
   const flags = entry?.flags ?? [];
   if (!flags.length) {
     return null;
@@ -97,7 +97,7 @@ export function ReadinessFlagDetails({ entry, onToggle }) {
                 onClick={() => onToggle(flag.check, !dismissed)}
                 type="button"
               >
-                {dismissed ? "Undo" : "Dismiss"}
+                {dismissed ? "Undo" : dismissLabel}
               </button>
             ) : null}
           </li>

@@ -22,6 +22,7 @@ import {
 import { DatasetCaptionCard } from "./DatasetCaptionCard.jsx";
 import { DatasetCaptionWindow } from "./DatasetCaptionWindow.jsx";
 import { useLatestHandlers } from "../../training/useLatestHandlers.js";
+import { useDatasetPreviewController, usePublishDatasetPreview } from "../../training/datasetPreviewController.js";
 import { datasetItemCount, datasetItemSelectionKey, imageAssetName } from "../../training/datasetHelpers.js";
 import { joyCaptionExtraOptions, joyCaptionLengths, joyCaptionTypes } from "../../training/joyCaptionPrompts.js";
 import {
@@ -248,8 +249,10 @@ export function DatasetEditorPanel({
     }
   }
 
+  // SW-7466: the large viewer opens in dataset mode, bound to this dataset's live drafts and actions.
+  const previewController = useDatasetPreviewController(activeDataset?.id ?? "draft");
   const cardHandlers = useLatestHandlers({
-    preview: (asset) => onPreview(asset, visibleAssets),
+    preview: (asset) => onPreview(asset, visibleAssets, previewController.open(visibleAssets)),
     toggleItemAck: onToggleItemAck,
     pickReferences: setReferencePickerFor,
     setItemReferences,
@@ -260,6 +263,22 @@ export function DatasetEditorPanel({
     removeAsset: removeUnavailableAsset,
     recaption: (asset) => setCaptionDialog({ type: "item", member: asset }),
   });
+  const previewState = React.useMemo(() => ({
+    datasetName: draftName.trim() || activeDataset?.name || "Untitled dataset",
+    filterLabel: { missing: "Missing", flagged: "Flagged" }[visibleFilter] ?? "All",
+    video,
+    memberById: new Map(memberAssets.map((asset) => [asset.id, asset])),
+    captionDraftById,
+    readinessByKey,
+    holdoutById,
+    savedItemBySelection,
+    canToggleHoldout: !video && typeof onToggleHoldout === "function",
+    canToggleItemAck: typeof onToggleItemAck === "function",
+    captioning,
+    handlers: cardHandlers,
+  }), [draftName, activeDataset?.name, visibleFilter, video, memberAssets, captionDraftById, readinessByKey, holdoutById,
+    savedItemBySelection, onToggleHoldout, onToggleItemAck, captioning, cardHandlers]);
+  usePublishDatasetPreview(previewController, previewState);
 
   // The unsaved-state chip is now a real affordance (sc-11970): when there are unsaved
   // changes it pairs the "Unsaved changes" pill with a Discard action that reverts the
