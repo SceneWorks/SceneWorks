@@ -563,6 +563,13 @@ export function ImageStudio() {
   // band is model-specific, so no clamp beyond the slider's 0–1).
   const [img2imgReferenceAssetId, setImg2imgReferenceAssetId] = useState(saved.img2imgReferenceAssetId ?? "");
   const referenceChangeState = useRef(null);
+  const [editAspectPick, setEditAspectPick] = useState(null);
+  const requestEditAspectSnap = useCallback((referenceId) => {
+    const current = referenceChangeState.current;
+    if (current?.mode === "edit_image") {
+      setEditAspectPick({ referenceId, scopeKey: current.editAspectScope });
+    }
+  }, []);
   const changeReference = useCallback((field, id, setter, explicit = true) => {
     const current = referenceChangeState.current;
     if (current?.available) {
@@ -584,7 +591,8 @@ export function ImageStudio() {
       }
     }
     setter(id);
-  }, []);
+    if (field === "sourceAssetId" && explicit) requestEditAspectSnap(id);
+  }, [requestEditAspectSnap]);
   const changeReferenceAssetId = useCallback((id, explicit = true) => changeReference("referenceAssetId", id, setReferenceAssetId, explicit), [changeReference]);
   const changeCharacterId = useCallback((id) => changeReference("characterId", id, setCharacterId), [changeReference]);
   const changeSourceAssetId = useCallback((id) => changeReference("sourceAssetId", id, setSourceAssetId), [changeReference]);
@@ -1550,6 +1558,7 @@ export function ImageStudio() {
     (referenceWidth, referenceHeight) => {
       const match = pickClosestResolution(referenceWidth, referenceHeight, resolutionOptions);
       if (match) setResolution(match);
+      return match;
     },
     [resolutionOptions],
   );
@@ -1576,6 +1585,25 @@ export function ImageStudio() {
     onReferenceImageLoaded,
     snapKey: resolutionSnapKey,
     enabled: img2imgSnapEligible,
+  });
+  const editAspectScope = JSON.stringify([activeProject?.id, model, launchRequest?.id]);
+  const firstEditImageId = (mossEdit || multiReference ? referenceAssetIds[0] : sourceAssetId) ?? "";
+  const onEditImageLoaded = useCallback((referenceWidth, referenceHeight) => {
+    if (onReferenceImageLoaded(referenceWidth, referenceHeight)) {
+      setWidthOverride("");
+      setHeightOverride("");
+      setReferenceDimensionIntent(null);
+    }
+  }, [onReferenceImageLoaded]);
+  // Only an explicit first-image selection requests a snap. Restored project/recipe geometry
+  // stays authoritative; the shared probe also guards refreshes and superseded selections.
+  useReferenceAspectSnap({
+    referenceId: editAspectPick?.referenceId ?? "",
+    assets: editImageAssets,
+    onReferenceImageLoaded: onEditImageLoaded,
+    snapKey: `${resolutionSnapKey}|${editAspectPick?.scopeKey ?? ""}`,
+    enabled: mode === "edit_image" && !datasetBatchMode &&
+      editAspectPick?.scopeKey === editAspectScope && editAspectPick?.referenceId === firstEditImageId,
   });
   // Sampler / scheduler menus declared by the model, gated to the ACTIVE backend
   // (epic 7114 P5): `macGatingActive` is the worker `mlx_required` master switch, so
@@ -2248,7 +2276,7 @@ export function ImageStudio() {
   }
   // Stable change callbacks read the OLD complete sequence before their setter runs.
   // This snapshot also covers approved-reference fallback effects without changing effect cadence.
-  referenceChangeState.current = { available: flux3LayoutAvailable, model, mode, references: layoutReferences,
+  referenceChangeState.current = { available: flux3LayoutAvailable, model, mode, editAspectScope, references: layoutReferences,
     referenceAssetId, characterId, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId };
   const orderedCharacterActive = flux3LayoutAvailable && mode === "character_image" && orderedCharacterReferences;
   const characterReferenceError = orderedCharacterActive && !referenceAssetIds.length
@@ -2259,6 +2287,7 @@ export function ImageStudio() {
       setFlux3ReferenceSlots(reconcileLayoutReferences(layoutReferences, ids));
     }
     setReferenceAssetIds(ids);
+    requestEditAspectSnap(ids[0] ?? "");
     if (flux3LayoutAvailable && mode === "character_image") {
       setOrderedCharacterReferences(true);
       setReferenceAssetId(ids[0] ?? "");
@@ -2269,6 +2298,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(moveLayoutReference(layoutReferences, from, to));
     const ids = moveLayoutReference(referenceAssetIds, from, to);
     setReferenceAssetIds(ids);
+    requestEditAspectSnap(ids[0] ?? "");
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const removeFlux3Reference = (index) => {
@@ -2276,6 +2306,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(layoutReferences.filter((_, slotIndex) => slotIndex !== index));
     const ids = referenceAssetIds.filter((_, slotIndex) => slotIndex !== index);
     setReferenceAssetIds(ids);
+    requestEditAspectSnap(ids[0] ?? "");
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const flux3ReferenceRequest = isFlux3ReferenceRequest(selectedModel, Object.values(jobReferences).flat());
@@ -3545,7 +3576,7 @@ export function ImageStudio() {
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
                 {datasetBatchMode ? null : mossEdit ? <>
-                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} /></div>
+                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} max={maxStudioReferences} /></div>
                   <GeneratedOptionControl
                     binding={{
                       className: "span-full",
