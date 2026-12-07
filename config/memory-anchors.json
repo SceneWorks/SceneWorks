@@ -17865,6 +17865,79 @@
       }
     },
     {
+      "id": "regime:flux2_klein_9b:candle:bf16:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-349ddbdc5894e80ad791",
+      "modelQuantId": "flux2_klein_9b:candle:bf16",
+      "modelId": "flux2_klein_9b",
+      "modelFamily": "flux2-klein",
+      "route": "flux2_klein_9b",
+      "provider": "flux2_klein_9b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-optimized-evidence.json",
+        "sha256": "216ed78b69a90015fa3a498bf89c0474b993305c8f48be41628bae9df49d8cc9",
+        "recordId": "imc-349ddbdc5894e80ad791",
+        "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+        "loaderClosureDigest": "e225a81ee8a2697944442e38e1557a3bcc1e59b6107c1da99e3a351ea400b71f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 24752685056,
+        "denoise": 24652021760,
+        "decode": 2640314368
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 24752685056,
+        "denoise": 24652021760,
+        "decode": 2640314368
+      },
+      "overallAllocatorEnvelopeBytes": 24752685056,
+      "componentBytes": {
+        "conditioning": 16104294170,
+        "transformer": 18160161510,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_klein_9b:candle:bf16:base:base:resident:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-2a3af729d9650effb2a7",
       "modelQuantId": "flux2_klein_9b:candle:bf16",
       "modelId": "flux2_klein_9b",

@@ -1,0 +1,239 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/flux2-klein-9b-mlx",
+        "resolvedRevision": "1902693279fcfb828919370dfac2b8922d99499a",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+      "capturedAt": "2026-12-07T17:17:24Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102075727872,
+        "gpu": "1",
+        "observedAt": "2026-12-07T17:15:49.456Z",
+        "requirementBytes": 75622252544,
+        "requirementSource": "packaged flux2_klein_9b:bf16:candle:optimized anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 96468992,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:flux2-klein-9b-five-rung-reference",
+        "blockers": [
+          "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 24752685056
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 24652021760
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2640314368
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 24752685056
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "fresh-five-rung-flux2-klein-9b-bf16-1024-seed16402-step2-optimized",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-349ddbdc5894e80ad791",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/flux2-klein-9b-mlx@1902693279fcfb828919370dfac2b8922d99499a:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-a415eec9611585eac57f",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 24752685056,
+          "allocatorBytes": 24752685056,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 2640314368,
+          "allocatorBytes": 2640314368,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 24652021760,
+          "allocatorBytes": 24652021760,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 24752685056,
+          "allocatorBytes": 24752685056,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "bab4e38f134c847a972b1c517bb208d740774c8d4d2b73b5e6d01909f3bba4e9",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:0df3f0a6a9564a3e47770f87a91be3644c0b067ff29fcffe1e3f20db8d812020",
+          "revision": "7f89469047be4a1497b78735ad51a039c6d15461"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "sc-22727 anchor capture measures exact per-phase memory and strategy identity for the Candle FLUX.2 lanes; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the Candle FLUX.2-klein-9B base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 1,
+          "decodeTileEdge": 1024,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              1
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              1024
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 1,
+              "decodeTileEdge": 1024,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "flux2_klein_9b",
+        "overlay": "none",
+        "provider": "flux2_klein_9b",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

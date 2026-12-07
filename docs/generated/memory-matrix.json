@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:0df3f0a6a9564a3e47770f87a91be3644c0b067ff29fcffe1e3f20db8d812020",
+    "sceneWorksRevision": "source-tree:d8e39633eff09fbf221040d47a81d36c6f7fd015d5b466a50d07cd95b9707206",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "31e797e4743c4f3f7ba6da923c103618a1d3bdc88d456624eb867cf6637d42fa"
+        "sha256": "37c94fa63a9a525cef66e4e4bc3472237c3a89f5f8dbe059923a507597a0f771"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "bf18ccbd42c867c314346b0e6e59af395d800e06db037d13b221adc629e60b96"
+        "sha256": "c28fd9da0912f8947c0366fb333a554d5c314169dbf310c9d3e13db73a7d36c1"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236515,13 +236515,13 @@
       "decoder": null,
       "residentAnchorId": "regime:flux2_klein_9b:candle:bf16:base:base:resident:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-2a3af729d9650effb2a7",
       "residentPeakBytes": 75622252544,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 43803340058,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:flux2_klein_9b:candle:bf16:base:base:resident:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-2a3af729d9650effb2a7",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:flux2_klein_9b:candle:bf16:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-349ddbdc5894e80ad791",
+      "optimizedPeakBytes": 24752685056,
+      "minimumBytes": 24752685056,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_klein_9b:candle:bf16:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-349ddbdc5894e80ad791",
+      "residentDerivedOptimizedBytes": 43803340058,
+      "residentDerivedGapBytes": 19050655002
     },
     {
       "modelQuantId": "flux2_klein_9b:candle:q4",
