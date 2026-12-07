@@ -1,10 +1,20 @@
 //! Tensor-neutral FLUX3 producer binding and scoped lifecycle, shared by both lanes.
 //! Nothing in this module opens a device. Only the lane's `run` loads a registry generator.
+#[allow(unused_imports)]
+use self::core::{
+    GenerationOutput, GenerationRequest, Generator, Image, LoadShape, LoadSpec, MemoryBudget,
+    MemoryCacheState, MemoryCalibrationIdentity, MemoryGeometry, MemoryMode, MemoryNumericTier,
+    MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext, MemoryRunOutcome,
+    MemorySafetyDecision, MemorySelection, MemoryStrategy, MemoryStrategyParameters, OffloadPolicy,
+    Precision, Progress, Quant, WeightsSource,
+};
 use super::*;
 #[cfg(not(target_os = "macos"))]
 use runtime_cuda::gen_core as core;
 #[cfg(target_os = "macos")]
 use runtime_macos::gen_core as core;
+#[allow(unused_imports)]
+use std::path::Path;
 
 #[path = "flux3_boundary_self_test.rs"]
 pub(crate) mod boundary_self_test;
@@ -156,7 +166,7 @@ pub(super) fn plan(request: &Value, lane: &str) -> Result<Plan, String> {
         return Err("FLUX3 anchor producer accepts no unmeasured strategy parameters".to_owned());
     }
     let selection = MemorySelection {
-        strategy: planned_memory_strategy(request)?,
+        strategy: protocol::planned_memory_strategy(request, lane)?,
         parameters: MemoryStrategyParameters::default(),
         tier: MemoryNumericTier {
             precision: Precision::Bf16,

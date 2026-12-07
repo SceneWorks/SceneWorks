@@ -1,51 +1,24 @@
-//! MLX runtime capture owner.
+//! MLX runtime hardware probe, telemetry, and exceeded-bound helpers.
+#![allow(dead_code)]
+use super::mlx_ltx_family::{DiagnosticAudioIdentity, LtxCanaryProfile};
 use super::*;
 
-/// The calibration identity the PRODUCTION MLX contract can emit for one `(provider, tier)` cell, or
-/// `None` for a provider whose identity this adapter does not model. The MLX mirror of
-/// [`candle_production_fingerprint`](../candle.rs) — same shape, same wording, same reason.
-///
-/// sc-22735. Both engines used to publish ONE calibration string per PROVIDER, so a bf16 record was
-/// indistinguishable by calibration identity from a q4 one at the same provider. The engines now key
-/// the identity on (route, artifact-proven tier) — the tier read out of the staged snapshot, NOT
-/// `spec.quantize`, which is recipe-only on a directory load. This table is the SceneWorks half of
-/// that binding.
-///
-/// **`krea_2_turbo` is here too.** It was carved out of the first sc-22735 pass on the argument that
-/// its shared MLX key was already-priced evidence. It was not: `config/memory-anchors.json` holds no
-/// measured `krea_2_turbo` MLX record at any tier — the one turbo anchor in the catalog is
-/// `krea_2_turbo:candle:q4`, a Candle string — so the retired
-/// `krea-2-mlx-full-ladder-native-pid-attn64m-window1-2026-08-03-v3` protected nothing and only kept
-/// three tiers indistinguishable. The pinned provider now keys turbo per tier like the other routes.
-///
-/// It is a PRE-LOAD check on purpose. Both arms already compare the plan's fingerprint against the
-/// LOADED contract's, but that comparison happens after a multi-tens-of-GB load; a plan row naming a
-/// string no production contract can ever emit is a fixture defect, and the operator should learn
-/// that before the weights are opened, not after. The post-load comparison is what actually binds
-/// the record — this only makes the diagnosis local.
-pub(super) fn mlx_production_fingerprint(provider_id: &str, tier: &str) -> Option<String> {
-    if !matches!(tier, "bf16" | "q4" | "q8") {
-        return None;
-    }
-    match provider_id {
-        KREA_BASE_PROVIDER => Some(format!("krea-2-turbo-{tier}-mlx-shared-ladder-v1")),
-        KREA_RAW_PROVIDER => Some(format!("krea-2-raw-{tier}-mlx-shared-ladder-v1")),
-        KREA_REALTIME_PROVIDER => Some(format!("krea-realtime-14b-{tier}-mlx-resident-ladder-v1")),
-        _ => None,
+const EDGES: [u32; 7] = [768, 640, 512, 448, 384, 320, 256];
+
+pub(super) fn planned_qwen_tier(request: &Value) -> Result<&str, String> {
+    let tier = protocol::planned_tier(request)?;
+    match tier {
+        "bf16" | "q4" | "q8" => Ok(tier),
+        other => Err(format!("unsupported MLX numeric tier {other:?}")),
     }
 }
 
-pub(super) fn validate_planned_fingerprint_is_producible(
-    provider_id: &str,
-    tier: &str,
-    request: &Value,
-) -> Result<(), String> {
-    protocol::validate_production_fingerprint(
-        request,
-        provider_id,
-        tier,
-        mlx_production_fingerprint(provider_id, tier),
-    )
+pub(super) fn qwen_negative_mutation(image: &Image) -> Image {
+    let mut mutated = image.clone();
+    for channel in &mut mutated.pixels {
+        *channel = channel.wrapping_add(64);
+    }
+    mutated
 }
 
 pub(super) fn command(program: &str, args: &[&str]) -> Result<String, String> {
@@ -182,48 +155,6 @@ pub(super) fn probe() -> Result<Value, String> {
             "wiredLimitBytes": wired_limit.bytes,
         }
     }))
-}
-
-pub(super) fn encoded_latent(vae: &QwenVae, width: u32, height: u32) -> Result<Array, String> {
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
-    for y in 0..height {
-        for x in 0..width {
-            pixels.push((x * 255 / width) as u8);
-            pixels.push((y * 255 / height) as u8);
-            pixels.push((((x + y) as u64 * 127) / (width as u64 + height as u64)) as u8);
-        }
-    }
-    let image = runtime_macos::gen_core::Image {
-        width,
-        height,
-        pixels,
-    };
-    let input = runtime_macos::media::img2img::preprocess_init_image(&image, width, height)
-        .map_err(|error| format!("preprocess encoded-latent fixture: {error}"))?;
-    let latent = vae
-        .encode(&input)
-        .map_err(|error| format!("encode deterministic fixture: {error}"))?;
-    latent
-        .eval()
-        .map_err(|error| format!("materialize deterministic fixture latent: {error}"))?;
-    Ok(latent)
-}
-
-pub(super) fn decoded_max_mean_abs(
-    left: &Array,
-    right: &Array,
-    comparison_output_bias: Option<f64>,
-) -> Result<(f64, f64), String> {
-    protocol::validate_comparison_shapes(left.shape(), right.shape())?;
-    let left = left
-        .reshape(&[-1])
-        .map_err(|error| format!("flatten baseline decode: {error}"))?;
-    let right = right
-        .reshape(&[-1])
-        .map_err(|error| format!("flatten tiled decode: {error}"))?;
-    let left = left.as_slice::<f32>();
-    let right = right.as_slice::<f32>();
-    protocol::max_mean_abs(left, right, comparison_output_bias)
 }
 
 pub(super) fn scoped_generate(
