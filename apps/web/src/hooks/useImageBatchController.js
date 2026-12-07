@@ -1,8 +1,8 @@
 import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 
-// The shell owns submission lifetime, but loads the batch machinery only when
-// a run starts. Inactive studio code and request builders stay out of startup.
+// The shell owns submission lifetime. The page supplies the lazy runtime factory with
+// its plan, keeping the machinery and its preload graph out of shell startup.
 export function useImageBatchController({
   activeProject, jobs, jobAction, cancelJobs = null, batchRun: providedRun, setBatchRun: providedSetRun,
 }) {
@@ -42,7 +42,7 @@ function createBatchHost(publish) {
       try {
         let createImageBatchRuntime;
         try {
-          ({ createImageBatchRuntime } = await import("../screens/imageStudio/useImageBatchRun.js"));
+          ({ createImageBatchRuntime } = await plan.loadRuntime());
         } catch (error) {
           if (started !== epoch || environment.projectId !== projectId) return;
           const total = plan.batchJobCount;

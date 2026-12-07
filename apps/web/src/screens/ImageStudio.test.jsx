@@ -185,7 +185,7 @@ describe("ImageStudio Save as Preset", () => {
     expect(container.querySelector(".batch-preview-res")?.textContent).toBe("1896×1520");
     expect(container.querySelector(".batch-preview-text")?.textContent).toBe("first prompt");
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(4));
     expect(createImageJob.mock.calls.map(([payload]) => [payload.prompt, payload.width, payload.height]))
       .toEqual([["first prompt", 1896, 1520], ["second prompt", 2048, 1152], ["exact prompt", 832, 1216], ["large portrait", 1464, 1960]]);
   });
@@ -206,7 +206,7 @@ describe("ImageStudio Save as Preset", () => {
     await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
     expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags: ["portrait", "reference"] }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(2));
     for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(["portrait", "reference"]);
     expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")).batchTagsText)
       .toBe(" Portrait, reference, portrait, ");
@@ -230,7 +230,7 @@ describe("ImageStudio Save as Preset", () => {
     await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
     expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(2));
     for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(tags);
   });
 

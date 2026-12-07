@@ -171,14 +171,7 @@ export function imageBatchValidation({
   }
   issues.push(...restorePlanIssues(restorePlan));
   if (dimensionAdvice) issues.push(issue.error("width", dimensionAdvice));
-  if (batchStructuredExpandBlocked) {
-    issues.push(
-      issue.error(
-        null,
-        "Batch on a structured-caption model needs the prompt-refiner model installed — it auto-writes a caption for each prompt.",
-      ),
-    );
-  }
+  issues.push(...structuredBatchIssues(batchStructuredExpandBlocked));
   if (missingKeys.length) {
     issues.push(issue.error(null, `Fill in a value for ${missingKeys.map((key) => `{{${key}}}`).join(", ")} to run.`));
   }
@@ -208,4 +201,23 @@ function imageReferenceIssues(error, pending) {
   if (error) return [issue.error("imageReference", error)];
   if (pending) return [issue.requirement("imageReference", "Checking the reference image…")];
   return [];
+}
+
+function structuredBatchIssues(blocked) {
+  return blocked ? [issue.error(null,
+    "Batch on a structured-caption model needs the prompt-refiner model installed — it auto-writes a caption for each prompt.",
+  )] : [];
+}
+
+export function imageDatasetBatchValidation({ generateDraft, datasetId, total, loading, error, tensorConditioning, batchStructuredExpandBlocked }) {
+  // The visible field is always an instruction. Structured models expand it at run time;
+  // their hidden caption builder and its style budget do not participate in admission.
+  const issues = imageGenerateValidation({ ...generateDraft, structuredActive: false,
+    styleActive: generateDraft.structuredActive ? false : generateDraft.styleActive });
+  issues.push(...structuredBatchIssues(batchStructuredExpandBlocked));
+  if (!datasetId || !total) issues.push(issue.requirement("dataset", "Select a dataset containing images."));
+  if (loading) issues.push(issue.requirement("dataset", "Loading dataset images…"));
+  if (error) issues.push(issue.error("dataset", error));
+  if (tensorConditioning) issues.push(issue.error("dataset", "Turn off Batch and clear tensor conditioning to edit dataset images with a prompt."));
+  return issues;
 }

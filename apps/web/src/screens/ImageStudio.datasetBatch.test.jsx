@@ -1,0 +1,155 @@
+import React, { act } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mountRoot, unmountRoot, click, setSelect } from "../testUtils/dom.js";
+import { AppContext } from "../context/AppContext.js";
+import { ImageStudio } from "./ImageStudio.jsx";
+import { importDatasetBatchImage } from "./imageStudio/datasetBatch.js";
+import { apiFetch, ApiError } from "../api.js";
+import { emptyCaption, serializeCaption } from "../ideogramCaption.js";
+
+vi.mock("../api.js", async (original) => ({ ...await original(), apiFetch: vi.fn(async () => ({})) }));
+vi.mock("../portableValidation.js", async (original) => ({
+  ...await original(),
+  validatePortableRequest: vi.fn(async () => ({ state: "valid" })),
+  validatePortableRequestNow: vi.fn(() => ({ state: "server-required" })),
+  validatePortableBatch: vi.fn(async ({ requests }) => requests.map(() => ({ state: "valid" }))),
+}));
+vi.mock("./imageStudio/datasetBatch.js", () => ({ importDatasetBatchImage: vi.fn() }));
+
+const prompt = "[16:9] Change {{red|blue}} to gold\nKeep the subject";
+const items = [{ id: "one", path: "one.png" }, { id: "two", path: "two.png" }];
+const model = {
+  id: "edit-model", name: "Edit model", type: "image", capabilities: ["text_to_image", "edit_image"],
+  defaults: { resolution: "1024x1024" }, limits: { resolutions: ["1024x1024"] }, ui: {}, loraCompatibility: {},
+};
+let root, container;
+beforeEach(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.localStorage.clear();
+  window.localStorage.setItem("sceneworks-studio-image-project", JSON.stringify({
+    model: model.id, mode: "edit_image", batchMode: true, batchDatasetId: "photos", prompt,
+    sourceAssetId: "old-source", referenceAssetIds: ["old-source"], editSecondAssetId: "old-second",
+    count: 3, batchPromptsText: "{{unfilled}}", batchTagsText: "edited",
+  }));
+  vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => `source-${item.id}`);
+  vi.mocked(apiFetch).mockReset().mockResolvedValue({});
+  ({ root, container } = mountRoot());
+});
+afterEach(() => unmountRoot(root, container));
+
+function context(overrides = {}) {
+  return {
+    activeProject: { id: "project" }, assets: [], characters: [], imageModels: [model], models: [model],
+    latestImageAssets: [], recentImageAssets: [], imageLocalJobs: [], jobs: [], presets: [], loras: [], gpuOptions: [],
+    token: "token", selectedAsset: null, requestedGpu: "", preferencesHydrated: true,
+    createImageJob: vi.fn(async (request) => ({ id: request.sourceAssetId || request.referenceAssetIds[0], status: "queued" })),
+    jobAction: vi.fn(), rememberLocalGenerationJob: vi.fn(), setActiveView: vi.fn(), setPreviewAsset: vi.fn(),
+    setRequestedGpu: vi.fn(), updateAssetStatus: vi.fn(), importAsset: vi.fn(),
+    trainingDatasets: [{ id: "photos", name: "Photos", modality: "image" }, { id: "clips", name: "Clips", modality: "video" }],
+    loadTrainingDataset: vi.fn(async (id) => ({ id, items })),
+    ...overrides,
+  };
+}
+async function render(value) {
+  await act(async () => root.render(<AppContext.Provider value={value}><ImageStudio /></AppContext.Provider>));
+}
+const generate = () => container.querySelector("button.studio-generate[type='submit']");
+
+it.each([false, true])("edits the dataset with one prompt and one image per job (multi-reference model: %s)", async (multiReference) => {
+  const value = context({ imageModels: [{ ...model, ui: { multiReference } }] });
+  await render(value);
+  expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
+  expect(container.querySelector('textarea[aria-label="Batch prompts"]')).toBeNull();
+  expect(container.querySelector(".asset-picker-field")).toBeNull();
+  expect(container.querySelector('select[aria-label="Batch dataset"]').textContent).not.toContain("Clips");
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+  expect(generate().textContent).toContain("Generate · 2");
+  await click(generate());
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  const first = value.createImageJob.mock.calls[0][0];
+  expect(first).toMatchObject({ prompt, mode: "edit_image", count: 1, tags: ["edited"], width: 1024, height: 1024 });
+  expect(first.sourceAssetId || first.referenceAssetIds[0]).toBe("source-one");
+  expect(JSON.stringify(first)).not.toContain("old-source");
+  expect(JSON.stringify(first)).not.toContain("old-second");
+  expect(generate().disabled).toBe(true);
+  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  const second = value.createImageJob.mock.calls[1][0];
+  expect(second.prompt).toBe(prompt);
+  expect(second.sourceAssetId || second.referenceAssetIds[0]).toBe("source-two");
+  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
+});
+
+it("blocks Generate while loading and ignores the late response of an earlier dataset", async () => {
+  let finishOld;
+  const value = context({
+    trainingDatasets: [{ id: "photos", name: "Photos" }, { id: "other", name: "Other" }],
+    loadTrainingDataset: vi.fn((id) => id === "photos" ? new Promise((resolve) => { finishOld = resolve; }) : Promise.resolve({ id, items: [] })),
+  });
+  await render(value);
+  expect(generate().disabled).toBe(true);
+  expect(container.textContent).toContain("Loading dataset images");
+  await act(async () => setSelect(container.querySelector('select[aria-label="Batch dataset"]'), "other"));
+  await act(async () => finishOld({ id: "photos", items }));
+  expect(generate().textContent).toContain("Generate · 0");
+  expect(generate().disabled).toBe(true);
+  expect(value.createImageJob).not.toHaveBeenCalled();
+});
+
+it("surfaces dataset load errors and can retry", async () => {
+  const value = context({ loadTrainingDataset: vi.fn().mockRejectedValueOnce(new Error("Dataset unavailable")).mockResolvedValue({ id: "photos", items }) });
+  await render(value);
+  expect(container.textContent).toContain("Dataset unavailable");
+  expect(generate().disabled).toBe(true);
+  await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh datasets"));
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+});
+
+it("preserves the prompt batch when switching between Text and Edit", async () => {
+  await render(context());
+  await click([...container.querySelectorAll(".mode-tabs button")].find((button) => button.textContent === "Text"));
+  expect(container.querySelector('textarea[aria-label="Batch prompts"]').value).toBe("{{unfilled}}");
+  expect(container.querySelector('select[aria-label="Batch dataset"]')).toBeNull();
+  await click([...container.querySelectorAll(".mode-tabs button")].find((button) => button.textContent === "Edit"));
+  expect(container.querySelector('select[aria-label="Batch dataset"]').value).toBe("photos");
+  expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
+});
+
+it("edits from the visible instruction on a structured model with an initially empty caption", async () => {
+  const caption = { ...emptyCaption(), high_level_description: "Make the subject gold" };
+  const magicPrompt = vi.fn(async () => serializeCaption(caption));
+  const value = context({ imageModels: [{ ...model, structuredPrompt: true }], magicPrompt });
+  await render(value);
+  expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+  await click(generate());
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  expect(magicPrompt).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "source-one" });
+  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "source-two" });
+  expect(magicPrompt).toHaveBeenCalledTimes(1);
+  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
+});
+
+it("keeps selected RefMods without sending dataset item IDs to the asset-backed preview", async () => {
+  const refModIds = [{ id: "refmod_ada", strength: 0.6 }];
+  const saved = JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project"));
+  window.localStorage.setItem("sceneworks-studio-image-project", JSON.stringify({ ...saved, refModIds }));
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (String(path).startsWith("/api/v1/ref-mods")) return [{ id: "refmod_ada", name: "Ada", installState: "installed", latent: { t: 1, h: 64, w: 64 } }];
+    if (path === "/api/v1/video/ref-mods/compose") throw new ApiError("Dataset item is not a Library asset", { status: 404 });
+    return {};
+  });
+  const value = context({ imageModels: [{ ...model, limits: { ...model.limits, maxRefMods: 4, maxReferenceAssets: 16 } }] });
+  await render(value);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === "/api/v1/video/ref-mods/compose")).toBe(false);
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+  await click(generate());
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ sourceAssetId: "source-one", refModIds });
+});

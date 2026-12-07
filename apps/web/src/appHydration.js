@@ -26,7 +26,7 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
   Stats: [],
   Logs: [],
   Licenses: [],
-  Image: ["assets", "models", "loras", "presets", "promptBatches", "characters"],
+  Image: ["assets", "models", "loras", "presets", "promptBatches", "characters", "trainingDatasets"],
   Video: ["assets", "models", "loras", "presets", "characters", "personTracks"],
   Audio: ["assets", "models", "savedVoices"],
   Characters: ["assets", "characters", "models", "loras", "presets", "trainingDatasets"],
