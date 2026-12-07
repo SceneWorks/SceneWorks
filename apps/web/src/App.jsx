@@ -28,7 +28,7 @@ import { setServerValidatorVersion } from "./portableValidationState.js";
 
 import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
-import { lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
+import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -1627,16 +1627,20 @@ export function App() {
   // to <body>, so the panel does not have to sit inside whichever shell is on screen. Every return
   // below — the access gate's and the settings refusal's included — renders this host first, through
   // `withWorkflowDropHost`, so the controller keeps its offer and any launch in flight when the shell
-  // flips or the gate closes, as it did when the hook ran in App. The panel shows only with a shell.
+  // flips or the gate closes, as it did when the hook ran in App. The panel shows only with a shell,
+  // and so does the notice that the host failed to load, whose Try again loads it for the same request.
   const WorkflowDropHost = workflowDrop.Host;
+  const workflowDropVisible = gateStatus === "open" && !studioSettingsRefusal;
   const workflowDropHost = WorkflowDropHost ? (
     <WorkflowDropHost
       canImport={Boolean(activeProject)}
       options={workflowDropOptions}
       panelAssets={workflowInputAssets}
       request={workflowDrop.request}
-      visible={gateStatus === "open" && !studioSettingsRefusal}
+      visible={workflowDropVisible}
     />
+  ) : workflowDrop.loadFailed && workflowDropVisible ? (
+    <InteractionLoadError label="Workflow details" onRetry={workflowDrop.retryLoad} />
   ) : null;
   const withWorkflowDropHost = (content) => (
     <>

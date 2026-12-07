@@ -11,7 +11,19 @@ export async function waitForLazyScreenImports() {
   }
 }
 
-class LazyLoadErrorBoundary extends React.Component {
+/** The compact "could not be loaded" notice of an interaction whose code failed to load or render. */
+export function InteractionLoadError({ label, onRetry }) {
+  return (
+    <div className="lazy-interaction-boundary" role="alert">
+      <span>{label} could not be loaded.</span>
+      <button onClick={onRetry} type="button">
+        Try again
+      </button>
+    </div>
+  );
+}
+
+export class LazyLoadErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
     this.state = { error: null };
@@ -34,14 +46,7 @@ class LazyLoadErrorBoundary extends React.Component {
       if (this.props.onClose) {
         return <InteractionModal label={this.props.label} onClose={this.props.onClose} onRetry={this.props.onRetry} />;
       }
-      return (
-        <div className="lazy-interaction-boundary" role="alert">
-          <span>{this.props.label} could not be loaded.</span>
-          <button onClick={this.props.onRetry} type="button">
-            Try again
-          </button>
-        </div>
-      );
+      return <InteractionLoadError label={this.props.label} onRetry={this.props.onRetry} />;
     }
 
     return (
