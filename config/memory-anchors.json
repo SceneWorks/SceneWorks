@@ -1574,7 +1574,7 @@
       }
     },
     {
-      "id": "flux2_dev:mlx:q4:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-b6537074420d51413b38",
+      "id": "flux2_dev:mlx:q4:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-999f7ad5d66a1c6fc98b",
       "modelQuantId": "flux2_dev:mlx:q4",
       "modelId": "flux2_dev",
       "modelFamily": "flux2-dev",
@@ -1602,29 +1602,29 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/generated/memory-calibration-evidence.json",
-        "sha256": "e8b3474d0c05c3d91f309ac75c1bc38eeaad99baa20c36bedca4233a5be49359",
-        "recordId": "imc-b6537074420d51413b38",
+        "path": "docs/calibration/sw-f398/flux2-dev-q4-mlx-evidence.json",
+        "sha256": "047e351edbb66e2cbad5e8a160f7f899b0e297339810e542c020fbb3d76bb777",
+        "recordId": "imc-999f7ad5d66a1c6fc98b",
         "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
-        "loaderClosureDigest": "3326eaab4116261d4261c78e92c796dcdc132b7a81ef36ed512d7db2a3a5ee77"
+        "loaderClosureDigest": "e803d027cc7176df4e3ab24b5f60aa3ec64bd225b79126ab43476d9e415cdd90"
       },
       "geometry": {
-        "width": 1024,
-        "height": 1024,
+        "width": 768,
+        "height": 768,
         "frames": 1,
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 1255456,
-        "denoise": 32226149968,
-        "decode": 43181584080
+        "conditioning": 33969798800,
+        "denoise": 36873828020,
+        "decode": 43904499372
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 1257504,
-        "denoise": 40910608416,
-        "decode": 88797205692
+        "conditioning": 34348766864,
+        "denoise": 36873828020,
+        "decode": 69135294184
       },
-      "overallAllocatorEnvelopeBytes": 88797205692,
+      "overallAllocatorEnvelopeBytes": 69135294184,
       "componentBytes": {
         "conditioning": 13971071386,
         "transformer": 19293384294,
