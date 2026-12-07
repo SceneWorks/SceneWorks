@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { initializeLedger, reserveInvocation, auditLedger, planHash } from './flux3-image-klein-terminal-budget.mjs';
 import { launchFlux3Resource } from './flux3-resource-launcher.mjs';
+import { productionResourceRequest } from './flux3-native-boundary-self-test.mjs';
 import { declaredSyntheticReadyBackend } from './lib/flux3-native-boundary-fixtures.mjs';
 import { declaredSyntheticOwnedAccounting } from './lib/flux3-owned-accounting-fixture.mjs';
-import { flux3AnchorRequestDigest, flux3CaptureDigest, verifyNativeResourceCapture } from './lib/flux3-resource-contract.mjs';
+import { flux3AnchorRequestDigest, flux3CaptureDigest, normalizeResourceCase, resourceCaseDigest, verifyNativeResourceCapture } from './lib/flux3-resource-contract.mjs';
 const digest='d'.repeat(64), adapterPid=12345;
 async function fixture(t) {
   const root=await mkdtemp(path.join(tmpdir(),'flux3-resource-launch-DECLARED-CPU-fixture-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -162,4 +163,189 @@ test('CPU GPU0 resource proof is approval-bound and preserves bounded-shared all
   }
   const noBinding={...a,approvedPlan:{...approval}};delete noBinding.approvedPlan.candleDeviceTransition;noBinding.approvedPlanSha256=planHash(noBinding.approvedPlan);
   assert.throws(()=>verifyNativeResourceCapture(original,{...context,admission:noBinding}));
+});
+
+test('productionResourceRequest supplemental resourceCase binds actual generation inputs and verifies full capture envelope',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'flux3-resource-supplemental-DECLARED-CPU-fixture-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const calibrationPlan=JSON.parse(await readFile(new URL('../config/memory-calibration-plan.json',import.meta.url),'utf8'));
+  const resourceCase=normalizeResourceCase({
+    schemaVersion:1,
+    caseId:'candle.base.custom_supplemental.bf16',
+    backend:'candle',
+    modelId:'flux3_klein_base',
+    tier:'bf16',
+    scenario:'custom_supplemental',
+    generation:{prompt:'supplemental non-default scene',width:128,height:64,seed:9182,steps:7,guidance:4.25,pup:false},
+    references:[],
+    adapters:[],
+    components:{},
+  });
+  const requestSha256=resourceCaseDigest(resourceCase);
+  const invocation={
+    backend:'candle',
+    caseId:resourceCase.caseId,
+    kind:'resource_supplemental',
+    invocationId:`${resourceCase.caseId}.generation-1`,
+    modelId:'flux3_klein_base',
+    tier:'bf16',
+    requestSha256,
+    requestTemplate:{count:1},
+    nativeGenerationCalls:1,
+    warmups:0,
+    repeats:0,
+  };
+  const plan={
+    kind:'flux3-installed-product-representative-plan',
+    generationInvocations:[invocation],
+    trainingLifecycles:[],
+    resourceCases:[{
+      backend:'candle',
+      caseId:invocation.caseId,
+      status:'READY',
+      resourceCase,
+      parentNativeBoundaryVerificationId:'DECLARED-SYNTHETIC',
+      nativeBoundaryReceiptSha256:digest,
+    }],
+    budget:{globalHardCeiling:48,totalGenerationInvocations:1,byBackend:{candle:1,mlx:0},unallocatedNotAuthorized:47,automaticWarmups:0,automaticRepeats:0,automaticRetries:0,trainingLifecycles:0,stepsPerLifecycle:4},
+  };
+  const approval={
+    schemaVersion:1,
+    kind:'flux3-terminal-plan-approval',
+    approvalId:'DECLARED-SYNTHETIC',
+    userPlanApprovalId:'NOT_USER_AUTHORIZATION',
+    approvedBy:'CPU fixture',
+    sourceSha:'a'.repeat(40),
+    inferenceMainSha:'b'.repeat(40),
+    ledgerId:'DECLARED-CPU-supplemental-ledger',
+    ledgerRoots:{candle:path.join(root,'candle'),mlx:path.join(root,'mlx')},
+    inputSpecSha256:{candle:digest,mlx:digest},
+    plan,
+  };
+  declaredSyntheticReadyBackend(approval,'candle',{binarySha256:digest,buildReceiptSha256:digest});
+  await initializeLedger({approval,backend:'candle',ledgerRoot:approval.ledgerRoots.candle});
+  const admission={
+    actualRun:true,
+    fixtureOnly:true,
+    backend:'candle',
+    approvedPlan:approval,
+    approvedPlanSha256:planHash(approval),
+    ledgerId:approval.ledgerId,
+    ledgerRoot:approval.ledgerRoots.candle,
+    sourceSha:approval.sourceSha,
+    inferenceMainSha:approval.inferenceMainSha,
+    binary:path.join(root,'DECLARED-NONEXISTENT-adapter.exe'),
+    binarySha256:digest,
+    binaryBuildReceipt:{sha256:digest},
+    outputRoot:path.join(root,'outputs'),
+    hfHome:path.join(root,'EMPTY-UNUSED-cache'),
+    timeoutSeconds:60,
+    gpuUuid:'GPU-declared-fixture-1',
+  };
+  const request=productionResourceRequest(calibrationPlan,plan,invocation);
+  assert.equal(request.action,'run');
+  assert.deepEqual(request.resourceCase,resourceCase);
+
+  let latest;
+  const execute=async (_binary,actualRequest,options)=>{
+    assert.equal(actualRequest.resourceEnvelope,false);
+    assert.deepEqual(actualRequest.resourceCase,resourceCase);
+    const input=JSON.parse(options.env.SCENEWORKS_FLUX3_INVOCATION);
+    assert.equal(input.requestSha256,requestSha256);
+    assert.equal(input.kind,'resource_supplemental');
+    const event=await reserveInvocation({approval,...input});
+    const hardwareObservation={
+      kind:'flux3-resource-producer-hardware-observation',
+      backend:'candle',
+      adapterPid,
+      caseId:invocation.caseId,
+      invocationId:invocation.invocationId,
+      requestSha256,
+      sourceSha:admission.sourceSha,
+      inferenceMainSha:admission.inferenceMainSha,
+      binarySha256:digest,
+      buildReceiptSha256:digest,
+      approvedPlanSha256:admission.approvedPlanSha256,
+      observedAt:'2026-10-20T00:00:00.000Z',
+      adapterProcess:{pid:adapterPid,startedAt:'DECLARED-SYNTHETIC',executable:admission.binary},
+      proof:{physicalGpuId:'1',gpuUuid:admission.gpuUuid,logicalCudaOrdinal:0,ownComputePids:[adapterPid],foreignGraphics:{processes:0,totalBytes:0}},
+    };
+    const spec={
+      schemaVersion:1,
+      provenanceKind:'actual_borrowed_load_spec_before_catalog_load',
+      backend:'candle',
+      provider:invocation.modelId,
+      tier:'bf16',
+      weights:{kind:'Dir',path:'DECLARED-SYNTHETIC'},
+      components:{},
+      adapters:[],
+      precision:'Bf16',
+      nativeDebugFormatVersion:1,
+      nativeDebugSha256:digest,
+    };
+    spec.sha256=flux3CaptureDigest('flux3_actual_load_spec_v1\0',spec);
+    latest={
+      schemaVersion:1,
+      evidenceKind:'flux3_supplemental_resource_observation_v1',
+      anchorEligible:false,
+      captureId:invocation.invocationId,
+      caseId:invocation.caseId,
+      status:'OBSERVED',
+      resourceCase,
+      requestSha256,
+      inputInventory:[],
+      nativeOutput:{
+        schemaVersion:1,
+        kind:'Images',
+        width:128,
+        height:64,
+        format:'RGB8',
+        representation:'interleaved_host_u8',
+        bytes:128*64*3,
+        sha256:digest,
+        identityDomain:'flux3_native_output_v1',
+        reservation:{...event,hardwareObservation},
+        actualGenerationRequest:{
+          prompt:'supplemental non-default scene',
+          negativePrompt:null,
+          width:128,
+          height:64,
+          count:1,
+          seed:9182,
+          steps:7,
+          guidance:4.25,
+          trueCfg:null,
+          sampler:null,
+          scheduler:null,
+          schedulerShift:null,
+          enhancePrompt:false,
+          layout:null,
+          layoutBindings:[],
+          referenceCarriers:[],
+          conditioningCount:0,
+        },
+      },
+      actualLoadSpec:spec,
+      loadedGenerator:{provider:invocation.modelId,backend:'candle'},
+    };
+    latest.captureBindingSha256=flux3CaptureDigest('flux3_native_capture_binding_v1\0',latest);
+    return {adapterPid,stdout:JSON.stringify(latest),stderr:'',code:0,signal:null};
+  };
+  const dependencies={validate:async()=>{},guard:async()=>{},execute,now:()=>1000,env:{}};
+
+  // A tampered supplemental prompt/generation must be refused before launching.
+  const tampered=structuredClone(request);
+  tampered.resourceCase.generation.prompt='unrelated synthetic apple prompt';
+  await assert.rejects(
+    launchFlux3Resource({admission,request:tampered,invocationId:invocation.invocationId},dependencies),
+    /actual normalized request differs from approved permit/,
+  );
+
+  // Authentic productionResourceRequest launches, reserves, and passes verifyNativeResourceCapture.
+  const result=await launchFlux3Resource({admission,request,invocationId:invocation.invocationId},dependencies);
+  assert.equal(result.captureId,invocation.invocationId);
+  const persisted=JSON.parse(await readFile(result.resultFile,'utf8'));
+  assert.equal(persisted.evidenceKind,'flux3_supplemental_resource_observation_v1');
+  assert.equal(persisted.anchorEligible,false);
+  assert.equal(persisted.requestSha256,requestSha256);
 });

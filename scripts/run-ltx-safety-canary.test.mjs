@@ -577,14 +577,14 @@ async function cleanCampaignHarnessRepo(t) {
   const root = await mkdtemp(path.join(tmpdir(), "sc20191-harness-repo-"));
   t.after(() => cleanupCanaryScratch(root));
   await mkdir(path.join(root, "docs/generated"), { recursive: true });
-  await writeFile(path.join(root, "docs/generated/memory-matrix.json"), JSON.stringify({
-    generatedFrom: { sceneWorksRevision: `source-tree:${"a".repeat(64)}` },
+  await writeFile(path.join(root, "docs/generated/memory-calibration-evidence.json"), JSON.stringify({
+    records: [],
   }));
   for (const args of [
     ["init", root],
     ["-C", root, "config", "user.email", "fixture@example.invalid"],
     ["-C", root, "config", "user.name", "Fixture"],
-    ["-C", root, "add", "docs/generated/memory-matrix.json"],
+    ["-C", root, "add", "docs/generated/memory-calibration-evidence.json"],
     ["-C", root, "commit", "-m", "fixture"],
   ]) {
     const result = spawnSync("git", args, { encoding: "utf8" });

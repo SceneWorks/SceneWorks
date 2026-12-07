@@ -1046,16 +1046,8 @@ def test_only_overlay_bearing_rows_may_omit_their_calibration_identity():
     therefore admits an overlay-bearing measured row with no `fingerprint`, and that permission is
     wider than the truth.
 
-    STRUCTURAL HALF ONLY (sc-22738). This test used to pin the exact six-row set
-    `{sd3_5_*:candle[1|3]}`, which is a frozen-corpus gate: it reds on any new overlay-bearing row,
-    including a correct one, and it says nothing about WHY a row may omit its identity. The derived
-    rule — which model/crate pairs actually withhold, read from the engine source when
-    `INFERENCE_REPO` points at a checkout that carries it — already lives in
-    `scripts/manifest-memory-declarations.test.mjs`
-    ("no overlay-bearing manifest row promises an identity its candle engine withholds under
-    adapters"). What survives here is the SHAPE claim that file does not make: an omission implies
-    the row is overlay-bearing, over every measured contract row in the catalog.
-
+    STRUCTURAL HALF ONLY (sc-22738, SW-7070). This test checks the SHAPE claim over every measured
+    contract row in the catalog: an omission of `fingerprint` implies the row is overlay-bearing.
     The clean-base half is enforced structurally, and asserted below against the real schema.
     """
     omitted = [
@@ -2710,9 +2702,9 @@ def _tiers_declaring_a_temporal_curve(turbo_fit: dict) -> set:
 def _evidence_records_missing_frames(turbo_fit: dict) -> list:
     """Evidence records that support a TEMPORAL curve without saying how many frames they measured.
 
-    This is the fabricated-rank hazard, named: ``generate-memory-matrix.mjs#measuredGeometryKey``
-    reads an absent ``frames`` as 1, which is correct for the image lane and a silent invention on
-    a tier whose curve has a temporal coefficient to determine.
+    This is the fabricated-rank hazard: treating an absent ``frames`` as 1 is correct for the
+    image lane and a silent invention on a tier whose curve has a temporal coefficient to
+    determine.
     """
     declaring = _tiers_declaring_a_temporal_curve(turbo_fit)
     return [

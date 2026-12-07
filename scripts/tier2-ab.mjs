@@ -270,6 +270,8 @@ export function resolveConfig(env, { platform = process.platform, home = os.home
 // Pure selector for the registered dispatcher (memory-catalog-campaign.yml, profile tier2-ab).
 // It cannot build, start or load anything. moss_options_json carries the profile's options
 // because the dispatcher is at GitHub's 25-input ceiling (same convention as load-progress).
+export const MEMORY_ADAPTER_EQUIVALENCE_SUITE = "memory-adapter-equivalence";
+export const MEMORY_ADAPTER_EQUIVALENCE_ROUTE_IDS = Object.freeze(["z_image_turbo:q4"]);
 export const DISPATCH_OPTION_KEYS = Object.freeze(["base_sha", "head_sha", "routes", "hubs", "preflight_only", "cuda_physical_index"]);
 export function dispatchOptions(inputs, dispatchedSha) {
   assert.equal(inputs.profile, "tier2-ab");
@@ -289,6 +291,26 @@ export function dispatchOptions(inputs, dispatchedSha) {
     fact(!inputs.qwen_persistent_weights && (inputs.download_missing === true) === !preflight, "Krea execution requires download_missing; metadata preflight leaves it off");
     assertKreaPins(KREA_BASE_APP, KREA_BASE_ENGINE, options.head_sha, inputs.inference_sha);
     return { suite: KREA_SUITE, cuda_physical_index: CUDA_PHYSICAL_GPU, base_sha: KREA_BASE_APP, head_sha: options.head_sha, backend: inputs.backend === "mlx" ? "mlx" : "cuda", routes: "", hubs: "", preflight_only: preflight, inference_sha: inputs.inference_sha, krea_performance: options.performance ?? false, krea_allocation: options.allocation ?? false };
+  }
+  if (options.suite === MEMORY_ADAPTER_EQUIVALENCE_SUITE) {
+    fact(inputs.qwen_persistent_weights !== true, "memory-adapter-equivalence does not use qwen_persistent_weights");
+    const allowed = ["suite", "base_sha", "head_sha", "routes", "hubs", "preflight_only"];
+    const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
+    fact(unknown.length === 0, `unknown memory-adapter-equivalence option(s): ${unknown.join(", ")}`);
+    fact(SHA.test(options.base_sha ?? "") && SHA.test(options.head_sha ?? "") && options.base_sha !== options.head_sha, "base_sha and head_sha must be distinct exact 40-hex SHAs");
+    fact(options.preflight_only === undefined || typeof options.preflight_only === "boolean", "preflight_only must be boolean");
+    fact(!inputs.inference_sha || SHA.test(inputs.inference_sha), "inference_sha must be empty or exact 40-hex");
+    const backend = inputs.backend === "mlx" ? "mlx" : "cuda";
+    for (const key of ["routes", "hubs"]) fact(options[key] === undefined || (Array.isArray(options[key]) && options[key].every((item) => typeof item === "string" && item.trim())), `${key} must be an array of strings`);
+    const routes = options.routes ? options.routes.map((item) => item.trim()) : [];
+    if (options.routes) {
+      fact(routes.length === 1 && MEMORY_ADAPTER_EQUIVALENCE_ROUTE_IDS.includes(routes[0]), `memory-adapter-equivalence routes must select one supported proof route (${MEMORY_ADAPTER_EQUIVALENCE_ROUTE_IDS.join(", ")})`);
+    }
+    if (inputs.download_missing) {
+      fact(options.preflight_only === false, "metadata-only preflight cannot stage weights");
+    }
+    if (options.hubs) fact(options.hubs.length > 0 && options.hubs.every((hub) => absoluteFor(backend === "mlx" ? "darwin" : "win32", hub)), "hubs must be absolute paths for the selected backend's OS");
+    return { suite: MEMORY_ADAPTER_EQUIVALENCE_SUITE, cuda_physical_index: CUDA_PHYSICAL_GPU, base_sha: options.base_sha, head_sha: options.head_sha, backend, routes: options.routes ? JSON.stringify(routes) : "", hubs: options.hubs ? JSON.stringify(options.hubs) : "", preflight_only: options.preflight_only ?? true, inference_sha: inputs.inference_sha || "" };
   }
   fact(inputs.qwen_persistent_weights !== true, "tier2-ab does not use qwen_persistent_weights");
   const unknown = Object.keys(options).filter((key) => !DISPATCH_OPTION_KEYS.includes(key));

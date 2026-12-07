@@ -96,13 +96,11 @@ import { metalSubmissionsIgnored, plannedAnchorStrategy } from "./memory-calibra
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PLAN_PATH = "config/memory-calibration-plan.json";
 export const MANIFEST_PATH = "config/manifests/builtin.models.jsonc";
-export const MATRIX_PATH = "docs/generated/memory-matrix.json";
 export const ADAPTER_LIB_PATH = "crates/sceneworks-memory-adapter/src/lib.rs";
 export const PACKAGED_SOURCES_PATH = "crates/sceneworks-core/src/memory_anchor.rs";
 export const ANCHOR_STORE_PATH = "config/memory-anchors.json";
 export const ANCHOR_LOADER_CONFIG_PATH = "config/anchor-loader-closures.json";
 export const PROVIDER_CLOSURE_CONFIG_PATH = "config/inference-provider-closures.json";
-export const MATRIX_MD_PATH = "docs/generated/memory-matrix.md";
 /** A well-formed but meaningless key the extractor accepts for a NEW anchor; `--stamp-anchors`
  *  re-derives every key at its record's own revision right after, before anything is committed. */
 export const SEED_DIGEST = "0".repeat(64);
@@ -2364,15 +2362,22 @@ export async function readDeclaredProviders(root = ROOT) {
 }
 
 export async function readMatrixCurrency(root = ROOT) {
-  let matrix;
-  try {
-    matrix = JSON.parse(await readFile(path.join(root, MATRIX_PATH), "utf8"));
-  } catch {
-    return new Map();
-  }
   const current = new Map();
-  for (const anchor of matrix.anchors ?? []) {
-    current.set(`${anchor.modelId}:${anchor.tier}:${anchor.backend}`, anchor.current === true);
+  let store;
+  let closures;
+  try {
+    store = JSON.parse(await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8"));
+    closures = JSON.parse(await readFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), "utf8"));
+  } catch {
+    return current;
+  }
+  for (const anchor of store.anchors ?? []) {
+    if (!anchor.modelId || !anchor.tier || !anchor.backend) continue;
+    const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
+    current.set(
+      `${anchor.modelId}:${anchor.tier}:${anchor.backend}`,
+      declared !== undefined && declared === anchor.source?.loaderClosureDigest,
+    );
   }
   return current;
 }
@@ -2428,9 +2433,20 @@ export async function readTaskRouteCurrency(root = ROOT) {
   let providers;
   let campaigns;
   try {
-    const matrix = JSON.parse(await readFile(path.join(root, MATRIX_PATH), "utf8"));
-    ids = new Set((matrix.summary?.taskRouteEntries ?? []).map((entry) => entry.id));
+    const manifest = JSON.parse(
+      stripJsoncComments(await readFile(path.join(root, MANIFEST_PATH), "utf8")),
+    );
     providers = JSON.parse(await readFile(path.join(root, PROVIDER_CLOSURE_CONFIG_PATH), "utf8")).providers ?? {};
+    const providerIds = new Set(
+      Object.keys(providers)
+        .map((key) => key.split(":")[1])
+        .filter(Boolean),
+    );
+    ids = new Set(
+      (manifest.models ?? [])
+        .filter((model) => model.type === "utility" && providerIds.has(model.id))
+        .map((model) => model.id),
+    );
     campaigns = await readdir(path.join(root, "docs/calibration"), { withFileTypes: true });
   } catch {
     return current;
@@ -3004,6 +3020,12 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   row.env.SCENEWORKS_FLUX3_KLEIN_REVISION = revision;
   row.env.SCENEWORKS_FLUX3_KLEIN_ROOT = root;
   row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT = original;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = repository;
+  row.env.SCENEWORKS_ADAPTER_REVISION = revision;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = root;
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_ORIGINAL = original;
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER = path.join(original, "text_encoder");
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER = path.join(original, "ae.safetensors");
   row.artifact = { repository: repository, resolvedRevision: revision, variant: tier };
   return row;
 }
@@ -3216,6 +3238,9 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   row.env[`SCENEWORKS_${artifact.env}_REPOSITORY`] = artifact.repo;
   row.env[`SCENEWORKS_${artifact.env}_REVISION`] = resolved.revision;
   row.env[`SCENEWORKS_${artifact.env}_ROOT`] = tierRoot;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = artifact.repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = resolved.revision;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = tierRoot;
   row.tierRoot = tierRoot;
   // sc-25690: a root that is SHARED with other artifacts (the Iris generation backbone lives at the
   // snapshot root beside the `depth/` and `upscaler/` task exports) inventories only its own
@@ -3332,6 +3357,9 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       };
     }
     row.env[`SCENEWORKS_${sibling.env}_ROOT`] = siblingRoot;
+    const siblingComponent = sibling.dir.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    if (siblingComponent) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${siblingComponent}`] = siblingRoot;
+    if (sibling.env.endsWith("_TEXT_ENCODER")) row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT = siblingRoot;
   }
   if (family.upstream) {
     const upstream = tierDownload(models, parts.modelId, family.upstream.repo, parts.tier);
@@ -3361,6 +3389,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
     row.env[`SCENEWORKS_${family.upstream.env}_REVISION`] = upstream.revision;
     row.env[`SCENEWORKS_${family.upstream.env}_ROOT`] = upstreamRoot;
+    row.env.SCENEWORKS_ADAPTER_COMPONENT_UPSTREAM = upstreamRoot;
   }
   // sc-22729: the caller-staged SDXL components. Their revisions come from the model's own
   // corequisite downloads, which are exactly the revisions `candle-gen-sdxl` validates against.
@@ -3402,6 +3431,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       }
     }
     row.env[component.env] = root;
+    const componentMatch = /_COMPONENT_([A-Z0-9_]+)$/.exec(component.env);
+    if (componentMatch) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${componentMatch[1]}`] = root;
   }
   // An identity stack the worker fetches on first use rather than declaring as a manifest download
   // has nothing for the harness to resolve, so the operator stages it and names it here. An unset
@@ -3452,6 +3483,18 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${side.env}_REPOSITORY`] = side.repo;
     row.env[`SCENEWORKS_${side.env}_REVISION`] = side.revision;
     row.env[`SCENEWORKS_${side.env}_ROOT`] = sideRoot;
+    const adapterPath = side.file ? path.join(sideRoot, side.file) : sideRoot;
+    row.env.SCENEWORKS_ADAPTER_ADAPTERS_JSON = JSON.stringify([
+      {
+        path: adapterPath,
+        scale: side.scale ?? 1.0,
+        kind: side.kind ?? "lora",
+        role: side.role ?? "lora",
+        name: side.env,
+        repository: side.repo,
+        revision: side.revision,
+      },
+    ]);
   }
   row.sourceCapture = backend === "mlx" && family.sourceCapture === true;
   row.physical = backend === "mlx" && family.physical === true;
@@ -5473,7 +5516,7 @@ export async function measureAnchor(row, context) {
   state.metalRefusedLast = null;
   // sc-22738: the Dockerfile moves with the packaged-source list, on BOTH commit paths — an embed
   // the image does not copy is a red `platform-review-contracts` suite on a commit already made.
-  const touched = [ANCHOR_STORE_PATH, MATRIX_PATH, MATRIX_MD_PATH, PACKAGED_SOURCES_PATH, DOCKERFILE_PATH];
+  const touched = [ANCHOR_STORE_PATH, PACKAGED_SOURCES_PATH, DOCKERFILE_PATH];
   const exec = (command, commandArgs, options = {}) => run(command, commandArgs, { cwd: root, ...options });
   const gitAt = (gitArgs) => git(gitArgs, root);
   const created = [];
@@ -5554,7 +5597,6 @@ export async function measureAnchor(row, context) {
       if (seeded) {
         fail("a seeded placeholder currency key survived --stamp-anchors; refusing to commit it");
       }
-      await exec(process.execPath, ["scripts/generate-memory-matrix.mjs"], { log });
 
       // sc-22738: nothing over the staging ceiling reaches the index, whatever put it there.
       await assertStageable(root, [...touched, ...created]);
@@ -5821,8 +5863,8 @@ export async function measureAnchor(row, context) {
       message:
         `chore(${args.campaign}): record the ${row.key} ${refused ? "Metal refusal" : "footprint hard stop"} as a measured bound\n\n` +
         `Captured by scripts/measure-memory-catalog.mjs at inference ${inferencePin}. ` +
-        `${cause}. Evidence: ${exceededEvidenceRelative}; anchor store, currency stamp and ` +
-        "matrix regenerated.",
+        `${cause}. Evidence: ${exceededEvidenceRelative}; anchor store and currency stamp ` +
+        "regenerated.",
     });
   }
 
@@ -5852,7 +5894,7 @@ export async function measureAnchor(row, context) {
     message:
       `chore(${args.campaign}): measure ${row.key} memory anchor\n\n` +
       `Captured by scripts/measure-memory-catalog.mjs at inference ${inferencePin}. ` +
-      `Evidence: ${evidenceRelative}; anchor store, currency stamp and matrix regenerated.`,
+      `Evidence: ${evidenceRelative}; anchor store and currency stamp regenerated.`,
   });
 }
 
