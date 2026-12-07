@@ -771,7 +771,7 @@ impl ProjectStore {
                 object.insert("extra".to_owned(), Value::Object(extra));
             }
         }
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let sidecar_path = media_path.with_extension("sceneworks.json");
         write_json(&sidecar_path, &asset)?;
         // Once the sidecar is durable, index repair can recover it even when indexing fails.

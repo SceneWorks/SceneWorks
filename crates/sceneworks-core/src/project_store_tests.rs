@@ -27,6 +27,141 @@ fn jpeg_fixture(rgb: [u8; 3]) -> Vec<u8> {
     bytes
 }
 
+#[test]
+fn dataset_source_assets_reuse_saved_files_without_catalog_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset sources").unwrap();
+    let source = temp.path().join("original.jpg");
+    fs::write(&source, jpeg_fixture([255, 0, 0])).unwrap();
+    let original = store
+        .import_asset(
+            &project.id,
+            UploadAsset {
+                filename: "original.jpg".into(),
+                content_type: Some("image/jpeg".into()),
+                source_path: source,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    let dataset = store.create_training_dataset(&project.id, serde_json::from_value(json!({
+        "name": "Portraits", "items": [{ "assetId": original["id"], "displayName": "Edited portrait" }]
+    })).unwrap()).unwrap();
+    let item = &dataset.items[0];
+    let id = format!("dataset-item:{}:{}", dataset.id, item.id);
+    let root = store.find_project_path(&project.id).unwrap();
+    let saved = crate::training_store::dataset_item_path(&root, &dataset, item).unwrap();
+    // The dataset's saved pixels can differ from the original Library source.
+    let edited = jpeg_fixture([0, 0, 255]);
+    fs::write(&saved, &edited).unwrap();
+    let asset = store.get_asset(&project.id, &id).unwrap();
+    assert_eq!(asset["origin"], "dataset_source");
+    assert_eq!(asset["displayName"], "Edited portrait");
+    assert_eq!(asset["file"]["mimeType"], "image/jpeg");
+    let resolved = store.resolve_asset_media_path(&project.id, &id).unwrap();
+    assert_eq!(fs::canonicalize(&saved).unwrap(), resolved);
+    assert_eq!(fs::read(resolved).unwrap(), edited);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(
+        listed.len(),
+        1,
+        "source lookup must not create a catalog entry"
+    );
+    assert_eq!(listed[0]["id"], original["id"]);
+    // A source is read-only: asset mutation APIs must never delete dataset files.
+    assert!(store.find_asset_sidecar(&root, &id).is_err());
+    assert!(saved.is_file());
+    // The native worker records its first reference as the generated image's
+    // source parent. Publication must resolve that read-only source too.
+    let mut fact = orphan_test_fact("dataset-edit");
+    fact["mode"] = json!("edit_image");
+    fact["model"] = json!("minimax_h3_image");
+    fact["sourceAssetId"] = json!(id);
+    let output = root.join(fact["mediaPath"].as_str().unwrap());
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, &edited).unwrap();
+    let published = store
+        .persist_generated_asset(&project.id, "edit-job", "genset", &fact)
+        .unwrap();
+    assert_eq!(published["lineage"]["parents"], json!([id]));
+    assert_eq!(
+        store.get_asset(&project.id, "dataset-edit").unwrap()["id"],
+        "dataset-edit"
+    );
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(
+        listed.len(),
+        2,
+        "publish only the output, never a copied source"
+    );
+    assert!(listed.iter().all(|asset| asset["id"] != id));
+    let other = store.create_project("Other project").unwrap();
+    assert!(store.get_asset(&other.id, &id).is_err());
+    for invalid in [
+        "dataset-item:../escape:item",
+        "dataset-item:valid:../../escape",
+        "dataset-item:valid:item:extra",
+    ] {
+        assert!(store.get_asset(&project.id, invalid).is_err());
+    }
+    fs::remove_file(saved).unwrap();
+    assert!(
+        store.get_asset(&project.id, &id).is_err(),
+        "missing sources cannot silently fall back to the original"
+    );
+}
+
+#[test]
+fn dataset_source_assets_measure_the_saved_file_not_manifest_dimensions() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset source sizes").unwrap();
+    let source = temp.path().join("original.jpg");
+    fs::write(&source, jpeg_fixture([255, 0, 0])).unwrap();
+    let original = store
+        .import_asset(
+            &project.id,
+            UploadAsset {
+                filename: "original.jpg".into(),
+                content_type: Some("image/jpeg".into()),
+                source_path: source,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    // The manifest claims a square image, but the saved file is 3x2 landscape.
+    let dataset = store
+        .create_training_dataset(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Stale sizes",
+                "items": [{ "assetId": original["id"], "width": 1000, "height": 1000 }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let item = &dataset.items[0];
+    assert_eq!((item.width, item.height), (Some(1000), Some(1000)));
+    let root = store.find_project_path(&project.id).unwrap();
+    let saved = crate::training_store::dataset_item_path(&root, &dataset, item).unwrap();
+    let mut landscape = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut landscape, 90)
+        .encode(&[0u8; 3 * 2 * 3], 3, 2, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    fs::write(&saved, landscape).unwrap();
+    let id = format!("dataset-item:{}:{}", dataset.id, item.id);
+    let asset = store.get_asset(&project.id, &id).unwrap();
+    assert_eq!(asset["file"]["width"], 3);
+    assert_eq!(asset["file"]["height"], 2);
+}
+
 #[cfg(unix)]
 fn create_file_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(source, destination)

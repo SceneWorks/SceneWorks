@@ -447,7 +447,7 @@ impl ProjectStore {
                 "Asset sidecar path must be project-relative".to_owned(),
             ));
         }
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let asset_id = required_str(&asset, "id")?;
         if !is_safe_id(asset_id) {
             return Err(ProjectStoreError::BadRequest(

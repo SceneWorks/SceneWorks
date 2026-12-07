@@ -8,9 +8,10 @@ use serde_json::Value;
 
 use crate::builtin_manifests::builtin_model_entry;
 use crate::contracts::JsonObject;
-use crate::hf_snapshot::huggingface_pinned_snapshot_dir;
+use crate::hf_snapshot::{huggingface_pinned_snapshot_dir, snapshot_tree_contains};
 use crate::model_artifacts::artifact_selection::{
-    is_pending_artifact_download, model_download_for_variant, retain_downloads_for_os,
+    is_pending_artifact_download, model_download_for_variant, pattern_matches,
+    retain_downloads_for_os,
 };
 use crate::training::{
     minimax_h3_image_base_tier, TrainingConfig, MINIMAX_H3_IMAGE_BASE_TIERS as TIERS,
@@ -79,7 +80,6 @@ fn installed_tier_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Option
     }
     let (repo, revision) = row_identity(&row)?;
     let snapshot = huggingface_pinned_snapshot_dir(data_dir, repo, revision)?;
-    let root = glob::Pattern::escape(&snapshot.to_string_lossy());
     let complete = row
         .get("files")
         .and_then(Value::as_array)
@@ -87,8 +87,15 @@ fn installed_tier_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Option
         .flatten()
         .filter_map(Value::as_str)
         .all(|selector| {
-            glob::glob(&format!("{root}/{selector}"))
-                .is_ok_and(|mut paths| paths.any(|path| path.is_ok_and(|path| path.is_file())))
+            // Canonical Windows snapshots carry a verbatim (`\\?\`) prefix, which
+            // filesystem globs cannot traverse. Match catalog selectors against relative
+            // filenames, as Model Manager does, and keep the native path for file access.
+            snapshot_tree_contains(&snapshot, &|path| {
+                path.is_file()
+                    && path.strip_prefix(&snapshot).is_ok_and(|relative| {
+                        pattern_matches(selector, &relative.to_string_lossy().replace('\\', "/"))
+                    })
+            })
         });
     complete.then_some(dir)
 }
@@ -413,4 +420,68 @@ pub fn minimax_h3_image_training_install_refusal(
     config: &TrainingConfig,
 ) -> Option<String> {
     minimax_h3_image_training_base(data_dir, config).err()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn canonical_snapshot_paths_resolve_installed_tiers_without_substitution() {
+        let temp = tempfile::tempdir().unwrap();
+        // Literal glob metacharacters in the cache root must not become selectors.
+        let hub = temp.path().join("cache [models]");
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        let snapshot = hub
+            .join("models--fixture--h3-image/snapshots")
+            .join(revision);
+        for file in [
+            "q8/transformer_diffusers/config.json",
+            "q8/transformer_diffusers/model.safetensors",
+            "transformer_diffusers/config.json",
+        ] {
+            let path = snapshot.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        // On Windows this is the verbatim path returned by confined source discovery.
+        let hub = std::fs::canonicalize(hub).unwrap();
+        let snapshot = std::fs::canonicalize(snapshot).unwrap();
+        let _cache =
+            crate::hf_home::test_support::CacheRootGuard::new(temp.path().to_path_buf(), hub);
+        let entry = json!({"id": MODEL_ID, "downloads": [
+            {"provider":"huggingface", "repo":"fixture/h3-image", "revision":revision,
+             "variant":"bf16", "files":["transformer_diffusers/*", "pdd_fused_heads.safetensors"]},
+            {"provider":"huggingface", "repo":"fixture/h3-image", "revision":revision,
+             "variant":"q8", "files":["q8/transformer_diffusers/*"]},
+            {"provider":"huggingface", "repo":"fixture/h3-image", "revision":revision,
+             "variant":"q4", "files":["q4/transformer_diffusers/*"]}
+        ]});
+        let entry = entry.as_object().unwrap();
+        assert_eq!(
+            resolve_tier_dir(entry, temp.path(), Some("q8")).unwrap(),
+            Some(snapshot.join("q8"))
+        );
+        assert_eq!(installed_render_tier(entry, temp.path()), Some("q8"));
+        assert!(resolve_tier_dir(entry, temp.path(), Some("q4"))
+            .unwrap_err()
+            .contains("q4 is not installed"));
+        // Q4 must remain loadable after source discovery starts returning canonical
+        // app-owned cache paths, just like Q8. Both tiers share the same resolver.
+        let q4 = snapshot.join("q4/transformer_diffusers");
+        std::fs::create_dir_all(&q4).unwrap();
+        std::fs::write(q4.join("config.json"), b"fixture").unwrap();
+        std::fs::write(q4.join("model.safetensors"), b"fixture").unwrap();
+        assert_eq!(
+            resolve_tier_dir(entry, temp.path(), Some("q4")).unwrap(),
+            Some(snapshot.join("q4"))
+        );
+        // A partial bf16 install must not displace q8; exact-file selectors still apply.
+        assert!(resolve_tier_dir(entry, temp.path(), Some("bf16")).is_err());
+        std::fs::write(snapshot.join("pdd_fused_heads.safetensors"), b"fixture").unwrap();
+        assert_eq!(installed_render_tier(entry, temp.path()), Some("bf16"));
+        std::fs::remove_file(snapshot.join("q8/transformer_diffusers/config.json")).unwrap();
+        assert!(resolve_tier_dir(entry, temp.path(), Some("q8")).is_err());
+    }
 }

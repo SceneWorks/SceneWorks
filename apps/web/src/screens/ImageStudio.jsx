@@ -162,6 +162,7 @@ import { usePidState, useStrictControlState } from "./imageStudio/useImageContro
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
+import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
@@ -791,7 +792,7 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
-  const editImageAssets = useMemo(
+  const catalogEditImageAssets = useMemo(
     () =>
       assets.filter(
         (asset) =>
@@ -802,6 +803,12 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
+  const editImageAssets = useDatasetSourceAssets({
+    assets: catalogEditImageAssets,
+    assetIds: [...referenceAssetIds, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId, referenceAssetId],
+    projectId: activeProject?.id,
+    token,
+  });
   const selectedAssetEditableSourceId = useMemo(
     () =>
       selectedAsset?.id && editImageAssets.some((asset) => asset.id === selectedAsset.id)
@@ -2264,7 +2271,7 @@ export function ImageStudio() {
     enabled: mode === "text_to_image" && supportsImg2img,
     assetId: img2imgReferenceAssetId,
     projectId: activeProject?.id,
-    assets,
+    assets: editImageAssets,
   });
   const flux3LayoutAvailable = isFlux3ImageModel(selectedModel) && !datasetBatchMode;
   const layoutAssetIds = orderedLayoutAssetIds(jobReferences);
@@ -3582,7 +3589,7 @@ export function ImageStudio() {
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
                 {datasetBatchMode ? null : mossEdit ? <>
-                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} /></div>
+                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} reuseDatasetSources /></div>
                   <GeneratedOptionControl
                     binding={{
                       className: "span-full",
@@ -3625,6 +3632,7 @@ export function ImageStudio() {
                     onChange={changeReferenceAssetIds}
                     projectId={activeProject?.id}
                     values={referenceAssetIds}
+                    reuseDatasetSources
                   /></div>
                 ) : null}
                 {/* sc-24113: the ORDER of these references is part of the request for a model whose
@@ -3655,6 +3663,7 @@ export function ImageStudio() {
                       onChange={changeSourceAssetId}
                       projectId={activeProject?.id}
                       value={sourceAssetId}
+                      reuseDatasetSources
                     /></div>
                     {/* Optional second source for a two-reference edit (epic 10871 P1.3). Any two
                         images in a fixed order: the source above is image 1 (required); this is
@@ -3672,6 +3681,7 @@ export function ImageStudio() {
                           onChange={changeEditSecondAssetId}
                           projectId={activeProject?.id}
                           value={editSecondAssetId}
+                          reuseDatasetSources
                         /></div>
                         {editReferences.secondaryHint ? (
                           <p className="field-hint span-2">{editReferences.secondaryHint}</p>
