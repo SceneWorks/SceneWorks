@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:a1869f950fe5e90b93e54f480de86798d88281600efc4866fad60f2f3f73f78f",
+    "sceneWorksRevision": "source-tree:581a2f760f13e3eb9eebbf82102191886f30cc573d6728dcf331614c03ebcb13",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "ebff3a2ec5306fa3e505a00026389f40575fc9f74554cef86eac8b1985404f2a"
+        "sha256": "72bca978744315d6f81366a606d186de0b0a94a0560eda6b26d205d38c18878b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "c997ea05b933dcf284e762b21b8b9d9da12a61053445e23f30ca46e106036c20"
+        "sha256": "26e51b73bb14c0a5d29653d330b838d4eeecc78adeec463de16d5443fffb799f"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 225,
     "analyticOnlyCells": 106,
     "anchoredCells": 3929,
-    "staleAnchors": 182,
+    "staleAnchors": 181,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6312,20 +6312,20 @@
       "cells": 24
     },
     {
-      "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+      "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
       "modelId": "ltx_2_3",
       "backend": "mlx",
       "tier": "q8",
       "provider": "ltx_2_3",
       "mode": "text_to_video",
       "geometry": {
-        "width": 704,
-        "height": 1280,
-        "frames": 177,
+        "width": 768,
+        "height": 512,
+        "frames": 121,
         "fps": 30
       },
-      "source": "docs/generated/ltx-mlx-geometry-sweep-sc-18810.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/ltx-2-3-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 24
     },
@@ -117898,10 +117898,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -117919,7 +117919,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -117969,10 +117969,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -117990,7 +117990,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118034,10 +118034,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118055,7 +118055,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118105,10 +118105,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118126,7 +118126,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118170,10 +118170,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118191,7 +118191,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118241,10 +118241,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118262,7 +118262,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118306,10 +118306,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118327,7 +118327,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118377,10 +118377,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118398,7 +118398,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118442,10 +118442,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118463,7 +118463,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118513,10 +118513,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118534,7 +118534,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118578,10 +118578,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118599,7 +118599,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118649,10 +118649,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118670,7 +118670,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118714,10 +118714,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118735,7 +118735,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118785,10 +118785,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118806,7 +118806,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118850,10 +118850,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118871,7 +118871,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118921,10 +118921,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -118942,7 +118942,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -118986,10 +118986,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119007,7 +119007,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119057,10 +119057,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119078,7 +119078,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119122,10 +119122,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119143,7 +119143,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119193,10 +119193,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119214,7 +119214,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119258,10 +119258,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119279,7 +119279,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119329,10 +119329,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119350,7 +119350,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119394,10 +119394,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119415,7 +119415,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -119465,10 +119465,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+        "id": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -119486,7 +119486,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c"
+            "source": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64"
           }
         ]
       }
@@ -249256,13 +249256,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "regime:ltx_2_3:mlx:q8:base:base:resident:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-8bdb7f97e5ca748f694a",
-      "residentPeakBytes": 35460548970,
-      "optimizedAnchorId": "ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+      "residentAnchorId": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
+      "residentPeakBytes": 38260579432,
+      "optimizedAnchorId": "regime:ltx_2_3:mlx:q8:base:base:optimized:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
       "optimizedPeakBytes": 54153098156,
       "minimumBytes": 54153098156,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#ltx_2_3:mlx:q8:base:base:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_3:mlx:q8:base:base:optimized:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
