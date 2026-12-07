@@ -298,6 +298,7 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         .reject_chained_denoise_passes("FLUX.2 edit")
         .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    super::sampling::reject_bespoke_step_cache(request, "Candle FLUX.2-dev edit")?;
     let flux2_base = resolve_flux2_edit_candle_base(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("FLUX.2 base not found".to_owned()))?;
     if !flux2_edit_candle_mode(request) {

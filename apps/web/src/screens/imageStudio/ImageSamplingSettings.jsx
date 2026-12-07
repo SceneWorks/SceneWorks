@@ -77,6 +77,9 @@ export function ImageSamplingSettings({
   chainedDenoisePasses,
   setChainedDenoisePasses,
   chainedDenoisePassesResolved,
+  stepCache,
+  setStepCache,
+  stepCacheError,
   supportsTextStyle,
   textStyleGainConfig,
   setTextStyleGain,
@@ -419,6 +422,14 @@ export function ImageSamplingSettings({
         resolved: chainedDenoisePassesResolved,
         samplerOptions,
         schedulerOptions,
+      },
+    },
+    {
+      id: "advanced.stepCache",
+      binding: {
+        value: stepCache,
+        onChange: setStepCache,
+        error: stepCacheError,
       },
     },
     {

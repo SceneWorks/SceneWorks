@@ -2537,6 +2537,12 @@ fn attach_render_reports_to_share(
     share
         .advanced
         .remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
     if let Some(report) = raw_settings
         .and_then(|raw| raw.get(sceneworks_core::options::nag::NAG_REPORT_KEY))
         .and_then(sceneworks_core::options::nag::sanitize_share_nag_report)
@@ -4782,6 +4788,83 @@ mod low_res_share_attachment_tests {
         assert_eq!(
             read_back.advanced.get("lowResStart"),
             Some(&json!({ "version": 1, "k": 3, "scale": 0.5 }))
+        );
+    }
+
+    #[test]
+    fn attach_render_reports_to_share_scrubs_forged_step_cache_report_and_attaches_worker_report() {
+        let facts = WorkflowAssetFacts {
+            mode: "text_to_image".to_owned(),
+            model: "flux2_dev".to_owned(),
+            prompt: "mountain lake".to_owned(),
+            negative_prompt: String::new(),
+            seed: 42,
+            width: Some(1024),
+            height: Some(1024),
+        };
+        let forged_payload = json!({
+            "mode": "text_to_image",
+            "model": "flux2_dev",
+            "prompt": "mountain lake",
+            "advanced": {
+                "steps": 28,
+                "stepCache": { "enabled": true, "strategy": "tea_cache", "threshold": 0.15 },
+                "stepCacheExecutionReport": {
+                    "strategy": "tea_cache",
+                    "threshold": 0.15,
+                    "skippedSteps": 99,
+                    "evaluatedSteps": 1
+                }
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let mut share =
+            embeddable_workflow_share(&facts, &forged_payload).expect("embeddable share");
+        // Simulate a forged/replayed snake_case entry as well.
+        share.advanced.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY.to_owned(),
+            json!({ "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 99, "evaluatedSteps": 1 }),
+        );
+
+        // When step caching did not run (no fresh worker report in raw_settings), BOTH forged keys
+        // must be scrubbed while keeping authored stepCache intact.
+        let empty_raw = JsonObject::new();
+        attach_render_reports_to_share(&mut share, Some(&empty_raw));
+        assert!(share
+            .advanced
+            .get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY)
+            .is_none());
+        assert!(share
+            .advanced
+            .get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY)
+            .is_none());
+        assert!(share.advanced.get("stepCache").is_some());
+
+        // When the worker actually ran step caching, the fresh worker report replaces any prior value.
+        let worker_raw = json!({
+            "stepCacheExecutionReport": {
+                "strategy": "tea_cache",
+                "threshold": 0.15,
+                "skippedSteps": 7,
+                "evaluatedSteps": 21
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        attach_render_reports_to_share(&mut share, Some(&worker_raw));
+        assert_eq!(
+            share
+                .advanced
+                .get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY),
+            Some(&json!({
+                "strategy": "tea_cache",
+                "threshold": 0.15,
+                "skippedSteps": 7,
+                "evaluatedSteps": 21
+            }))
         );
     }
 }

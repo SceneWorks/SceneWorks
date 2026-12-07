@@ -21,7 +21,16 @@ const STEP_CACHE_FAMILIES: Predicate = Any(&[
     Family("ltx-video"),
     Family("mochi"),
 ]);
-const STEP_CACHE: Predicate = All(&[VISUAL, STEP_CACHE_FAMILIES]);
+const STEP_CACHE_EXCLUDED_MODELS: Predicate = Any(&[
+    ModelId("qwen_image_2_1_turbo"),
+    ModelId("sd3_5_large_turbo"),
+    ModelId("ideogram_4_turbo"),
+]);
+const STEP_CACHE: Predicate = All(&[
+    VISUAL,
+    STEP_CACHE_FAMILIES,
+    Not(&STEP_CACHE_EXCLUDED_MODELS),
+]);
 const PHASES: Predicate = ModelContains("loraCompatibility.types", "acceleration");
 const MOSS: Predicate = Family("moss_image");
 const LTX: Predicate = Family("ltx-video");

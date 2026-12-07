@@ -56,9 +56,9 @@ export default defineConfig(() => ({
   // chunks, increasing its compressed size beyond the existing first-paint budget.
   // Keep App with its eager shared modules to avoid an extra compressed boundary.
   build: { rolldownOptions: { output: { manualChunks(id) {
-    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|imageJobs|modelEligibility|mossImage|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
+    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|characterMembership|formatting|imageJobs|modelEligibility|mossImage|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
     if (/\/src\/(?:optionPanels\/(?:GeneratedOptionControl|GeneratedOptionPanel|customRenderers|effects|predicates|registry|structuredRenderers)|components\/AdvancedSection)\.[jt]sx?$/.test(id)) return "option-panels";
-    if (/\/src\/(?:components\/(?:generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode))\.[jt]sx?$/.test(id)) return "studio-shared";
+    if (/\/src\/(?:components\/(?:generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|stepCache|studioDefaults|recipeFields|styleComposer|fitMode))\.[jt]sx?$/.test(id)) return "studio-shared";
   } } } },
   optimizeDeps: {
     include: ["react", "react-dom", "react-dom/client", "konva", "react-konva"],

@@ -83,6 +83,9 @@ import { pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
+import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
+import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
 
 // Summary text for a clip length: frame-derived durations like 5.1667 read as "5.17 s".
 const formatSeconds = (value) => {
@@ -165,6 +168,9 @@ export function VideoStudio() {
   // SW-6132: per-job opt-in for the lossy CUDA attention kernels (INT8 QK / Sol-Attn). Off by
   // default; offered only on candle for a model whose catalog entry advertises `lossyAttention`.
   const [lossyAttention, setLossyAttention] = useState(lossyAttentionDefaults);
+  // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
+  // Off by default; never auto-enabled.
+  const [stepCache, setStepCache] = useState(stepCacheDefaults);
   // Memoize the per-type catalog splits (sc-8939): both feed a dozen pickers/trays and
   // re-filtering the full catalog on every render (including unrelated state churn) is
   // needless. Recompute only when the catalog changes; stable identities also keep the
@@ -736,6 +742,7 @@ export function VideoStudio() {
   setEnhancePrompt,
   setFlashAttn,
   setLossyAttention,
+  setStepCache,
   setTextEncoderModel,
   model,
   setQuantization,
@@ -1220,6 +1227,20 @@ export function VideoStudio() {
     model: selectedModel,
     options: lossyAttention,
   });
+  const stepCacheApplicable = VIDEO_OPTION_REGISTRY.matches(
+    "advanced.stepCache",
+    buildOptionContext({
+      operation: mode,
+      model: selectedModel ?? { type: "video" },
+    }),
+  );
+  const { block: outgoingStepCache, error: stepCacheBlockMessage } = resolveStepCache({
+    options: stepCache,
+    applicable: stepCacheApplicable,
+    lightning: Boolean(showLightning && lightning),
+    transformerVariant: isLtx25VideoModel(selectedModel) ? transformerVariant : null,
+    sampler,
+  });
   const videoDraft = useMemo(
     () => ({
       activeProject,
@@ -1236,6 +1257,7 @@ export function VideoStudio() {
       executionTierBlockMessage,
       vedaBlockMessage,
       lossyAttentionBlockMessage,
+      stepCacheBlockMessage,
       refModBlockMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
@@ -1254,6 +1276,7 @@ export function VideoStudio() {
       executionTierBlockMessage,
       vedaBlockMessage,
       lossyAttentionBlockMessage,
+      stepCacheBlockMessage,
       refModBlockMessage,
       selectedModel,
       presetValidationResult,
@@ -1282,6 +1305,7 @@ export function VideoStudio() {
     submitting,
     flashAttn,
     lossyAttention: outgoingLossyAttention,
+    stepCache: outgoingStepCache,
   executionTierBlockMessage,
   setSubmitting,
   stackActive,
@@ -1837,6 +1861,9 @@ export function VideoStudio() {
                     supportsNegativePrompt={supportsNegativePrompt}
                     setNegativePrompt={setNegativePrompt}
                     negativePrompt={negativePrompt}
+                    stepCache={stepCache}
+                    setStepCache={setStepCache}
+                    stepCacheError={stepCacheBlockMessage}
                     validationSummary={panelValidationSummary}
                   />
                 ),

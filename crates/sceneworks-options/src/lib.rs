@@ -74,6 +74,7 @@ pub enum Predicate {
     Capability(&'static str),
     Adapter(&'static str),
     Generator(&'static str),
+    ModelId(&'static str),
     ModelField(&'static str),
     ModelNotFalse(&'static str),
     ModelContains(&'static str, &'static str),
@@ -125,6 +126,7 @@ impl Predicate {
                 .is_some_and(|v| v.iter().any(|value| value.as_str() == Some(key))),
             Self::Adapter(key) => ctx.model.get("adapter").and_then(Value::as_str) == Some(key),
             Self::Generator(key) => field(ctx.features, "id").and_then(Value::as_str) == Some(key),
+            Self::ModelId(key) => ctx.model.get("id").and_then(Value::as_str) == Some(key),
             Self::ModelField(key) => field(ctx.model, key).is_some_and(enabled),
             Self::ModelNotFalse(key) => field(ctx.model, key) != Some(&Value::Bool(false)),
             Self::ModelContains(path, expected) => field(ctx.model, path)

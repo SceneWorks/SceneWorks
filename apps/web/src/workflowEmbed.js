@@ -186,6 +186,8 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.pagExecutionReport", L_SETTINGS],
   ["advanced.nag", L_SETTINGS],
   ["advanced.nagExecutionReport", L_SETTINGS],
+  ["advanced.stepCache", L_SETTINGS],
+  ["advanced.stepCacheExecutionReport", L_SETTINGS],
   ["advanced.steps", L_SETTINGS],
   ["advanced.guidanceScale", L_SETTINGS],
   ["advanced.guidanceMethod", L_SETTINGS],

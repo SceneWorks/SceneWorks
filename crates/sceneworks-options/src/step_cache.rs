@@ -12,8 +12,8 @@
 //!    steps are skipped and telemetry records `skippedSteps: 0`. Negative or non-finite thresholds
 //!    are rejected.
 //! 4. **Multi-step DiT routes only**: unsupported models and distilled/few-step routes (turbo,
-//!    klein, Wan 2.2 Lightning 4-step, LTX-2.5 distilled, LTX distilled pipeline, lightning/lcm/
-//!    hyper samplers) are refused cleanly with typed [`ValidationRefusal`].
+//!    klein, Wan 2.2 Lightning 4-step, LTX-2.5 distilled, lightning/lcm/hyper samplers) are
+//!    refused cleanly with typed [`ValidationRefusal`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -355,7 +355,7 @@ pub fn validate_step_cache_route(
     model: &str,
     lightning: Option<bool>,
     transformer_variant: Option<&str>,
-    ltx_pipeline: Option<&str>,
+    _ltx_pipeline: Option<&str>,
     sampler: Option<&str>,
     entry: &JsonObject,
 ) -> Result<(), ValidationRefusal> {
@@ -404,17 +404,6 @@ pub fn validate_step_cache_route(
                  variant; set advanced.transformerVariant to \"dev\" for multi-step denoising",
             ));
         }
-    }
-
-    if matches!(model, "ltx_2_3" | "ltx_2_3_eros")
-        && ltx_pipeline
-            .map(str::trim)
-            .is_some_and(|pipeline| pipeline.eq_ignore_ascii_case("distilled"))
-    {
-        return Err(ValidationRefusal::new(
-            "advanced.stepCache",
-            format!("{model}: advanced.stepCache is not supported with the distilled LTX pipeline"),
-        ));
     }
 
     if sampler.map(str::trim).is_some_and(|name| {
@@ -704,10 +693,18 @@ mod tests {
             .unwrap()
             .is_some());
 
-        // LTX-2.3 explicit distilled pipeline rejected
+        // LTX-2.3 / LTX-2.3-Eros wire with_step_cache around their 2-stage distilled pipeline
+        // (and UI default ltxPipeline="auto" executes it), so ltxPipeline="distilled" is admitted.
         let mut ltx_distilled = active.clone();
         ltx_distilled.insert("ltxPipeline".into(), json!("distilled"));
-        assert!(requested_step_cache("ltx_2_3", &ltx_distilled, &entry).is_err());
+        for ltx_model in ["ltx_2_3", "ltx_2_3_eros"] {
+            assert!(
+                requested_step_cache(ltx_model, &ltx_distilled, &entry)
+                    .unwrap()
+                    .is_some(),
+                "{ltx_model} should admit ltxPipeline=distilled"
+            );
+        }
 
         // Distilled few-step sibling models rejected cleanly
         for distilled in [

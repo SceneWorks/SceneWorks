@@ -162,6 +162,8 @@ pub fn scrub_reports(payload: &mut JsonObject) {
     payload.remove("pag_execution_report");
     payload.remove(sceneworks_options::nag::NAG_REPORT_KEY);
     payload.remove(sceneworks_options::nag::NAG_REPORT_SNAKE_KEY);
+    payload.remove(sceneworks_options::step_cache::STEP_CACHE_REPORT_KEY);
+    payload.remove(sceneworks_options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
     if let Some(advanced) = payload.get_mut("advanced").and_then(Value::as_object_mut) {
         advanced.remove("mossImageSampleIndex");
         advanced.remove(EDIT_REPORT_KEY);
@@ -172,6 +174,8 @@ pub fn scrub_reports(payload: &mut JsonObject) {
         advanced.remove("pag_execution_report");
         advanced.remove(sceneworks_options::nag::NAG_REPORT_KEY);
         advanced.remove(sceneworks_options::nag::NAG_REPORT_SNAKE_KEY);
+        advanced.remove(sceneworks_options::step_cache::STEP_CACHE_REPORT_KEY);
+        advanced.remove(sceneworks_options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
     }
 }
 
@@ -470,6 +474,36 @@ mod tests {
         assert!(!p.contains_key(REPORT_KEY));
         assert!(p["advanced"].get(REPORT_KEY).is_none());
         assert_eq!(p["advanced"][OPTIONS_KEY]["acceleration"], "off");
+    }
+
+    #[test]
+    fn scrub_reports_strips_forged_step_cache_execution_reports_while_preserving_opt_in() {
+        let mut p = json!({
+            "model": "flux2_dev",
+            "stepCacheExecutionReport": { "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 4, "evaluatedSteps": 20 },
+            "step_cache_execution_report": { "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 4, "evaluatedSteps": 20 },
+            "advanced": {
+                "stepCache": { "enabled": true, "strategy": "tea_cache", "threshold": 0.15 },
+                "stepCacheExecutionReport": { "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 4, "evaluatedSteps": 20 },
+                "step_cache_execution_report": { "strategy": "tea_cache", "threshold": 0.15, "skippedSteps": 4, "evaluatedSteps": 20 }
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        scrub_reports(&mut p);
+        assert!(!p.contains_key(sceneworks_options::step_cache::STEP_CACHE_REPORT_KEY));
+        assert!(!p.contains_key(sceneworks_options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY));
+        assert!(p["advanced"]
+            .get(sceneworks_options::step_cache::STEP_CACHE_REPORT_KEY)
+            .is_none());
+        assert!(p["advanced"]
+            .get(sceneworks_options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY)
+            .is_none());
+        assert_eq!(
+            p["advanced"]["stepCache"],
+            json!({ "enabled": true, "strategy": "tea_cache", "threshold": 0.15 })
+        );
     }
     #[test]
     fn shipped_catalog_closures_are_frozen_and_optional_packages_are_mode_specific() {

@@ -9,6 +9,7 @@ import { workflowPoseRecords } from "../../poseLibrary.js";
 import { noPresetId } from "../../presetUtils.js";
 import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
+import { stepCacheFromRecipe } from "../../stepCache.js";
 import { finiteRecipeNumber, recipeImageDimensionIntent, recipeLoraSelection, recipeResolution } from "../../recipeFields.js";
 import { irisControlsFromRecord } from "../../irisRestore.js";
 import { chainedDenoisePassesFromRecipe, h3ImageSamplerFromRecipe, lowResStartFromRecipe, nagFromRecipe, pagFromRecipe } from "./samplingControls.js";
@@ -176,6 +177,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.nag = nagFromRecipe(rawSettings.nag);
   values.lowResStart = lowResStartFromRecipe(rawSettings.lowResStart);
   values.chainedDenoisePasses = chainedDenoisePassesFromRecipe(rawSettings.chainedDenoisePasses);
+  values.stepCache = stepCacheFromRecipe(rawSettings.stepCache ?? rawSettings.step_cache);
   // sc-25681: an image of a native prompt batch reopens the whole batch.
   const batch = replayPromptBatch;
   const replayBatch = !(replayMossEdit && rawSettings.mossImageAdvanced) && Array.isArray(batch) && batch.length > 1;

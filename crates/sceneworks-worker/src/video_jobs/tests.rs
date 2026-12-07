@@ -25807,3 +25807,125 @@ fn sw_7444_video_request_forwards_step_cache_only_on_opt_in_and_surfaces_telemet
         }))
     );
 }
+
+#[test]
+fn video_workflow_metadata_scrubs_forged_step_cache_report_and_attaches_worker_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let mut settings = Settings::from_env();
+    settings.config_dir = config_dir;
+
+    let payload = json!({
+        "projectId": "p",
+        "mode": "text_to_video",
+        "model": "wan_2_2",
+        "prompt": "ocean waves",
+        "width": 832,
+        "height": 480,
+        "duration": 2.0,
+        "fps": 24,
+        "advanced": {
+            "stepCache": { "enabled": true, "strategy": "first_block_cache", "threshold": 0.12 },
+            "stepCacheExecutionReport": {
+                "strategy": "first_block_cache",
+                "threshold": 0.12,
+                "skippedSteps": 99,
+                "evaluatedSteps": 1
+            }
+        }
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let request = VideoRequest::from_resolved(&payload, &payload).expect("valid video request");
+    let job: JobSnapshot = serde_json::from_value(json!({
+        "id": "job-1",
+        "type": "video_generate",
+        "status": "running",
+        "projectId": "p",
+        "projectName": null,
+        "payload": payload,
+        "result": {},
+        "requestedGpu": "auto",
+        "assignedGpu": null,
+        "workerId": "test-worker",
+        "progress": 0.0,
+        "stage": "running",
+        "message": "running",
+        "error": null,
+        "etaSeconds": null,
+        "elapsedSeconds": null,
+        "attempts": 1,
+        "sourceJobId": null,
+        "duplicateOfJobId": null,
+        "cancelRequested": false,
+        "createdAt": "2026-12-07T00:00:00Z",
+        "startedAt": "2026-12-07T00:00:00Z",
+        "completedAt": null,
+        "updatedAt": "2026-12-07T00:00:00Z",
+        "backend": null
+    }))
+    .expect("valid JobSnapshot");
+    let plan = VideoPlan {
+        request: request.clone(),
+        genset_id: "gs-1".to_owned(),
+        asset_id: "asset-1".to_owned(),
+        created_at: "2026-12-07T00:00:00Z".to_owned(),
+        family: "wan-video".to_owned(),
+        media_rel: "assets/videos/gs-1/clip.mp4".to_owned(),
+        media_path: dir.path().join("clip.mp4"),
+    };
+
+    // 1. When step caching did not run (no fresh report in raw_settings), forged client receipt
+    //    is scrubbed out of the embedded workflow metadata.
+    let meta_no_cache = dir.path().join("no_cache.ffmeta");
+    assert!(video_workflow_metadata(
+        &settings,
+        &job,
+        &request,
+        &plan,
+        7,
+        Some(&JsonObject::new()),
+        &meta_no_cache,
+    ));
+    let content_no_cache = std::fs::read_to_string(&meta_no_cache).unwrap();
+    assert!(
+        !content_no_cache.contains("stepCacheExecutionReport"),
+        "forged receipt must not leak into ffmetadata: {content_no_cache}"
+    );
+    assert!(
+        content_no_cache.contains("stepCache"),
+        "authored stepCache must be preserved: {content_no_cache}"
+    );
+
+    // 2. When step caching ran, only the fresh worker report is embedded.
+    let meta_with_cache = dir.path().join("with_cache.ffmeta");
+    let worker_raw = json!({
+        "stepCacheExecutionReport": {
+            "strategy": "first_block_cache",
+            "threshold": 0.12,
+            "skippedSteps": 10,
+            "evaluatedSteps": 20
+        }
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    assert!(video_workflow_metadata(
+        &settings,
+        &job,
+        &request,
+        &plan,
+        7,
+        Some(&worker_raw),
+        &meta_with_cache,
+    ));
+    let content_with_cache = std::fs::read_to_string(&meta_with_cache).unwrap();
+    assert!(
+        content_with_cache.contains("stepCacheExecutionReport")
+            && content_with_cache.contains("\"skippedSteps\":10")
+            && !content_with_cache.contains("\"skippedSteps\":99"),
+        "expected fresh worker receipt (skippedSteps=10), got: {content_with_cache}"
+    );
+}

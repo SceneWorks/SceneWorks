@@ -910,8 +910,15 @@ pub(crate) async fn run_video_generate_job(
     // off, the job carries no payload, or the envelope is over the recording ceiling — which is
     // the same three-reasons-one-`Option` shape the image seam's `workflow_source` has.
     let workflow_metadata = plan.media_path.with_extension("workflow.ffmeta");
-    let embedded =
-        video_workflow_metadata(settings, job, &request, &plan, seed, &workflow_metadata);
+    let embedded = video_workflow_metadata(
+        settings,
+        job,
+        &request,
+        &plan,
+        seed,
+        raw_settings.as_object(),
+        &workflow_metadata,
+    );
     let decoded_execution_report = decoded.execution_report.clone();
     let encoded = encode_media(
         &plan.media_path,
@@ -1013,6 +1020,7 @@ fn video_workflow_metadata(
     request: &VideoRequest,
     plan: &VideoPlan,
     seed: i64,
+    raw_settings: Option<&JsonObject>,
     metadata_path: &Path,
 ) -> bool {
     if job.payload.is_empty() {
@@ -1041,7 +1049,7 @@ fn video_workflow_metadata(
         width: Some(request.width),
         height: Some(request.height),
     };
-    let Some(share) =
+    let Some(mut share) =
         sceneworks_core::workflow_share::embeddable_video_workflow_share(&facts, &job.payload)
     else {
         tracing::debug!(
@@ -1050,6 +1058,23 @@ fn video_workflow_metadata(
         );
         return false;
     };
+    // Receipts are output-specific. Strip any client-supplied step-cache receipt keys before
+    // attaching the fresh worker receipt when step caching actually ran.
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY))
+        .and_then(sceneworks_core::options::step_cache::sanitize_share_step_cache_report)
+    {
+        share.advanced.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            report,
+        );
+    }
     match sceneworks_core::workflow_mp4::write_workflow_metadata_file(&share, metadata_path) {
         Ok(()) => {
             tracing::debug!(

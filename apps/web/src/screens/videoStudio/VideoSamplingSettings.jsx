@@ -101,6 +101,9 @@ export function VideoSamplingSettings({
   supportsNegativePrompt,
   setNegativePrompt,
   negativePrompt,
+  stepCache,
+  setStepCache,
+  stepCacheError,
   validationSummary,
 }) {
   const isLtx23 = isLtx23PipelineModel(selectedModel);
@@ -568,6 +571,14 @@ export function VideoSamplingSettings({
         className: "prompt-field span-full",
         value: negativePrompt,
         onChange: setNegativePrompt,
+      },
+    },
+    {
+      id: "advanced.stepCache",
+      binding: {
+        value: stepCache,
+        onChange: setStepCache,
+        error: stepCacheError,
       },
     },
     {
