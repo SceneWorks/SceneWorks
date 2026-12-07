@@ -1,11 +1,12 @@
 name: Model load progress terminal acceptance
 # sc27984: never on push/PR; ordinary CI only compiles the ignored Rust tests.
-# SW-F394 AT5 (qwen4_q4|q8|bf16): installs the Qwen4-35B-A3B tier through the app's own download
-# endpoint into an empty run-owned hub (removed afterwards), then runs Create Prompt Batch from
-# Dataset (Fast and Thorough), Prompt from image and Ideogram's caption, the not-installed and
-# cannot-fit refusals and the default-describer check. MLX runs on the cv-validation Mac, CUDA on
-# physical GPU1. `node scripts/load-progress-acceptance.mjs --plan --case qwen4_q4 --backend mlx
-# --resolve` prints the labels, command and requested files without running anything.
+# SW-F394 & SW-F397 AT5 (qwen4_*, gemma4_31b_*, gemma4_26b_a4b_*): installs the selected tier
+# through the app's own download endpoint into an empty run-owned hub (removed afterwards), then
+# runs Create Prompt Batch from Dataset (Fast and Thorough), Prompt from image and Ideogram's
+# caption, the not-installed and cannot-fit refusals and the default-describer check. MLX runs on
+# the cv-validation Mac, CUDA on physical GPU1. `node scripts/load-progress-acceptance.mjs --plan
+# --case gemma4_31b_q4 --backend mlx --resolve` prints the labels, command and requested files
+# without running anything.
 on:
   workflow_call:
     inputs:
@@ -48,10 +49,10 @@ on:
         required: true
         type: string
       case:
-        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; qwen4_* installs and runs one Qwen4 tier (SW-F394 AT5); cuda_all shares one build
+        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; qwen4_* (SW-F394 AT5) and gemma4_* (SW-F397 AT5) install and run one tiered describer tier; cuda_all shares one build
         required: true
         type: choice
-        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, qwen4_q4, qwen4_q8, qwen4_bf16]
+        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, qwen4_q4, qwen4_q8, qwen4_bf16, gemma4_31b_q4, gemma4_31b_q8, gemma4_31b_bf16, gemma4_26b_a4b_q4, gemma4_26b_a4b_q8, gemma4_26b_a4b_bf16]
       backend:
         description: Legacy MLX requires dev Mac go; SenseNova defaults to secondary, mac_go selects primary; CUDA preserves GPU1; cpu accepts only ort_cpu
         required: true
@@ -72,7 +73,7 @@ on:
         type: boolean
         default: false
       mac_runner:
-        description: qwen4 MLX only - cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. The dev Mac is not selectable
+        description: qwen4/gemma4 MLX only - cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. The dev Mac is not selectable
         required: false
         type: choice
         options: [cv-validation, nax-macos-2]
@@ -81,9 +82,9 @@ permissions:
   contents: read
 jobs:
   accept:
-    runs-on: ${{ inputs.backend == 'mlx' && startsWith(inputs.case, 'qwen4_') && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
-    # qwen4 builds, then downloads its tier (up to ~114 GB for bf16), then runs.
-    timeout-minutes: ${{ startsWith(inputs.case, 'qwen4_') && 420 || 180 }}
+    runs-on: ${{ inputs.backend == 'mlx' && (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_')) && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
+    # qwen4 / gemma4 builds, then downloads its tier (up to ~114 GB for bf16), then runs.
+    timeout-minutes: ${{ (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_')) && 420 || 180 }}
     concurrency:
       # Distinct pending requests must remain queued; preserve the existing physical GPU1 binding.
       group: ${{ format('load-progress-{0}-{1}-{2}', inputs.backend, github.run_id, github.run_attempt) }}
@@ -95,7 +96,7 @@ jobs:
       LOAD_PROGRESS_CASE: ${{ inputs.case }}
       LOAD_PROGRESS_MAC_GO: ${{ inputs.mac_go }}
       LOAD_PROGRESS_MAC_RUNNER: ${{ inputs.mac_runner || 'cv-validation' }}
-      LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ startsWith(inputs.case, 'qwen4_') && '400' || '170' }}
+      LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_')) && '400' || '170' }}
       LOAD_PROGRESS_OUTPUT: ${{ github.workspace }}/../load-progress-${{ github.run_id }}-${{ github.run_attempt }}
       LOAD_PROGRESS_TARGET_DIR: ${{ github.workspace }}/../load-progress-target-${{ inputs.source_sha }}-${{ inputs.backend }}
       HF_HUB_CACHE: ${{ inputs.hf_hub_cache }}
@@ -206,10 +207,11 @@ jobs:
           if errorlevel 1 exit /b %errorlevel%
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           if "%BUILD_ONLY%"=="true" (node scripts/load-progress-acceptance.mjs --build-only) else (node scripts/load-progress-acceptance.mjs)
-      # The Qwen4 cases install into <output>/state/<app state>/data/qwen4-fresh-hub. The test and the
-      # controller remove it; this also covers a timeout, a cancel or a killed process. Nothing else.
-      - name: Remove the Qwen4 run-owned hub (macOS)
-        if: ${{ always() && startsWith(inputs.case, 'qwen4_') && inputs.backend == 'mlx' }}
+      # The Qwen4 and Gemma 4 cases install into <output>/state/<app state>/data/qwen4-fresh-hub.
+      # The test and the controller remove it; this also covers a timeout, a cancel or a killed
+      # process. Nothing else.
+      - name: Remove the tiered-describer run-owned hub (macOS)
+        if: ${{ always() && (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_')) && inputs.backend == 'mlx' }}
         shell: bash
         run: |
           # The app state directories are dot-named temp dirs (.tmpXXXXXX).
@@ -217,8 +219,8 @@ jobs:
           for hub in "$LOAD_PROGRESS_OUTPUT"/state/*/data/qwen4-fresh-hub; do
             if [ -d "$hub" ]; then echo "$hub"; rm -rf -- "$hub"; fi
           done
-      - name: Remove the Qwen4 run-owned hub (Windows)
-        if: ${{ always() && startsWith(inputs.case, 'qwen4_') && inputs.backend == 'cuda' }}
+      - name: Remove the tiered-describer run-owned hub (Windows)
+        if: ${{ always() && (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_')) && inputs.backend == 'cuda' }}
         shell: powershell
         run: |
           $state = Join-Path $env:LOAD_PROGRESS_OUTPUT 'state'

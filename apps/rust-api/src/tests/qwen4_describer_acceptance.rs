@@ -1,8 +1,12 @@
-//! SW-F394 AT5: Qwen4-35B-A3B as an image describer, through the real API and the native worker.
-//! Entered only from the ignored `qwen4` parent test (dispatch-only workflow, never ordinary CI).
+//! SW-F394 & SW-F397 AT5: tiered image describers (Qwen4-35B-A3B, Gemma 4 31B, Gemma 4 26B-A4B)
+//! through the real API and the native worker.
+//! Entered only from the ignored `qwen4`, `gemma4_31b` and `gemma4_26b_a4b` parent tests
+//! (dispatch-only workflow, never ordinary CI).
 //!
 //! (a) The tier installs through the app's own install path into an empty, run-owned hub, and the
-//!     hub then holds that tier's files and the tier-agnostic block draft only.
+//!     hub then holds that tier's files and the describer's catalog co-requisite draft only
+//!     (RadixArk DFlash2 for Qwen4, Google's assistant for Gemma 4 31B, no draft for Gemma 4
+//!     26B-A4B).
 //! (b) Create Prompt Batch from Dataset runs Fast and Thorough; Prompt from image (`image_describe`,
 //!     one and several references) and Ideogram's structured caption (`image_caption`) run too.
 //! (c) A tier that is not installed is refused at enqueue; the installed tier is refused before
@@ -10,7 +14,8 @@
 //! (d) With no describer chosen, a batch describes with the 8B Vision Captioner.
 use super::*;
 use sceneworks_core::dataset_batch_describe::{
-    DESCRIBE_FIELDS, QWEN4_35B_A3B_DESCRIBER as DESCRIBER, VISION_CAPTIONER_REPO,
+    TieredDescriber, DESCRIBE_FIELDS, GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER,
+    QWEN4_35B_A3B_DESCRIBER, VISION_CAPTIONER_REPO,
 };
 use sceneworks_core::model_artifacts::artifact_selection::pattern_matches;
 use sceneworks_core::model_artifacts::portable_binding::{
@@ -18,7 +23,6 @@ use sceneworks_core::model_artifacts::portable_binding::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-const MODEL_ID: &str = DESCRIBER.model_id;
 /// The default describer's catalog id (the web app's `VISION_CAPTION_MODEL_ID`).
 const DEFAULT_DESCRIBER_ID: &str = "vision_caption_qwen3vl_8b";
 const HF: &str = "https://huggingface.co";
@@ -113,13 +117,18 @@ pub(super) fn fresh_hub(
 /// One publisher ledger per (repository, revision): every file of the pinned tree.
 pub(super) type PublisherLedger = BTreeMap<(String, String), Vec<PortableArtifactFile>>;
 
-/// Real publisher metadata for every repository `os` may admit for Qwen4 (each tier's repository
-/// and its block draft) and for the default describer, fetched before the app exists. Metadata
-/// only: tree listings, LFS ids and the hashes of small non-LFS files. Each pinned tree is listed
-/// whole, so [`serve`] answers any selector the API sends (a tier's globs, or `*` for a row
-/// without `files`, as the Vision Captioner's) exactly as Hugging Face would.
-pub(super) async fn publisher_metadata(root: &Path, os: &str) -> Result<PublisherLedger> {
-    let mut rows = rows_on(&model_entry(MODEL_ID)?, os)?;
+/// Real publisher metadata for every repository `os` may admit for `describer` (each tier's
+/// repository and its co-requisite draft, if any) and for the default describer, fetched before
+/// the app exists. Metadata only: tree listings, LFS ids and the hashes of small non-LFS files.
+/// Each pinned tree is listed whole, so [`serve`] answers any selector the API sends (a tier's
+/// globs, or `*` for a row without `files`, as the Vision Captioner's) exactly as Hugging Face
+/// would.
+pub(super) async fn publisher_metadata(
+    root: &Path,
+    os: &str,
+    describer: &TieredDescriber,
+) -> Result<PublisherLedger> {
+    let mut rows = rows_on(&model_entry(describer.model_id)?, os)?;
     rows.extend(rows_on(&model_entry(DEFAULT_DESCRIBER_ID)?, os)?);
     let client = reqwest::Client::new();
     let mut ledger = PublisherLedger::new();
@@ -211,11 +220,15 @@ pub(super) fn configure_metadata(
     requests
 }
 
-/// Every row `os` may install for Qwen4, and the default describer's, is served from `ledger`:
-/// each tier's files stay in its own folder and match the row's estimated size within 1%.
-pub(super) fn check_rows_served(ledger: &PublisherLedger, os: &str) -> Result<Value> {
+/// Every row `os` may install for `describer`, and the default describer's, is served from
+/// `ledger`: each tier's files stay in its own folder and match the row's estimated size within 1%.
+pub(super) fn check_rows_served(
+    ledger: &PublisherLedger,
+    os: &str,
+    describer: &TieredDescriber,
+) -> Result<Value> {
     let mut served = Vec::new();
-    for id in [MODEL_ID, DEFAULT_DESCRIBER_ID] {
+    for id in [describer.model_id, DEFAULT_DESCRIBER_ID] {
         for row in rows_on(&model_entry(id)?, os)? {
             let (repo, revision) = (field(&row, "repo")?, field(&row, "revision")?);
             let files = serve(ledger, repo, revision, &row_selectors(&row)?)?;
@@ -235,10 +248,11 @@ pub(super) fn check_rows_served(ledger: &PublisherLedger, os: &str) -> Result<Va
                     format!("{repo}: the {tier} row selects files outside {folder}"),
                 )?;
             }
-            // Qwen4's estimates are the published tier sizes; the captioner's is a rounded guess.
+            // The tiered describers' estimates are the published tier sizes; the captioner's is a
+            // rounded guess.
             if let Some(estimate) = row["estimatedSizeBytes"]
                 .as_u64()
-                .filter(|_| id == MODEL_ID)
+                .filter(|_| id == describer.model_id)
             {
                 require(
                     bytes.abs_diff(estimate) * 100 <= estimate,
@@ -345,6 +359,39 @@ fn check_tier_only(
     Ok(())
 }
 
+/// Every co-requisite row `entry` declares for `tier` on this platform was actually installed into
+/// `inventory` at its pinned revision with every declared pattern matched (e.g., Qwen4's DFlash2
+/// draft, Gemma 4 31B's assistant draft). For models with no catalog draft (Gemma 4 26B-A4B),
+/// `companions` is empty and [`check_tier_only`] has already verified no extra repository exists.
+fn check_installed_companions(
+    inventory: &BTreeMap<String, BTreeSet<(String, String)>>,
+    entry: &Value,
+    tier: &str,
+) -> Result<()> {
+    let companions: Vec<_> = platform_rows(entry)?
+        .into_iter()
+        .filter(|row| {
+            row["coRequisite"] == true && (row["variant"].is_null() || row["variant"] == tier)
+        })
+        .collect();
+    for companion in companions {
+        let (repo, revision) = (field(&companion, "repo")?, field(&companion, "revision")?);
+        let required = patterns(&companion)?;
+        let files = inventory
+            .get(repo)
+            .ok_or_else(|| format!("the {tier} install omitted co-requisite {repo}"))?;
+        for pattern in &required {
+            require(
+                files
+                    .iter()
+                    .any(|(rev, path)| rev == revision && pattern_matches(pattern, path)),
+                format!("co-requisite {repo}@{revision} is missing {pattern}"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// A request whose status is part of the check (a refusal is the expected answer).
 async fn send(api: &Api, method: &str, route: &str, body: Value) -> Result<(u16, Value)> {
     let response = api
@@ -386,7 +433,11 @@ impl Drop for MemoryCap {
     }
 }
 
-fn check_binding(route: &PortableRouteBinding, tier: &str) -> Result<()> {
+fn check_binding(
+    route: &PortableRouteBinding,
+    describer: &TieredDescriber,
+    tier: &str,
+) -> Result<()> {
     use sceneworks_core::model_artifacts::ArtifactMemberRole;
     let backend = if cfg!(target_os = "macos") {
         "mlx"
@@ -400,9 +451,9 @@ fn check_binding(route: &PortableRouteBinding, tier: &str) -> Result<()> {
     let model = route
         .models
         .iter()
-        .find(|model| model.model_id == MODEL_ID)
-        .ok_or("worker route did not select Qwen4")?;
-    let row = tier_row(&model_entry(MODEL_ID)?, tier)?;
+        .find(|model| model.model_id == describer.model_id)
+        .ok_or_else(|| format!("worker route did not select {}", describer.display_name()))?;
+    let row = tier_row(&model_entry(describer.model_id)?, tier)?;
     let primary = model
         .members
         .iter()
@@ -430,6 +481,7 @@ fn check_binding(route: &PortableRouteBinding, tier: &str) -> Result<()> {
 
 /// Claim and run one queued job, then read its terminal state. A completed job must report the
 /// lane's backend and a duration.
+#[allow(clippy::too_many_arguments)]
 async fn execute(
     api: &Api,
     worker: &sceneworks_worker::Settings,
@@ -437,12 +489,13 @@ async fn execute(
     status: &str,
     root: &Path,
     name: &str,
+    describer: &TieredDescriber,
     tier: &str,
 ) -> Result<Value> {
     let id = field(job, "id")?;
     native::run_bound_acceptance_job(worker, id, |route| {
         let route = route.ok_or("model-bearing job has no binding")?;
-        check_binding(route, tier)?;
+        check_binding(route, describer, tier)?;
         save(
             root,
             &format!("{name}-binding.json"),
@@ -492,7 +545,12 @@ pub(super) struct Inputs {
     assets: Vec<String>,
 }
 
-pub(super) async fn inputs(api: &Api, root: &Path, project: &str) -> Result<Inputs> {
+pub(super) async fn inputs(
+    api: &Api,
+    root: &Path,
+    project: &str,
+    describer: &TieredDescriber,
+) -> Result<Inputs> {
     let project_route = format!("/api/v1/projects/{project}");
     let mut items = Vec::new();
     let mut assets = Vec::new();
@@ -519,11 +577,16 @@ pub(super) async fn inputs(api: &Api, root: &Path, project: &str) -> Result<Inpu
         assets.push(field(&asset, "id")?.to_owned());
     }
     let datasets = format!("{project_route}/training/datasets");
+    let dataset_name = if describer.model_id == QWEN4_35B_A3B_DESCRIBER.model_id {
+        "Qwen4 describer acceptance".to_owned()
+    } else {
+        format!("{} acceptance", describer.display_name())
+    };
     let dataset = api
         .json(
             "POST",
             &datasets,
-            json!({"name":"Qwen4 describer acceptance","modality":"image","items":items}),
+            json!({"name": dataset_name, "modality":"image", "items":items}),
         )
         .await?;
     let batch = format!("{datasets}/{}/batch-describe-jobs", field(&dataset, "id")?);
@@ -541,14 +604,15 @@ async fn install(
     api: &Api,
     worker: &sceneworks_worker::Settings,
     root: &Path,
+    describer: &TieredDescriber,
     tier: &str,
     hub: &Path,
 ) -> Result<Value> {
-    let entry = model_entry(MODEL_ID)?;
-    let job = enqueue_install(api, tier, hub).await?;
+    let entry = model_entry(describer.model_id)?;
+    let job = enqueue_install(api, describer, tier, hub).await?;
     let mut ran = Vec::new();
     for _ in 0..4 {
-        let Some((utility, claimed)) = claim_download(api, worker).await? else {
+        let Some((utility, claimed)) = claim_download(api, worker, describer).await? else {
             break;
         };
         let claimed_job = &claimed["job"];
@@ -587,23 +651,29 @@ async fn install(
         &json!({"jobs": ran, "hub": listed}),
     )?;
     check_tier_only(&inventory, &entry, tier)?;
+    check_installed_companions(&inventory, &entry, tier)?;
     let catalog = api.json("GET", "/api/v1/models", Value::Null).await?;
     let projected = catalog
         .as_array()
-        .and_then(|rows| rows.iter().find(|model| model["id"] == MODEL_ID))
-        .ok_or("Qwen4 missing from the API catalog")?;
+        .and_then(|rows| rows.iter().find(|model| model["id"] == describer.model_id))
+        .ok_or_else(|| format!("{} missing from the API catalog", describer.display_name()))?;
     save(root, "installed-tier.json", projected)?;
     check_installed_variants(projected, tier)?;
     Ok(json!({"jobs": ran, "repositories": listed.keys().collect::<Vec<_>>()}))
 }
 /// Ask the app to install `tier` into the empty hub; the job requests exactly the tier's row.
-async fn enqueue_install(api: &Api, tier: &str, hub: &Path) -> Result<Value> {
-    let row = tier_row(&model_entry(MODEL_ID)?, tier)?;
+async fn enqueue_install(
+    api: &Api,
+    describer: &TieredDescriber,
+    tier: &str,
+    hub: &Path,
+) -> Result<Value> {
+    let row = tier_row(&model_entry(describer.model_id)?, tier)?;
     require(hub_inventory(hub)?.is_empty(), "the hub was not empty")?;
     let job = api
         .json(
             "POST",
-            &format!("/api/v1/models/{MODEL_ID}/download"),
+            &format!("/api/v1/models/{}/download", describer.model_id),
             json!({ "variant": tier }),
         )
         .await?;
@@ -618,12 +688,13 @@ async fn enqueue_install(api: &Api, tier: &str, hub: &Path) -> Result<Value> {
     Ok(job)
 }
 
-/// Claim the next queued job as the CPU utility worker; it must be one of Qwen4's downloads.
+/// Claim the next queued job as the CPU utility worker; it must be one of `describer`'s downloads.
 /// Only the utility worker reaches Hugging Face. The GPU worker stays offline, so a load can
 /// never fetch a missing file behind the install's back.
 async fn claim_download(
     api: &Api,
     worker: &sceneworks_worker::Settings,
+    describer: &TieredDescriber,
 ) -> Result<Option<(sceneworks_worker::Settings, Value)>> {
     let mut downloader = worker.clone();
     downloader.huggingface_base_url = HF.into();
@@ -646,7 +717,7 @@ async fn claim_download(
     }
     let job = &claimed["job"];
     require(
-        job["type"] == "model_download" && job["payload"]["modelId"] == MODEL_ID,
+        job["type"] == "model_download" && job["payload"]["modelId"] == describer.model_id,
         format!("the utility worker claimed another job: {job}"),
     )?;
     Ok(Some((utility, claimed)))
@@ -664,12 +735,13 @@ async fn setup(
     worker: &sceneworks_worker::Settings,
     root: &Path,
     project: &str,
+    describer: &TieredDescriber,
     tier: &str,
     hub: &Path,
     receipt: &mut Value,
 ) -> Result<()> {
-    let row = tier_row(&model_entry(MODEL_ID)?, tier)?;
-    let job = enqueue_install(api, tier, hub).await?;
+    let row = tier_row(&model_entry(describer.model_id)?, tier)?;
+    let job = enqueue_install(api, describer, tier, hub).await?;
     // The API records the row's ledger in the background while the download is queued.
     let mut recorded = false;
     for _ in 0..120 {
@@ -684,7 +756,7 @@ async fn setup(
         format!("the API recorded no pinned ledger for the {tier} row"),
     )?;
     let mut claimed = Vec::new();
-    while let Some((_, next)) = claim_download(api, worker).await? {
+    while let Some((_, next)) = claim_download(api, worker, describer).await? {
         require(
             claimed.len() < 4,
             "more downloads than the tier and its draft",
@@ -704,10 +776,10 @@ async fn setup(
     }
     receipt["installEnqueued"] = json!({"job": job["id"], "claimed": claimed});
     let other = if os() == "macos" { "windows" } else { "macos" };
-    let other_ledger = publisher_metadata(root, other).await?;
-    receipt["rowsServed"][other] = check_rows_served(&other_ledger, other)?;
-    let inputs = inputs(api, root, project).await?;
-    receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, tier).await?;
+    let other_ledger = publisher_metadata(root, other, describer).await?;
+    receipt["rowsServed"][other] = check_rows_served(&other_ledger, other, describer)?;
+    let inputs = inputs(api, root, project, describer).await?;
+    receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, describer, tier).await?;
     receipt["defaultDescriber"] = default_describer(api, &inputs).await?;
     require(
         hub_inventory(hub)?.is_empty(),
@@ -736,9 +808,15 @@ fn check_installed_variants(projected: &Value, tier: &str) -> Result<()> {
     Ok(())
 }
 
-fn prompt_from_image(inputs: &Inputs, tier: &str, task: &str, assets: &[&String]) -> Value {
+fn prompt_from_image(
+    inputs: &Inputs,
+    describer: &TieredDescriber,
+    tier: &str,
+    task: &str,
+    assets: &[&String],
+) -> Value {
     let mut body = json!({
-        "projectId": inputs.project, "model": DESCRIBER.repo, "variant": tier, "task": task,
+        "projectId": inputs.project, "model": describer.repo, "variant": tier, "task": task,
         "workflow": "image",
         "modelId": if task == "image_caption" { "ideogram_4" } else { "z_image" },
     });
@@ -754,8 +832,13 @@ fn prompt_from_image(inputs: &Inputs, tier: &str, task: &str, assets: &[&String]
 }
 
 /// (c) A tier that is not installed is refused at enqueue, in both features, with a plain message.
-pub(super) async fn refuse_missing_tier(api: &Api, inputs: &Inputs, tier: &str) -> Result<Value> {
-    let missing = DESCRIBER
+pub(super) async fn refuse_missing_tier(
+    api: &Api,
+    inputs: &Inputs,
+    describer: &TieredDescriber,
+    tier: &str,
+) -> Result<Value> {
+    let missing = describer
         .tiers
         .iter()
         .find(|other| **other != tier)
@@ -764,11 +847,17 @@ pub(super) async fn refuse_missing_tier(api: &Api, inputs: &Inputs, tier: &str) 
     for (route, body) in [
         (
             inputs.batch.as_str(),
-            json!({"model": DESCRIBER.repo, "variant": missing}),
+            json!({"model": describer.repo, "variant": missing}),
         ),
         (
             "/api/v1/prompts/refine",
-            prompt_from_image(inputs, missing, "image_describe", &[&inputs.assets[0]]),
+            prompt_from_image(
+                inputs,
+                describer,
+                missing,
+                "image_describe",
+                &[&inputs.assets[0]],
+            ),
         ),
     ] {
         let (status, refused) = send(api, "POST", route, body).await?;
@@ -793,12 +882,14 @@ const UNFIT_REFUSAL_MAX_MS: u64 = 30_000;
 /// (c) The installed tier, on a worker that believes it has less memory than the tier's floor, is
 /// refused before any weights load: the job fails with the memory message, describes nothing and
 /// reports no weight-loading progress.
+#[allow(clippy::too_many_arguments)]
 async fn refuse_unfit_tier(
     api: &Api,
     worker: &sceneworks_worker::Settings,
     ledger: &HttpLedger,
     root: &Path,
     inputs: &Inputs,
+    describer: &TieredDescriber,
     tier: &str,
 ) -> Result<Value> {
     let _cap = MemoryCap::set()?;
@@ -807,17 +898,23 @@ async fn refuse_unfit_tier(
         (
             "unfit-batch",
             inputs.batch.as_str(),
-            json!({"model": DESCRIBER.repo, "variant": tier}),
+            json!({"model": describer.repo, "variant": tier}),
         ),
         (
             "unfit-prompt-from-image",
             "/api/v1/prompts/refine",
-            prompt_from_image(inputs, tier, "image_describe", &[&inputs.assets[0]]),
+            prompt_from_image(
+                inputs,
+                describer,
+                tier,
+                "image_describe",
+                &[&inputs.assets[0]],
+            ),
         ),
     ] {
         let job = api.json("POST", route, body).await?;
         let id = field(&job, "id")?.to_owned();
-        let done = execute(api, worker, &job, "failed", root, name, tier).await?;
+        let done = execute(api, worker, &job, "failed", root, name, describer, tier).await?;
         let message = format!("{} {}", done["message"], done["error"]);
         require(
             message.contains(&format!("The {tier} tier of the "))
@@ -886,11 +983,13 @@ fn ran_tier(name: &str, result: &Value, tier: &str) -> Result<()> {
 
 /// (b) Create Prompt Batch from Dataset in `mode` (Fast: thinking off, Thorough: thinking on).
 /// Every row carries the describer contract's fields, the same for every describer.
+#[allow(clippy::too_many_arguments)]
 async fn describe_batch(
     api: &Api,
     worker: &sceneworks_worker::Settings,
     root: &Path,
     inputs: &Inputs,
+    describer: &TieredDescriber,
     tier: &str,
     mode: &str,
 ) -> Result<Value> {
@@ -899,17 +998,17 @@ async fn describe_batch(
         .json(
             "POST",
             &inputs.batch,
-            json!({"model": DESCRIBER.repo, "variant": tier, "reviewMode": mode}),
+            json!({"model": describer.repo, "variant": tier, "reviewMode": mode}),
         )
         .await?;
     require(
         job["payload"]["reviewMode"] == mode,
         "review mode not frozen",
     )?;
-    let run = execute(api, worker, &job, "completed", root, &name, tier).await?;
+    let run = execute(api, worker, &job, "completed", root, &name, describer, tier).await?;
     let result = &run["result"];
     require(
-        result["model"] == DESCRIBER.repo
+        result["model"] == describer.repo
             && result["variant"] == tier
             && result["reviewMode"] == mode
             && result["describedCount"] == 2
@@ -949,6 +1048,7 @@ async fn describe_from_images(
     ledger: &HttpLedger,
     root: &Path,
     inputs: &Inputs,
+    describer: &TieredDescriber,
     tier: &str,
     receipt: &mut Value,
 ) -> Result<Value> {
@@ -964,7 +1064,7 @@ async fn describe_from_images(
             .json(
                 "POST",
                 "/api/v1/prompts/refine",
-                prompt_from_image(inputs, tier, task, assets),
+                prompt_from_image(inputs, describer, tier, task, assets),
             )
             .await?;
         let sent = ledger.rows.lock().unwrap().iter().any(|row| {
@@ -975,15 +1075,17 @@ async fn describe_from_images(
         });
         require(
             sent && job["payload"]["task"] == task
-                && job["payload"]["model"] == DESCRIBER.repo
+                && job["payload"]["model"] == describer.repo
                 && job["payload"]["variant"] == tier,
             format!("{name}: the request or job lost its task, model or tier"),
         )?;
-        let run = execute(api, worker, &job, "completed", root, name, tier).await?;
+        let run = execute(api, worker, &job, "completed", root, name, describer, tier).await?;
         let result = &run["result"];
         let text = field(result, "refinedPrompt")?.trim();
         require(
-            !text.contains("<think>") && result["executionIdentity"]["model"] == DESCRIBER.repo,
+            !text.contains("<think>")
+                && !text.contains("<|think|>")
+                && result["executionIdentity"]["model"] == describer.repo,
             format!("{name}: leaked reasoning or another model ran"),
         )?;
         ran_tier(name, result, tier)?;
@@ -1039,34 +1141,38 @@ pub(super) async fn exercise(
     ledger: &HttpLedger,
     root: &Path,
     project: &str,
+    describer: &TieredDescriber,
     tier: &str,
     hub: &Path,
     receipt: &mut Value,
 ) -> Result<()> {
-    let entry = model_entry(MODEL_ID)?;
-    receipt["catalogId"] = json!(MODEL_ID);
+    let entry = model_entry(describer.model_id)?;
+    receipt["catalogId"] = json!(describer.model_id);
     receipt["variant"] = json!(tier);
     receipt["compiledManifestSha256"] =
         json!(sha(&serde_json::to_vec(&entry).map_err(|e| e.to_string())?));
     if setup_only() {
-        return setup(api, state, worker, root, project, tier, hub, receipt).await;
+        return setup(
+            api, state, worker, root, project, describer, tier, hub, receipt,
+        )
+        .await;
     }
     // Install first: nothing else is queued, so the utility worker claims only the downloads.
-    receipt["install"] = install(api, worker, root, tier, hub).await?;
+    receipt["install"] = install(api, worker, root, describer, tier, hub).await?;
     save(root, "receipt.json", receipt)?;
-    let inputs = inputs(api, root, project).await?;
-    receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, tier).await?;
+    let inputs = inputs(api, root, project, describer).await?;
+    receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, describer, tier).await?;
     // Before any real load: a warm cached tier is admitted without the memory check.
     receipt["cannotFitRefusal"] =
-        refuse_unfit_tier(api, worker, ledger, root, &inputs, tier).await?;
+        refuse_unfit_tier(api, worker, ledger, root, &inputs, describer, tier).await?;
     save(root, "receipt.json", receipt)?;
     receipt["batch"] = json!([
-        describe_batch(api, worker, root, &inputs, tier, "fast").await?,
-        describe_batch(api, worker, root, &inputs, tier, "thorough").await?,
+        describe_batch(api, worker, root, &inputs, describer, tier, "fast").await?,
+        describe_batch(api, worker, root, &inputs, describer, tier, "thorough").await?,
     ]);
     save(root, "receipt.json", receipt)?;
     receipt["promptFromImage"] =
-        describe_from_images(api, worker, ledger, root, &inputs, tier, receipt).await?;
+        describe_from_images(api, worker, ledger, root, &inputs, describer, tier, receipt).await?;
     receipt["defaultDescriber"] = default_describer(api, &inputs).await?;
     Ok(())
 }
@@ -1090,59 +1196,89 @@ fn the_catalog_check_requires_the_selected_tier_installed_and_no_other() {
 
 #[test]
 fn the_hub_check_accepts_only_the_selected_tier_and_its_block_draft() {
-    let entry = model_entry(MODEL_ID).unwrap();
-    for tier in DESCRIBER.tiers {
-        let row = tier_row(&entry, tier).unwrap();
-        let repo = row["repo"].as_str().unwrap().to_owned();
-        let revision = row["revision"].as_str().unwrap().to_owned();
-        let concrete = |pattern: &String| pattern.replace('*', "00001");
-        let tier_files: BTreeSet<_> = patterns(&row)
-            .unwrap()
-            .iter()
-            .map(|p| (revision.clone(), concrete(p)))
-            .collect();
-        let mut inventory = BTreeMap::from([(repo.clone(), tier_files.clone())]);
-        check_tier_only(&inventory, &entry, tier).unwrap();
-        // The block draft downloads with every tier.
-        let draft = platform_rows(&entry)
-            .unwrap()
-            .into_iter()
-            .find(|row| row["coRequisite"] == true)
-            .unwrap();
-        inventory.insert(
-            draft["repo"].as_str().unwrap().to_owned(),
-            patterns(&draft)
+    for (describer, expected_draft) in [
+        (
+            &QWEN4_35B_A3B_DESCRIBER,
+            Some("RadixArk/Qwen4-35B-A3B-Dflash2"),
+        ),
+        (
+            &GEMMA4_31B_DESCRIBER,
+            Some("google/gemma-4-31B-it-assistant"),
+        ),
+        (&GEMMA4_26B_A4B_DESCRIBER, None),
+    ] {
+        let entry = model_entry(describer.model_id).unwrap();
+        for tier in describer.tiers {
+            let row = tier_row(&entry, tier).unwrap();
+            let repo = row["repo"].as_str().unwrap().to_owned();
+            let revision = row["revision"].as_str().unwrap().to_owned();
+            let concrete = |pattern: &String| pattern.replace('*', "00001");
+            let tier_files: BTreeSet<_> = patterns(&row)
                 .unwrap()
                 .iter()
-                .map(|p| (draft["revision"].as_str().unwrap().to_owned(), p.clone()))
-                .collect(),
-        );
-        check_tier_only(&inventory, &entry, tier).unwrap();
-        // Any file of another tier, a stray, another revision, a missing pattern or a foreign
-        // repository fails.
-        for other in DESCRIBER.tiers.iter().filter(|other| *other != tier) {
-            let mut bad = inventory.clone();
-            bad.get_mut(&repo)
+                .map(|p| (revision.clone(), concrete(p)))
+                .collect();
+            let mut inventory = BTreeMap::from([(repo.clone(), tier_files.clone())]);
+            check_tier_only(&inventory, &entry, tier).unwrap();
+            let draft = platform_rows(&entry)
                 .unwrap()
-                .insert((revision.clone(), format!("{other}/config.json")));
-            assert!(check_tier_only(&bad, &entry, tier).is_err(), "{other}");
-        }
-        for stray in [
-            (revision.clone(), "README.md".to_owned()),
-            ("0".repeat(40), format!("{tier}/config.json")),
-        ] {
+                .into_iter()
+                .find(|row| row["coRequisite"] == true);
+            assert_eq!(
+                draft.as_ref().and_then(|row| row["repo"].as_str()),
+                expected_draft,
+                "{} {tier}",
+                describer.model_id
+            );
+            if let Some(draft) = draft {
+                // Before the co-requisite is installed, companion check refuses; after, both pass.
+                assert!(check_installed_companions(&inventory, &entry, tier).is_err());
+                inventory.insert(
+                    draft["repo"].as_str().unwrap().to_owned(),
+                    patterns(&draft)
+                        .unwrap()
+                        .iter()
+                        .map(|p| (draft["revision"].as_str().unwrap().to_owned(), p.clone()))
+                        .collect(),
+                );
+                check_tier_only(&inventory, &entry, tier).unwrap();
+                check_installed_companions(&inventory, &entry, tier).unwrap();
+            } else {
+                // No catalog draft: companion check passes with tier-only, and any draft repo fails.
+                check_installed_companions(&inventory, &entry, tier).unwrap();
+                let mut with_stray_draft = inventory.clone();
+                with_stray_draft.insert(
+                    "google/gemma-4-31B-it-assistant".to_owned(),
+                    BTreeSet::from([("0".repeat(40), "config.json".to_owned())]),
+                );
+                assert!(check_tier_only(&with_stray_draft, &entry, tier).is_err());
+            }
+            // Any file of another tier, a stray, another revision, a missing pattern or a foreign
+            // repository fails.
+            for other in describer.tiers.iter().filter(|other| *other != tier) {
+                let mut bad = inventory.clone();
+                bad.get_mut(&repo)
+                    .unwrap()
+                    .insert((revision.clone(), format!("{other}/config.json")));
+                assert!(check_tier_only(&bad, &entry, tier).is_err(), "{other}");
+            }
+            for stray in [
+                (revision.clone(), "README.md".to_owned()),
+                ("0".repeat(40), format!("{tier}/config.json")),
+            ] {
+                let mut bad = inventory.clone();
+                bad.get_mut(&repo).unwrap().insert(stray.clone());
+                assert!(check_tier_only(&bad, &entry, tier).is_err(), "{stray:?}");
+            }
             let mut bad = inventory.clone();
-            bad.get_mut(&repo).unwrap().insert(stray.clone());
-            assert!(check_tier_only(&bad, &entry, tier).is_err(), "{stray:?}");
+            let first = tier_files.iter().next().unwrap().clone();
+            bad.get_mut(&repo).unwrap().remove(&first);
+            assert!(check_tier_only(&bad, &entry, tier).is_err());
+            let mut bad = inventory.clone();
+            bad.insert("example/other".into(), BTreeSet::new());
+            assert!(check_tier_only(&bad, &entry, tier).is_err());
+            assert!(check_tier_only(&BTreeMap::new(), &entry, tier).is_err());
         }
-        let mut bad = inventory.clone();
-        let first = tier_files.iter().next().unwrap().clone();
-        bad.get_mut(&repo).unwrap().remove(&first);
-        assert!(check_tier_only(&bad, &entry, tier).is_err());
-        let mut bad = inventory.clone();
-        bad.insert("example/other".into(), BTreeSet::new());
-        assert!(check_tier_only(&bad, &entry, tier).is_err());
-        assert!(check_tier_only(&BTreeMap::new(), &entry, tier).is_err());
     }
 }
 
@@ -1169,60 +1305,74 @@ fn the_hub_inventory_reads_snapshot_files_of_each_repository() {
 /// tier. No worker, no model and no network: admission reads the offline test ledger.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refusals_and_the_default_describer_without_a_model() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut settings = test_settings(&temp);
-    settings.host_os = os().into();
-    super::super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    let (_guard, hub) = fresh_hub(&settings);
-    // Stage q4 exactly where its download leaves it: one file per selector.
-    let row = tier_row(&model_entry(MODEL_ID).unwrap(), "q4").unwrap();
-    let cache =
-        huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
-    assert!(cache.starts_with(&hub));
-    let revision = row["revision"].as_str().unwrap();
-    std::fs::create_dir_all(cache.join("refs")).unwrap();
-    std::fs::write(cache.join("refs/main"), revision).unwrap();
-    for selector in patterns(&row).unwrap() {
-        let file = selector.replace('*', "fixture");
-        let path = cache.join("snapshots").join(revision).join(&file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let body = if file.ends_with(".safetensors.index.json") {
-            json!({ "weight_map": { "w": "model-fixture.safetensors" } }).to_string()
-        } else {
-            "fixture".to_owned()
+    for describer in [
+        &QWEN4_35B_A3B_DESCRIBER,
+        &GEMMA4_31B_DESCRIBER,
+        &GEMMA4_26B_A4B_DESCRIBER,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = test_settings(&temp);
+        settings.host_os = os().into();
+        super::super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
+        let (_guard, hub) = fresh_hub(&settings);
+        // Stage q4 exactly where its download leaves it: one file per selector.
+        let row = tier_row(&model_entry(describer.model_id).unwrap(), "q4").unwrap();
+        let cache =
+            huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
+        assert!(cache.starts_with(&hub));
+        let revision = row["revision"].as_str().unwrap();
+        std::fs::create_dir_all(cache.join("refs")).unwrap();
+        std::fs::write(cache.join("refs/main"), revision).unwrap();
+        for selector in patterns(&row).unwrap() {
+            let file = selector.replace('*', "fixture");
+            let path = cache.join("snapshots").join(revision).join(&file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let body = if file.ends_with(".safetensors.index.json") {
+                json!({ "weight_map": { "w": "model-fixture.safetensors" } }).to_string()
+            } else {
+                "fixture".to_owned()
+            };
+            std::fs::write(path, body).unwrap();
+        }
+        let app = create_app(settings).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+        });
+        let api = Api {
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            url,
         };
-        std::fs::write(path, body).unwrap();
+        let outcome = async {
+            let project = api
+                .json(
+                    "POST",
+                    "/api/v1/projects",
+                    json!({"name": format!("{} refusals", describer.display_name())}),
+                )
+                .await?;
+            let inputs = inputs(&api, temp.path(), field(&project, "id")?, describer).await?;
+            let refused = refuse_missing_tier(&api, &inputs, describer, "q4").await?;
+            let default = default_describer(&api, &inputs).await?;
+            Ok::<_, String>((refused, default))
+        }
+        .await;
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
+        let (refused, default) = outcome.unwrap();
+        assert_eq!(refused["tier"], "q8", "{}", describer.model_id);
+        assert_eq!(
+            default["catalogId"], DEFAULT_DESCRIBER_ID,
+            "{}",
+            describer.model_id
+        );
     }
-    let app = create_app(settings).unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
-    });
-    let api = Api {
-        client: reqwest::Client::builder().no_proxy().build().unwrap(),
-        url,
-    };
-    let outcome = async {
-        let project = api
-            .json("POST", "/api/v1/projects", json!({"name":"Qwen4 refusals"}))
-            .await?;
-        let inputs = inputs(&api, temp.path(), field(&project, "id")?).await?;
-        let refused = refuse_missing_tier(&api, &inputs, "q4").await?;
-        let default = default_describer(&api, &inputs).await?;
-        Ok::<_, String>((refused, default))
-    }
-    .await;
-    let _ = stop.send(());
-    server.await.unwrap().unwrap();
-    let (refused, default) = outcome.unwrap();
-    assert_eq!(refused["tier"], "q8");
-    assert_eq!(default["catalogId"], DEFAULT_DESCRIBER_ID);
 }
 
 #[test]

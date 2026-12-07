@@ -51,24 +51,31 @@ name: Qwen3.8 27B describer CUDA validation
 # `mac_runner`. It uploads the CUDA guard's resource receipt and the card selection with the
 # comparison; comparison.json holds each model's card peak.
 #
+# `job: compare_gemma4` (SW-F397 AT2) describes the same 20 repository images with Gemma 4 31B
+# (huihui), Gemma 4 26B-A4B (huihui), Google's original Gemma 4 31B (at bf16 only), Qwen4-35B-A3B,
+# and Qwen3.8-27B at the selected tier, plus a 5-image soft-token budget subset ([70, 140, 280,
+# 560, 1120]) on both huihui Gemma 4 models while already resident in memory. Provisions via
+# scripts/ci/describer_compare_provision.py --suite gemma4, writes comparison.md and
+# comparison.json, and checks AT2 (each Gemma 4 model's valid-JSON share >= Qwen4's).
+#
 # CUDA card (every job): scripts/ci/select_cuda_card.py picks the card with the most free memory
 # that covers the job's free-memory need plus a 1 GiB reserve (inference's model-proof card rule),
 # waiting for EITHER card within the guard's budget when none fits; the guard then admits that card
 # on its free memory. `cuda_gpu` (empty by default) names a card instead.
-# `dry_run: true` (compare only) lists both snapshots on Hugging Face and resolves the 20 images and
-# what is installed, downloading nothing and loading no model. `block_draft` stays `record`;
-# `image_side`, `fresh_hub` and `expander_model` do not apply.
+# `dry_run: true` (compare / compare_gemma4 only) lists the pinned snapshots on Hugging Face and
+# resolves the 20 images and what is installed, downloading nothing and loading no model.
+# `block_draft` stays `record`; `image_side`, `fresh_hub` and `expander_model` do not apply.
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only) or compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3)
+        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only), compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3) or compare_gemma4 (Gemma 4 31B/26B-A4B vs Qwen4 & Qwen3.8 + 5-image budget subset, SW-F397 AT2)
         required: true
         type: choice
-        options: [describer, expander, compare]
+        options: [describer, expander, compare, compare_gemma4]
         default: describer
       dry_run:
-        description: compare only - list both snapshots and resolve the 20 images; download nothing, load no model
+        description: compare / compare_gemma4 only - list pinned snapshots and resolve the 20 images; download nothing, load no model
         required: false
         type: boolean
         default: false
@@ -127,15 +134,15 @@ jobs:
   # prompt expander's bf16 tier is unpublished (pendingArtifact), and a fresh hub is an expander-only
   # option (the describer keeps its provisioned cache), and so is the expander's model choice.
   refuse-invalid-request:
-    if: ${{ (inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || (inputs.job == 'compare' && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.dry_run) }}
+    if: ${{ (inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || ((inputs.job == 'compare' || inputs.job == 'compare_gemma4') && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.job != 'compare_gemma4' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "::error::job=expander needs tier q4 or q8 (its bf16 tier is unpublished), fresh_hub and expander_model=abliterated apply only to job=expander, job=compare needs block_draft=record, and dry_run applies only to job=compare"
+          echo "::error::job=expander needs tier q4 or q8 (its bf16 tier is unpublished), fresh_hub and expander_model=abliterated apply only to job=expander, job=compare/compare_gemma4 needs block_draft=record, and dry_run applies only to job=compare/compare_gemma4"
           exit 1
 
   qwen38-describer-mlx:
-    if: ${{ inputs.backend == 'mlx' && !((inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || (inputs.job == 'compare' && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.dry_run)) }}
+    if: ${{ inputs.backend == 'mlx' && !((inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || ((inputs.job == 'compare' || inputs.job == 'compare_gemma4') && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.job != 'compare_gemma4' && inputs.dry_run)) }}
     uses: ./.github/workflows/qwen38-describer-mlx-validation.yml
     with:
       job: ${{ inputs.job }}
@@ -148,14 +155,14 @@ jobs:
       mac_runner: ${{ inputs.mac_runner }}
 
   qwen38-describer-smoke:
-    if: ${{ inputs.backend == 'cuda' && !((inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || (inputs.job == 'compare' && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.dry_run)) }}
+    if: ${{ inputs.backend == 'cuda' && !((inputs.job == 'expander' && inputs.tier == 'bf16') || (inputs.job != 'expander' && (inputs.fresh_hub || inputs.expander_model == 'abliterated')) || ((inputs.job == 'compare' || inputs.job == 'compare_gemma4') && inputs.block_draft != 'record') || (inputs.job != 'compare' && inputs.job != 'compare_gemma4' && inputs.dry_run)) }}
     # Per-run Actions keys preserve requests; the UUID guard owns physical exclusion.
     concurrency:
       group: qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
     runs-on: [self-hosted, Windows, X64, cuda, real-weights]
-    # compare: two loads, 40 describes and, the first time, the download of both tiers.
-    timeout-minutes: ${{ inputs.job == 'compare' && 360 || 180 }}
+    # compare_gemma4: up to 5 models x 20 images + 5-image budget subset; compare: 2 models x 20 images.
+    timeout-minutes: ${{ inputs.job == 'compare_gemma4' && 420 || inputs.job == 'compare' && 360 || 180 }}
     env:
       CUDA_DEVICE_ORDER: PCI_BUS_ID
       # CUDA_VISIBLE_DEVICES, NVIDIA_VISIBLE_DEVICES and SCENEWORKS_GPU_ID are NOT set here: the
@@ -178,18 +185,18 @@ jobs:
       SCENEWORKS_QWEN38_VALIDATION_JOB: ${{ inputs.job }}
       # SW-7204: what the smoke and the validator check about the block drafter.
       SCENEWORKS_QWEN38_BLOCK_DRAFT: ${{ inputs.block_draft || 'record' }}
-      SCENEWORKS_QWEN38_SMOKE_TEST: ${{ inputs.job == 'expander' && 'h3_prompt_expander_gpu_smoke::h3_prompt_expander_expands_a_prompt_on_cuda' || inputs.job == 'compare' && 'qwen38_describer_gpu_smoke::describer_comparison_on_cuda' || 'qwen38_describer_gpu_smoke::qwen38_describer_describes_a_synthetic_scene_on_cuda' }}
-      # The wrapper's budget: one model run, or (compare) two loads and 40 describes.
-      SCENEWORKS_QWEN38_BUDGET_MINUTES: ${{ inputs.job == 'compare' && '150' || '60' }}
+      SCENEWORKS_QWEN38_SMOKE_TEST: ${{ inputs.job == 'expander' && 'h3_prompt_expander_gpu_smoke::h3_prompt_expander_expands_a_prompt_on_cuda' || inputs.job == 'compare_gemma4' && 'qwen38_describer_gpu_smoke::gemma4_describer_comparison_on_cuda' || inputs.job == 'compare' && 'qwen38_describer_gpu_smoke::describer_comparison_on_cuda' || 'qwen38_describer_gpu_smoke::qwen38_describer_describes_a_synthetic_scene_on_cuda' }}
+      # The wrapper's budget: one model run, compare (2 models), or compare_gemma4 (up to 5 models + budget subset).
+      SCENEWORKS_QWEN38_BUDGET_MINUTES: ${{ inputs.job == 'compare_gemma4' && '360' || inputs.job == 'compare' && '150' || '60' }}
       # Free memory the run needs on the card before it starts: at least candle-llm's own load
       # requirement for the tier (21,248 / 33,657 / 66,300 MiB for q4 / q8 / bf16) and its measured
       # peak above baseline (21,995 / 34,409 / 57,319 MiB), plus room for this process's CUDA
       # context. The catalog's Candle floors are 22 / 34 / 65 GiB, set from the same two numbers.
       # The expander's tiers are the same 27B model at the same bit widths (folders within 0.3 GB
       # of the describer's), so the run takes the same free-memory need.
-      # compare: Qwen4's Candle floors (22 / 38 / 76 GiB) plus the same margin set the need; the two
-      # models run one after the other, never together.
-      SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB: ${{ inputs.job == 'compare' && (inputs.tier == 'bf16' && '82000' || inputs.tier == 'q8' && '44000' || '28000') || (inputs.tier == 'bf16' && '70000' || inputs.tier == 'q8' && '40000' || '28000') }}
+      # compare: Qwen4's Candle floors (22 / 38 / 76 GiB) plus margin; compare_gemma4: Gemma 4 31B
+      # bf16 Candle floor (80 GiB) plus margin (84000 / 44000 / 28000 MiB). Models run sequentially.
+      SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB: ${{ inputs.job == 'compare_gemma4' && (inputs.tier == 'bf16' && '84000' || inputs.tier == 'q8' && '44000' || '28000') || inputs.job == 'compare' && (inputs.tier == 'bf16' && '82000' || inputs.tier == 'q8' && '44000' || '28000') || (inputs.tier == 'bf16' && '70000' || inputs.tier == 'q8' && '40000' || '28000') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,10 +255,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'failed to install the pinned huggingface_hub client' }
           & $python -I -B scripts/ci/qwen38_describer_provision.py
           if ($LASTEXITCODE -ne 0) { throw "fresh-hub provisioning failed with exit code $LASTEXITCODE" }
-      # compare: download what is missing of both describers' tiers and both entries' block drafts
-      # into the job's hub (dry_run: list them only).
+      # compare / compare_gemma4: download what is missing of the compared describers' tiers and
+      # drafts into the job's hub (dry_run: list them only).
       - name: Download the comparison's missing weights
-        if: ${{ inputs.job == 'compare' }}
+        if: ${{ inputs.job == 'compare' || inputs.job == 'compare_gemma4' }}
         shell: powershell
         env:
           HF_HUB_OFFLINE: "0"
@@ -260,6 +267,7 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
           HF_HUB_VERBOSITY: "error"
           DESCRIBER_COMPARE_DRY_RUN: ${{ inputs.dry_run }}
+          DESCRIBER_COMPARE_SUITE: ${{ inputs.job == 'compare_gemma4' && 'gemma4' || 'qwen4' }}
         run: |
           python -I -B scripts/ci/describer_compare_provision_test.py
           if ($LASTEXITCODE -ne 0) { throw 'the comparison provisioning checks failed' }
@@ -271,26 +279,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'failed to install the pinned huggingface_hub client' }
           $dry = @()
           if ($env:DESCRIBER_COMPARE_DRY_RUN -eq 'true') { $dry = @('--dry-run') }
-          & $python -I -B scripts/ci/describer_compare_provision.py --tier $env:SCENEWORKS_QWEN38_DESCRIBER_TIER --platform windows --hub $env:HF_HUB_CACHE @dry
+          & $python -I -B scripts/ci/describer_compare_provision.py --suite $env:DESCRIBER_COMPARE_SUITE --tier $env:SCENEWORKS_QWEN38_DESCRIBER_TIER --platform windows --hub $env:HF_HUB_CACHE @dry
           if ($LASTEXITCODE -ne 0) { throw "comparison provisioning failed with exit code $LASTEXITCODE" }
-      # compare dry_run: resolve and decode the 20 images and print both pinned snapshots and what is
-      # installed. Loads no model, so it takes no GPU lease.
+      # compare / compare_gemma4 dry_run: resolve and decode the 20 images and print the pinned
+      # snapshots and what is installed. Loads no model, so it takes no GPU lease.
       - name: Dry-run the comparison plan without a model
-        if: ${{ inputs.job == 'compare' && inputs.dry_run }}
+        if: ${{ (inputs.job == 'compare' || inputs.job == 'compare_gemma4') && inputs.dry_run }}
         shell: cmd
         env:
           MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
+          DESCRIBER_COMPARE_PLAN_TEST: ${{ inputs.job == 'compare_gemma4' && 'qwen38_describer_gpu_smoke::gemma4_describer_comparison_plan' || 'qwen38_describer_gpu_smoke::describer_comparison_plan' }}
         run: |
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           if exist "%MODEL_PROOF_OUTPUT_DIR%" exit /b 1
           mkdir "%MODEL_PROOF_OUTPUT_DIR%"
-          cargo test --locked -p sceneworks-worker --features backend-candle --release --lib qwen38_describer_gpu_smoke::describer_comparison_plan -- --exact --ignored --nocapture --test-threads=1
+          cargo test --locked -p sceneworks-worker --features backend-candle --release --lib %DESCRIBER_COMPARE_PLAN_TEST% -- --exact --ignored --nocapture --test-threads=1
           if errorlevel 1 exit /b 1
       # The card with the most free memory covering the need plus reserve (or `cuda_gpu`), written to
       # GITHUB_ENV with the budget the wait left for the guard.
       - name: Pick the CUDA card
-        if: ${{ !(inputs.job == 'compare' && inputs.dry_run) }}
+        if: ${{ !((inputs.job == 'compare' || inputs.job == 'compare_gemma4') && inputs.dry_run) }}
         shell: cmd
         env:
           CUDA_GPU_OVERRIDE: ${{ inputs.cuda_gpu }}
@@ -300,7 +309,7 @@ jobs:
           python -I scripts/ci/select_cuda_card.py --need-mib %SCENEWORKS_QWEN38_DESCRIBER_NEED_FREE_MIB% --budget-minutes %SCENEWORKS_QWEN38_BUDGET_MINUTES% --receipt "%RUNNER_TEMP%\cuda-card-selection-%GITHUB_RUN_ID%-%GITHUB_RUN_ATTEMPT%.json"
           if errorlevel 1 exit /b 1
       - name: Run the describer smoke under the CUDA guard
-        if: ${{ !(inputs.job == 'compare' && inputs.dry_run) }}
+        if: ${{ !((inputs.job == 'compare' || inputs.job == 'compare_gemma4') && inputs.dry_run) }}
         shell: cmd
         env:
           MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
@@ -321,24 +330,25 @@ jobs:
       # Runs even when the smoke failed, so the receipt and the reason are uploaded. An exact-filter
       # mismatch (zero tests run, exit 0) also fails here: only the completed smoke body writes the result.
       - name: Validate and stage bounded describer evidence
-        if: ${{ always() && inputs.job != 'compare' }}
+        if: ${{ always() && inputs.job != 'compare' && inputs.job != 'compare_gemma4' }}
         env:
           MODEL_PROOF_OUTPUT_DIR: '${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}'
         run: node scripts/ci/qwen38-describer-evidence.mjs
       - name: Upload only bounded describer evidence
-        if: ${{ always() && inputs.job != 'compare' }}
+        if: ${{ always() && inputs.job != 'compare' && inputs.job != 'compare_gemma4' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-proof-{0}', inputs.tier) || format('h3-expander-proof-{0}', inputs.tier)) || format('qwen38-describer-proof-{0}-{1}', inputs.tier, inputs.image_side) }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\artifact
           if-no-files-found: error
-      # compare: the side-by-side descriptions, the per-reply record (with each model's card peak) and
-      # the verdicts (or, dry_run, the plan), the card selection and the guard's resource receipt.
+      # compare / compare_gemma4: the side-by-side descriptions, the per-reply record (with each
+      # model's card peak) and the verdicts (or, dry_run, the plan), the card selection and the
+      # guard's resource receipt.
       - name: Upload the describer comparison
-        if: ${{ always() && inputs.job == 'compare' }}
+        if: ${{ always() && (inputs.job == 'compare' || inputs.job == 'compare_gemma4') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: describer-compare-cuda-${{ inputs.tier }}${{ inputs.dry_run && '-dry-run' || '' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.job == 'compare_gemma4' && 'gemma4-describer-compare' || 'describer-compare' }}-cuda-${{ inputs.tier }}${{ inputs.dry_run && '-dry-run' || '' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\comparison.md
             ${{ runner.temp }}\qwen38-describer-proof-${{ github.run_id }}-${{ github.run_attempt }}\comparison.json

@@ -1992,11 +1992,12 @@ pub(crate) fn run_vision_condense_batch_on_model(
 }
 
 #[cfg(native_lane)]
-impl BatchDescriber for VisionCaptionerDescriber {
-    fn describe(
+impl VisionCaptionerDescriber {
+    fn describe_inner(
         &self,
         image: image::DynamicImage,
         prompt: &DescribePrompt,
+        budget_override: Option<gen_core::core_llm::gemma4::ImageSoftTokenBudget>,
         cancel: CancelFlag,
     ) -> DescribeFuture {
         let (mut spec, requirements) = self.load_key();
@@ -2033,6 +2034,9 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     cancel,
                     kv_compression,
                 );
+                if let Some(budget) = budget_override {
+                    request.image_soft_token_budget = Some(budget);
+                }
                 run_vision_describe_on_model(
                     model,
                     &name,
@@ -2045,6 +2049,32 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 )
             },
         ))
+    }
+
+    /// Describe one image with an explicit Gemma 4 soft-token budget override on the already-loaded
+    /// resident model (SW-F397 AT2 5-image budget subset). Reuses [`Self::load_key`] so no model
+    /// reload occurs.
+    #[cfg(test)]
+    pub(crate) fn describe_with_soft_token_budget(
+        &self,
+        image: image::DynamicImage,
+        prompt: &DescribePrompt,
+        budget: gen_core::core_llm::gemma4::ImageSoftTokenBudget,
+        cancel: CancelFlag,
+    ) -> DescribeFuture {
+        self.describe_inner(image, prompt, Some(budget), cancel)
+    }
+}
+
+#[cfg(native_lane)]
+impl BatchDescriber for VisionCaptionerDescriber {
+    fn describe(
+        &self,
+        image: image::DynamicImage,
+        prompt: &DescribePrompt,
+        cancel: CancelFlag,
+    ) -> DescribeFuture {
+        self.describe_inner(image, prompt, None, cancel)
     }
 
     fn describe_batch(

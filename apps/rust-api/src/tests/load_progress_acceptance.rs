@@ -802,10 +802,31 @@ async fn output_evidence(
         Ok(json!({"file":name,"sha256":sha(&bytes),"bytes":bytes.len(),"rms":rms,"asset":asset}))
     }
 }
+/// The tiered describer (Qwen4 or Gemma 4) and tier named by `case`, if this case runs the
+/// fresh-hub tiered-describer acceptance (SW-F394 / SW-F397 AT5).
+fn tiered_describer_case(
+    case: &str,
+) -> Option<(
+    &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+    &str,
+)> {
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER,
+    };
+    if let Some(tier) = case.strip_prefix("qwen4_") {
+        Some((&QWEN4_35B_A3B_DESCRIBER, tier))
+    } else if let Some(tier) = case.strip_prefix("gemma4_31b_") {
+        Some((&GEMMA4_31B_DESCRIBER, tier))
+    } else if let Some(tier) = case.strip_prefix("gemma4_26b_a4b_") {
+        Some((&GEMMA4_26B_A4B_DESCRIBER, tier))
+    } else {
+        None
+    }
+}
 /// The model whose frozen snapshot a case reads from the runner's hub, if any. SenseNova checks its
-/// own selected tier, and Qwen4 installs its tier into an empty hub after this point.
+/// own selected tier, and Qwen4 / Gemma 4 install their tier into an empty hub after this point.
 fn frozen_weights_model(case: &str) -> Option<&'static str> {
-    if case.starts_with("sensenova_") || case.starts_with("qwen4_") {
+    if case.starts_with("sensenova_") || tiered_describer_case(case).is_some() {
         None
     } else if case == "audio" {
         Some("chatterbox_tts")
@@ -840,7 +861,7 @@ async fn run(case: &str) {
             "nax-macos-2"
         };
         assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok(runner));
-    } else if case.starts_with("qwen4_") {
+    } else if tiered_describer_case(case).is_some() {
         // The cv-validation Actions runner; never the dev Mac, whose GPU is not a CI resource.
         // The setup-only stop point executes no model and downloads no weight, so it may run anywhere.
         if !qwen4_describer::setup_only() {
@@ -886,10 +907,10 @@ async fn run(case: &str) {
     let state = temp.keep();
     settings.host_os = std::env::consts::OS.into();
     super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    // SW-F394 AT5: the Qwen4 install writes into an empty run-owned hub, removed afterwards.
-    let qwen4_hub = case
-        .starts_with("qwen4_")
-        .then(|| qwen4_describer::fresh_hub(&settings));
+    // SW-F394 / SW-F397 AT5: Qwen4 / Gemma 4 install writes into an empty run-owned hub, removed
+    // afterwards.
+    let tiered_describer = tiered_describer_case(case);
+    let qwen4_hub = tiered_describer.map(|_| qwen4_describer::fresh_hub(&settings));
     let mut qwen4_app = None;
     let app = if case.starts_with("sensenova_") {
         let tier = case.split('_').nth(1).unwrap();
@@ -899,14 +920,14 @@ async fn run(case: &str) {
         let (app, state) = create_app_with_state(settings.clone()).unwrap();
         sensenova_product::configure_metadata(&state, ledger);
         app
-    } else if qwen4_hub.is_some() {
+    } else if let Some((describer, _)) = tiered_describer {
         // Every row this platform may install is served from real metadata before the app exists.
         let os = std::env::consts::OS;
-        let ledger = qwen4_describer::publisher_metadata(&root, os)
+        let ledger = qwen4_describer::publisher_metadata(&root, os, describer)
             .await
             .unwrap();
         receipt["rowsServed"] =
-            json!({ os: qwen4_describer::check_rows_served(&ledger, os).unwrap() });
+            json!({ os: qwen4_describer::check_rows_served(&ledger, os, describer).unwrap() });
         let (app, state) = create_app_with_state(settings.clone()).unwrap();
         let requests = qwen4_describer::configure_metadata(&state, ledger);
         qwen4_app = Some((state, requests));
@@ -979,11 +1000,9 @@ async fn run(case: &str) {
             )
             .await;
         }
-        if let (Some(tier), Some((_, hub)), Some((state, _))) = (
-            case.strip_prefix("qwen4_"),
-            qwen4_hub.as_ref(),
-            qwen4_app.as_ref(),
-        ) {
+        if let (Some((describer, tier)), Some((_, hub)), Some((state, _))) =
+            (tiered_describer, qwen4_hub.as_ref(), qwen4_app.as_ref())
+        {
             return qwen4_describer::exercise(
                 &api,
                 state,
@@ -991,6 +1010,7 @@ async fn run(case: &str) {
                 &ledger,
                 &root,
                 project,
+                describer,
                 tier,
                 hub,
                 &mut receipt,
@@ -1098,6 +1118,42 @@ async fn qwen4() {
     assert!(matches!(
         case.as_str(),
         "qwen4_q4" | "qwen4_q8" | "qwen4_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F397 AT5 dedicated Gemma 4 31B describer real-weight app acceptance"]
+async fn gemma4_31b() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "gemma4_31b_q4" | "gemma4_31b_q8" | "gemma4_31b_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F397 AT5 dedicated Gemma 4 26B-A4B describer real-weight app acceptance"]
+async fn gemma4_26b_a4b() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "gemma4_26b_a4b_q4" | "gemma4_26b_a4b_q8" | "gemma4_26b_a4b_bf16"
     ));
     #[cfg(target_os = "windows")]
     assert!(
@@ -1523,7 +1579,17 @@ fn a_qwen4_case_reads_no_frozen_snapshot_from_its_empty_hub() {
     let settings = test_settings(&temp);
     super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
     let (guard, hub) = qwen4_describer::fresh_hub(&settings);
-    for case in ["qwen4_q4", "qwen4_q8", "qwen4_bf16"] {
+    for case in [
+        "qwen4_q4",
+        "qwen4_q8",
+        "qwen4_bf16",
+        "gemma4_31b_q4",
+        "gemma4_31b_q8",
+        "gemma4_31b_bf16",
+        "gemma4_26b_a4b_q4",
+        "gemma4_26b_a4b_q8",
+        "gemma4_26b_a4b_bf16",
+    ] {
         assert_eq!(frozen_weights_model(case), None);
         assert_eq!(frozen_weights(case, &settings).unwrap(), None, "{case}");
     }

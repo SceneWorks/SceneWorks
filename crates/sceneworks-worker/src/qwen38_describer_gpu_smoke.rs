@@ -850,7 +850,8 @@ async fn qwen38_prompt_from_image_on_cuda() {
 // block drafts, and whether each is installed under `$HF_HUB_CACHE`. It loads no model.
 
 use sceneworks_core::dataset_batch_describe::{
-    block_draft_rows, TieredDescriber, QWEN4_35B_A3B_DESCRIBER,
+    block_draft_rows, TieredDescriber, GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER,
+    QWEN4_35B_A3B_DESCRIBER,
 };
 
 /// The image set, compiled in so the run and the dry run read the same list.
@@ -1047,6 +1048,7 @@ async fn describer_comparison_plan() {
 }
 
 /// One reply of one model to one image.
+#[derive(Clone)]
 struct CompareReply {
     raw: Option<String>,
     error: Option<String>,
@@ -1121,6 +1123,16 @@ impl CompareRun {
         (!speeds.is_empty()).then(|| speeds.iter().sum::<f64>() / speeds.len() as f64)
     }
 
+    /// Mean of the per-reply accepted tokens per target pass across replies that recorded one.
+    fn mean_accepted_tokens_per_pass(&self) -> Option<f64> {
+        let accepted: Vec<f64> = self
+            .replies
+            .iter()
+            .filter_map(|reply| reply.decode["acceptedTokensPerPass"].as_f64())
+            .collect();
+        (!accepted.is_empty()).then(|| accepted.iter().sum::<f64>() / accepted.len() as f64)
+    }
+
     fn summary(&self) -> Value {
         let mut proposers: Vec<String> = self
             .replies
@@ -1153,6 +1165,7 @@ impl CompareRun {
             "validJsonShare": self.valid_share(),
             "timedReplies": self.replies.iter().filter(|r| r.tokens_per_second().is_some()).count(),
             "meanDecodeTokensPerSecond": self.mean_tokens_per_second(),
+            "meanAcceptedTokensPerPass": self.mean_accepted_tokens_per_pass(),
             "pooledDecodeTokensPerSecond": (seconds > 0.0).then(|| tokens / seconds),
             "proposers": proposers,
         })
@@ -1724,4 +1737,1199 @@ fn the_comparison_cites_the_engines_decision_rows() {
             "{tier}: {qwen4:?}"
         );
     }
+}
+
+// ---- SW-F397 AT2: Gemma 4 (31B, 26B-A4B, Google 31B at BF16) vs Qwen4 & Qwen3.8 ----------------
+//
+// `gemma4_describer_comparison_on_cuda` / `gemma4_describer_comparison_on_mlx` describe the same
+// 20 repository images (`tests/fixtures/describer-compare/images.json`) with:
+//   1. `vision_describe_gemma4_31b` (huihui 31B, 560-token budget, `speculative: auto`)
+//   2. `vision_describe_gemma4_26b_a4b` (huihui 26B-A4B, 560-token budget, `speculative: auto`)
+//   3. At `bf16` only: `google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d91ff475`
+//      (Google's original 31B at BF16, 560-token budget, `speculative: auto` with
+//      `google/gemma-4-31B-it-assistant`)
+//   4. `vision_describe_qwen4_35b_a3b` (Qwen4-35B-A3B, `speculative: auto`)
+//   5. `vision_describe_qwen3_8_27b` (Qwen3.8-27B, `speculative: auto`)
+//
+// While each huihui Gemma 4 model is already resident in memory (zero extra model loads), it also
+// describes the first 5 images across every D2 reference soft-token budget `[70, 140, 280, 560,
+// 1120]`, reusing the 560-token replies from the 20-image sweep without re-running them.
+//
+// AT2 passes when every Gemma 4 model's valid-JSON share over the 20 images is >= Qwen4's.
+
+const GOOGLE_GEMMA4_31B_REPO: &str = "google/gemma-4-31B-it";
+const GOOGLE_GEMMA4_31B_REVISION: &str = "842da3794eaa0b77d5f08bae87a17459d91ff475";
+const GOOGLE_GEMMA4_31B_BF16_FILES: [&str; 8] = [
+    "config.json",
+    "chat_template.jinja",
+    "generation_config.json",
+    "processor_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "model.safetensors.index.json",
+    "model-*.safetensors",
+];
+const GEMMA4_BUDGET_SUBSET_IMAGES: usize = 5;
+const GEMMA4_BUDGET_SUBSET_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
+const GEMMA4_DEFAULT_BUDGET_TOKENS: u32 = 560;
+
+#[derive(Clone, Copy)]
+struct Gemma4CompareEntry {
+    key: &'static str,
+    label: &'static str,
+    describer: &'static TieredDescriber,
+    upstream_override: Option<(&'static str, &'static str)>,
+    is_gemma4: bool,
+    run_budget_subset: bool,
+}
+
+fn gemma4_compare_entries(tier: &str) -> Vec<Gemma4CompareEntry> {
+    let mut entries = vec![
+        Gemma4CompareEntry {
+            key: "gemma4_31b",
+            label: "Gemma 4 31B (huihui)",
+            describer: &GEMMA4_31B_DESCRIBER,
+            upstream_override: None,
+            is_gemma4: true,
+            run_budget_subset: true,
+        },
+        Gemma4CompareEntry {
+            key: "gemma4_26b_a4b",
+            label: "Gemma 4 26B-A4B (huihui)",
+            describer: &GEMMA4_26B_A4B_DESCRIBER,
+            upstream_override: None,
+            is_gemma4: true,
+            run_budget_subset: true,
+        },
+    ];
+    if tier == "bf16" {
+        entries.push(Gemma4CompareEntry {
+            key: "google_gemma4_31b",
+            label: "Gemma 4 31B (Google)",
+            describer: &GEMMA4_31B_DESCRIBER,
+            upstream_override: Some((GOOGLE_GEMMA4_31B_REPO, GOOGLE_GEMMA4_31B_REVISION)),
+            is_gemma4: true,
+            run_budget_subset: false,
+        });
+    }
+    entries.push(Gemma4CompareEntry {
+        key: "qwen4",
+        label: "Qwen4-35B-A3B",
+        describer: &QWEN4_35B_A3B_DESCRIBER,
+        upstream_override: None,
+        is_gemma4: false,
+        run_budget_subset: false,
+    });
+    entries.push(Gemma4CompareEntry {
+        key: "qwen38",
+        label: "Qwen3.8-27B",
+        describer: &QWEN38_27B_DESCRIBER,
+        upstream_override: None,
+        is_gemma4: false,
+        run_budget_subset: false,
+    });
+    entries
+}
+
+fn gemma4_compare_snapshot(entry: &Gemma4CompareEntry, tier: &str) -> Value {
+    if let Some((repo, revision)) = entry.upstream_override {
+        let relative = PathBuf::from(format!("models--{}", repo.replace('/', "--")))
+            .join("snapshots")
+            .join(revision);
+        let drafts: Vec<Value> = block_draft_rows(entry.describer.model_id)
+            .into_iter()
+            .map(|row| json!({ "repo": row.repo, "revision": row.revision, "files": row.files }))
+            .collect();
+        return json!({
+            "key": entry.key,
+            "label": entry.label,
+            "model": entry.label,
+            "modelId": entry.key,
+            "repo": repo,
+            "revision": revision,
+            "relativeDir": relative.to_string_lossy().replace('\\', "/"),
+            "files": GOOGLE_GEMMA4_31B_BF16_FILES,
+            "blockDrafts": drafts,
+            "budgetSubset": entry.run_budget_subset,
+        });
+    }
+    let mut snapshot = compare_snapshot(entry.describer, tier);
+    snapshot["key"] = json!(entry.key);
+    snapshot["label"] = json!(entry.label);
+    snapshot["budgetSubset"] = json!(entry.run_budget_subset);
+    snapshot
+}
+
+fn gemma4_entry_weights_dir(
+    settings: &Settings,
+    entry: &Gemma4CompareEntry,
+    tier: &str,
+) -> Result<PathBuf, String> {
+    if let Some((repo, revision)) = entry.upstream_override {
+        let snapshot =
+            crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
+                .ok_or_else(|| format!("{repo}@{revision} is not installed under HF_HUB_CACHE"))?;
+        let files: Vec<String> = GOOGLE_GEMMA4_31B_BF16_FILES
+            .iter()
+            .map(|file| (*file).to_owned())
+            .collect();
+        if !sceneworks_core::dataset_batch_describe::tier_snapshot_holds(&snapshot, &files) {
+            return Err(format!(
+                "{repo}@{revision} snapshot is incomplete under {}",
+                snapshot.display()
+            ));
+        }
+        return Ok(snapshot);
+    }
+    tiered_describer_weights_dir(settings, entry.describer, tier).map_err(|e| e.to_string())
+}
+
+/// macOS process RSS sampler for per-model peak visibility alongside the external `tree_guard.py`
+/// `ri_lifetime_max_phys_footprint` guard. Does nothing on non-macOS (where `CardPeak` polls
+/// `nvidia-smi`).
+struct ProcessPeak {
+    #[cfg(target_os = "macos")]
+    sampler: Option<(
+        u64,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<u64>,
+    )>,
+}
+
+impl ProcessPeak {
+    fn start() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            use std::sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc,
+            };
+            let sampler = gen_core_telemetry::host_process_rss_bytes().map(|baseline| {
+                let stop = Arc::new(AtomicBool::new(false));
+                let handle = {
+                    let stop = Arc::clone(&stop);
+                    std::thread::spawn(move || {
+                        let mut peak = baseline;
+                        while !stop.load(Ordering::Relaxed) {
+                            if let Some(rss) = gen_core_telemetry::host_process_rss_bytes() {
+                                peak = peak.max(rss);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        }
+                        peak
+                    })
+                };
+                (baseline, stop, handle)
+            });
+            Self { sampler }
+        }
+        #[cfg(not(target_os = "macos"))]
+        Self {}
+    }
+
+    fn finish(self) -> Value {
+        #[cfg(target_os = "macos")]
+        {
+            use std::sync::atomic::Ordering;
+            let Some((baseline, stop, handle)) = self.sampler else {
+                return json!({ "method": "external tree_guard.py root_lifetime_max" });
+            };
+            stop.store(true, Ordering::Relaxed);
+            let peak = handle.join().expect("the process memory sampler joins");
+            let mib = |bytes: u64| bytes / (1024 * 1024);
+            json!({
+                "baselineMib": mib(baseline),
+                "peakMib": mib(peak),
+                "peakDeltaMib": mib(peak.saturating_sub(baseline)),
+                "method": "gen_core_telemetry::host_process_rss_bytes polled every 100 ms; external tree_guard.py records process-tree phys_footprint high-water",
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        Value::Null
+    }
+}
+
+/// One model's AT2 comparison result, including optional 5-image soft-token budget sweep.
+struct Gemma4ModelRun {
+    key: &'static str,
+    label: &'static str,
+    is_gemma4: bool,
+    run: CompareRun,
+    process_memory: Value,
+    /// `(soft_token_budget, replies_for_first_5_images)` in `GEMMA4_BUDGET_SUBSET_TOKENS` order.
+    budget_sweep: Vec<(u32, Vec<CompareReply>)>,
+}
+
+impl Gemma4ModelRun {
+    fn summary(&self) -> Value {
+        let mut summary = self.run.summary();
+        summary["key"] = json!(self.key);
+        summary["label"] = json!(self.label);
+        summary["isGemma4"] = json!(self.is_gemma4);
+        summary["processMemory"] = self.process_memory.clone();
+        if !self.budget_sweep.is_empty() {
+            let budgets: serde_json::Map<String, Value> = self
+                .budget_sweep
+                .iter()
+                .map(|(budget, replies)| {
+                    let valid = replies.iter().filter(|r| r.valid()).count();
+                    let speeds: Vec<f64> = replies
+                        .iter()
+                        .filter_map(CompareReply::tokens_per_second)
+                        .collect();
+                    let mean_tok_s = (!speeds.is_empty())
+                        .then(|| speeds.iter().sum::<f64>() / speeds.len() as f64);
+                    (
+                        budget.to_string(),
+                        json!({
+                            "replies": replies.len(),
+                            "validJson": valid,
+                            "validJsonShare": if replies.is_empty() { 0.0 } else { valid as f64 / replies.len() as f64 },
+                            "meanDecodeTokensPerSecond": mean_tok_s,
+                        }),
+                    )
+                })
+                .collect();
+            summary["budgetSubset"] = Value::Object(budgets);
+        }
+        summary
+    }
+}
+
+/// Parse one describe reply into a [`CompareReply`], consuming the fresh per-reply decode tally.
+fn build_compare_reply(
+    vision: &VisionCaptionerDescriber,
+    reply: Result<String, String>,
+    wall_seconds: f64,
+) -> CompareReply {
+    let decode = vision
+        .decode_record()
+        .expect("a tiered describer records its decode")["describe"]
+        .clone();
+    let (raw, error, fields) = match reply {
+        Ok(raw) => match vision.parse(&raw) {
+            Ok(parsed) => (Some(raw), None, Some(parsed.fields)),
+            Err(error) => (Some(raw), Some(format!("invalid JSON: {error}")), None),
+        },
+        Err(error) => (None, Some(error), None),
+    };
+    CompareReply {
+        raw,
+        error,
+        fields,
+        decode,
+        wall_seconds,
+    }
+}
+
+/// Describe the 20 images (and for huihui Gemma 4 models, the 5-image soft-token budget subset
+/// while still resident in memory) for one entry of `compare_gemma4`.
+async fn describe_gemma4_entry(
+    entry: &Gemma4CompareEntry,
+    tier: &str,
+    settings: &Settings,
+    images: &[(CompareImage, image::DynamicImage)],
+) -> Gemma4ModelRun {
+    let snapshot = gemma4_compare_snapshot(entry, tier);
+    let weights_dir = gemma4_entry_weights_dir(settings, entry, tier)
+        .unwrap_or_else(|error| panic!("{} ({tier}) resolves: {error}", entry.label));
+    let relative = snapshot["relativeDir"]
+        .as_str()
+        .expect("a relative dir")
+        .to_owned();
+    assert!(
+        weights_dir.ends_with(&relative),
+        "{} ({tier}) resolved to {} instead of pinned snapshot {relative}",
+        entry.label,
+        weights_dir.display()
+    );
+    let draft = crate::block_draft::installed_block_draft(
+        &settings.data_dir,
+        entry.describer.model_id,
+        Some(tier),
+    );
+    let draft_record = draft_evidence(draft.as_ref());
+    let decisions = crate::block_draft::auto_decision_rows(entry.describer, tier);
+    let card = CardPeak::start();
+    let process = ProcessPeak::start();
+    let model = DescribeModel::Tiered(entry.describer);
+    let mut vision = VisionCaptionerDescriber::new(
+        model,
+        weights_dir.clone(),
+        format!("sw-f397-compare-{}", entry.key),
+    )
+    .with_block_draft(draft);
+    let (prompt, _) = DescribePrompt::for_instruction(model, None);
+    let started = std::time::Instant::now();
+    vision
+        .describe(synthetic_scene(512, 384), &prompt, CancelFlag::new())
+        .await
+        .unwrap_or_else(|error| panic!("{} loads: {error}", entry.label))
+        .unwrap_or_else(|error| panic!("{} warm-up generates: {error}", entry.label));
+    let warmup_seconds = started.elapsed().as_secs_f64();
+    eprintln!(
+        "COMPARE_GEMMA4 warmup model={} tier={tier} wall_s={warmup_seconds:.1} draft={draft_record}",
+        entry.key
+    );
+    let mut replies = Vec::with_capacity(images.len());
+    for (image, decoded) in images {
+        vision.decode = crate::block_draft::DescribeDecode::shared(entry.describer.no_block_draft);
+        let started = std::time::Instant::now();
+        let raw_reply = vision
+            .describe(decoded.clone(), &prompt, CancelFlag::new())
+            .await
+            .unwrap_or_else(|error| panic!("{} stays loaded: {error}", entry.label));
+        let reply = build_compare_reply(&vision, raw_reply, started.elapsed().as_secs_f64());
+        eprintln!(
+            "COMPARE_GEMMA4 model={} tier={tier} budget={} image={} valid_json={} tok_s={:?} proposer={} accepted={:?} wall_s={:.1}",
+            entry.key,
+            entry.describer.image_soft_token_budget.unwrap_or(0),
+            image.id,
+            reply.valid(),
+            reply.tokens_per_second(),
+            reply.decode["proposer"],
+            reply.decode["acceptedTokensPerPass"].as_f64(),
+            reply.wall_seconds,
+        );
+        replies.push(reply);
+    }
+    let mut budget_sweep = Vec::new();
+    if entry.run_budget_subset {
+        let subset_len = GEMMA4_BUDGET_SUBSET_IMAGES.min(images.len());
+        for budget in GEMMA4_BUDGET_SUBSET_TOKENS {
+            if budget == GEMMA4_DEFAULT_BUDGET_TOKENS {
+                budget_sweep.push((budget, replies[..subset_len].to_vec()));
+                continue;
+            }
+            let typed_budget = gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
+                .unwrap_or_else(|error| {
+                    panic!("invalid Gemma 4 soft-token budget {budget}: {error}")
+                });
+            let mut budget_replies = Vec::with_capacity(subset_len);
+            for (image, decoded) in &images[..subset_len] {
+                vision.decode =
+                    crate::block_draft::DescribeDecode::shared(entry.describer.no_block_draft);
+                let started = std::time::Instant::now();
+                let raw_reply = vision
+                    .describe_with_soft_token_budget(
+                        decoded.clone(),
+                        &prompt,
+                        typed_budget,
+                        CancelFlag::new(),
+                    )
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("{} stays loaded for budget {budget}: {error}", entry.label)
+                    });
+                let reply =
+                    build_compare_reply(&vision, raw_reply, started.elapsed().as_secs_f64());
+                eprintln!(
+                    "COMPARE_GEMMA4_BUDGET model={} tier={tier} budget={budget} image={} valid_json={} tok_s={:?} wall_s={:.1}",
+                    entry.key,
+                    image.id,
+                    reply.valid(),
+                    reply.tokens_per_second(),
+                    reply.wall_seconds,
+                );
+                budget_replies.push(reply);
+            }
+            budget_sweep.push((budget, budget_replies));
+        }
+    }
+    Gemma4ModelRun {
+        key: entry.key,
+        label: entry.label,
+        is_gemma4: entry.is_gemma4,
+        run: CompareRun {
+            snapshot,
+            weights_dir,
+            draft: draft_record,
+            decisions,
+            gpu_memory: card.finish(),
+            warmup_seconds,
+            replies,
+        },
+        process_memory: process.finish(),
+        budget_sweep,
+    }
+}
+
+/// SW-F397 AT2 verdict: every Gemma 4 model in `runs` must achieve a valid-JSON share over the 20
+/// images at least as high as Qwen4-35B-A3B's.
+fn gemma4_comparison_verdict(runs: &[Gemma4ModelRun]) -> (bool, Value) {
+    let qwen4 = runs
+        .iter()
+        .find(|entry| entry.key == "qwen4")
+        .expect("AT2 comparison includes Qwen4-35B-A3B");
+    let qwen4_share = qwen4.run.valid_share();
+    let label = |pass: bool| if pass { "pass" } else { "fail" };
+    let mut all_pass = true;
+    let mut checked = serde_json::Map::new();
+    let mut gemma4_count = 0usize;
+    for model in runs.iter().filter(|entry| entry.is_gemma4) {
+        gemma4_count += 1;
+        let share = model.run.valid_share();
+        let pass = share >= qwen4_share;
+        all_pass &= pass;
+        checked.insert(
+            model.key.to_owned(),
+            json!({
+                "label": model.label,
+                "validJsonShare": share,
+                "result": label(pass),
+            }),
+        );
+    }
+    assert!(gemma4_count > 0, "AT2 comparison includes Gemma 4 models");
+    let verdict = json!({
+        "at2": {
+            "result": label(all_pass),
+            "rule": "each Gemma 4 model valid-JSON share >= Qwen4-35B-A3B valid-JSON share",
+            "qwen4": qwen4_share,
+            "models": checked,
+        }
+    });
+    (all_pass, verdict)
+}
+
+fn md_table_row(label: &str, cells: &[String]) -> String {
+    let mut line = format!("| {label} |");
+    for cell in cells {
+        line += &format!(" {} |", md_cell(cell));
+    }
+    line.push('\n');
+    line
+}
+
+fn md_table_header(columns: &[&str]) -> String {
+    let mut out = String::from("| |");
+    let mut sep = String::from("|---|");
+    for col in columns {
+        out += &format!(" {col} |");
+        sep += "---|";
+    }
+    out.push('\n');
+    out.push_str(&sep);
+    out.push('\n');
+    out
+}
+
+/// Side-by-side markdown report for SW-F397 AT2: summary across all 4 (or 5 at bf16) models,
+/// per-image field-by-field comparison for all 20 images, and the 5-image soft-token budget
+/// comparison (`70 / 140 / 280 / 560 / 1120`) for both huihui Gemma 4 models.
+fn gemma4_comparison_markdown(
+    backend: &str,
+    tier: &str,
+    images: &[CompareImage],
+    runs: &[Gemma4ModelRun],
+    verdict: &Value,
+) -> String {
+    let columns: Vec<&str> = runs.iter().map(|entry| entry.label).collect();
+    let mut md = format!(
+        "# Gemma 4 (31B, 26B-A4B) vs Qwen4-35B-A3B & Qwen3.8-27B describer, {backend} {tier} (SW-F397 AT2)\n\n\
+         Production dataset-describe request (default instruction, JSON output contract, Fast mode, \
+         560-token image budget for Gemma 4, `speculative: auto`), one image at a time.\n\n\
+         - **AT2** (each Gemma 4 valid-JSON share >= Qwen4-35B-A3B): **{}**\n",
+        verdict["at2"]["result"].as_str().unwrap_or_default(),
+    );
+    if let Some(models) = verdict["at2"]["models"].as_object() {
+        for (key, row) in models {
+            md += &format!(
+                "  - {} (`{key}`): **{}** (valid-JSON share {:.1}% vs Qwen4 {:.1}%)\n",
+                row["label"].as_str().unwrap_or(key),
+                row["result"].as_str().unwrap_or_default(),
+                row["validJsonShare"].as_f64().unwrap_or(0.0) * 100.0,
+                verdict["at2"]["qwen4"].as_f64().unwrap_or(0.0) * 100.0,
+            );
+        }
+    }
+    md += "\n## Summary\n\n";
+    md += &md_table_header(&columns);
+    md += &md_table_row(
+        "Snapshot",
+        &runs
+            .iter()
+            .map(|entry| {
+                format!(
+                    "{}@{}",
+                    entry.run.snapshot["repo"].as_str().unwrap_or_default(),
+                    entry.run.snapshot["revision"].as_str().unwrap_or_default()
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    md += &md_table_row(
+        "Valid JSON",
+        &runs
+            .iter()
+            .map(|entry| {
+                format!(
+                    "{} of {} ({:.1}%)",
+                    entry.run.summary()["validJson"],
+                    entry.run.replies.len(),
+                    entry.run.valid_share() * 100.0
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    md += &md_table_row(
+        "Mean decode speed",
+        &runs
+            .iter()
+            .map(|entry| {
+                entry
+                    .run
+                    .mean_tokens_per_second()
+                    .map_or_else(|| "n/a".to_owned(), |speed| format!("{speed:.1} tok/s"))
+            })
+            .collect::<Vec<_>>(),
+    );
+    md += &md_table_row(
+        "Proposers",
+        &runs
+            .iter()
+            .map(|entry| entry.run.summary()["proposers"].to_string())
+            .collect::<Vec<_>>(),
+    );
+    md += &md_table_row(
+        "Mean accepted tokens/pass",
+        &runs
+            .iter()
+            .map(|entry| {
+                entry
+                    .run
+                    .mean_accepted_tokens_per_pass()
+                    .map_or_else(|| "n/a".to_owned(), |acc| format!("{acc:.2}"))
+            })
+            .collect::<Vec<_>>(),
+    );
+    md += &md_table_row(
+        "Draft",
+        &runs
+            .iter()
+            .map(|entry| entry.run.draft.to_string())
+            .collect::<Vec<_>>(),
+    );
+    if runs
+        .iter()
+        .any(|entry| !entry.run.gpu_memory.is_null() || !entry.process_memory.is_null())
+    {
+        md += &md_table_row(
+            "Peak memory",
+            &runs
+                .iter()
+                .map(|entry| {
+                    let mem = if !entry.run.gpu_memory.is_null() {
+                        &entry.run.gpu_memory
+                    } else {
+                        &entry.process_memory
+                    };
+                    if mem["peakMib"].is_u64() {
+                        format!(
+                            "{} MiB peak (+{} MiB above {} MiB baseline)",
+                            mem["peakMib"], mem["peakDeltaMib"], mem["baselineMib"]
+                        )
+                    } else {
+                        "external guard".to_owned()
+                    }
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    let format_decode = |reply: &CompareReply| {
+        let speed = reply
+            .tokens_per_second()
+            .map_or_else(|| "untimed".to_owned(), |s| format!("{s:.1} tok/s"));
+        let proposer = reply.decode["proposer"].as_str().unwrap_or("no proposer");
+        let accepted = reply.decode["acceptedTokensPerPass"]
+            .as_f64()
+            .map(|acc| format!(" · {acc:.2} acc/pass"))
+            .unwrap_or_default();
+        format!(
+            "{speed} · {proposer}{accepted} · {} tokens · {:.1}s",
+            reply.decode["generatedTokens"], reply.wall_seconds
+        )
+    };
+    let field_cell = |reply: &CompareReply, slot: usize| match &reply.fields {
+        Some(fields) => fields[slot].clone(),
+        None if slot == 0 => format!(
+            "{} — raw reply: {}",
+            reply.error.as_deref().unwrap_or("no reply"),
+            reply.raw.as_deref().unwrap_or("")
+        ),
+        None => String::new(),
+    };
+
+    for (index, image) in images.iter().enumerate() {
+        md += &format!(
+            "\n## {}. {}\n\n`{}` — {}\n\n",
+            index + 1,
+            image.id,
+            image.path,
+            image.source
+        );
+        md += &md_table_header(&columns);
+        md += &md_table_row(
+            "Valid JSON",
+            &runs
+                .iter()
+                .map(|entry| entry.run.replies[index].valid().to_string())
+                .collect::<Vec<_>>(),
+        );
+        md += &md_table_row(
+            "Decode",
+            &runs
+                .iter()
+                .map(|entry| format_decode(&entry.run.replies[index]))
+                .collect::<Vec<_>>(),
+        );
+        for (slot, name) in DESCRIBE_FIELDS.iter().enumerate() {
+            md += &md_table_row(
+                name,
+                &runs
+                    .iter()
+                    .map(|entry| field_cell(&entry.run.replies[index], slot))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    let swept: Vec<&Gemma4ModelRun> = runs
+        .iter()
+        .filter(|entry| !entry.budget_sweep.is_empty())
+        .collect();
+    if !swept.is_empty() {
+        md += "\n## 5-Image Soft-Token Budget Comparison (D2: 70 / 140 / 280 / 560 / 1120)\n\n\
+               The first 5 images run across every reference Gemma 4 soft-token budget while each \
+               model stays resident in memory (560 reuses the main sweep above).\n";
+        for entry in swept {
+            let budget_headers: Vec<String> = entry
+                .budget_sweep
+                .iter()
+                .map(|(budget, _)| format!("{budget} tokens"))
+                .collect();
+            let header_refs: Vec<&str> = budget_headers.iter().map(String::as_str).collect();
+            let subset_len = entry
+                .budget_sweep
+                .first()
+                .map_or(0, |(_, replies)| replies.len());
+            md += &format!("\n### {} — budget sweep\n", entry.label);
+            for (index, image) in images.iter().take(subset_len).enumerate() {
+                md += &format!("\n#### {}. {} (`{}`)\n\n", index + 1, image.id, image.path);
+                md += &md_table_header(&header_refs);
+                md += &md_table_row(
+                    "Valid JSON",
+                    &entry
+                        .budget_sweep
+                        .iter()
+                        .map(|(_, replies)| replies[index].valid().to_string())
+                        .collect::<Vec<_>>(),
+                );
+                md += &md_table_row(
+                    "Decode",
+                    &entry
+                        .budget_sweep
+                        .iter()
+                        .map(|(_, replies)| format_decode(&replies[index]))
+                        .collect::<Vec<_>>(),
+                );
+                for (slot, name) in DESCRIBE_FIELDS.iter().enumerate() {
+                    md += &md_table_row(
+                        name,
+                        &entry
+                            .budget_sweep
+                            .iter()
+                            .map(|(_, replies)| field_cell(&replies[index], slot))
+                            .collect::<Vec<_>>(),
+                    );
+                }
+            }
+        }
+    }
+    md
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "metadata-only dry run of the SW-F397 AT2 Gemma 4 describer comparison; set SCENEWORKS_QWEN38_DESCRIBER_TIER (HF_HUB_CACHE optional)"]
+async fn gemma4_describer_comparison_plan() {
+    let tier = requested_tier();
+    let images: Vec<Value> = compare_images()
+        .iter()
+        .map(|image| {
+            let decoded = crate::image_decode::decode_image_any(&image.absolute)
+                .unwrap_or_else(|error| panic!("{} decodes: {error}", image.path));
+            json!({
+                "id": image.id,
+                "path": image.path,
+                "width": decoded.width(),
+                "height": decoded.height(),
+            })
+        })
+        .collect();
+    let hub = std::env::var_os("HF_HUB_CACHE").map(PathBuf::from);
+    let temp = tempfile::tempdir().expect("plan tempdir creates");
+    let settings = Settings::for_test(temp.path().join("data"));
+    let models: Vec<Value> = gemma4_compare_entries(&tier)
+        .iter()
+        .map(|entry| {
+            let mut snapshot = gemma4_compare_snapshot(entry, &tier);
+            if hub.is_some() {
+                let installed = gemma4_entry_weights_dir(&settings, entry, &tier);
+                let draft = crate::block_draft::installed_block_draft(
+                    &settings.data_dir,
+                    entry.describer.model_id,
+                    Some(&tier),
+                );
+                snapshot["installed"] = json!({
+                    "weightsDir": installed.as_ref().ok(),
+                    "missing": installed.as_ref().err(),
+                    "blockDraft": draft_evidence(draft.as_ref()),
+                });
+            }
+            snapshot
+        })
+        .collect();
+    let plan = json!({
+        "schemaVersion": 1,
+        "suite": "gemma4",
+        "tier": tier,
+        "platform": std::env::consts::OS,
+        "hfHubCache": hub,
+        "budgetSubset": {
+            "imageCount": GEMMA4_BUDGET_SUBSET_IMAGES,
+            "budgets": GEMMA4_BUDGET_SUBSET_TOKENS,
+        },
+        "images": images,
+        "models": models,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&plan).expect("the plan serializes")
+    );
+    if let Some(output_dir) = std::env::var_os("MODEL_PROOF_OUTPUT_DIR") {
+        let path = PathBuf::from(output_dir).join("comparison-plan.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&plan).expect("the plan serializes"),
+        )
+        .expect("write the comparison plan");
+    }
+    eprintln!(
+        "GEMMA4_COMPARISON_PLAN_COMPLETED tier={tier} images={} models={}",
+        images.len(),
+        models.len()
+    );
+}
+
+async fn run_gemma4_describer_comparison(backend: &str) {
+    sceneworks_core::observability::init_logging();
+    let tier = requested_tier();
+    let images: Vec<(CompareImage, image::DynamicImage)> = compare_images()
+        .into_iter()
+        .map(|image| {
+            let decoded = crate::image_decode::decode_image_any(&image.absolute)
+                .unwrap_or_else(|error| panic!("{} decodes: {error}", image.path));
+            (image, decoded)
+        })
+        .collect();
+    let hf_hub_cache = PathBuf::from(
+        std::env::var("HF_HUB_CACHE").expect("set $HF_HUB_CACHE to the real-weights hub"),
+    );
+    assert!(
+        hf_hub_cache.is_dir(),
+        "HF_HUB_CACHE is not a directory: {}",
+        hf_hub_cache.display()
+    );
+    let temp = tempfile::tempdir().expect("comparison tempdir creates");
+    let settings = Settings::for_test(temp.path().join("data"));
+    let entries = gemma4_compare_entries(&tier);
+    let mut runs = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        runs.push(describe_gemma4_entry(entry, &tier, &settings, &images).await);
+        crate::refine_model_cache::evict_resident_refiner()
+            .await
+            .expect("the describer evicts");
+        #[cfg(target_os = "macos")]
+        crate::inference_runtime::mlx::clear_cache();
+    }
+    let (at2, verdict) = gemma4_comparison_verdict(&runs);
+    let models_map: serde_json::Map<String, Value> = runs
+        .iter()
+        .map(|entry| (entry.key.to_owned(), entry.summary()))
+        .collect();
+    let image_rows: Vec<Value> = images
+        .iter()
+        .enumerate()
+        .map(|(index, (image, decoded))| {
+            let mut row = serde_json::Map::new();
+            row.insert("id".to_owned(), json!(image.id));
+            row.insert("path".to_owned(), json!(image.path));
+            row.insert("source".to_owned(), json!(image.source));
+            row.insert("width".to_owned(), json!(decoded.width()));
+            row.insert("height".to_owned(), json!(decoded.height()));
+            for entry in &runs {
+                row.insert(entry.key.to_owned(), entry.run.replies[index].evidence());
+            }
+            Value::Object(row)
+        })
+        .collect();
+    let budget_subset_map: serde_json::Map<String, Value> = runs
+        .iter()
+        .filter(|entry| !entry.budget_sweep.is_empty())
+        .map(|entry| {
+            let per_budget: serde_json::Map<String, Value> = entry
+                .budget_sweep
+                .iter()
+                .map(|(budget, replies)| {
+                    let rows: Vec<Value> = replies
+                        .iter()
+                        .enumerate()
+                        .map(|(index, reply)| {
+                            json!({
+                                "id": images[index].0.id,
+                                "path": images[index].0.path,
+                                "reply": reply.evidence(),
+                            })
+                        })
+                        .collect();
+                    (budget.to_string(), json!(rows))
+                })
+                .collect();
+            (entry.key.to_owned(), Value::Object(per_budget))
+        })
+        .collect();
+    let test_fqn = std::thread::current()
+        .name()
+        .unwrap_or("gemma4_describer_comparison")
+        .to_owned();
+    let evidence = json!({
+        "schemaVersion": 1,
+        "suite": "gemma4",
+        "test_fqn": test_fqn,
+        "backend": backend,
+        "tier": tier,
+        "request": {
+            "instruction": "the describer's default (DescribePrompt::for_instruction(model, None))",
+            "reviewMode": "fast",
+            "exclusions": [],
+            "gemma4SoftTokenBudget": GEMMA4_DEFAULT_BUDGET_TOKENS,
+            "gemma4BudgetSubsetImages": GEMMA4_BUDGET_SUBSET_IMAGES,
+            "gemma4BudgetSubsetTokens": GEMMA4_BUDGET_SUBSET_TOKENS,
+            "speculative": "auto, checked linearly, with the installed draft auto prefers",
+            "batching": "one image per request",
+        },
+        "verdict": verdict,
+        "models": models_map,
+        "images": image_rows,
+        "budgetSubset": budget_subset_map,
+    });
+    eprintln!("COMPARE_GEMMA4_VERDICT {verdict}");
+    if let Some(output_dir) = std::env::var_os("MODEL_PROOF_OUTPUT_DIR") {
+        let output_dir = PathBuf::from(output_dir);
+        assert!(output_dir.is_absolute() && output_dir.is_dir());
+        let write = |name: &str, bytes: &[u8]| {
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(output_dir.join(name))
+                .and_then(|mut file| file.write_all(bytes))
+                .unwrap_or_else(|error| panic!("write {name}: {error}"));
+        };
+        write(
+            "comparison.json",
+            &serde_json::to_vec_pretty(&evidence).expect("the evidence serializes"),
+        );
+        let originals: Vec<CompareImage> = images.into_iter().map(|(image, _)| image).collect();
+        write(
+            "comparison.md",
+            gemma4_comparison_markdown(backend, &tier, &originals, &runs, &verdict).as_bytes(),
+        );
+    }
+    if cfg!(not(target_os = "macos")) {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+    assert!(
+        at2,
+        "SW-F397 AT2 acceptance not met (evidence written): {verdict}"
+    );
+    eprintln!("MODEL_INFERENCE_BODY_COMPLETED {test_fqn}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real-weight Gemma 4 describer comparison (SW-F397 AT2); needs pinned Candle tiers under HF_HUB_CACHE and a CUDA device"]
+async fn gemma4_describer_comparison_on_cuda() {
+    run_gemma4_describer_comparison("candle-cuda").await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real-weight Gemma 4 describer comparison (SW-F397 AT2); needs pinned MLX tiers under HF_HUB_CACHE"]
+async fn gemma4_describer_comparison_on_mlx() {
+    run_gemma4_describer_comparison("mlx").await;
+}
+
+#[test]
+fn gemma4_comparison_plan_covers_all_models_and_budgets_per_tier() {
+    use gen_core::core_llm::gemma4::ImageSoftTokenBudget;
+    let subset: Vec<ImageSoftTokenBudget> = GEMMA4_BUDGET_SUBSET_TOKENS
+        .into_iter()
+        .map(|tokens| ImageSoftTokenBudget::try_from(tokens).expect("valid Gemma 4 budget"))
+        .collect();
+    assert_eq!(subset.as_slice(), ImageSoftTokenBudget::SUPPORTED);
+
+    for tier in ["q4", "q8", "bf16"] {
+        let entries = gemma4_compare_entries(tier);
+        let keys: Vec<&str> = entries.iter().map(|entry| entry.key).collect();
+        if tier == "bf16" {
+            assert_eq!(
+                keys,
+                [
+                    "gemma4_31b",
+                    "gemma4_26b_a4b",
+                    "google_gemma4_31b",
+                    "qwen4",
+                    "qwen38",
+                ]
+            );
+        } else {
+            assert_eq!(keys, ["gemma4_31b", "gemma4_26b_a4b", "qwen4", "qwen38"]);
+        }
+        for entry in &entries {
+            let snapshot = gemma4_compare_snapshot(entry, tier);
+            assert!(
+                snapshot["files"].as_array().is_some_and(|f| !f.is_empty()),
+                "{tier} {}",
+                entry.key
+            );
+            let drafts = snapshot["blockDrafts"]
+                .as_array()
+                .expect("blockDrafts array");
+            match entry.key {
+                "gemma4_31b" | "google_gemma4_31b" => {
+                    assert_eq!(drafts.len(), 1);
+                    assert_eq!(drafts[0]["repo"], "google/gemma-4-31B-it-assistant");
+                }
+                "gemma4_26b_a4b" => assert!(drafts.is_empty(), "26B-A4B ships no draft"),
+                _ => assert!(!drafts.is_empty()),
+            }
+            if entry.key == "google_gemma4_31b" {
+                assert_eq!(snapshot["repo"], GOOGLE_GEMMA4_31B_REPO);
+                assert_eq!(snapshot["revision"], GOOGLE_GEMMA4_31B_REVISION);
+            }
+            assert_eq!(
+                entry.run_budget_subset,
+                matches!(entry.key, "gemma4_31b" | "gemma4_26b_a4b")
+            );
+        }
+    }
+}
+
+#[test]
+fn gemma4_comparison_verdict_and_markdown_render_five_models_and_budget_subset() {
+    let reply = |valid: bool, tok_s: Option<f64>, acc: Option<f64>, text: &str| CompareReply {
+        raw: Some(text.to_owned()),
+        error: (!valid).then(|| "invalid JSON: expected value".to_owned()),
+        fields: valid
+            .then(|| std::array::from_fn(|slot| format!("{text} {}", DESCRIBE_FIELDS[slot]))),
+        decode: json!({
+            "proposer": "draft_model",
+            "generatedTokens": 120,
+            "decodeSeconds": tok_s.map(|speed| 120.0 / speed),
+            "decodeTokensPerSecond": tok_s,
+            "acceptedTokensPerPass": acc,
+        }),
+        wall_seconds: 1.5,
+    };
+    let make_run = |key: &'static str,
+                    label: &'static str,
+                    is_gemma4: bool,
+                    replies: Vec<CompareReply>,
+                    budget_sweep: Vec<(u32, Vec<CompareReply>)>| {
+        Gemma4ModelRun {
+            key,
+            label,
+            is_gemma4,
+            run: CompareRun {
+                snapshot: json!({ "model": label, "repo": format!("org/{key}"), "revision": "rev1" }),
+                weights_dir: PathBuf::from(format!("/hub/{key}")),
+                draft: json!({ "repo": "google/gemma-4-31B-it-assistant" }),
+                decisions: Vec::new(),
+                gpu_memory: json!({ "baselineMib": 1000, "peakMib": 64000, "peakDeltaMib": 63000 }),
+                warmup_seconds: 2.0,
+                replies,
+            },
+            process_memory: Value::Null,
+            budget_sweep,
+        }
+    };
+    let sweep_for = |prefix: &str| {
+        GEMMA4_BUDGET_SUBSET_TOKENS
+            .into_iter()
+            .map(|budget| {
+                (
+                    budget,
+                    vec![
+                        reply(
+                            true,
+                            Some(30.0),
+                            Some(2.4),
+                            &format!("{prefix}-b{budget}-1"),
+                        ),
+                        reply(
+                            true,
+                            Some(32.0),
+                            Some(2.6),
+                            &format!("{prefix}-b{budget}-2"),
+                        ),
+                    ],
+                )
+            })
+            .collect()
+    };
+    let runs = vec![
+        make_run(
+            "gemma4_31b",
+            "Gemma 4 31B (huihui)",
+            true,
+            vec![
+                reply(true, Some(28.0), Some(2.5), "g31-one"),
+                reply(true, Some(32.0), Some(2.7), "g31-two"),
+            ],
+            sweep_for("g31"),
+        ),
+        make_run(
+            "gemma4_26b_a4b",
+            "Gemma 4 26B-A4B (huihui)",
+            true,
+            vec![
+                reply(true, Some(65.0), None, "g26-one"),
+                reply(true, Some(75.0), None, "g26-two"),
+            ],
+            sweep_for("g26"),
+        ),
+        make_run(
+            "google_gemma4_31b",
+            "Gemma 4 31B (Google)",
+            true,
+            vec![
+                reply(true, Some(29.0), Some(2.8), "goog-one"),
+                reply(true, Some(31.0), Some(3.0), "goog-two"),
+            ],
+            Vec::new(),
+        ),
+        make_run(
+            "qwen4",
+            "Qwen4-35B-A3B",
+            false,
+            vec![
+                reply(true, Some(90.0), Some(3.2), "q4-one"),
+                reply(false, Some(88.0), Some(3.0), "{bad"),
+            ],
+            Vec::new(),
+        ),
+        make_run(
+            "qwen38",
+            "Qwen3.8-27B",
+            false,
+            vec![
+                reply(true, Some(40.0), Some(1.9), "q38-one"),
+                reply(true, Some(42.0), Some(2.1), "q38-two"),
+            ],
+            Vec::new(),
+        ),
+    ];
+
+    let (pass, verdict) = gemma4_comparison_verdict(&runs);
+    assert!(pass, "{verdict}");
+    assert_eq!(verdict["at2"]["result"], "pass");
+    assert_eq!(verdict["at2"]["qwen4"], 0.5);
+    assert_eq!(verdict["at2"]["models"]["gemma4_31b"]["result"], "pass");
+    assert_eq!(verdict["at2"]["models"]["gemma4_26b_a4b"]["result"], "pass");
+    assert_eq!(
+        verdict["at2"]["models"]["google_gemma4_31b"]["result"],
+        "pass"
+    );
+    assert_eq!(runs[0].summary()["meanAcceptedTokensPerPass"], 2.6);
+
+    let images: Vec<CompareImage> = ["img-a", "img-b"]
+        .into_iter()
+        .map(|id| CompareImage {
+            id: id.to_owned(),
+            path: format!("{id}.png"),
+            source: "fixture".to_owned(),
+            absolute: PathBuf::from(format!("/{id}.png")),
+        })
+        .collect();
+    let md = gemma4_comparison_markdown("candle-cuda", "bf16", &images, &runs, &verdict);
+    assert!(md.contains("| | Gemma 4 31B (huihui) | Gemma 4 26B-A4B (huihui) | Gemma 4 31B (Google) | Qwen4-35B-A3B | Qwen3.8-27B |"), "{md}");
+    assert!(
+        md.contains("| Mean accepted tokens/pass | 2.60 | n/a | 2.90 | 3.10 | 2.00 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("## 5-Image Soft-Token Budget Comparison (D2: 70 / 140 / 280 / 560 / 1120)"),
+        "{md}"
+    );
+    assert!(
+        md.contains("### Gemma 4 31B (huihui) — budget sweep"),
+        "{md}"
+    );
+    assert!(
+        md.contains("### Gemma 4 26B-A4B (huihui) — budget sweep"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| | 70 tokens | 140 tokens | 280 tokens | 560 tokens | 1120 tokens |"),
+        "{md}"
+    );
+    assert!(md.contains("g31-b70-1 description"), "{md}");
+    assert!(md.contains("g26-b1120-2 description"), "{md}");
+
+    // AT2 fails if ANY Gemma 4 model drops below Qwen4's valid-JSON share.
+    let failing = vec![
+        make_run(
+            "gemma4_31b",
+            "Gemma 4 31B (huihui)",
+            true,
+            vec![
+                reply(true, Some(30.0), Some(2.5), "ok"),
+                reply(false, None, None, "{broken"),
+            ],
+            Vec::new(),
+        ),
+        make_run(
+            "gemma4_26b_a4b",
+            "Gemma 4 26B-A4B (huihui)",
+            true,
+            vec![
+                reply(true, Some(70.0), None, "ok"),
+                reply(true, Some(70.0), None, "ok"),
+            ],
+            Vec::new(),
+        ),
+        make_run(
+            "qwen4",
+            "Qwen4-35B-A3B",
+            false,
+            vec![
+                reply(true, Some(90.0), Some(3.1), "ok"),
+                reply(true, Some(90.0), Some(3.1), "ok"),
+            ],
+            Vec::new(),
+        ),
+    ];
+    let (pass, fail_verdict) = gemma4_comparison_verdict(&failing);
+    assert!(!pass, "{fail_verdict}");
+    assert_eq!(fail_verdict["at2"]["result"], "fail");
+    assert_eq!(
+        fail_verdict["at2"]["models"]["gemma4_31b"]["result"],
+        "fail"
+    );
+    assert_eq!(
+        fail_verdict["at2"]["models"]["gemma4_26b_a4b"]["result"],
+        "pass"
+    );
 }

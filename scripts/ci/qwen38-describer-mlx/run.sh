@@ -36,7 +36,13 @@
 # (40 / 60 / 90 GiB); as for the describer, the run needs cap + 10 GiB free before it starts. QWEN38_DRY_RUN=true (compare only) lists both snapshots on Hugging
 # Face and runs the metadata-only plan test, then stops: nothing is downloaded and no model loads.
 #
-# Inputs (env): QWEN38_JOB = describer | expander | compare, QWEN38_DRY_RUN = true | false, QWEN38_FRESH_HUB = true | false (default false),
+# QWEN38_JOB = compare_gemma4 (SW-F397 AT2) describes the same 20 images with Gemma 4 31B (huihui),
+# Gemma 4 26B-A4B (huihui), Google's original 31B (at bf16 only), Qwen4-35B-A3B and Qwen3.8-27B at
+# the selected MLX tier plus a 5-image soft-token budget subset ([70, 140, 280, 560, 1120]) on both
+# huihui Gemma 4 models (`qwen38_describer_gpu_smoke::gemma4_describer_comparison_on_mlx`).
+# Provisions via `describer_compare_provision.py --suite gemma4`.
+#
+# Inputs (env): QWEN38_JOB = describer | expander | compare | compare_gemma4, QWEN38_DRY_RUN = true | false, QWEN38_FRESH_HUB = true | false (default false),
 # QWEN38_EXPANDER_MODEL = minimax | abliterated (default minimax),
 # QWEN38_TIER = q4 | q8 | bf16,
 # QWEN38_IMAGE_SIDE = default | 1536, QWEN38_EVIDENCE_DIR, QWEN38_MAC_RUNNER = cv-validation | nax-macos-2.
@@ -47,10 +53,10 @@ job="${QWEN38_JOB:-describer}"
 tier="${QWEN38_TIER:?}"
 side="${QWEN38_IMAGE_SIDE:-1536}"
 case "$job" in
-  describer|compare) ;;
+  describer|compare|compare_gemma4) ;;
   expander)
     [[ "$tier" == q4 || "$tier" == q8 ]] || { echo "::error::the prompt expander has no published $tier tier; use q4 or q8"; exit 1; } ;;
-  *) echo "::error::QWEN38_JOB must be describer, expander or compare, got $job"; exit 1 ;;
+  *) echo "::error::QWEN38_JOB must be describer, expander, compare or compare_gemma4, got $job"; exit 1 ;;
 esac
 expander_model="${QWEN38_EXPANDER_MODEL:-minimax}"
 case "$expander_model" in
@@ -67,10 +73,10 @@ esac
 dry_run="${QWEN38_DRY_RUN:-false}"
 case "$dry_run" in
   false) ;;
-  true) [[ "$job" == compare ]] || { echo "::error::QWEN38_DRY_RUN applies only to the compare job"; exit 1; } ;;
+  true) [[ "$job" == compare || "$job" == compare_gemma4 ]] || { echo "::error::QWEN38_DRY_RUN applies only to the compare job"; exit 1; } ;;
   *) echo "::error::QWEN38_DRY_RUN must be true or false, got $dry_run"; exit 1 ;;
 esac
-[[ "$job" != compare || "$block_draft" == record ]] \
+[[ ( "$job" != compare && "$job" != compare_gemma4 ) || "$block_draft" == record ]] \
   || { echo "::error::the compare job runs each describer's own auto choice; leave QWEN38_BLOCK_DRAFT=record"; exit 1; }
 fresh_hub="${QWEN38_FRESH_HUB:-false}"
 case "$fresh_hub" in
@@ -87,8 +93,8 @@ guard_dir="$(cd "$here/../iris-mlx-real-weights" && pwd)"
 
 mem_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 {
-  if [[ "$job" == compare ]]; then
-    echo "runner=${RUNNER_NAME:-unknown} source_sha=$(git rev-parse HEAD) job=compare tier=$tier dry_run=$dry_run"
+  if [[ "$job" == compare || "$job" == compare_gemma4 ]]; then
+    echo "runner=${RUNNER_NAME:-unknown} source_sha=$(git rev-parse HEAD) job=$job tier=$tier dry_run=$dry_run"
   elif [[ "$job" == expander ]]; then
     echo "runner=${RUNNER_NAME:-unknown} source_sha=$(git rev-parse HEAD) job=expander expander_model=$expander_model tier=$tier block_draft=$block_draft"
   else
@@ -120,7 +126,7 @@ esac
 # Qwen3.8's floors (27 / 40 / 66 GB = ceil(peak / 0.9)) put its peaks near 24 / 36 / 59 GiB. So:
 # q4 24 + 16 = 40, q8 37.6 + ~22 = 60, bf16 69.9 + ~20 = 90, and the same cap + 10 GiB free gate as
 # the describer job (bf16 needs 100 GiB free, as the describer's bf16 does).
-if [[ "$job" == compare ]]; then
+if [[ "$job" == compare || "$job" == compare_gemma4 ]]; then
   case "$tier" in q4) cap_gib=40 ;; q8) cap_gib=60 ;; bf16) cap_gib=90 ;; esac
 fi
 
@@ -139,13 +145,15 @@ mkdir -p "$hub"
 python3.12 -m venv "$RUNNER_TEMP/qwen38-hf-venv"
 "$RUNNER_TEMP/qwen38-hf-venv/bin/python" -m pip install --disable-pip-version-check --no-input "huggingface_hub==0.36.0" >/dev/null
 free_gb=$(( $(df -k "$hub" | awk 'NR==2 {print $4}') / 1048576 ))
-if [[ "$job" == compare ]]; then
+if [[ "$job" == compare || "$job" == compare_gemma4 ]]; then
 python3.12 -I -B scripts/ci/describer_compare_provision_test.py
+suite=qwen4
+[[ "$job" == compare_gemma4 ]] && suite=gemma4
 dry_flag=()
 [[ "$dry_run" == true ]] && dry_flag=(--dry-run)
 HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_PROGRESS_BARS=1 \
   "$RUNNER_TEMP/qwen38-hf-venv/bin/python" -I -B scripts/ci/describer_compare_provision.py \
-  --tier "$tier" --platform macos --hub "$hub" ${dry_flag[@]+"${dry_flag[@]}"} | tee "$out/provision.txt"
+  --suite "$suite" --tier "$tier" --platform macos --hub "$hub" ${dry_flag[@]+"${dry_flag[@]}"} | tee "$out/provision.txt"
 elif [[ "$job" == expander ]]; then
 # The expander: the catalog's macOS row for the tier (its whole `q4-full/` or `q8-full/` folder; for
 # the abliterated model the describer's row and the files it names) and the `prompt` co-requisite
@@ -289,14 +297,16 @@ test -x "$bin"
 # ---- the dry run (compare only): metadata, no model --------------------------------------------
 mkdir -p "$out/result"
 if [[ "$dry_run" == true ]]; then
-  # Metadata only: resolve and decode the 20 images, print both pinned snapshots and what is
+  # Metadata only: resolve and decode the 20 images, print the pinned snapshots and what is
   # installed. No model loads, so it runs outside the memory guard and the Metal lease.
+  plan_test=qwen38_describer_gpu_smoke::describer_comparison_plan
+  [[ "$job" == compare_gemma4 ]] && plan_test=qwen38_describer_gpu_smoke::gemma4_describer_comparison_plan
   env HF_HUB_CACHE="$hub" HF_HUB_OFFLINE=1 TMPDIR="$RUNNER_TEMP" MODEL_PROOF_OUTPUT_DIR="$out/result" \
     SCENEWORKS_QWEN38_DESCRIBER_TIER="$tier" \
-    "$bin" qwen38_describer_gpu_smoke::describer_comparison_plan --ignored --exact --nocapture --test-threads=1 \
+    "$bin" "$plan_test" --ignored --exact --nocapture --test-threads=1 \
     | tee "$out/comparison-plan.log"
   grep -q "test result: ok. 1 passed" "$out/comparison-plan.log"
-  echo "## Describer comparison dry run, MLX $tier: no model loaded" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "## Describer comparison ($job) dry run, MLX $tier: no model loaded" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0
 fi
 
@@ -308,7 +318,13 @@ if [[ -z "$free_pct" || "$free_gib" -lt $((cap_gib + 10)) ]]; then
   exit 1
 fi
 wall_limit=2400
-if [[ "$job" == compare ]]; then
+if [[ "$job" == compare_gemma4 ]]; then
+  test_name=qwen38_describer_gpu_smoke::gemma4_describer_comparison_on_mlx
+  log="$out/comparison.log"
+  summary="## Gemma 4 (31B, 26B-A4B) vs Qwen4 & Qwen3.8 describer comparison, MLX $tier (${RUNNER_NAME:-unknown})"
+  # Up to 5 models x 20 images + 5-image soft-token budget subset.
+  wall_limit=21600
+elif [[ "$job" == compare ]]; then
   test_name=qwen38_describer_gpu_smoke::describer_comparison_on_mlx
   log="$out/comparison.log"
   summary="## Qwen4-35B-A3B vs Qwen3.8-27B describer comparison, MLX $tier (${RUNNER_NAME:-unknown})"
