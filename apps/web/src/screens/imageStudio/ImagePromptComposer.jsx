@@ -344,6 +344,7 @@ export function ImagePromptComposer({
                     {loadingDatasets || datasetBatchState.loading ? "Loading dataset images…"
                       : `${batchTotal} images · one edit at a time, using the same prompt.`}
                   </p>
+                  <p className="batch-hint">Largest supported size within 10% of each input’s aspect ratio; closest ratio if none match.</p>
                   {!loadingDatasets && !datasets.some((dataset) => !dataset.modality || dataset.modality === "image") ? (
                     <p className="batch-hint">Create an image dataset in Datasets to get started.</p>
                   ) : null}

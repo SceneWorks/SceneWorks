@@ -1,4 +1,4 @@
-import { iterateBatch, parsePromptResolution } from "../../promptBatch.js";
+import { iterateBatch, parsePromptResolution, largestResolutionForRatio } from "../../promptBatch.js";
 import { BATCH_SUBMISSION_CONCURRENCY, batchItemStatus, recordBatchEnqueueFailure, settlePromptBatchRun, summarizeBatchRun } from "../../batchOps.js";
 import { createJobSubmissionGroup } from "../../createJob.js";
 import { serializeCaption, validateCaption } from "../../ideogramCaption.js";
@@ -172,17 +172,23 @@ export function createImageBatchRuntime(setBatchRun) {
         if (nextChunk.done) break;
         const chunk = nextChunk.value;
         nextChunk = chunkIterator.next();
-        const [{ prompt: cleanPrompt, resolution, item }] = chunk;
+        const [{ prompt: cleanPrompt, resolution: promptResolution, item }] = chunk;
+        let resolution = promptResolution;
         const entry = { n: chunk.length };
         prepared.push(entry);
         try {
           let editSourceAssetId;
           if (datasetBatch) {
-            editSourceAssetId = await importDatasetBatchImage({
+            const source = await importDatasetBatchImage({
               projectId: owner.projectId, datasetId: datasetBatch.datasetId, item,
               token, signal: owner.controller.signal,
             });
             if (stopped()) return [];
+            editSourceAssetId = source.id;
+            // Import measures the saved file, including dataset crops, instead of trusting
+            // the original Library asset or stale dataset metadata.
+            resolution = largestResolutionForRatio(Number(source.file?.width), Number(source.file?.height), resolutionOptions);
+            if (!resolution) throw new Error("Could not choose an output size from the dataset image's dimensions and the model's supported resolutions.");
           }
           if (structuredPromptModel) {
             // Structured-caption models need a JSON caption before validation (sc-9980).

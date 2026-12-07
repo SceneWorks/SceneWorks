@@ -22,6 +22,7 @@ export function imageSettingsTabFromSnapshot(saved) {
 const filled = (value) => value !== "" && value != null;
 
 export function imageSettingsTabSummaries({
+  datasetBatchMode = false,
   selectedModel,
   width,
   height,
@@ -54,7 +55,7 @@ export function imageSettingsTabSummaries({
     : null;
   const model = [
     selectedModel?.name ?? selectedModel?.id,
-    ratio?.id,
+    datasetBatchMode ? "Auto per image" : ratio?.id,
     count ? `×${count}` : null,
     showTierPicker && quantTier ? quantTier : null,
   ].filter(Boolean).join(" · ");

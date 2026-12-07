@@ -6,6 +6,7 @@ import { ImageStudio } from "./ImageStudio.jsx";
 import { importDatasetBatchImage } from "./imageStudio/datasetBatch.js";
 import { apiFetch, ApiError } from "../api.js";
 import { emptyCaption, serializeCaption } from "../ideogramCaption.js";
+import { openSettingsTab } from "./imageStudio/studioTestUtils.js";
 
 vi.mock("../api.js", async (original) => ({ ...await original(), apiFetch: vi.fn(async () => ({})) }));
 vi.mock("../portableValidation.js", async (original) => ({
@@ -17,7 +18,7 @@ vi.mock("../portableValidation.js", async (original) => ({
 vi.mock("./imageStudio/datasetBatch.js", () => ({ importDatasetBatchImage: vi.fn() }));
 
 const prompt = "[16:9] Change {{red|blue}} to gold\nKeep the subject";
-const items = [{ id: "one", path: "one.png" }, { id: "two", path: "two.png" }];
+const items = [{ id: "one", path: "one.png", width: 1000, height: 1000 }, { id: "two", path: "two.png", width: 1000, height: 1000 }];
 const model = {
   id: "edit-model", name: "Edit model", type: "image", capabilities: ["text_to_image", "edit_image"],
   defaults: { resolution: "1024x1024" }, limits: { resolutions: ["1024x1024"] }, ui: {}, loraCompatibility: {},
@@ -31,7 +32,7 @@ beforeEach(() => {
     sourceAssetId: "old-source", referenceAssetIds: ["old-source"], editSecondAssetId: "old-second",
     count: 3, batchPromptsText: "{{unfilled}}", batchTagsText: "edited",
   }));
-  vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => `source-${item.id}`);
+  vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => ({ id: `source-${item.id}`, file: { width: 1000, height: 1000 } }));
   vi.mocked(apiFetch).mockReset().mockResolvedValue({});
   ({ root, container } = mountRoot());
 });
@@ -95,6 +96,54 @@ it("blocks Generate while loading and ignores the late response of an earlier da
   expect(generate().textContent).toContain("Generate · 0");
   expect(generate().disabled).toBe(true);
   expect(value.createImageJob).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("automatically sizes portrait and landscape edits from their saved files (structured: %s)", async (structuredPrompt) => {
+  const caption = { ...emptyCaption(), high_level_description: "Make it gold" };
+  const supported = ["1024x1024", "1536x1024", "1664x1152", "1024x1536", "1152x1664", "2048x1024"];
+  vi.mocked(importDatasetBatchImage).mockImplementation(async ({ item }) => ({ id: `source-${item.id}`,
+    file: item.id === "one" ? { width: 300, height: 200 } : { width: 200, height: 300 },
+  }));
+  const value = context({ imageModels: [{ ...model, structuredPrompt, limits: { resolutions: supported } }],
+    magicPrompt: vi.fn(async () => serializeCaption(caption)),
+  });
+  await render(value);
+  expect(container.textContent).toContain("Auto per image");
+  expect(container.textContent).toContain("Largest supported size within 10%");
+  await openSettingsTab("Sampling", container);
+  expect([...container.querySelectorAll("label")].some((node) => node.textContent.startsWith("Width override"))).toBe(false);
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+  await click(generate());
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1664, height: 1152 });
+  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ width: 1152, height: 1664 });
+  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
+});
+
+it("plans Iris post-processing for the per-image output sizes instead of the Studio size", async () => {
+  const saved = JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project"));
+  window.localStorage.setItem("sceneworks-studio-image-project", JSON.stringify({ ...saved,
+    upscaleEnabled: true, upscaleEngine: "iris", upscaleRestore: { scale: 2, inputSizing: "budgeted", colorFix: true },
+  }));
+  vi.mocked(apiFetch).mockImplementation(async (path) => path === "/api/v1/image-restoration/plan"
+    ? { items: [{ plan: { summary: "Ready" } }] } : {});
+  const editModel = { ...model, limits: { resolutions: ["1024x1024", "1664x1152", "1152x1664"] } };
+  await render(context({ imageModels: [editModel], models: [editModel,
+    { id: "iris_3b_restore", type: "upscaler", installState: "installed", capabilities: [] }],
+    macCapabilities: { features: { imageUpscaleIris: { supported: true } } },
+    loadTrainingDataset: vi.fn(async (id) => ({ id, items: [
+      { ...items[0], width: 300, height: 200 }, { ...items[1], width: 200, height: 300 },
+    ] })),
+  }));
+  await vi.waitFor(() => {
+    const calls = vi.mocked(apiFetch).mock.calls.filter(([path]) => path === "/api/v1/image-restoration/plan");
+    expect(JSON.parse(calls.at(-1)?.[2]?.body || "{}")).toMatchObject({
+      sizes: [{ width: 1664, height: 1152 }, { width: 1152, height: 1664 }], scale: 2,
+    });
+  });
 });
 
 it("surfaces dataset load errors and can retry", async () => {

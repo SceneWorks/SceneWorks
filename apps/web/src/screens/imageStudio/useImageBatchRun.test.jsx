@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.mocked(validatePortableBatch).mockReset();
   vi.mocked(validatePortableBatch).mockImplementation(async ({ requests }) => requests.map(() => ({ state: "valid" })));
   vi.mocked(submitJobRequest).mockReset();
-  vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => `source-${item.id}`);
+  vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => ({ id: `source-${item.id}`, file: { width: 1000, height: 1000 } }));
 });
 afterEach(() => unmountRoot(root, container));
 
@@ -156,6 +156,7 @@ function runtimeBatch(overrides = {}) {
 
 function datasetRuntime(overrides = {}) {
   return runtimeBatch({
+    resolutionOptions: ["1024x1024"],
     datasetBatch: {
       datasetId: "photos", prompt: "[16:9] Turn {{red|blue}} into gold\nKeep the subject",
       items: [{ id: "a", path: "a.png" }, { id: "b", path: "b.png" }],
@@ -224,6 +225,34 @@ it("records a missing dataset file and continues to the next image", async () =>
   runtime.observeJobs([{ id: "source-b", status: "completed" }]);
   await running;
   expect(state()).toMatchObject({ total: 2, completed: 1, failed: 1 });
+});
+
+it("uses each imported file's actual ratio, preferring the largest supported size within 10%", async () => {
+  vi.mocked(importDatasetBatchImage).mockImplementation(async ({ item }) => ({
+    id: `source-${item.id}`, file: item.id === "a" ? { width: 300, height: 200 } : { width: 200, height: 300 },
+  }));
+  const { runtime, plan } = datasetRuntime({
+    resolutionOptions: ["1024x1024", "1536x1024", "1664x1152", "1024x1536", "1152x1664", "2048x1024"],
+    buildBatchJobRequest: (prompt, { resolution, editSourceAssetId }) => ({ prompt, sourceAssetId: editSourceAssetId, count: 1, ...resolution }),
+  });
+  const running = runtime.runBatch(plan);
+  await vi.waitFor(() => expect(plan.createImageJob).toHaveBeenCalledTimes(1));
+  expect(plan.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1664, height: 1152 });
+  runtime.observeJobs([{ id: "source-a", status: "completed" }]);
+  await vi.waitFor(() => expect(plan.createImageJob).toHaveBeenCalledTimes(2));
+  expect(plan.createImageJob.mock.calls[1][0]).toMatchObject({ width: 1152, height: 1664 });
+  runtime.observeJobs([{ id: "source-b", status: "completed" }]);
+  await running;
+  expect(vi.mocked(validatePortableBatch).mock.calls.map(([call]) => [call.requests[0].width, call.requests[0].height]))
+    .toEqual([[1664, 1152], [1152, 1664]]);
+});
+
+it("reports unreadable input dimensions instead of silently using the Studio size", async () => {
+  vi.mocked(importDatasetBatchImage).mockResolvedValue({ id: "missing-size", file: {} });
+  const { runtime, plan, state } = datasetRuntime();
+  await runtime.runBatch(plan);
+  expect(plan.createImageJob).not.toHaveBeenCalled();
+  expect(state()).toMatchObject({ failed: 2, submitting: false, firstError: expect.stringContaining("dimensions") });
 });
 
 it.each(["krea_2", "flux_dev", "sdxl"])("validates 148 direct prompts in five calls for %s", async (model) => {

@@ -16,5 +16,5 @@ export async function importDatasetBatchImage({ projectId, datasetId, item, toke
   body.append("provenance", JSON.stringify({ datasetId, datasetItemId: item.id }));
   const asset = await assetsApi.list(projectId, token, { method: "POST", body, signal });
   if (!asset?.id) throw new Error("Could not import the dataset image.");
-  return asset.id;
+  return asset;
 }

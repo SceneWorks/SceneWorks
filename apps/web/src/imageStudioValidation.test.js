@@ -14,6 +14,9 @@ it("dataset edits require one prompt, loaded images and the normal edit dependen
     datasetId: "photos", total: 3, loading: false, error: "",
   };
   expect(summarize(imageDatasetBatchValidation(draft)).ready).toBe(true);
+  expect(summarize(imageDatasetBatchValidation({ ...draft,
+    generateDraft: { ...draft.generateDraft, dimensionAdvice: "A stale manual width override is invalid" },
+  })).ready).toBe(true);
   for (const patch of [
     { generateDraft: { ...draft.generateDraft, prompt: "  " } },
     { generateDraft: { ...draft.generateDraft, editLoraMissing: true } },
