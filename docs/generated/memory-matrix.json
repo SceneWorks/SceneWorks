@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:b360da555214a99df20dd4304790edc0f4f638c974d1e0fcdce45d4ef9806cc0",
+    "sceneWorksRevision": "source-tree:45f637ac238a7b6f17457fd1a27a9038c2764e72474cfa6746f8fc85e7db7d0a",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "404bcb4d5fd1c8384b8df3212ca0f4bd603c8b78e2ccaf0f580c96a7c4200bdc"
+        "sha256": "0d725e01dce1082ab52b9a39c2d4e3df26172d29ee03f565f30f1e1dde14c1bf"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "1d3eecc9f50bb0ca6175029f317adaf6aea3af0ab75a8b58a9e08f7214aa1851"
+        "sha256": "57ae3f357b9aa83d1abf200a67356eb8210b979ae8e72d2888a9f10f410b1ae0"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 224,
     "analyticOnlyCells": 107,
     "anchoredCells": 3917,
-    "staleAnchors": 189,
+    "staleAnchors": 188,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6070,7 +6070,7 @@
       "cells": 18
     },
     {
-      "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+      "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
       "modelId": "krea_2_raw",
       "backend": "mlx",
       "tier": "q4",
@@ -6082,8 +6082,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/krea-2-raw-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/krea-2-raw-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -103444,10 +103444,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103464,7 +103464,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -103515,10 +103515,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103535,7 +103535,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -103598,10 +103598,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103618,7 +103618,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -103656,10 +103656,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103676,7 +103676,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -103720,10 +103720,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103740,7 +103740,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105375,10 +105375,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105395,7 +105395,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105433,10 +105433,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105453,7 +105453,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105497,10 +105497,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105517,7 +105517,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105572,10 +105572,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105592,7 +105592,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105643,10 +105643,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105663,7 +105663,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105726,10 +105726,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105746,7 +105746,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105784,10 +105784,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105804,7 +105804,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105848,10 +105848,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105868,7 +105868,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105923,10 +105923,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105943,7 +105943,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -105994,10 +105994,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -106014,7 +106014,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -106077,10 +106077,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -106097,7 +106097,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -106135,10 +106135,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -106155,7 +106155,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -106199,10 +106199,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+        "id": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -106219,7 +106219,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e"
           }
         ]
       }
@@ -248161,13 +248161,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
-      "residentPeakBytes": 16231312320,
+      "residentAnchorId": "krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
+      "residentPeakBytes": 16439745772,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 2769826468,
+      "minimumBytes": 11622992068,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-ff84e613361f988ec9c8",
+      "minimumSource": "config/memory-anchors.json#krea_2_raw:mlx:q4:base:base:krea-2-raw-q4-mlx-shared-ladder-v1:imc-085938a652a85532e39e",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
