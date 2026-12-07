@@ -251,6 +251,7 @@ apps/rust-api/src/tests/training.rs sceneworks_worker::ltx_catalog_gemma_dir
 apps/rust-api/src/tests/training.rs sceneworks_worker::training_resume_stem
 apps/rust-api/src/training.rs sceneworks_worker::flux3_receipted_snapshot
 apps/rust-api/src/training.rs sceneworks_worker::flux3_runtime_bundle_check
+apps/rust-api/src/training.rs sceneworks_worker::flux3_training_derived_tier_dir
 apps/rust-api/src/training.rs sceneworks_worker::huggingface_pinned_tier_snapshot_dir
 apps/rust-api/src/training.rs sceneworks_worker::installed_aux_training_model_dir
 apps/rust-api/src/training.rs sceneworks_worker::admission::training::admit_iris_training_api

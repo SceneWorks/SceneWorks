@@ -412,62 +412,34 @@ pub fn select_training_composition(
 }
 
 /// Engage the engine's equivalent memory optimizations on `config` when training admission
-/// selects [`TrainingCompositionSelection::Optimized`] (`SW-7422` / `MMA-6`, `E6`).
+/// selects [`TrainingCompositionSelection::Optimized`] (`SW-7422` / `MMA-6`, `SW-7435` / `OPT-8`,
+/// `E6`).
 ///
 /// Returns `true` when any field on `config` was updated:
 /// - Non-Iris LoRA, full fine-tune, and ControlNet: enables `gradient_checkpointing`,
 ///   `cache_latents`, and `cache_text_embeddings`.
-/// - Iris Depth / Restoration (`iris_3b_depth`, `iris_3b_restore`): enables
-///   `gradient_checkpointing` on lanes that implement it (`iris_gradient_checkpointing_lanes`).
 /// - Iris Generation (`iris_3b`): never sets `gradient_checkpointing` (the trainer refuses the
-///   shared toggle); for full runs, sets `model_options["iris"]["activation_checkpointing"] =
-///   "full"` when currently unset, `"none"`, or `"selective_layer"`, and clears any stale
-///   `ac_selective_every` key.
+///   shared toggle); enforces `text_conditioning = "cached"`, `repa_conditioning = "cached"` (when
+///   REPA is enabled), full `activation_checkpointing` (full fine-tune), and `optimizer_offload =
+///   "cpu"` on Candle/CUDA discrete VRAM only (full fine-tune; NEVER on MLX).
+/// - Iris Depth / Restoration (`iris_3b_depth`, `iris_3b_restore`): enables
+///   `gradient_checkpointing` on lanes that implement it, and for full fine-tune on Candle/CUDA
+///   discrete VRAM only enforces `optimizer_offload = "cpu"` in that objective's options bag.
+///
+/// **E11 invariant**: never enables output-changing OPT-9 options (`qlora_quantized_base` or
+/// `optimizer_precision = Int8`); those are strictly explicit user opt-ins.
 pub fn apply_optimized_training_composition(
     config: &mut gen_core::TrainingConfig,
     plan: &sceneworks_core::training::TrainingPlan,
     lane: &str,
 ) -> bool {
-    use sceneworks_core::training::iris::{
-        iris_gradient_checkpointing_lanes, is_iris_training_kernel, IrisObjective,
-    };
+    use sceneworks_core::training::iris::{is_iris_training_kernel, IrisObjective};
 
     if is_iris_training_kernel(&plan.target.kernel) {
         let Some(objective) = IrisObjective::from_base_model(&plan.target.base_model) else {
             return false;
         };
-        match objective {
-            IrisObjective::Generation => {
-                if !config.full_finetune {
-                    return false;
-                }
-                let iris = config
-                    .model_options
-                    .entry("iris".to_owned())
-                    .or_insert_with(|| serde_json::json!({}));
-                let Some(iris_obj) = iris.as_object_mut() else {
-                    return false;
-                };
-                let current = iris_obj
-                    .get("activation_checkpointing")
-                    .and_then(Value::as_str);
-                if matches!(current, None | Some("none" | "selective_layer")) {
-                    iris_obj.insert("activation_checkpointing".to_owned(), Value::from("full"));
-                    iris_obj.remove("ac_selective_every");
-                    return true;
-                }
-                false
-            }
-            IrisObjective::Depth | IrisObjective::Restoration => {
-                if iris_gradient_checkpointing_lanes(objective).contains(&lane)
-                    && !config.gradient_checkpointing
-                {
-                    config.gradient_checkpointing = true;
-                    return true;
-                }
-                false
-            }
-        }
+        crate::iris_training::apply_iris_optimized_composition(config, objective, lane)
     } else {
         let mut changed = false;
         if !config.gradient_checkpointing {
@@ -857,10 +829,14 @@ mod tests {
             assert!(cfg.gradient_checkpointing);
             assert!(cfg.cache_latents);
             assert!(cfg.cache_text_embeddings);
+            // E11 invariant: optimized composition NEVER auto-enables OPT-9 options.
+            assert!(!cfg.qlora_quantized_base);
+            assert_eq!(cfg.optimizer_precision, gen_core::OptimizerPrecision::Fp32);
         }
 
-        // 2. Iris Generation full fine-tune: enables iris.activation_checkpointing = "full" and
-        //    NEVER flips gradient_checkpointing (which the trainer refuses).
+        // 2. Iris Generation full fine-tune: enables iris.activation_checkpointing = "full",
+        //    text_conditioning = "cached", and NEVER flips gradient_checkpointing (which the
+        //    trainer refuses). On MLX it NEVER enables optimizer_offload = "cpu".
         let iris_gen_plan = make_plan("iris_3b_generation");
         let mut iris_gen_cfg = gen_core::TrainingConfig {
             full_finetune: true,
@@ -880,6 +856,20 @@ mod tests {
         assert_eq!(
             iris_gen_cfg.model_options["iris"]["activation_checkpointing"],
             json!("full")
+        );
+        assert_eq!(
+            iris_gen_cfg.model_options["iris"]["text_conditioning"],
+            json!("cached")
+        );
+        assert_ne!(
+            iris_gen_cfg.model_options["iris"].get("optimizer_offload"),
+            Some(&json!("cpu")),
+            "MLX must NEVER enable optimizer_offload = cpu"
+        );
+        assert!(!iris_gen_cfg.qlora_quantized_base);
+        assert_eq!(
+            iris_gen_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
         );
 
         // 2b. Upgrading Iris Generation `selective_layer` + `ac_selective_every: 2` -> `full`

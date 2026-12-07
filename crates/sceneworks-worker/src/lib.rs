@@ -313,6 +313,34 @@ pub fn flux3_converted_bundle_check(root: &Path, package: &Path) -> Result<(), S
     Ok(())
 }
 
+/// Resolve a verified locally-derived FLUX.3 Base packed (`q4`/`q8`) package for explicit user
+/// opt-in QLoRA training (`SW-7436` / `OPT-9`) on `os`.
+///
+/// Requires both the receipt-backed pinned publisher snapshot (which supplies the external
+/// `text_encoder` and `autoencoder` components) and the catalog-pinned derived package verified
+/// through [`image_jobs::flux3_precision::flux3_derived_tier_dir`] +
+/// [`image_jobs::flux3_precision::resolve_flux3_package`]. Backend-neutral so the API can resolve
+/// the exact same directory the native worker loads.
+pub fn flux3_training_derived_tier_dir(data_dir: &Path, tier: &str, os: &str) -> Option<PathBuf> {
+    use sceneworks_core::image_request::Flux3Tier;
+    use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
+    let flux3_tier = match tier {
+        "q4" => Flux3Tier::Q4,
+        "q8" => Flux3Tier::Q8,
+        _ => return None,
+    };
+    let publisher = flux3_receipted_snapshot(data_dir, BASE_REPO, BASE_REVISION, BASE_ID)?;
+    flux3_runtime_bundle_check(&publisher, BASE_ID).ok()?;
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry(BASE_ID)?;
+    let derived_dir =
+        image_jobs::flux3_precision::flux3_derived_tier_dir(data_dir, entry, flux3_tier, os)
+            .ok()?;
+    let (package_dir, _, _) =
+        image_jobs::flux3_precision::resolve_flux3_package(flux3_tier, &publisher, &derived_dir)
+            .ok()?;
+    Some(package_dir)
+}
+
 /// Request-geometry admission against a model's declared `admissionGeometry` envelope (sc-24112).
 /// Backend-neutral: the envelope is a property of the engine's attention layout, which both lanes
 /// share, so a per-lane copy would be two declarations of one fact.

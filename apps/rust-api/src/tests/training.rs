@@ -9217,3 +9217,485 @@ async fn sw7423_dataset_subject_mask_and_upscale_http_submit_persist_memory_warn
         "ample capacity must not warn on DatasetUpscale: {upscale_ok}"
     );
 }
+
+/// SW-7436 (OPT-9 / B2): explicit QLoRA opt-in resolves installed packed Q8/Q4 tiers strictly
+/// through the OS-matched catalog repo (never crossing `-mlx` <-> `-candle`) and verifies full
+/// family tier completeness before admitting, while default (non-QLoRA) checks still require
+/// dense `bf16`.
+#[test]
+fn sw7436_resolve_qlora_packed_base_dir_selects_q8_or_q4_only_on_explicit_opt_in() {
+    let _env = isolate_hf_cache();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path();
+
+    let targets = sceneworks_core::training::builtin_training_targets().targets;
+    let find_target = |id: &str| {
+        targets
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap_or_else(|| panic!("missing target {id}"))
+            .clone()
+    };
+    let seed_diffusers_tier = |dir: &std::path::Path| {
+        std::fs::create_dir_all(dir.join("transformer")).unwrap();
+        std::fs::create_dir_all(dir.join("text_encoder")).unwrap();
+        std::fs::create_dir_all(dir.join("vae")).unwrap();
+    };
+
+    // 1. Split-repo Qwen-Image-2.1: platform-strict lookup (no cross-backend fallback) + full
+    //    component completeness check (transformer + text_encoder + vae).
+    let qwen_target = find_target("qwen_image_2_1_lora");
+    let qwen_mlx_snap = seed_hf_snapshot(data_dir, "SceneWorks/qwen-image-2-1-mlx", "rev-mlx");
+    let qwen_mlx_q4 = qwen_mlx_snap.join("q4");
+    // Partial q4 (transformer only, missing text_encoder & vae) must be refused.
+    std::fs::create_dir_all(qwen_mlx_q4.join("transformer")).unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q4"),
+            "macos"
+        ),
+        None,
+        "torn q4 tier missing text_encoder/vae must be refused"
+    );
+    // Complete MLX q4 resolves on macOS, NEVER on Windows/Linux (no cross-backend fallback).
+    seed_diffusers_tier(&qwen_mlx_q4);
+    assert_eq!(
+        training_base_model_status(data_dir, &qwen_target),
+        TrainingBaseStatus::TrainingTierMissing,
+        "default (non-QLoRA) Qwen-Image-2.1 check must still require dense bf16"
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            None,
+            "macos"
+        ),
+        Some(("q4", qwen_mlx_q4.clone()))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q4"),
+            "macos"
+        ),
+        Some(("q4", qwen_mlx_q4))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q8"),
+            "macos"
+        ),
+        None
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("bf16"),
+            "macos"
+        ),
+        None
+    );
+    for off_mac in ["windows", "linux"] {
+        assert_eq!(
+            crate::training::resolve_qlora_packed_base_dir_for_os(
+                data_dir,
+                &qwen_target,
+                None,
+                off_mac
+            ),
+            None,
+            "{off_mac} must NEVER fall back to SceneWorks/qwen-image-2-1-mlx"
+        );
+    }
+    // Seed the Candle twin on disk: resolves on Windows/Linux and stays isolated from macOS.
+    let qwen_candle_snap =
+        seed_hf_snapshot(data_dir, "SceneWorks/qwen-image-2-1-candle", "rev-candle");
+    let qwen_candle_q8 = qwen_candle_snap.join("q8");
+    seed_diffusers_tier(&qwen_candle_q8);
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q8"),
+            "windows"
+        ),
+        Some(("q8", qwen_candle_q8.clone()))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q8"),
+            "macos"
+        ),
+        None,
+        "macos must NEVER fall back to SceneWorks/qwen-image-2-1-candle"
+    );
+
+    // 2. Candle GGML twin lookup off-Mac for tiered turnkeys (Krea, SD3.5, Wan2.2, LTX-2.3).
+    let krea_target = find_target("krea_2_raw_lora");
+    let krea_candle = seed_hf_snapshot(data_dir, "SceneWorks/krea-2-raw-candle", "rev-krea");
+    let krea_candle_q4 = krea_candle.join("q4");
+    std::fs::create_dir_all(krea_candle_q4.join("transformer")).unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &krea_target,
+            Some("q4"),
+            "windows"
+        ),
+        None,
+        "krea q4 missing vae/text_encoder must be refused"
+    );
+    seed_diffusers_tier(&krea_candle_q4);
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &krea_target,
+            Some("q4"),
+            "windows"
+        ),
+        Some(("q4", krea_candle_q4))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &krea_target,
+            Some("q4"),
+            "macos"
+        ),
+        None,
+        "macos krea must not read -candle twin"
+    );
+
+    let wan_target = find_target("wan_lora");
+    let wan_candle = seed_hf_snapshot(
+        data_dir,
+        "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+        "rev-wan-ggml",
+    );
+    let wan_candle_q4 = wan_candle.join("q4");
+    seed_diffusers_tier(&wan_candle_q4);
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &wan_target,
+            Some("q4"),
+            "linux"
+        ),
+        None,
+        "candle wan q4 missing tokenizer/ must be refused"
+    );
+    std::fs::create_dir_all(wan_candle_q4.join("tokenizer")).unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &wan_target,
+            Some("q4"),
+            "linux"
+        ),
+        Some(("q4", wan_candle_q4))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &wan_target,
+            Some("q4"),
+            "macos"
+        ),
+        None,
+        "macos wan must not read -candle-ggml twin"
+    );
+
+    // LTX-2.3 Q8 requires all 5 split-bundle files AND complete Gemma-3 co-requisite.
+    let ltx_target = find_target("ltx_video_lora");
+    let ltx_candle = seed_hf_snapshot(data_dir, "SceneWorks/ltx-2.3-candle", "rev-ltx-candle");
+    let ltx_q8 = ltx_candle.join("q8");
+    std::fs::create_dir_all(&ltx_q8).unwrap();
+    std::fs::write(ltx_q8.join("transformer.safetensors"), b"x").unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &ltx_target,
+            Some("q8"),
+            "windows"
+        ),
+        None,
+        "ltx q8 with only transformer.safetensors must be refused"
+    );
+    for file in [
+        "quantize_config.json",
+        "connector.safetensors",
+        "vae_decoder.safetensors",
+        "vae_encoder.safetensors",
+    ] {
+        std::fs::write(ltx_q8.join(file), b"x").unwrap();
+    }
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &ltx_target,
+            Some("q8"),
+            "windows"
+        ),
+        None,
+        "ltx q8 without Gemma-3 co-requisite must be refused"
+    );
+    let gemma = ltx_candle.join("gemma");
+    std::fs::create_dir_all(&gemma).unwrap();
+    std::fs::write(gemma.join("config.json"), r#"{"model_type":"gemma3_text"}"#).unwrap();
+    std::fs::write(gemma.join("tokenizer.json"), r#"{"model":{"type":"BPE"}}"#).unwrap();
+    std::fs::write(
+        gemma.join("model.safetensors.index.json"),
+        r#"{"weight_map":{"model.embed_tokens.weight":"model-00001-of-00001.safetensors"}}"#,
+    )
+    .unwrap();
+    write_test_safetensors_with_keys(
+        &gemma.join("model-00001-of-00001.safetensors"),
+        &["model.embed_tokens.weight".to_owned()],
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &ltx_target,
+            Some("q8"),
+            "windows"
+        ),
+        Some(("q8", ltx_q8))
+    );
+
+    // 3. Unsupported target (SDXL) never resolves a packed QLoRA base directory.
+    let sdxl_target = find_target("sdxl_lora");
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &sdxl_target, None),
+        None
+    );
+}
+
+/// SW-7436 (OPT-9 / B1): an explicitly opted-in QLoRA submit freezes the resolved packed tier
+/// into `plan.config.advanced["baseTier"]` and binds that exact tier in
+/// `capture_portable_model_binding`, so the worker's portable source guard
+/// (`bound_runtime_variant_from_payload`) accepts the admitted packed tier without a `bf16`
+/// install on disk.
+#[tokio::test]
+async fn sw7436_qlora_submit_freezes_tier_into_portable_binding_and_worker_guard_accepts() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"QLoRA B1", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Portrait", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "QLoRA set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "portrait photo" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+    let target = qwen_image_2_1_training_target();
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("qwen_image_2_1")
+        .expect("qwen_image_2_1 builtin entry");
+    let os = std::env::consts::OS;
+    let q4_row = entry["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["variant"] == "q4"
+                && row["platforms"]
+                    .as_array()
+                    .is_some_and(|platforms| platforms.iter().any(|p| p == os))
+        })
+        .expect("OS-matched q4 row for qwen_image_2_1");
+    let q4_repo = q4_row["repo"].as_str().expect("q4 repo").to_owned();
+    let q4_rev = q4_row["revision"].as_str().expect("q4 revision").to_owned();
+
+    let rehost = seed_hf_snapshot(&settings.data_dir, &q4_repo, &q4_rev);
+    let q4_dir = rehost.join("q4");
+    for component in ["transformer", "text_encoder", "vae"] {
+        std::fs::create_dir_all(q4_dir.join(component)).unwrap();
+        std::fs::write(q4_dir.join(component).join("config.json"), b"{}").unwrap();
+    }
+
+    let expected_repo = q4_repo.clone();
+    *state.test_hooks.pinned_metadata_override.lock() = Some(std::sync::Arc::new(
+        move |repo: &str, revision: &str, selectors: &[String]| {
+            if repo == expected_repo {
+                let sha = format!("sha256:{}", sceneworks_core::hashing::sha256_bytes(b"{}"));
+                return ["text_encoder", "transformer", "vae"]
+                    .into_iter()
+                    .map(|component| {
+                        sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                            relative_path: format!("q4/{component}/config.json").into(),
+                            size_bytes: 2,
+                            sha256: sha.clone(),
+                        }
+                    })
+                    .collect();
+            }
+            crate::portable_admission::test_network::offline_pinned_files(repo, revision, selectors)
+                .expect("offline ledger")
+        },
+    ));
+
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    for requested_tier in [None, Some("q4")] {
+        let mut config = serde_json::to_value(&target.defaults).expect("defaults serialize");
+        config["advanced"]["qloraQuantizedBase"] = json!(true);
+        if let Some(tier) = requested_tier {
+            config["advanced"]["baseTier"] = json!(tier);
+        }
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            &jobs_path,
+            json!({
+                "targetId": target.id,
+                "datasetId": dataset_id,
+                "config": config,
+                "outputName": "QLoRA Qwen",
+                "dryRun": false,
+                "licenseAcknowledged": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{requested_tier:?}: {job}");
+        let stored = state
+            .jobs_store
+            .get_job(job["id"].as_str().unwrap())
+            .expect("job reads");
+        let plan = &stored.payload["plan"];
+        assert_eq!(
+            plan["config"]["advanced"]["baseTier"], "q4",
+            "resolved packed QLoRA tier must be frozen into plan.config.advanced.baseTier: {plan}"
+        );
+        assert_eq!(
+            std::fs::canonicalize(plan["target"]["baseModelPath"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&q4_dir).unwrap(),
+            "{plan}"
+        );
+        let binding = state
+            .jobs_store
+            .portable_model_binding(&stored.id)
+            .expect("binding reads")
+            .expect("QLoRA training job is bound");
+        assert_eq!(
+            crate::tests::minimax_h3_image_jobs::assert_worker_guard_accepts(
+                &stored.job_type,
+                &stored.payload,
+                &binding,
+                "qwen_image_2_1"
+            ),
+            "q4",
+            "worker source guard must accept the bound q4 tier for {requested_tier:?}"
+        );
+    }
+}
+
+/// SW-7436 (OPT-9 / B4): when `qloraQuantizedBase = true` and `baseTier` explicitly requests a
+/// packed tier (`"q4"` or `"q8"`) that is missing on disk, real-run submission must return
+/// `400 Bad Request` naming the missing packed tier even when dense `bf16` IS installed — never
+/// silently falling back to `bf16` or telling the user to install `bf16`.
+#[tokio::test]
+async fn sw7436_qlora_explicit_missing_packed_tier_refuses_without_bf16_fallback() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, _state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"QLoRA B4", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Portrait", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "QLoRA B4 set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "portrait photo" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+    // Seed dense bf16 (`Qwen/Qwen-Image-2.1`) so `training_base_model_status == Ready`, with NO q4.
+    let target = qwen_image_2_1_training_target();
+    let bf16_snap = seed_hf_snapshot(
+        &settings.data_dir,
+        target.base_model_repo.as_deref().unwrap(),
+        "rev-bf16",
+    );
+    std::fs::create_dir_all(bf16_snap.join("transformer")).unwrap();
+    std::fs::create_dir_all(bf16_snap.join("text_encoder")).unwrap();
+    std::fs::create_dir_all(bf16_snap.join("vae")).unwrap();
+    std::fs::write(bf16_snap.join("transformer/model.safetensors"), b"dense").unwrap();
+    assert_eq!(
+        training_base_model_status(&settings.data_dir, &target),
+        TrainingBaseStatus::Ready,
+        "precondition: dense bf16 base is installed and Ready"
+    );
+
+    // Pure message contract: explicit missing q4 refuses even on Ready, without asking for bf16.
+    let msg = crate::training::training_base_unavailable_message_with_qlora(
+        TrainingBaseStatus::Ready,
+        &target.base_model,
+        true,
+        Some("q4"),
+    )
+    .expect("missing explicit q4 must return refusal even when bf16 is Ready");
+    assert!(
+        msg.contains("q4") && msg.contains("qwen_image_2_1"),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("bf16"),
+        "must not mislead into installing bf16: {msg}"
+    );
+
+    // HTTP real-run submit with qloraQuantizedBase = true + baseTier = "q4" must return 400.
+    let mut config = serde_json::to_value(&target.defaults).expect("defaults serialize");
+    config["advanced"]["qloraQuantizedBase"] = json!(true);
+    config["advanced"]["baseTier"] = json!("q4");
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({
+            "targetId": target.id,
+            "datasetId": dataset_id,
+            "config": config,
+            "outputName": "QLoRA Missing Q4",
+            "dryRun": false,
+            "licenseAcknowledged": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "missing explicit q4 tier with bf16 present must refuse with 400, not fall back: {body}"
+    );
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("q4") && detail.contains("qwen_image_2_1"),
+        "400 detail must name the missing requested tier: {detail}"
+    );
+    assert!(
+        !detail.contains("bf16"),
+        "400 detail must not mislead into installing bf16: {detail}"
+    );
+}

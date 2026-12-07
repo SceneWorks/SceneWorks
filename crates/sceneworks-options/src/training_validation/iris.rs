@@ -83,9 +83,10 @@ pub const IRIS_MICRO_STEP_FIELDS: [(&str, bool); 4] = [
 ];
 
 /// Every engine option a client may set. The engine's full allow-list
-/// (`gen_core_iris::train::IrisTrainOptions`) minus the two PATH options the API resolves from a
+/// (`gen_core_iris::train::IrisTrainOptions`: `OPTION_KEYS` + `OPTION_KEYS_EXTRA` +
+/// `OPTION_KEYS_OPT8` + `OPTION_KEYS_OPT9`) minus the two PATH options the API resolves from a
 /// trusted job id ([`IRIS_API_OWNED_OPTION_KEYS`]).
-pub const IRIS_CLIENT_OPTION_KEYS: [&str; 33] = [
+pub const IRIS_CLIENT_OPTION_KEYS: [&str; 36] = [
     "init",
     "prediction",
     "flow_shift",
@@ -110,6 +111,9 @@ pub const IRIS_CLIENT_OPTION_KEYS: [&str; 33] = [
     "caption_fields",
     "on_caption_overflow",
     "text_conditioning",
+    "repa_conditioning",
+    "optimizer_offload",
+    "optimizer_precision",
     "keep_last_checkpoints",
     "milestone_steps",
     "resume_data_policy",
@@ -419,6 +423,74 @@ pub fn iris_gradient_checkpointing_refusal(
             backend(lane)
         )
     })
+}
+
+/// Read the requested Iris `optimizer_offload` setting (`"none"` | `"cpu"`) from `objective`'s
+/// options bag (`advanced.iris` for generation/depth, `advanced.iris_restore` for restoration).
+pub fn iris_optimizer_offload(objective: IrisObjective, config: &TrainingConfig) -> Option<&str> {
+    config
+        .advanced
+        .get(objective.options_key())
+        .and_then(Value::as_object)
+        .and_then(|bag| bag.get("optimizer_offload"))
+        .and_then(Value::as_str)
+}
+
+/// `Some(message)` when an Iris run explicitly asks for `optimizer_offload = "cpu"` on Apple
+/// Silicon (MLX) unified memory (SW-7435 / OPT-8). CPU-offloaded FP32 optimizer/EMA state only
+/// frees discrete VRAM on NVIDIA (Candle/CUDA); on MLX unified memory CPU and GPU share one
+/// physical memory pool so `mlx-gen-iris` refuses `optimizer_offload = "cpu"`.
+pub fn iris_optimizer_offload_refusal(
+    objective: IrisObjective,
+    lane: &str,
+    config: &TrainingConfig,
+) -> Option<String> {
+    if lane != "mlx" {
+        return None;
+    }
+    (iris_optimizer_offload(objective, config) == Some("cpu")).then(|| {
+        format!(
+            "Iris 3B {} training: advanced.{}.optimizer_offload = \"cpu\" is only supported on \
+             NVIDIA (Candle/CUDA) discrete VRAM and is refused on Apple Silicon (MLX) unified \
+             memory (CPU and GPU share one physical memory pool). Use \"none\" on MLX.",
+            objective.task(),
+            objective.options_key()
+        )
+    })
+}
+
+/// Ensure a nested Iris `optimizer_precision` setting (if explicitly authored) does not contradict
+/// a top-level `advanced.optimizerPrecision` / `advanced.optimizer_precision` setting, matching
+/// `gen_core_iris::train::resolve_optimizer_precision`.
+pub(super) fn validate_iris_optimizer_precision_consistency(
+    config: &TrainingConfig,
+    options_key: &str,
+    options: &Map<String, Value>,
+) -> Result<(), TrainingPlanError> {
+    let nested = options
+        .get("optimizer_precision")
+        .filter(|v| !v.is_null())
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase());
+    let top_present = super::technique_value(&config.advanced, super::OPTIMIZER_PRECISION_KEY)
+        .is_some()
+        || super::technique_value(&config.advanced, super::OPTIMIZER_PRECISION_ALIAS).is_some();
+    if let (true, Some(nested_precision)) = (top_present, nested) {
+        let top_precision =
+            super::optimizer_precision_setting(&config.advanced).map_err(|err| {
+                TrainingPlanError::InvalidField {
+                    field: err.field,
+                    message: err.detail,
+                }
+            })?;
+        if top_precision != nested_precision {
+            return Err(invalid(format!(
+                "advanced.optimizerPrecision = {top_precision:?} contradicts \
+                 advanced.{options_key}.optimizer_precision = {nested_precision:?}."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A short description of the run shape a floor was declared for (refusal messages).
@@ -924,6 +996,9 @@ fn validate_option(key: &str, value: &Value) -> Result<(), TrainingPlanError> {
         "auto_lr" => one_of(key, value, &["none", "sqrt", "linear"]),
         "on_caption_overflow" => one_of(key, value, &["warn", "error", "silent"]),
         "text_conditioning" => one_of(key, value, &["on_the_fly", "cached"]),
+        "repa_conditioning" => one_of(key, value, &["on_the_fly", "cached"]),
+        "optimizer_offload" => one_of(key, value, &["none", "cpu"]),
+        "optimizer_precision" => one_of(key, value, &["fp32", "int8"]),
         "resume_data_policy" => one_of(key, value, &["exact", "new_phase"]),
         "preview_weights" | "export_weights" => one_of(key, value, &["raw", "ema"]),
         "export_dtype" => one_of(key, value, &["fp32", "bf16"]),
@@ -1061,6 +1136,7 @@ pub fn validate_iris_training_config(
             validate_option(key, value)?;
         }
     }
+    validate_iris_optimizer_precision_consistency(config, IRIS_OPTIONS_KEY, &options)?;
 
     let network_type = advanced_string(config, "networkType").unwrap_or("lora");
     let full = network_type.eq_ignore_ascii_case("full");
@@ -1285,11 +1361,12 @@ mod tests {
 
     #[test]
     fn the_client_allow_list_is_the_engine_list_minus_the_path_options() {
-        // The engine's `OPTION_KEYS` (33) + `OPTION_KEYS_EXTRA` (2) = 35 keys; SceneWorks owns the
-        // two path keys, the client may set the other 33 — no more, no fewer.
+        // The engine's `OPTION_KEYS` (33) + `OPTION_KEYS_EXTRA` (2) + `OPTION_KEYS_OPT8` (2) +
+        // `OPTION_KEYS_OPT9` (1) = 38 keys; SceneWorks owns the two path keys, the client may set
+        // the other 36 — no more, no fewer.
         assert_eq!(
             IRIS_CLIENT_OPTION_KEYS.len() + IRIS_API_OWNED_OPTION_KEYS.len(),
-            35
+            38
         );
         for key in IRIS_API_OWNED_OPTION_KEYS {
             assert!(!IRIS_CLIENT_OPTION_KEYS.contains(&key));
