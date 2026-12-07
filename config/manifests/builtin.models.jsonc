@@ -16096,8 +16096,8 @@
             "q4/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 19157948708,
-          "footprint": { "diskSizeBytes": 19157948708 }
+          "estimatedSizeBytes": 19157936009,
+          "footprint": { "diskSizeBytes": 19157936009 }
         },
         {
           "provider": "huggingface",
@@ -16116,8 +16116,8 @@
             "q8/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 33801312398,
-          "footprint": { "diskSizeBytes": 33801312398 }
+          "estimatedSizeBytes": 33801299711,
+          "footprint": { "diskSizeBytes": 33801299711 }
         },
         {
           "provider": "huggingface",
@@ -16136,8 +16136,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 62578661096,
-          "footprint": { "diskSizeBytes": 62578661096 }
+          "estimatedSizeBytes": 62578648687,
+          "footprint": { "diskSizeBytes": 62578648687 }
         },
         {
           "provider": "huggingface",
@@ -16157,8 +16157,8 @@
             "q4/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 19157780418,
-          "footprint": { "diskSizeBytes": 19157780418 }
+          "estimatedSizeBytes": 19157767486,
+          "footprint": { "diskSizeBytes": 19157767486 }
         },
         {
           "provider": "huggingface",
@@ -16177,8 +16177,8 @@
             "q8/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 33801144380,
-          "footprint": { "diskSizeBytes": 33801144380 }
+          "estimatedSizeBytes": 33801131460,
+          "footprint": { "diskSizeBytes": 33801131460 }
         },
         {
           "provider": "huggingface",
@@ -16197,8 +16197,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 62578661297,
-          "footprint": { "diskSizeBytes": 62578661297 }
+          "estimatedSizeBytes": 62578648687,
+          "footprint": { "diskSizeBytes": 62578648687 }
         },
         // Google's KV-shared assistant draft model (0.97 GB BF16, Apache-2.0, D3). Soft: the model
         // runs without it when absent or when it does not fit beside the target.
@@ -16280,8 +16280,8 @@
             "q4/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 15757428850,
-          "footprint": { "diskSizeBytes": 15757428850 }
+          "estimatedSizeBytes": 15757416149,
+          "footprint": { "diskSizeBytes": 15757416149 }
         },
         {
           "provider": "huggingface",
@@ -16300,8 +16300,8 @@
             "q8/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 27999143991,
-          "footprint": { "diskSizeBytes": 27999143991 }
+          "estimatedSizeBytes": 27999131302,
+          "footprint": { "diskSizeBytes": 27999131302 }
         },
         {
           "provider": "huggingface",
@@ -16320,8 +16320,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 51644314910,
-          "footprint": { "diskSizeBytes": 51644314910 }
+          "estimatedSizeBytes": 51644302499,
+          "footprint": { "diskSizeBytes": 51644302499 }
         },
         {
           "provider": "huggingface",
@@ -16341,8 +16341,8 @@
             "q4/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 15757320160,
-          "footprint": { "diskSizeBytes": 15757320160 }
+          "estimatedSizeBytes": 15757307226,
+          "footprint": { "diskSizeBytes": 15757307226 }
         },
         {
           "provider": "huggingface",
@@ -16361,8 +16361,8 @@
             "q8/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 27999035250,
-          "footprint": { "diskSizeBytes": 27999035250 }
+          "estimatedSizeBytes": 27999022328,
+          "footprint": { "diskSizeBytes": 27999022328 }
         },
         {
           "provider": "huggingface",
@@ -16381,8 +16381,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 51644315111,
-          "footprint": { "diskSizeBytes": 51644315111 }
+          "estimatedSizeBytes": 51644302499,
+          "footprint": { "diskSizeBytes": 51644302499 }
         }
       ],
       "paths": {
