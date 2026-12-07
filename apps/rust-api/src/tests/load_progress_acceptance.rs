@@ -151,7 +151,7 @@ impl Api {
             .json(&body)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| format!("{method} {route}: {error:?}"))?;
         let status = response.status();
         let value: Value = response.json().await.map_err(|e| e.to_string())?;
         require(
@@ -1029,7 +1029,9 @@ async fn run(case: &str) {
         client: reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(
-                if qwen4_hub.is_some() || case.starts_with("sensenova_") {
+                if ltx_app.is_some() || qwen4_hub.is_some() || case.starts_with("sensenova_") {
+                    // The LTX submission verifies cold model files through portable admission.
+                    // Give the API time to return its own verification result.
                     900
                 } else {
                     30
