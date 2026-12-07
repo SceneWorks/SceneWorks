@@ -56,6 +56,34 @@ export function validateOrtReceipt(value) {
   for(const field of ['nestedExternalData','omittedLength','aliasesAndOverlaps','decimalOffsetPadding','sourceModelUnchanged','missingTruncatedOverflowRefusals']) assert.equal(value[field],true,`ORT acceptance missing ${field}`);
 }
 
+export function validateLtxCatalogReceipt(value, controller, selection) {
+  assert.equal(value.case, LTX_CATALOG_CASE);
+  assert.equal(value.status, 'passed');
+  assert.equal(value.sourceSha, controller.sourceSha);
+  assert.equal(value.inferenceSha, controller.inferenceSha);
+  assert.equal(selection.sourceOffline, true, 'training must use the offline Catalog dataset');
+  assert(['darwin', 'win32'].includes(controller.platform), 'native macOS or Windows receipt required');
+  const training = value.training;
+  assert.equal(training?.backend, controller.platform === 'darwin' ? 'mlx' : 'cuda');
+  assert.equal(training?.stepsCompleted, 200);
+  const items = selection.dataset?.items;
+  assert(Array.isArray(items) && items.length >= 3, 'the proof needs clips for cache, cold and warm preparation');
+  assert(Array.isArray(training.clips), 'the native run must identify its prepared clips');
+  assert.deepEqual(
+    training.clips.map(clip => [clip.itemId, clip.mediaSha256, clip.caption]),
+    items.map(item => [item.id, item.contentHash, item.caption.text]),
+    'trained clips must match the saved media and captions in order',
+  );
+  assert.deepEqual(
+    training.clips.map(clip => clip.reused),
+    items.map((_, index) => index === 0),
+    'retry must reuse only the first durable clip',
+  );
+  assert(Number.isFinite(training.finalLoss));
+  assert.match(training.adapter?.sha256 ?? '', /^[a-f0-9]{64}$/);
+  assert(training.adapter?.nonzeroB > 0, 'trained adapter must contain an updated B factor');
+}
+
 export function admission(env, platform = process.platform, { execute = true } = {}) {
   assert(CASES.includes(env.LOAD_PROGRESS_CASE), 'select exactly one known LOAD_PROGRESS_CASE');
   assert(['darwin', 'win32'].includes(platform), 'native macOS or Windows runner required');
@@ -542,15 +570,8 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     const result = JSON.parse(await readFile(path.join(evidence,'case','receipt.json'),'utf8'));
     assert.equal(result.case,env.LOAD_PROGRESS_CASE); assert.equal(result.status,'passed');
     if (ltx) {
-      assert.equal(result.sourceSha, receipt.sourceSha);
-      assert.equal(result.inferenceSha, receipt.inferenceSha);
-      assert.equal(result.training?.backend, process.platform === 'darwin' ? 'mlx' : 'cuda');
-      assert.equal(result.training?.stepsCompleted, 200);
-      assert.equal(result.training?.clips?.length, 2);
-      assert.equal(result.training?.clips.filter(clip => clip.reused).length, 1);
-      assert(Number.isFinite(result.training?.finalLoss));
-      assert.match(result.training?.adapter?.sha256 ?? '', /^[a-f0-9]{64}$/);
-      assert(result.training?.adapter?.nonzeroB > 0, 'trained adapter must contain an updated B factor');
+      const selection = JSON.parse(await readFile(path.join(evidence, 'case', 'catalog-selection.json'), 'utf8'));
+      validateLtxCatalogReceipt(result, receipt, selection);
     }
     // The test-only Qwen4 setup stop point (LOAD_PROGRESS_QWEN4_SETUP_ONLY) never counts as acceptance.
     assert.notEqual(result.setupOnly, true, 'a setup-only run is not an acceptance run');

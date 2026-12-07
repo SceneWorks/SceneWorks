@@ -4,7 +4,7 @@ import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from
 import path from 'node:path';
 import os from 'node:os';
 import { removeQwen4Hubs, QWEN4_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
-import { LTX_CATALOG_CASE, ltxCatalogAssetPlan, ltxProvisionPlans, authorizedLtxHub } from './load-progress-acceptance.mjs';
+import { LTX_CATALOG_CASE, ltxCatalogAssetPlan, ltxProvisionPlans, authorizedLtxHub, validateLtxCatalogReceipt } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
   assert.equal(admission(env,'darwin'),'tests::load_progress_acceptance::image_mlx');
@@ -483,6 +483,52 @@ test('LTX catalog training selects one ignored test on the secondary Mac or guar
   assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
   const rust = await readFile(new URL('../apps/rust-api/src/tests/load_progress_acceptance.rs', import.meta.url), 'utf8');
   assert.match(rust, /#\[ignore = "SW-7458 [^"]+"\]\s*async fn ltx25_catalog_training\(\)/);
+});
+
+test('LTX acceptance binds training to all selected offline clips and the one reused clip', () => {
+  const controller = {
+    platform: 'win32',
+    sourceSha: env.LOAD_PROGRESS_SOURCE_SHA,
+    inferenceSha: env.LOAD_PROGRESS_INFERENCE_SHA,
+  };
+  const items = ['first', 'second', 'third'].map(id => ({
+    id,
+    contentHash: `bytes-${id}`,
+    caption: {text: `caption-${id}`},
+  }));
+  const selection = {sourceOffline: true, dataset: {items}};
+  const receipt = {
+    case: LTX_CATALOG_CASE,
+    status: 'passed',
+    sourceSha: controller.sourceSha,
+    inferenceSha: controller.inferenceSha,
+    training: {
+      backend: 'cuda',
+      stepsCompleted: 200,
+      finalLoss: 0.5,
+      adapter: {sha256: 'a'.repeat(64), nonzeroB: 1},
+      clips: items.map((item, index) => ({
+        itemId: item.id,
+        mediaSha256: item.contentHash,
+        caption: item.caption.text,
+        reused: index === 0,
+      })),
+    },
+  };
+  validateLtxCatalogReceipt(receipt, controller, selection);
+  assert.throws(() => validateLtxCatalogReceipt(receipt, controller, {
+    ...selection,
+    sourceOffline: false,
+  }), /offline Catalog dataset/);
+  const missing = structuredClone(receipt);
+  missing.training.clips.pop();
+  assert.throws(() => validateLtxCatalogReceipt(missing, controller, selection), /saved media and captions/);
+  const wrongCaption = structuredClone(receipt);
+  wrongCaption.training.clips[1].caption = 'changed';
+  assert.throws(() => validateLtxCatalogReceipt(wrongCaption, controller, selection), /saved media and captions/);
+  const duplicateReuse = structuredClone(receipt);
+  duplicateReuse.training.clips[1].reused = true;
+  assert.throws(() => validateLtxCatalogReceipt(duplicateReuse, controller, selection), /only the first durable clip/);
 });
 
 test('LTX asset preflight selects the platform q4 base and exact audio encoder only', async () => {
