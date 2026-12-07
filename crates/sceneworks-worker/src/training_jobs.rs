@@ -3272,14 +3272,14 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
         let engine_id = validate_training_target_config_resolved(plan, &options)?;
         evict_training_resident_engines(&job.id).await?;
         Some(
-            crate::ltx_clip_preparation::prepare(
+            Box::pin(crate::ltx_clip_preparation::prepare(
                 api,
                 settings,
                 job,
                 plan.clone(),
                 preparation,
                 engine_id,
-            )
+            ))
             .await?,
         )
     } else {

@@ -459,7 +459,7 @@ async fn run_utility_job_inner(
             let attention_scope = crate::attention_path::AttentionJobScope::begin(&dispatch_job);
             let dispatch_result = load_progress::with_quantization_cache(
                 Some(quantization_cache),
-                dispatch_utility_job(
+                Box::pin(dispatch_utility_job(
                     api,
                     &dispatch_settings,
                     http_client,
@@ -467,7 +467,7 @@ async fn run_utility_job_inner(
                     &shutdown,
                     source_guard.portable_aux(),
                     training_admission,
-                ),
+                )),
             )
             .await;
             // SW-6132: the job's attention path receipt (INT8 / Sol-Attn calls, refusals, adaptations)
@@ -798,15 +798,17 @@ async fn dispatch_utility_job(
         // Native MLX image generation, served in-process by the linked mlx-gen
         // engine on the macOS Apple-Silicon GPU worker (epic 3018). Off macOS the
         // capability is never advertised, so this arm is unreachable there.
-        JobType::ImageGenerate => run_image_generate_job(api, settings, job, portable_aux)
-            .await
-            .map_err(|error| ("Image generation failed.", error)),
+        JobType::ImageGenerate => {
+            Box::pin(run_image_generate_job(api, settings, job, portable_aux))
+                .await
+                .map_err(|error| ("Image generation failed.", error))
+        }
         // Plain Image Edit (sc-3513): the distinct `image_edit` job type (`mode=edit_image`
         // + `sourceAssetId`, epic 2427) shares the generate handler — it dispatches on
         // payload model+mode (qwen/flux2/sdxl edit streams), not job type. The API only
         // routes MLX-eligible edit models here (jobs_store::image_job_is_mlx_eligible); off
         // macOS the `image_edit` capability is never advertised, so this arm is unreachable.
-        JobType::ImageEdit => run_image_generate_job(api, settings, job, portable_aux)
+        JobType::ImageEdit => Box::pin(run_image_generate_job(api, settings, job, portable_aux))
             .await
             .map_err(|error| ("Image edit failed.", error)),
         JobType::VectorGenerate => run_vector_job(api, settings, job)
@@ -841,7 +843,7 @@ async fn dispatch_utility_job(
         // VideoExtend/VideoBridge capabilities are never advertised, so these arms are
         // unreachable there (the procedural stub would otherwise ignore the conditioning).
         JobType::VideoGenerate | JobType::VideoExtend | JobType::VideoBridge => {
-            run_video_generate_job(api, settings, job, portable_aux)
+            Box::pin(run_video_generate_job(api, settings, job, portable_aux))
                 .await
                 .map_err(|error| ("Video generation failed.", error))
         }
@@ -852,9 +854,11 @@ async fn dispatch_utility_job(
         // MLX-eligible replace_person jobs here (`jobs_store::video_job_is_mlx_eligible`). The
         // off-Mac candle lane serves eligible Wan-VACE/SCAIL-2 replacement; unsupported models
         // are refused and remain queued.
-        JobType::PersonReplace => run_video_generate_job(api, settings, job, portable_aux)
-            .await
-            .map_err(|error| ("Person replacement failed.", error)),
+        JobType::PersonReplace => {
+            Box::pin(run_video_generate_job(api, settings, job, portable_aux))
+                .await
+                .map_err(|error| ("Person replacement failed.", error))
+        }
         // Pure audio synthesis (SceneWorks Audio Studio, epic 13400 / sc-13404): Kokoro TTS (and
         // future SFX/music) served in-process by the runtime's candle audio lane
         // (`inference_runtime::load_audio` → `catalog().audio()`). Advertised only by a worker
@@ -869,7 +873,7 @@ async fn dispatch_utility_job(
         // routes only MLX-native families here (jobs_store::training_job_is_mlx_eligible);
         // unsupported shapes are refused and remain queued for a compatible native trainer.
         // Off macOS the execute capability is advertised only by a linked native trainer.
-        JobType::LoraTrain => run_lora_train_job(api, settings, job, training_admission)
+        JobType::LoraTrain => Box::pin(run_lora_train_job(api, settings, job, training_admission))
             .await
             .map_err(|error| ("LoRA training failed.", error)),
         // ControlNet Training Studio (epic 10159, sc-10162): render the per-image control
