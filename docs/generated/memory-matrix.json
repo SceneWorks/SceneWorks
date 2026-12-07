@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:fa1fb23fc49983be5202100fc863b6ff8e7be3d44d6fdf36663c2a1df48c45b8",
+    "sceneWorksRevision": "source-tree:9581a5956f40bead2eedd1ed7098fb342e5df8c0b674b21265e185e4fdb5e1dc",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "64153d9b5e656dae74170af44f124338bb12af6c22fbc8320cc7c5480cf2e509"
+        "sha256": "4e303b3bc4478265cc2504fcebec21f6350fa352b538ff3abb07f5dbd02d571a"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "01bba8440906f5d16ed5c40cf72cda1d1d867615bc945e13e03fcf09044a5569"
+        "sha256": "faf0d40bfac939c95c0f9863cc582f09e053dcecd39ae74444c4e95f6cdc8235"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 216,
+    "staleAnchors": 215,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -4720,7 +4720,7 @@
       "cells": 6
     },
     {
-      "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
+      "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
       "modelId": "chroma1_base",
       "backend": "mlx",
       "tier": "q8",
@@ -4732,8 +4732,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-base-q8-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-base-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 5
     },
@@ -18976,10 +18976,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
+        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -18997,7 +18997,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233"
           }
         ]
       }
@@ -19030,10 +19030,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
+        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -19051,7 +19051,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233"
           }
         ]
       }
@@ -19094,10 +19094,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
+        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -19115,7 +19115,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233"
           }
         ]
       }
@@ -19142,10 +19142,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
+        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -19163,7 +19163,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233"
           }
         ]
       }
@@ -19196,10 +19196,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
+        "id": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -19217,7 +19217,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233"
           }
         ]
       }
@@ -236155,8 +236155,8 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-acb97371328f45034b33",
-      "residentPeakBytes": 30552219188,
+      "residentAnchorId": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
+      "residentPeakBytes": 30621370670,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,
