@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:e068f3903b38f7ded047dcb80960863793cebb83f31d4f3d928643f312dd5f56",
+    "sceneWorksRevision": "source-tree:c2afd05eaac58fdedecf1508a07f3af5d92ce34d54ac7bc503f4cdf7fc6bbc13",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "594a359e508826f3c9e33dc436ccb6c3743523f9f1ab7c285730597cb5904f0b"
+        "sha256": "ab138bb5bdcf1e95b0815972ef76d77f8163709b69820f4f179e00a2fabc1675"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "bfc1c63c28a2ef02ccb839af588f6f1ffb8df607ba04129e2721c37def6c9b35"
+        "sha256": "f915015ca2286f94648b10ff152a5485dcd2254968545a9d3fb8cb755e042fea"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -239199,13 +239199,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:qwen_image:candle:bf16:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-c2320bfef5d51420e445",
+      "residentPeakBytes": 80990961664,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 29717692416,
+      "minimumBytes": 32804543891,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#qwen_image:candle:bf16:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-610d97db76b2ccf55586",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image:candle:bf16:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-c2320bfef5d51420e445",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
