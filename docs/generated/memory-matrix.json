@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:2e732d848ff748fd4a3d2db9d32d8a4c819df2de16d425af784cdfa802aeaaed",
+    "sceneWorksRevision": "source-tree:0503c13c289dcc8a00261f527509e3e396100078794635a671a8c26f646cdcab",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "04dc18a40f6093bd68ab98326045a4c44d96891bcefa55d16235839861dde261"
+        "sha256": "40a010bb99b32ac3059b4bd7c90fe96b9f2e9e6a991db09e09deaa5e4948e2df"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "3a26c298a226507389c19412bd6553260ac07fc19bfd564255ef47cb4b508fd8"
+        "sha256": "804fb52f7cb0ade33bd3c68ee87f19ffaeb589da10f0356c76122a04a0842ffc"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236047,11 +236047,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 11416734204,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux_dev:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-8e41851c2f2eb558948b",
+      "optimizedAnchorId": "regime:flux_dev:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-b6d38c4d30f4cf18672c",
+      "optimizedPeakBytes": 10659823616,
+      "minimumBytes": 10659823616,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux_dev:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-b6d38c4d30f4cf18672c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
