@@ -107,7 +107,7 @@ nix = { workspace = true }
 libc = "0.2"
 # Descriptor-relative filesystem operations keep resolved-cache staging publication and cleanup
 # confined even when a managed path is concurrently replaced.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [build-dependencies]
 sceneworks-options = { path = "../sceneworks-options" }

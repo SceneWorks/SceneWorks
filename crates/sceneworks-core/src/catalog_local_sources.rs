@@ -197,6 +197,7 @@ impl CatalogDirectory {
             }
             Err(error) => return Err(error),
         };
+        verify_private_quarantine(&quarantine.0)?;
         let result = (|| {
             match statat(&quarantine.0, HELD_FILE, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(_) => {}
@@ -273,6 +274,51 @@ impl CatalogDirectory {
     ) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+fn verify_private_quarantine(directory: &File) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = directory.metadata()?;
+    let private =
+        metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o077 == 0;
+    #[cfg(target_vendor = "apple")]
+    let private = private && !has_extended_acl(directory)?;
+    if !private {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Video cleanup quarantine must be private and owned by the current user",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+fn has_extended_acl(directory: &File) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    const ACL_TYPE_EXTENDED: libc::c_int = 0x0000_0100;
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: libc::c_int, acl_type: libc::c_int) -> *mut libc::c_void;
+        fn acl_free(acl: *mut libc::c_void) -> libc::c_int;
+    }
+    // Darwin ACLs can grant directory access independently of mode bits. Only a live,
+    // already-open descriptor is queried. The caller owns any returned ACL allocation.
+    let acl = unsafe { acl_get_fd_np(directory.as_raw_fd(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        let error = io::Error::last_os_error();
+        // For a live descriptor on APFS, ENOENT means the requested ACL is absent.
+        return if error.raw_os_error() == Some(libc::ENOENT) {
+            Ok(false)
+        } else {
+            Err(error)
+        };
+    }
+    // This non-null pointer came from acl_get_fd_np and is freed exactly once.
+    unsafe { acl_free(acl) };
+    Ok(true)
 }
 
 fn verified_regular_file(file: File) -> io::Result<File> {
@@ -853,6 +899,89 @@ mod tests {
             b"unexpected contents"
         );
         assert!(!root.join(".private").exists());
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    #[test]
+    fn verified_removal_refuses_a_precreated_shared_quarantine() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let directory = CatalogDirectory::open(&root).unwrap();
+        let quarantine = root.join(".private");
+        fs::create_dir(&quarantine).unwrap();
+        fs::write(quarantine.join("clip"), b"quarantined bytes").unwrap();
+        directory
+            .write_new("video.mp4", b"published bytes")
+            .unwrap();
+
+        for permissions in [0o770, 0o707] {
+            fs::set_permissions(&quarantine, fs::Permissions::from_mode(permissions)).unwrap();
+            let error = directory
+                .remove_verified_file("video.mp4", ".private", |_| {
+                    panic!("An untrusted quarantine must not be read")
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                fs::read(root.join("video.mp4")).unwrap(),
+                b"published bytes"
+            );
+            assert_eq!(
+                fs::read(quarantine.join("clip")).unwrap(),
+                b"quarantined bytes"
+            );
+            assert_eq!(
+                fs::metadata(&quarantine).unwrap().permissions().mode() & 0o777,
+                permissions
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn verified_removal_refuses_an_extended_acl_with_private_mode_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let directory = CatalogDirectory::open(&root).unwrap();
+        let quarantine = root.join(".private");
+        directory.create_new_directory(".private").unwrap();
+        fs::write(quarantine.join("clip"), b"quarantined bytes").unwrap();
+        directory
+            .write_new("video.mp4", b"published bytes")
+            .unwrap();
+        let chmod = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow search,add_file,delete_child"])
+            .arg(&quarantine)
+            .output()
+            .unwrap();
+        assert!(
+            chmod.status.success(),
+            "{}",
+            String::from_utf8_lossy(&chmod.stderr)
+        );
+        assert_eq!(
+            fs::metadata(&quarantine).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        let error = directory
+            .remove_verified_file("video.mp4", ".private", |_| {
+                panic!("An ACL-bearing quarantine must not be read")
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            fs::read(root.join("video.mp4")).unwrap(),
+            b"published bytes"
+        );
+        assert_eq!(
+            fs::read(quarantine.join("clip")).unwrap(),
+            b"quarantined bytes"
+        );
     }
 
     #[cfg(unix)]
