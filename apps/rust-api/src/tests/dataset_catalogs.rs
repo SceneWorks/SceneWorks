@@ -5646,7 +5646,7 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
     seed_acceptance_manifests(&settings).unwrap();
     let (_hub_guard, hub) = fresh_qwen4_hub(&settings);
     seed_q4_describer_without_weights(&settings, &hub);
-    let (app, state) = create_app_with_state(settings).unwrap();
+    let (mut app, mut state) = create_app_with_state(settings.clone()).unwrap();
     let (prefix, _, records) = create_video_catalog_fixture(&app, &state, &temporary, false).await;
     let record = &records[0];
     let record_id = record["id"].as_str().unwrap();
@@ -5662,10 +5662,39 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
         (TestPortableRoute::CandleLinux, "candle")
     };
     let capabilities = ["gpu", "prompt_refine", native_capability];
+    let sample_dir = |state: &crate::AppState, job_id: &str| {
+        let job = state.jobs_store.get_job(job_id).unwrap();
+        std::path::Path::new(job.payload["imagePaths"][0].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    };
+    let cache = state.settings.data_dir.join("cache").join(
+        sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_FRAME_CACHE_DIR,
+    );
+    let db = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_caption_enqueue BEFORE INSERT ON jobs
+        WHEN json_extract(NEW.payload_json, '$.task') = 'video_motion_describe'
+        BEGIN SELECT RAISE(ABORT, 'Test rejects durable motion enqueue'); END;",
+    )
+    .unwrap();
+    let (status, rejected) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected}");
+    assert_eq!(
+        std::fs::read_dir(&cache).unwrap().count(),
+        0,
+        "Failed enqueue leaked samples"
+    );
+    db.execute_batch("DROP TRIGGER reject_caption_enqueue")
+        .unwrap();
+    drop(db);
 
     let (status, failing) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{failing}");
     let failed_id = failing["id"].as_str().unwrap();
+    let failed_frames = sample_dir(&state, failed_id);
+    assert!(failed_frames.is_dir());
     let worker = "failing-motion-worker";
     let claim = claim_job_as_worker_on_route(&app, failed_id, worker, &capabilities, route).await;
     let (status, failed) = request(
@@ -5680,6 +5709,7 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{failed}");
+    assert!(!failed_frames.exists(), "Failed job leaked samples");
     for action in ["duplicate", "retry"] {
         for changes in [
             json!({}),
@@ -5696,6 +5726,34 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
             assert_eq!(denied["code"], "catalog_video_caption_required");
         }
     }
+
+    let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{queued}");
+    let canceled_id = queued["id"].as_str().unwrap();
+    let canceled_frames = sample_dir(&state, canceled_id);
+    assert!(canceled_frames.is_dir());
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{canceled_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    assert_eq!(canceled["status"], "canceled");
+    assert!(!canceled_frames.exists(), "Canceled job leaked samples");
+
+    // Simulate process loss after terminal commit and before the API cleanup. The durable row
+    // is the only evidence that startup may reclaim this folder.
+    let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{queued}");
+    let terminal_id = queued["id"].as_str().unwrap();
+    let terminal_frames = sample_dir(&state, terminal_id);
+    state.jobs_store.cancel_job(terminal_id).unwrap();
+    assert!(terminal_frames.is_dir());
+    let unknown_folder = cache.join("shot-X0Y1Z2");
+    std::fs::create_dir(&unknown_folder).unwrap();
+    std::fs::write(unknown_folder.join("00.jpg"), b"unknown owner").unwrap();
 
     for (index, generated) in [
         "The subject moves right.",
@@ -5729,6 +5787,26 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
         assert!(samples
             .iter()
             .all(|sample| std::path::Path::new(sample.as_str().unwrap()).is_file()));
+        let job_frames = sample_dir(&state, job_id);
+        if index == 0 {
+            (app, state) = create_app_with_state(settings.clone()).unwrap();
+            assert_eq!(
+                state.jobs_store.get_job(job_id).unwrap().status.as_str(),
+                "queued"
+            );
+            assert!(
+                job_frames.join("00.jpg").is_file(),
+                "Startup removed queued samples"
+            );
+            assert!(
+                !terminal_frames.exists(),
+                "Startup left known terminal samples"
+            );
+            assert_eq!(
+                std::fs::read(unknown_folder.join("00.jpg")).unwrap(),
+                b"unknown owner"
+            );
+        }
         if index == 1 {
             let (status, saved) = request(
                 app.clone(),
@@ -5753,10 +5831,25 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
         }
         let worker = format!("motion-worker-{index}");
         let claim = claim_job_as_worker_on_route(&app, job_id, &worker, &capabilities, route).await;
+        if index == 0 {
+            (app, state) = create_app_with_state(settings.clone()).unwrap();
+            let active = state.jobs_store.get_job(job_id).unwrap();
+            assert!(
+                sceneworks_core::contracts::JobStatus::active_statuses()
+                    .contains(&active.status.as_str()),
+                "{:?}",
+                active.status
+            );
+            assert!(
+                job_frames.join("00.jpg").is_file(),
+                "Startup removed in-use samples"
+            );
+        }
         let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{job_id}/progress"),
             with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Caption ready.",
                 "workerId":worker,"result":{"refinedPrompt":generated}}), &claim)).await;
         assert_eq!(status, StatusCode::OK, "{completed}");
+        assert!(!job_frames.exists(), "Completed job leaked samples");
         let (status, view) = request(app.clone(), "GET", &caption_path, Value::Null).await;
         assert_eq!(status, StatusCode::OK, "{view}");
         if index < 2 {
@@ -5789,4 +5882,8 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
         assert_eq!(status, StatusCode::BAD_REQUEST, "{denied}");
         assert_eq!(denied["code"], "catalog_video_caption_required");
     }
+    assert_eq!(
+        std::fs::read(unknown_folder.join("00.jpg")).unwrap(),
+        b"unknown owner"
+    );
 }

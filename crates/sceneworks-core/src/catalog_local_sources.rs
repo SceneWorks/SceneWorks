@@ -90,7 +90,8 @@ impl CatalogDirectory {
         Ok(directory_identity(&self.0)? == directory_identity(&other.0)?)
     }
 
-    pub(crate) fn remove_empty_directory(&self, name: &str, expected: &Self) -> io::Result<()> {
+    /// Remove only the now-empty child directory matching the held directory handle.
+    pub fn remove_empty_directory(&self, name: &str, expected: &Self) -> io::Result<()> {
         let name = std::ffi::OsStr::new(name);
         validate_component(name)?;
         let current = Self(open_child_directory(&self.0, name, false)?);

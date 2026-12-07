@@ -1119,6 +1119,11 @@ pub(crate) async fn cancel_job(
         store.cancel_job(&job_id)
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(
+        &state,
+        std::slice::from_ref(&job),
+    )
+    .await;
     crate::generation::cascade_cancel_vector_prompt_workflow(&state, &job).await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(&state);
@@ -3481,6 +3486,7 @@ pub(crate) async fn cancel_pending_jobs(
         store.cancel_pending_jobs(payload.project_id.as_deref())
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(&state, &jobs).await;
     let mut cascade_error = None;
     // Per-job `job.updated` so every subscriber's card flips to Cancelled (the queue
     // summary alone only updates counts, not individual cards), then one queue refresh
@@ -3534,6 +3540,7 @@ pub(crate) async fn cancel_jobs(
         store.cancel_jobs(&job_ids)
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(&state, &jobs).await;
     let mut cascade_error = None;
     for job in &jobs {
         if let Err(error) =
@@ -3832,6 +3839,11 @@ async fn apply_progress_side_effects(
     job: JobSnapshot,
     clear_terminal_side_effects: bool,
 ) -> Result<JobSnapshot, ApiError> {
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(
+        state,
+        std::slice::from_ref(&job),
+    )
+    .await;
     let job_id = job.id.clone();
     // Start from the store's accepted result because it may have merged
     // accumulated training-sample history into the submitted object.

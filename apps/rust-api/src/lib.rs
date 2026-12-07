@@ -1414,6 +1414,15 @@ fn create_app_with_state_mode(
         jobs_store.initialize()?;
         // Authentication evidence belongs to this API process, not to a durable worker row.
         jobs_store.clear_worker_source_proof_authentication()?;
+        let interrupted_jobs_on_startup = jobs_store.mark_interrupted_on_startup()?.len();
+        warn_on_sweep_err(
+            "catalog motion captions",
+            catalogs::local_videos::reclaim_motion_frames_on_startup(
+                &settings.data_dir,
+                &settings.config_dir,
+                &jobs_store,
+            ),
+        );
         let purged_terminal_jobs =
             jobs_store.purge_terminal_jobs_older_than(settings.jobs_retention_days)?;
         tracing::info!(
@@ -1422,7 +1431,6 @@ fn create_app_with_state_mode(
             purged_terminal_jobs,
             "applied terminal job retention"
         );
-        let interrupted_jobs_on_startup = jobs_store.mark_interrupted_on_startup()?.len();
         compact_and_checkpoint_jobs_db(&jobs_store);
         (jobs_store, interrupted_jobs_on_startup)
     };
@@ -1804,6 +1812,7 @@ async fn queue_summary_snapshot_inner(
 /// clients rather than silently discarding those transitions.
 fn handle_stale_sweep(state: &AppState, sweep: &StaleSweep) {
     invalidate_model_catalog_for_terminal_jobs(state, &sweep.jobs);
+    let _cleanup = catalogs::local_videos::spawn_terminal_motion_frame_cleanup(state, &sweep.jobs);
     for job in &sweep.jobs {
         publish(state, "job.updated", job);
     }

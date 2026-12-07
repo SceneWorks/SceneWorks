@@ -17,7 +17,6 @@ use sceneworks_core::dataset_batch_describe::{
 use sceneworks_core::jobs_store::{JobsStore, JobsStoreError};
 use sceneworks_core::request_validation::utility_validation::{
     MAX_VIDEO_MOTION_FRAMES, VIDEO_MOTION_DESCRIBE_PROMPT, VIDEO_MOTION_DESCRIBE_TASK,
-    VIDEO_MOTION_FRAME_CACHE_DIR,
 };
 
 use crate::catalogs::{catalog_call, validate_catalog_source_roots, CancelOnDrop};
@@ -335,7 +334,7 @@ pub(crate) async fn queue_motion_caption(
                     }
                 }
             }
-            let relative_cache = FsPath::new("cache").join(VIDEO_MOTION_FRAME_CACHE_DIR);
+            let relative_cache = super::motion_frames::cache_relative_path();
             let cache = data.join(&relative_cache);
             validate_catalog_source_roots(&registry, &cache, Some(&root))?;
             let scratch = video_scratch(&config, &root)?;
@@ -348,9 +347,7 @@ pub(crate) async fn queue_motion_caption(
             }
             let data = canonical_source_directory(&data)?;
             let _cache = CatalogDirectory::open(&data)?.directory(&relative_cache, true)?;
-            let cache = tempfile::Builder::new()
-                .prefix("shot-")
-                .tempdir_in(data.join(relative_cache))?;
+            let cache = super::motion_frames::new_frame_cache(data.join(relative_cache))?;
             Ok(Ok((
                 lease,
                 staged,
@@ -382,7 +379,7 @@ pub(crate) async fn queue_motion_caption(
     .map_err(|error| ApiError::bad_request(error.to_string()))?;
     let paths = (0..frame_indices.len())
         .map(|index| {
-            let path = cache.path().join(format!("{index:02}.jpg"));
+            let path = cache.path().join(super::motion_frames::frame_name(index));
             path.into_os_string()
                 .into_string()
                 .map_err(|_| ApiError::internal("Motion caption path is not UTF-8"))

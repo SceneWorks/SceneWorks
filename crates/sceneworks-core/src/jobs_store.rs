@@ -2318,6 +2318,31 @@ impl JobsStore {
         Ok(jobs)
     }
 
+    /// Durable frame references for server-owned motion-caption jobs, including active jobs
+    /// and cleared terminal history. Startup must not infer ownership from filenames alone.
+    pub fn motion_caption_frame_references(
+        &self,
+        include_terminal: bool,
+    ) -> JobsStoreResult<Vec<(bool, String)>> {
+        use crate::request_validation::utility_validation::VIDEO_MOTION_DESCRIBE_TASK;
+
+        let connection = self.open_connection()?;
+        let mut statement = connection.prepare(&format!(
+            "select status in ({terminal}), json_extract(payload_json, '$.imagePaths')
+               from jobs where type = 'prompt_refine'
+                and (?2 or status not in ({terminal}))
+                and json_extract(payload_json, '$.task') = ?1
+                and json_type(payload_json, '$.catalogVideoCaption') = 'object'
+                and json_type(payload_json, '$.imagePaths') = 'array'",
+            terminal = terminal_statuses_sql(),
+        ))?;
+        let rows = statement.query_map(
+            params![VIDEO_MOTION_DESCRIBE_TASK, include_terminal],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Retained model-import retry inputs, without the queue UI's 500-row cap. Cleared or
     /// completed jobs relinquish ownership; failed, canceled and interrupted jobs remain retryable.
     pub fn model_upload_sources_for_recovery(&self) -> JobsStoreResult<Vec<String>> {
