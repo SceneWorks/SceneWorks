@@ -760,7 +760,16 @@ mod tests {
             .iter()
             .filter(|row| row["coRequisite"].as_bool() == Some(true))
             .collect();
-        assert_eq!(co_requisites.len(), expected_co_requisites.len());
+        assert_eq!(co_requisites.len(), expected_co_requisites.len() + 1);
+        let soft_co_requisites = co_requisites
+            .iter()
+            .copied()
+            .filter(|row| row["required"] == "soft")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            soft_co_requisites,
+            [&crate::model_artifacts::platform_tiers::ltx25_q4_clip_audio_download()]
+        );
         for (expected_files, measured_bytes) in expected_co_requisites {
             let row = co_requisites
                 .iter()
