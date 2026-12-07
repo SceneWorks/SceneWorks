@@ -50,6 +50,50 @@ fn stale_asset_upload_sweep_removes_only_upload_tmp_before_cutoff() {
 }
 
 #[tokio::test]
+async fn dataset_image_import_response_contains_measured_dimensions() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (_, project) = create_project(app.clone(), &"Dataset edits").await;
+    let project_id = project["id"].as_str().expect("project id");
+    for (width, height) in [(300, 200), (200, 300)] {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(width, height)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("PNG encodes");
+        let boundary = "SCENEWORKS_DATASET_DIMENSIONS";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"crop.png\"\r\nContent-Type: image/png\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(png.get_ref());
+        body.extend_from_slice(
+            format!(
+                "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"provenance\"\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(br#"{"datasetId":"photos","datasetItemId":"cropped"}"#);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let (status, _, response) = request_raw(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{project_id}/assets"),
+            body,
+            &[(
+                "content-type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            )],
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let asset: Value = serde_json::from_slice(&response).expect("asset JSON");
+        assert_eq!(asset["file"]["width"], width);
+        assert_eq!(asset["file"]["height"], height);
+        assert_eq!(asset["extra"]["datasetId"], "photos");
+    }
+}
+
+#[tokio::test]
 async fn import_asset_removes_staged_temp_file_when_a_later_field_errors() {
     // sc-4204 (F-API-6): the `file` field is staged to cache/uploads before a later
     // field is parsed; an invalid `provenance` JSON must not leave an orphan tmp.
@@ -548,6 +592,8 @@ async fn a_transcoded_upload_keeps_its_alpha_into_the_stored_png() {
         asset["file"]["mimeType"], "image/png",
         "the transcode lane stores a PNG"
     );
+    assert_eq!(asset["file"]["width"], source.width());
+    assert_eq!(asset["file"]["height"], source.height());
 
     let stored = project_path.join(asset["file"]["path"].as_str().expect("stored path"));
     let decoded = image::open(&stored).expect("the transcoded asset decodes");

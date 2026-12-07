@@ -4686,6 +4686,44 @@ fn create_pose_asset_copies_skeleton_and_writes_pose_sidecar() {
 }
 
 #[test]
+fn import_asset_records_stored_image_dimensions() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Dataset edits")
+        .expect("project creates");
+    for (extension, width, height) in [("png", 300, 200), ("jpg", 200, 300), ("webp", 180, 120)] {
+        let source = temp_dir.path().join(format!("saved-crop.{extension}"));
+        image::RgbImage::new(width, height)
+            .save(&source)
+            .expect("image writes");
+        let original_bytes = fs::read(&source).expect("source reads");
+        let asset = store
+            .import_asset(
+                &project.id,
+                UploadAsset {
+                    filename: format!("saved-crop.{extension}"),
+                    content_type: None,
+                    source_path: source,
+                    source_asset_id: None,
+                    provenance: Some(json!({"datasetId": "photos", "datasetItemId": extension})),
+                },
+            )
+            .expect("image imports");
+        assert_eq!(asset["file"]["width"], width, "{extension}");
+        assert_eq!(asset["file"]["height"], height, "{extension}");
+        let stored = store
+            .get_asset(&project.id, asset["id"].as_str().expect("asset id"))
+            .expect("persisted asset reads");
+        assert_eq!(stored["file"], asset["file"]);
+        let media = store
+            .project_file(&project.id, asset["file"]["path"].as_str().expect("path"))
+            .expect("stored file");
+        assert_eq!(fs::read(media.path).expect("stored bytes"), original_bytes);
+    }
+}
+
+#[test]
 fn import_asset_records_source_lineage_and_provenance() {
     // Image Editor Save (sc-2434): a rasterized edit is uploaded with the id
     // of the asset it was opened from + an edit-chain provenance blob. The new
@@ -4712,6 +4750,9 @@ fn import_asset_records_source_lineage_and_provenance() {
         .expect("source imports");
     let source_id = source["id"].as_str().expect("source id").to_owned();
     assert_eq!(source["lineage"]["sourceAssetId"], Value::Null);
+    // Unreadable headers remain an honest unknown rather than invented dimensions.
+    assert_eq!(source["file"]["width"], Value::Null);
+    assert_eq!(source["file"]["height"], Value::Null);
 
     // The edited bitmap saved from the editor, derived from the source.
     let edited_file = temp_dir.path().join("source-edited.png");
@@ -5979,9 +6020,9 @@ fn the_workflow_scan_reads_chunks_and_never_the_pixels() {
     let project_path = store.find_project_path(&project.id).expect("project path");
     let stored = project_path.join(asset["file"]["path"].as_str().expect("path"));
     assert_eq!(std::fs::read(&stored).expect("read stored"), undecodable);
-    // Dimensions stay unread, as they are today: nothing opened the image to fill them in.
-    assert_eq!(asset["file"]["width"], Value::Null);
-    assert_eq!(asset["file"]["height"], Value::Null);
+    // The intact header still supplies dimensions without decoding the broken pixel stream.
+    assert_eq!(asset["file"]["width"], 9);
+    assert_eq!(asset["file"]["height"], 7);
 }
 
 #[test]
