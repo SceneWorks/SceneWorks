@@ -4,6 +4,8 @@ import { mountRoot, unmountRoot, click, setSelect } from "../testUtils/dom.js";
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
 import { importDatasetBatchImage } from "./imageStudio/datasetBatch.js";
+import { apiFetch, ApiError } from "../api.js";
+import { emptyCaption, serializeCaption } from "../ideogramCaption.js";
 
 vi.mock("../api.js", async (original) => ({ ...await original(), apiFetch: vi.fn(async () => ({})) }));
 vi.mock("../portableValidation.js", async (original) => ({
@@ -30,6 +32,7 @@ beforeEach(() => {
     count: 3, batchPromptsText: "{{unfilled}}", batchTagsText: "edited",
   }));
   vi.mocked(importDatasetBatchImage).mockReset().mockImplementation(async ({ item }) => `source-${item.id}`);
+  vi.mocked(apiFetch).mockReset().mockResolvedValue({});
   ({ root, container } = mountRoot());
 });
 afterEach(() => unmountRoot(root, container));
@@ -111,4 +114,42 @@ it("preserves the prompt batch when switching between Text and Edit", async () =
   await click([...container.querySelectorAll(".mode-tabs button")].find((button) => button.textContent === "Edit"));
   expect(container.querySelector('select[aria-label="Batch dataset"]').value).toBe("photos");
   expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
+});
+
+it("edits from the visible instruction on a structured model with an initially empty caption", async () => {
+  const caption = { ...emptyCaption(), high_level_description: "Make the subject gold" };
+  const magicPrompt = vi.fn(async () => serializeCaption(caption));
+  const value = context({ imageModels: [{ ...model, structuredPrompt: true }], magicPrompt });
+  await render(value);
+  expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+  await click(generate());
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  expect(magicPrompt).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "source-one" });
+  await render({ ...value, jobs: [{ id: "source-one", status: "completed" }] });
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(2));
+  expect(value.createImageJob.mock.calls[1][0]).toMatchObject({ prompt: serializeCaption(caption), sourceAssetId: "source-two" });
+  expect(magicPrompt).toHaveBeenCalledTimes(1);
+  await render({ ...value, jobs: [{ id: "source-two", status: "completed" }] });
+  await vi.waitFor(() => expect(container.textContent).toContain("2/2 done"));
+});
+
+it("keeps selected RefMods without sending dataset item IDs to the asset-backed preview", async () => {
+  const refModIds = [{ id: "refmod_ada", strength: 0.6 }];
+  const saved = JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project"));
+  window.localStorage.setItem("sceneworks-studio-image-project", JSON.stringify({ ...saved, refModIds }));
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (String(path).startsWith("/api/v1/ref-mods")) return [{ id: "refmod_ada", name: "Ada", installState: "installed", latent: { t: 1, h: 64, w: 64 } }];
+    if (path === "/api/v1/video/ref-mods/compose") throw new ApiError("Dataset item is not a Library asset", { status: 404 });
+    return {};
+  });
+  const value = context({ imageModels: [{ ...model, limits: { ...model.limits, maxRefMods: 4, maxReferenceAssets: 16 } }] });
+  await render(value);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === "/api/v1/video/ref-mods/compose")).toBe(false);
+  await vi.waitFor(() => expect(generate().disabled).toBe(false));
+  await click(generate());
+  await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(1));
+  expect(value.createImageJob.mock.calls[0][0]).toMatchObject({ sourceAssetId: "source-one", refModIds });
 });

@@ -164,6 +164,7 @@ export function createImageBatchRuntime(setBatchRun) {
     let nextChunk = chunkIterator.next();
     // All direct-prompt models share bounded validation windows. Keep structured-caption
     // refinement just-in-time, so stopping or a refusal never rewrites later prompts.
+    let datasetCaption;
     async function prepareValidationBatch() {
       const prepared = [];
       const limit = datasetBatch || structuredPromptModel ? 1 : MAX_VALIDATION_BATCH;
@@ -175,30 +176,33 @@ export function createImageBatchRuntime(setBatchRun) {
         const entry = { n: chunk.length };
         prepared.push(entry);
         try {
+          let editSourceAssetId;
           if (datasetBatch) {
-            const editSourceAssetId = await importDatasetBatchImage({
+            editSourceAssetId = await importDatasetBatchImage({
               projectId: owner.projectId, datasetId: datasetBatch.datasetId, item,
               token, signal: owner.controller.signal,
             });
             if (stopped()) return [];
-            entry.request = buildBatchJobRequest(cleanPrompt, { editSourceAssetId });
-          } else if (structuredPromptModel) {
+          }
+          if (structuredPromptModel) {
             // Structured-caption models need a JSON caption before validation (sc-9980).
             // A prompt that fails to expand fails only that item; the rest continue.
-            const expanded = await onMagicExpand(cleanPrompt);
+            const expanded = datasetCaption ?? await onMagicExpand(cleanPrompt);
             if (stopped()) return [];
             if (!validateCaption(expanded).ok) {
               throw new Error("Auto-generated caption was invalid.");
             }
+            if (datasetBatch) datasetCaption = expanded;
             entry.request = buildBatchJobRequest(cleanPrompt, {
               promptToSend: serializeCaption(expanded),
               sendStructured: true,
               submitCaption: expanded,
               submitBackend: PROMPT_REFINE_MODEL_ID,
               resolution,
+              editSourceAssetId,
             });
           } else {
-            entry.request = buildBatchJobRequest(cleanPrompt, { resolution, appearancePromptBatch: entry.n > 1 ? chunk.map((item) => item.prompt) : undefined });
+            entry.request = buildBatchJobRequest(cleanPrompt, { resolution, editSourceAssetId, appearancePromptBatch: entry.n > 1 ? chunk.map((item) => item.prompt) : undefined });
             // Each prompt composed exactly as its own job would be; `prompt` stays prompts[0].
             if (entry.n > 1) {
               const requests = chunk.map((item) => buildBatchJobRequest(item.prompt, { resolution }));

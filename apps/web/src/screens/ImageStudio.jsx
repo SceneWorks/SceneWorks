@@ -2173,6 +2173,7 @@ export function ImageStudio() {
     saved,
     model: selectedModel,
     references: jobReferences,
+    previewEnabled: !datasetBatchMode,
     nativeCount: new Set(qwenRewriteReferenceIds).size,
     scheduler,
     token,
@@ -3136,6 +3137,7 @@ export function ImageStudio() {
   const generateValidity = useValidation(imageGenerateValidation, generateDraft, undefined);
   const datasetBatchValidity = useValidation(imageDatasetBatchValidation, {
     generateDraft, datasetId: datasetBatchState.datasetId, total: batchTotal,
+    batchStructuredExpandBlocked,
     loading: datasetBatchState.loading || loadingTrainingDatasets,
     error: datasetBatchState.error || trainingDatasetsError || mossEditError,
     tensorConditioning: mossEdit && Boolean(mossImageAdvanced.positive),

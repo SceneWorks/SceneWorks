@@ -24,6 +24,7 @@ const takesRefMods = (model) => maxRefModsForModel(model) > 0;
 export function useImageRefMods({
   saved, model, references, nativeCount, scheduler, token, jobs, projectId,
   launch, installedModels, models, modelServesMode, mode, setModel, setMode, setSettingsTab,
+  previewEnabled = true,
 }) {
   const [selections, setSelections] = useState(() => normalizeRefModSelections(saved.refModIds));
   const [composition, setComposition] = useState(() => normalizeRefModComposition(saved.refModComposition));
@@ -77,8 +78,9 @@ export function useImageRefMods({
     [available, selections, composition, refMods, nativeCount],
   );
   const changed = outgoing.length > 0 || outgoingComposition !== null;
-  const preview = useRefModCompositionPreview({
+  const livePreview = useRefModCompositionPreview({
     token,
+    enabled: previewEnabled,
     draft: changed
       ? {
           projectId, model: model.id, ...references, advanced: { scheduler },
@@ -87,6 +89,9 @@ export function useImageRefMods({
       : null,
     refMods,
   });
+  // Dataset sources become Library assets only during submission. Keep catalog/slot checks,
+  // but leave asset-backed composition validation to the submitted request's real source.
+  const preview = previewEnabled ? livePreview : { status: "idle", preview: null, draft: null, error: "" };
   const slots = imageRefModSlots({ model, selections: outgoing, refMods, nativeCount, resolved: preview });
   const error = changed
     ? imageRefModError({ model, selections: outgoing, refMods, status, maxRefMods: cap }) ||
