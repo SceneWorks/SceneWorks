@@ -109,15 +109,7 @@ impl CatalogDirectory {
     pub fn open_file(&self, name: &str) -> io::Result<File> {
         let name = std::ffi::OsStr::new(name);
         validate_component(name)?;
-        let file = open_child_file(&self.0, name, false)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || is_link_or_reparse_point(&metadata) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Catalog source entry is not a regular file",
-            ));
-        }
-        Ok(file)
+        verified_regular_file(open_child_file(&self.0, name, false)?)
     }
 
     pub fn read(&self, name: &str, max_bytes: u64) -> io::Result<Vec<u8>> {
@@ -163,6 +155,228 @@ impl CatalogDirectory {
         validate_component(name)?;
         unlink_child_file(&self.0, name)
     }
+
+    /// Atomically publish bytes inside the held directory, even if its former path has changed.
+    pub(crate) fn replace_file(&self, name: &str, temporary: &str, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+
+        let name = std::ffi::OsStr::new(name);
+        let temporary = std::ffi::OsStr::new(temporary);
+        validate_component(name)?;
+        validate_component(temporary)?;
+        let mut file = create_replacement_file(&self.0, temporary)?;
+        let result = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            publish_replacement_file(&self.0, temporary, name, &file)
+        })();
+        drop(file);
+        if result.is_err() {
+            let _ = unlink_child_file(&self.0, temporary);
+        }
+        result
+    }
+
+    /// Verify the same directory entry that can be deleted, even if its public name is reused.
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    pub(crate) fn remove_verified_file(
+        &self,
+        name: &str,
+        quarantine_name: &str,
+        verify: impl FnOnce(&mut File) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        use rustix::fs::{renameat_with, statat, AtFlags, RenameFlags};
+
+        const HELD_FILE: &str = "clip";
+        validate_component(std::ffi::OsStr::new(name))?;
+        validate_component(std::ffi::OsStr::new(quarantine_name))?;
+        let quarantine = match self.create_new_directory(quarantine_name) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                self.directory(Path::new(quarantine_name), false)?
+            }
+            Err(error) => return Err(error),
+        };
+        let result = (|| {
+            match statat(&quarantine.0, HELD_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(_) => {}
+                Err(rustix::io::Errno::NOENT) => {
+                    self.open_file(name)?;
+                    renameat_with(
+                        &self.0,
+                        name,
+                        &quarantine.0,
+                        HELD_FILE,
+                        RenameFlags::NOREPLACE,
+                    )?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            let verified = quarantine
+                .open_file(HELD_FILE)
+                .and_then(|mut file| verify(&mut file));
+            if matches!(verified, Ok(true)) {
+                quarantine.remove_file(HELD_FILE)?;
+                return quarantine.0.sync_all();
+            }
+            // If someone has reused the public name, retain the quarantined entry for a later restore.
+            renameat_with(
+                &quarantine.0,
+                HELD_FILE,
+                &self.0,
+                name,
+                RenameFlags::NOREPLACE,
+            )?;
+            quarantine.0.sync_all()?;
+            verified.map(|_| ())
+        })();
+        // An occupied quarantine survives a failed restore or an interrupted removal.
+        let _ = self.remove_empty_directory(quarantine_name, &quarantine);
+        result.and_then(|()| self.0.sync_all())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn remove_verified_file(
+        &self,
+        name: &str,
+        _quarantine_name: &str,
+        verify: impl FnOnce(&mut File) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        use fs_at::os::windows::{FileExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_READ};
+
+        let name = std::ffi::OsStr::new(name);
+        validate_component(name)?;
+        let mut options = fs_at::OpenOptions::default();
+        options
+            .read(true)
+            .follow(false)
+            .desired_access(FILE_GENERIC_READ | DELETE);
+        let mut file = verified_regular_file(options.open_at(&self.0, name)?)?;
+        if verify(&mut file)? {
+            file.delete_by_handle().map_err(|(_, error)| error)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(
+        target_vendor = "apple",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    )))]
+    pub(crate) fn remove_verified_file(
+        &self,
+        _name: &str,
+        _quarantine_name: &str,
+        _verify: impl FnOnce(&mut File) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+fn verified_regular_file(file: File) -> io::Result<File> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link_or_reparse_point(&metadata) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Catalog source entry is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn create_replacement_file(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    open_child_file(parent, name, true)
+}
+
+#[cfg(unix)]
+fn publish_replacement_file(
+    parent: &File,
+    temporary: &std::ffi::OsStr,
+    name: &std::ffi::OsStr,
+    _file: &File,
+) -> io::Result<()> {
+    rustix::fs::renameat(parent, temporary, parent, name)?;
+    parent.sync_all()
+}
+
+#[cfg(windows)]
+fn create_replacement_file(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use fs_at::os::windows::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE};
+
+    let mut options = fs_at::OpenOptions::default();
+    options
+        .follow(false)
+        .create_new(true)
+        .desired_access(FILE_GENERIC_WRITE | DELETE);
+    options.open_at(parent, name)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn publish_replacement_file(
+    parent: &File,
+    _temporary: &std::ffi::OsStr,
+    name: &std::ffi::OsStr,
+    file: &File,
+) -> io::Result<()> {
+    use std::ffi::c_void;
+    use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FileRenameInformation, NtSetInformationFile, FILE_RENAME_INFORMATION,
+    };
+    use windows_sys::Win32::{
+        Foundation::{RtlNtStatusToDosError, HANDLE},
+        System::IO::IO_STATUS_BLOCK,
+    };
+
+    #[repr(C)]
+    struct RenameInformation {
+        replace_if_exists: u32,
+        root_directory: HANDLE,
+        file_name_length: u32,
+        file_name: [u16; 255],
+    }
+    const {
+        assert!(
+            std::mem::offset_of!(RenameInformation, file_name)
+                == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName)
+        );
+    }
+    let filename = name.encode_wide().collect::<Vec<_>>();
+    let mut rename = RenameInformation {
+        replace_if_exists: 1,
+        root_directory: parent.as_raw_handle(),
+        file_name_length: (filename.len() * std::mem::size_of::<u16>()) as u32,
+        file_name: [0; 255],
+    };
+    rename
+        .file_name
+        .get_mut(..filename.len())
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .copy_from_slice(&filename);
+    let mut status_block = std::mem::MaybeUninit::<IO_STATUS_BLOCK>::uninit();
+    // The live handles select both the newly written file and its destination directory.
+    // The initialized buffer matches FILE_RENAME_INFORMATION's layout and holds the full name.
+    let status = unsafe {
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            status_block.as_mut_ptr(),
+            (&rename as *const RenameInformation).cast::<c_void>(),
+            std::mem::size_of::<RenameInformation>() as u32,
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        // Translating an NTSTATUS takes only the returned integer, with no pointers.
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    Ok(())
 }
 
 fn validate_component(name: &std::ffi::OsStr) -> io::Result<()> {
@@ -512,6 +726,11 @@ mod tests {
         assert_eq!(existing.read("thumbnail.jpg", 16).unwrap(), b"owned");
 
         let output = root.create_new_directory("dataset").unwrap();
+        output.write_new("manifest.json", b"previous").unwrap();
+        output
+            .replace_file("manifest.json", ".manifest-temp", b"next")
+            .unwrap();
+        assert_eq!(output.read("manifest.json", 16).unwrap(), b"next");
         let mut media = output.create_new_directory("videos").unwrap();
         assert!(media.entries().unwrap().is_empty());
         media.write_new("clip.mp4", b"owned").unwrap();
@@ -559,15 +778,81 @@ mod tests {
         thumbnail_directory
             .write_new("protected.jpg", b"thumbnail")
             .unwrap();
+        thumbnail_directory
+            .replace_file("protected.jpg", ".replacement", b"replacement")
+            .unwrap();
         assert_eq!(
             fs::read(root.join("owned/protected.jpg")).unwrap(),
-            b"thumbnail"
+            b"replacement"
         );
         thumbnail_directory.remove_file("protected.jpg").unwrap();
         assert_eq!(
             fs::read(outside.path().join("protected.jpg")).unwrap(),
             b"protected"
         );
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    #[test]
+    fn verified_removal_preserves_a_new_file_at_the_public_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let directory = CatalogDirectory::open(&root).unwrap();
+        directory.write_new("video.mp4", b"owned").unwrap();
+        directory
+            .remove_verified_file("video.mp4", ".private", |file| {
+                fs::write(root.join("video.mp4"), b"replacement")?;
+                let mut contents = Vec::new();
+                file.read_to_end(&mut contents)?;
+                assert_eq!(contents, b"owned");
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(fs::read(root.join("video.mp4")).unwrap(), b"replacement");
+        assert!(!root.join(".private").exists());
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    #[test]
+    fn verified_removal_retries_a_restore_without_overwriting_the_public_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let directory = CatalogDirectory::open(&root).unwrap();
+        directory
+            .write_new("video.mp4", b"unexpected contents")
+            .unwrap();
+        let error = directory
+            .remove_verified_file("video.mp4", ".private", |file| {
+                fs::write(root.join("video.mp4"), b"second replacement")?;
+                let mut contents = Vec::new();
+                file.read_to_end(&mut contents)?;
+                assert_eq!(contents, b"unexpected contents");
+                Ok(false)
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            fs::read(root.join("video.mp4")).unwrap(),
+            b"second replacement"
+        );
+        assert_eq!(
+            fs::read(root.join(".private/clip")).unwrap(),
+            b"unexpected contents"
+        );
+
+        fs::rename(root.join("video.mp4"), root.join("other.mp4")).unwrap();
+        directory
+            .remove_verified_file("video.mp4", ".private", |_| Ok(false))
+            .unwrap();
+        assert_eq!(
+            fs::read(root.join("other.mp4")).unwrap(),
+            b"second replacement"
+        );
+        assert_eq!(
+            fs::read(root.join("video.mp4")).unwrap(),
+            b"unexpected contents"
+        );
+        assert!(!root.join(".private").exists());
     }
 
     #[cfg(unix)]

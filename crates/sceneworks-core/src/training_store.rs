@@ -1358,24 +1358,25 @@ impl TrainingDatasetStore {
         if !is_catalog_video_dataset(dataset) {
             return self.save_dataset(dataset);
         }
-        let mut pending = pending_video_removals(dataset, removed);
+        let mut pending = pending_video_removals(dataset, removed)?;
         set_pending_video_removals(dataset, &pending);
         if pending.is_empty() {
             return self.save_dataset(dataset);
         }
         let workspace = self.project_path.canonicalize()?;
+        let workspace_root = CatalogDirectory::open(&workspace)?;
+        let dataset_relative = Path::new(TRAINING_DATASETS_DIRECTORY).join(&dataset.id);
+        let dataset_directory = workspace_root.directory(&dataset_relative, false)?;
         check(&workspace)?;
-        let store = TrainingDatasetStore::new(&workspace);
+        let visible = workspace_root.directory(&dataset_relative, false)?;
+        if !dataset_directory.same_directory(&visible)? {
+            return Err(ProjectStoreError::Conflict("The training dataset folder changed while saving. Reopen the workspace and try again.".to_owned()));
+        }
+        let manifest = dataset_manifest_path(&workspace, &dataset.id);
         // Commit the new references and the cleanup receipt before unlinking any bytes.
-        store.save_dataset(dataset)?;
-        let directory = CatalogDirectory::open(&workspace).and_then(|root| {
-            root.directory(
-                &Path::new("training/datasets")
-                    .join(&dataset.id)
-                    .join("videos"),
-                false,
-            )
-        });
+        write_owned_video_manifest(&dataset_directory, dataset)?;
+        index_dataset(&workspace, dataset, &manifest)?;
+        let directory = dataset_directory.directory(Path::new("videos"), false);
         let directory = match directory {
             Ok(directory) => directory,
             Err(error) => {
@@ -1384,23 +1385,27 @@ impl TrainingDatasetStore {
             }
         };
         let previous_count = pending.len();
-        pending.retain(|id, expected_hash| {
+        pending.retain(|id, removal| {
             let name = format!("{id}.mp4");
-            match remove_owned_video(&directory, &name, expected_hash) {
+            let quarantine = format!(".pending-video-removal-{}", removal.quarantine);
+            let result = directory.remove_verified_file(&name, &quarantine, |file| {
+                let (hash, _) = sha256_reader(file)?;
+                Ok(sha256_digest_from_hex(&hash) == sha256_digest_from_hex(&removal.sha256))
+            });
+            match result {
                 Ok(()) => false,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => false,
                 Err(error) => {
-                    tracing::warn!(dataset_id = %dataset.id, item_id = %id, %error, "could not remove dataset video");
+                    tracing::warn!(dataset_id = %dataset.id, item_id = %id, %quarantine, %error, "could not remove dataset video");
                     true
                 }
             }
         });
         if pending.len() != previous_count {
             // The index already reflects this revision. Only the remaining cleanup receipt changes.
-            let manifest = dataset_manifest_path(&workspace, &dataset.id);
             let mut saved = dataset.clone();
             set_pending_video_removals(&mut saved, &pending);
-            match write_json(&manifest, &saved) {
+            match write_owned_video_manifest(&dataset_directory, &saved) {
                 Ok(()) => *dataset = saved,
                 Err(error) => {
                     tracing::warn!(dataset_id = %dataset.id, %error, "could not clear dataset video cleanup receipt")
@@ -1409,6 +1414,17 @@ impl TrainingDatasetStore {
         }
         Ok(())
     }
+}
+
+fn write_owned_video_manifest(
+    directory: &CatalogDirectory,
+    dataset: &TrainingDataset,
+) -> ProjectStoreResult<()> {
+    let temporary = format!(".dataset-manifest-{}", random_hex(16)?);
+    let mut payload = serde_json::to_vec_pretty(dataset)?;
+    payload.push(b'\n');
+    directory.replace_file(DATASET_MANIFEST_NAME, &temporary, &payload)?;
+    Ok(())
 }
 
 /// The sanity window a prepared bundle's declared `fps` must sit in.
@@ -2472,6 +2488,12 @@ fn update_video_dataset_items(
 
 const PENDING_VIDEO_REMOVALS: &str = "pendingVideoRemovals";
 
+#[derive(Deserialize, Serialize)]
+struct PendingVideoRemoval {
+    sha256: String,
+    quarantine: String,
+}
+
 /// Catalog promotion owns the normalized clips it writes into the video dataset.
 pub fn is_catalog_video_dataset(dataset: &TrainingDataset) -> bool {
     dataset.modality == TrainingModality::Video
@@ -2483,24 +2505,39 @@ pub fn is_catalog_video_dataset(dataset: &TrainingDataset) -> bool {
             == Some("kept-local-videos")
 }
 
+/// A metadata-only save can still finish a previously committed clip removal.
+pub fn has_pending_catalog_video_removals(dataset: &TrainingDataset) -> bool {
+    is_catalog_video_dataset(dataset)
+        && dataset
+            .extra
+            .get(PENDING_VIDEO_REMOVALS)
+            .and_then(Value::as_object)
+            .is_some_and(|receipts| !receipts.is_empty())
+}
+
 fn pending_video_removals(
     dataset: &TrainingDataset,
     removed: Vec<TrainingDatasetItem>,
-) -> BTreeMap<String, String> {
+) -> ProjectStoreResult<BTreeMap<String, PendingVideoRemoval>> {
     let mut pending = BTreeMap::new();
     if let Some(receipt) = dataset
         .extra
         .get(PENDING_VIDEO_REMOVALS)
         .and_then(Value::as_object)
     {
-        for (id, hash) in receipt {
-            if let Some(hash) = hash
-                .as_str()
-                .filter(|hash| sha256_digest_from_hex(hash).is_some())
+        for (id, entry) in receipt {
+            let Ok(removal) = serde_json::from_value::<PendingVideoRemoval>(entry.clone()) else {
+                continue;
+            };
+            if is_safe_id(id)
+                && sha256_digest_from_hex(&removal.sha256).is_some()
+                && removal.quarantine.len() == 32
+                && removal
+                    .quarantine
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
             {
-                if is_safe_id(id) {
-                    pending.insert(id.clone(), hash.to_owned());
-                }
+                pending.insert(id.clone(), removal);
             }
         }
     }
@@ -2526,11 +2563,17 @@ fn pending_video_removals(
             .content_hash
             .filter(|hash| sha256_digest_from_hex(hash).is_some())
         {
-            pending.insert(item.id, hash);
+            pending.insert(
+                item.id,
+                PendingVideoRemoval {
+                    sha256: hash,
+                    quarantine: random_hex(16)?,
+                },
+            );
         }
     }
     if pending.is_empty() {
-        return pending;
+        return Ok(pending);
     }
     let dataset_prefix = format!("training/datasets/{}/", dataset.id.to_ascii_lowercase());
     let referenced = dataset
@@ -2559,10 +2602,13 @@ fn pending_video_removals(
         .collect::<HashSet<_>>();
     pending
         .retain(|id, _| !referenced.contains(&format!("videos/{}.mp4", id.to_ascii_lowercase())));
-    pending
+    Ok(pending)
 }
 
-fn set_pending_video_removals(dataset: &mut TrainingDataset, pending: &BTreeMap<String, String>) {
+fn set_pending_video_removals(
+    dataset: &mut TrainingDataset,
+    pending: &BTreeMap<String, PendingVideoRemoval>,
+) {
     if pending.is_empty() {
         dataset.extra.remove(PENDING_VIDEO_REMOVALS);
     } else {
@@ -2571,19 +2617,6 @@ fn set_pending_video_removals(dataset: &mut TrainingDataset, pending: &BTreeMap<
             serde_json::json!(pending),
         );
     }
-}
-
-fn remove_owned_video(
-    directory: &CatalogDirectory,
-    name: &str,
-    expected_hash: &str,
-) -> io::Result<()> {
-    let (hash, _) = sha256_reader(directory.open_file(name)?)?;
-    if hash.eq_ignore_ascii_case(expected_hash.trim().trim_start_matches("sha256:")) {
-        directory.remove_file(name)?;
-    }
-    // A different file has taken this path; the original bytes are already absent.
-    Ok(())
 }
 
 /// Resolves every input's item ID up front. Explicit IDs are validated and must be unique; an
@@ -3543,7 +3576,7 @@ mod tests {
         assert_eq!(edited.items.len(), 1);
         assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), edited);
         assert_eq!(
-            edited.extra[PENDING_VIDEO_REMOVALS]["item_2"],
+            edited.extra[PENDING_VIDEO_REMOVALS]["item_2"]["sha256"],
             sha256_bytes(b"item_2")
         );
         assert_eq!(fs::read(&source).unwrap(), b"item_2");
