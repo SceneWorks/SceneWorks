@@ -14604,7 +14604,7 @@
       }
     },
     {
-      "id": "z_image_edit:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-dee3a878c25d4157317f",
+      "id": "z_image_edit:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-29e6e3a8c570d2fa5e0c",
       "modelQuantId": "z_image_edit:candle:bf16",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -14632,11 +14632,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-edit-bf16-candle-evidence.json",
-        "sha256": "41c11645e5ab4d06dc994ff9d644699458168416c370856d747a933cd4a1c5ff",
-        "recordId": "imc-dee3a878c25d4157317f",
+        "path": "docs/calibration/sw-f398/z-image-edit-bf16-candle-evidence.json",
+        "sha256": "75fe9beedad169ef3cbf20c320cfceae6f5117d624041cd0b0ad8af61627f5b6",
+        "recordId": "imc-29e6e3a8c570d2fa5e0c",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "662e94f38b19b80fc62f28bf26a5dd5cb4f876cb18563103f4a091fe16c0fdc7"
+        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
       },
       "geometry": {
         "width": 1024,
@@ -14645,16 +14645,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 510656512,
-        "denoise": 13088325632,
-        "decode": 16538140672
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 13680771072
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 510656512,
-        "denoise": 13088325632,
-        "decode": 16538140672
+        "conditioning": 512753664,
+        "denoise": 12995002368,
+        "decode": 13680771072
       },
-      "overallAllocatorEnvelopeBytes": 16538140672,
+      "overallAllocatorEnvelopeBytes": 13680771072,
       "componentBytes": {
         "conditioning": 7947578672,
         "transformer": 12430828179,
