@@ -7186,7 +7186,7 @@
       }
     },
     {
-      "id": "minimax_h3_image:candle:q8:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-67e75c771b4bdd82aeb6",
+      "id": "minimax_h3_image:candle:q8:base:base:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-f8326dd5d6887a9f3c53",
       "modelQuantId": "minimax_h3_image:candle:q8",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -7214,11 +7214,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-evidence.json",
-        "sha256": "2e796db883ccf617971afeba7c074bd0f10d0194b5a2f7f37d4feac018f74803",
-        "recordId": "imc-67e75c771b4bdd82aeb6",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q8-candle-evidence.json",
+        "sha256": "030f88b30e5b547febf941de43def7cf80b6fdb73bd1969e5c931faba11c1e55",
+        "recordId": "imc-f8326dd5d6887a9f3c53",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -7227,16 +7227,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 74735157248,
-        "denoise": 31415336960,
-        "decode": 2594177024
+        "conditioning": 74747740160,
+        "denoise": 31464620032,
+        "decode": 2607808512
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 74735157248,
-        "denoise": 31415336960,
-        "decode": 2594177024
+        "conditioning": 74747740160,
+        "denoise": 31464620032,
+        "decode": 2607808512
       },
-      "overallAllocatorEnvelopeBytes": 74735157248,
+      "overallAllocatorEnvelopeBytes": 74747740160,
       "componentBytes": {
         "conditioning": 33723542738,
         "transformer": 35310991850,

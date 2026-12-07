@@ -1551,6 +1551,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/minimax-h3-image-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q8-candle-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/minimax-h3-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/minimax-h3-q4-candle-evidence.json"),
     ),
