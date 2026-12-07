@@ -5324,7 +5324,13 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "supra2-img-candle-resident-v1",
-      "fixture": "supra2-img-candle-bf16-256-seed0-step50"
+      "fixture": "supra2-img-candle-bf16-256-seed0-step50",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "supra2_img:bf16:mlx": {
       "provider": "supra2_img",
@@ -6177,27 +6183,6 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8",
       "fixture": "fresh-five-rung-ideogram-4-turbo-q8-1024-seed16402-step2-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "iris_3b:bf16:candle:resident": {
-      "provider": "iris_3b",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
-      "fixture": "fresh-five-rung-iris-3b-bf16-1024-seed16402-step2-resident",
       "strategy": {
         "rung": "resident",
         "engagedRungs": [
@@ -12735,27 +12720,6 @@
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "scail2-14b-q8-candle-resident-eager-v1",
       "fixture": "scail2-14b-candle-q8-832x480-f77-fps16-seed22736-resident",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
-    },
-    "supra2_img:bf16:candle:resident": {
-      "provider": "supra2_img",
-      "mode": "text_to_image",
-      "overlay": "none",
-      "geometry": {
-        "width": 256,
-        "height": 256,
-        "batch": 1,
-        "frames": 1
-      },
-      "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
-      "calibrationFingerprint": "supra2-img-candle-resident-v1",
-      "fixture": "supra2-img-candle-bf16-256-seed0-step50-resident",
       "strategy": {
         "rung": "resident",
         "engagedRungs": [

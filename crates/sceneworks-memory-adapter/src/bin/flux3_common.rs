@@ -143,7 +143,10 @@ pub(super) fn plan(request: &Value, lane: &str) -> Result<Plan, String> {
         "{}-{lane}-{tier}-1024-seed26243-step{}",
         checkpoint.label, checkpoint.steps
     );
-    if protocol::plan_optional_str(planned, "/fixture") != Some(fixture.as_str()) {
+    if protocol::plan_optional_str(planned, "/fixture")
+        .map(|value| protocol::strip_anchor_regime_suffix(planned, value))
+        != Some(fixture.as_str())
+    {
         return Err(format!("FLUX3 planned.fixture must be {fixture:?}"));
     }
     if protocol::plan_optional_str(planned, "/calibrationFingerprint") != Some(fingerprint.as_str())

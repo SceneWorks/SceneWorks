@@ -60,8 +60,23 @@ pub fn planned_tier(request: &Value) -> Result<&str, String> {
 pub fn planned_load_shape(request: &Value) -> Result<&str, String> {
     planned_str(request, "/loadShape")
 }
+/// Strip a trailing `-<anchorRegime>` suffix when `planned.target.anchorRegime` declares that
+/// exact regime (SW-F363/SW-F398). Bare rows (no `anchorRegime`) and mismatched suffixes pass
+/// through untouched so exact-fixture and negative tests keep rejecting malformed fixtures.
+pub fn strip_anchor_regime_suffix<'a>(plan: &'a Value, fixture: &'a str) -> &'a str {
+    let Some(regime) = plan_optional_str(plan, "/target/anchorRegime") else {
+        return fixture;
+    };
+    fixture
+        .strip_suffix(regime)
+        .and_then(|prefix| prefix.strip_suffix('-'))
+        .unwrap_or(fixture)
+}
+
 pub fn planned_fixture(request: &Value) -> Result<&str, String> {
-    planned_str(request, "/fixture")
+    let plan = crate::planned(request)?;
+    let fixture = plan_str(plan, "/fixture")?;
+    Ok(strip_anchor_regime_suffix(plan, fixture))
 }
 pub fn planned_calibration_fingerprint(request: &Value) -> Result<&str, String> {
     planned_str(request, "/calibrationFingerprint")
@@ -125,5 +140,69 @@ mod tests {
                 format!("planned.target.geometry.{field} must fit u32")
             );
         }
+    }
+
+    #[test]
+    fn planned_fixture_strips_only_matching_anchor_regime_suffix() {
+        let resident = json!({"planned":{"target":{"anchorRegime":"resident"},"fixture":"flux-dev-candle-bf16-1024-seed16402-step2-resident"}});
+        assert_eq!(
+            planned_fixture(&resident).unwrap(),
+            "flux-dev-candle-bf16-1024-seed16402-step2"
+        );
+        let optimized = json!({"planned":{"target":{"anchorRegime":"optimized"},"fixture":"flux-dev-candle-bf16-1024-seed16402-step2-optimized"}});
+        assert_eq!(
+            planned_fixture(&optimized).unwrap(),
+            "flux-dev-candle-bf16-1024-seed16402-step2"
+        );
+        let mismatched = json!({"planned":{"target":{"anchorRegime":"resident"},"fixture":"flux-dev-candle-bf16-1024-seed16402-step2-optimized"}});
+        assert_eq!(
+            planned_fixture(&mismatched).unwrap(),
+            "flux-dev-candle-bf16-1024-seed16402-step2-optimized"
+        );
+        let bare = json!({"planned":{"target":{},"fixture":"flux-dev-candle-bf16-1024-seed16402-step2-resident"}});
+        assert_eq!(
+            planned_fixture(&bare).unwrap(),
+            "flux-dev-candle-bf16-1024-seed16402-step2-resident"
+        );
+    }
+
+    #[test]
+    fn reference_sweep_allows_transformer_window_component_without_numeric_axis() {
+        let request = json!({
+            "planned": {
+                "strategy": {
+                    "parameters": {
+                        "decodeTileEdge": 512,
+                        "decodeOverlap": 64,
+                        "transformerWindowSize": 1,
+                        "transformerWindowComponent": "dit"
+                    }
+                }
+            }
+        });
+        let sweep = crate::reference_sweep(&request, "passed").unwrap();
+        let axes: Vec<&str> = sweep["axes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|axis| axis["parameter"].as_str().unwrap())
+            .collect();
+        assert_eq!(axes.len(), 3);
+        assert!(!axes.contains(&"transformerWindowComponent"));
+        assert_eq!(
+            sweep["cases"][0]["parameters"]["transformerWindowComponent"],
+            json!("dit")
+        );
+
+        let bad = json!({
+            "planned": {
+                "strategy": {
+                    "parameters": {
+                        "transformerWindowComponent": "bogus"
+                    }
+                }
+            }
+        });
+        assert!(crate::reference_sweep(&bad, "passed").is_err());
     }
 }

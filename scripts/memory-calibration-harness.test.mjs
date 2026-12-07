@@ -1443,15 +1443,16 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   // publish `StagedResidency` as `Missing` — and `readDeclaredStrategySupport` reads exactly that off
   // the pinned checkout. This was invisible until sc-22737 taught the parser Bernini's declaration
   // shape: before that the rule died on the unreadable shape instead of judging these eight rows.
-  // SW-7440/SW-7441/SW-7443 (OPT-13/14/16): candle-gen-supra2, candle-gen-ltx (LTX-2.3 & LTX-2.5),
-  // and candle-gen-scail2 now implement `staged_residency`, so their bare Candle rows inherit the
-  // lane default alongside MiniMax-H3. Bernini still declares `staged_residency: Missing`.
+  // SW-7440/SW-7441 (OPT-13/14): candle-gen-ltx (LTX-2.3 & LTX-2.5) and candle-gen-scail2 now
+  // implement `staged_residency`, so their bare Candle rows inherit the lane default alongside
+  // MiniMax-H3. Bernini and Candle Supra2-IMG still declare `staged_residency: Missing`.
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
   for (const key of [
     ...["bf16", "q4", "q8"].flatMap((tier) => [
       `bernini:${tier}:candle`,
       `bernini_image:${tier}:candle`,
     ]),
+    "supra2_img:bf16:candle",
   ]) {
     assert.deepEqual(plan.anchors[key].strategy, { rung: "resident", engagedRungs: ["resident"] }, key);
     assert.deepEqual(planAnchor(plan, key).strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} }, key);
@@ -1462,7 +1463,6 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
     ),
     "ltx_2_3:q4:candle",
     "ltx_2_3:q8:candle",
-    "supra2_img:bf16:candle",
   ]) {
     assert.equal(plan.anchors[key].strategy, undefined, `${key}: no obsolete Resident-only override`);
     assert.deepEqual(planAnchor(plan, key).strategy, {
@@ -1483,6 +1483,7 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   assert.deepEqual(residentCandle.filter((key) => !ridesManifestExemption(key)), [
     "bernini:bf16:candle", "bernini:q4:candle", "bernini:q8:candle",
     "bernini_image:bf16:candle", "bernini_image:q4:candle", "bernini_image:q8:candle",
+    "supra2_img:bf16:candle",
   ]);
 });
 

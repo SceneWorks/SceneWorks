@@ -470,7 +470,7 @@ pub fn validate_supra2_plan(request: &Value, lane: &str) -> Result<(u32, u32), S
             "{SUPRA2_IMG_PROVIDER} renders its native {native}x{native} only, not {width}x{height}"
         ));
     }
-    let fixture = text("/fixture")?;
+    let fixture = strip_anchor_regime_suffix(planned, text("/fixture")?);
     if fixture != supra2_fixture(lane) {
         return Err(format!(
             "planned.fixture {fixture:?} is not the {lane} Supra2 capture: expected {:?}",
@@ -2155,10 +2155,13 @@ pub fn ltx25_candle_target(request: &Value) -> Result<Ltx25CandleTarget, String>
             "LTX-2.5 Candle capture requires geometry.frames == 1 + 8k, got {frames}"
         ));
     }
-    let fixture = planned
-        .get("fixture")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "planned.fixture must be a string".to_owned())?;
+    let fixture = strip_anchor_regime_suffix(
+        planned,
+        planned
+            .get("fixture")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "planned.fixture must be a string".to_owned())?,
+    );
     let prefix = format!("ltx-2-5-candle-{tier}-{width}x{height}-f{frames}-fps");
     let remainder = fixture
         .strip_prefix(&prefix)
@@ -2591,18 +2594,22 @@ pub fn planned_rung(request: &Value) -> Result<&str, String> {
 
 pub fn reference_sweep(request: &Value, result: &str) -> Result<Value, String> {
     let parameters = strategy_parameters(request)?;
-    let numeric = parameters
-        .iter()
-        .map(|(name, value)| {
-            value
-                .as_u64()
-                .ok_or_else(|| {
-                    format!("fresh-reference strategy parameter {name} must be an unsigned integer")
-                })
-                .map(|value| (name, value))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (axes, cases) = if numeric.is_empty() {
+    let mut numeric = Vec::with_capacity(parameters.len());
+    for (name, value) in parameters {
+        if let Some(int_value) = value.as_u64() {
+            numeric.push((name, int_value));
+        } else if name == "transformerWindowComponent"
+            && matches!(value.as_str(), Some("dit" | "both"))
+        {
+            // Non-numeric discrete selector: kept in the executed case parameters without being
+            // promoted to a numeric axis, matching `exact_tuple_sweep`.
+        } else {
+            return Err(format!(
+                "fresh-reference strategy parameter {name} must be an unsigned integer"
+            ));
+        }
+    }
+    let (axes, cases) = if parameters.is_empty() {
         (
             Vec::<Value>::new(),
             vec![json!({ "parameters": {}, "result": result })],

@@ -218,7 +218,8 @@ fn validate_target(request: &Value) -> Result<Target, String> {
         geometry.frames,
         geometry.fps,
     );
-    let fixture = protocol::plan_str(planned, "/fixture")?;
+    let fixture =
+        protocol::strip_anchor_regime_suffix(planned, protocol::plan_str(planned, "/fixture")?);
     if fixture != expected_fixture {
         return Err(format!(
             "{LABEL} fixture must bind tier, transformerVariant, decoder, geometry, cadence, and seed exactly: expected {expected_fixture:?}, got {fixture:?}"

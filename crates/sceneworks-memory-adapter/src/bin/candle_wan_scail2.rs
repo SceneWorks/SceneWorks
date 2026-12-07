@@ -742,13 +742,12 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
             predicted,
         ))
     };
-    if !matches!(
-        probe(&calibration.fingerprint, hardware_bytes, 1),
-        MemorySafetyDecision::Accept
-    ) {
+    if let MemorySafetyDecision::Reject { reason } =
+        probe(&calibration.fingerprint, hardware_bytes, 1)
+    {
         return Err(format!(
-            "{} admission rejected a fitting probe budget; the scenario rejections below would be \
-             a blanket refusal, not evidence",
+            "{} admission rejected a fitting probe budget ({reason}); the scenario rejections \
+             below would be a blanket refusal, not evidence",
             arm.provider
         ));
     }

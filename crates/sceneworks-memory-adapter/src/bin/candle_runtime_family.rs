@@ -713,7 +713,8 @@ pub(super) fn validate_fixture_binds_tier_and_geometry(request: &Value) -> Resul
         return Ok(());
     }
     let planned = protocol::planned(request)?;
-    let fixture = protocol::plan_str(planned, "/fixture")?;
+    let fixture =
+        protocol::strip_anchor_regime_suffix(planned, protocol::plan_str(planned, "/fixture")?);
     let tier = planned_tier(request)?;
     let (width, height) = protocol::target_geometry(request)?;
     if width != height {
@@ -1609,7 +1610,8 @@ pub(super) fn sc22737_video_target(
         ));
     }
     (arm.validate_geometry)(width, height, frames)?;
-    let fixture = protocol::plan_str(planned, "/fixture")?;
+    let fixture =
+        protocol::strip_anchor_regime_suffix(planned, protocol::plan_str(planned, "/fixture")?);
     let prefix = format!(
         "{}-{tier}-{width}x{height}-f{frames}-fps",
         arm.fixture_prefix
