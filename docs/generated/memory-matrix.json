@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:44f2a62265d51679f53e62d3cb406869e1f3a62ef07ea19fb810ed78201b968f",
+    "sceneWorksRevision": "source-tree:8ab73f4c1df82f43fedc458ea17234d3eaccf00fffc904d057f06f87281c6683",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "2e21573f722dee88de77edf798dfa48d5dcdbe026d46dec56cdb2631878c23d7"
+        "sha256": "2a36c6006c6e3d409015c375e8c7e9670204cba5a6a5af49ce8dff6fb5e5bf34"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "8661843be57243dbc475f100a30398daa3095db656ef78271453e3e188e3a59d"
+        "sha256": "7e91b32f33e32d5395105a464412028aa468aa8033c90c7f36d18a968ab7658a"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 224,
     "analyticOnlyCells": 107,
     "anchoredCells": 3917,
-    "staleAnchors": 191,
+    "staleAnchors": 190,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5980,7 +5980,7 @@
       "cells": 34
     },
     {
-      "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+      "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
       "modelId": "kolors",
       "backend": "mlx",
       "tier": "q8",
@@ -5992,8 +5992,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/kolors-q8-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/kolors-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 33
     },
@@ -101118,10 +101118,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101138,7 +101138,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101171,10 +101171,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101191,7 +101191,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101234,10 +101234,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101254,7 +101254,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101281,10 +101281,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101301,7 +101301,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101334,10 +101334,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101354,7 +101354,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101397,10 +101397,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101417,7 +101417,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101444,10 +101444,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101464,7 +101464,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101497,10 +101497,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101517,7 +101517,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101560,10 +101560,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101580,7 +101580,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101607,10 +101607,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101627,7 +101627,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101660,10 +101660,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101680,7 +101680,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101707,10 +101707,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101727,7 +101727,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101760,10 +101760,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101780,7 +101780,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101823,10 +101823,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101843,7 +101843,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101870,10 +101870,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101890,7 +101890,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101923,10 +101923,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -101943,7 +101943,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -101986,10 +101986,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102006,7 +102006,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102033,10 +102033,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102053,7 +102053,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102086,10 +102086,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102106,7 +102106,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102149,10 +102149,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102169,7 +102169,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102196,10 +102196,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102216,7 +102216,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102249,10 +102249,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102269,7 +102269,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102296,10 +102296,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102316,7 +102316,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102349,10 +102349,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102369,7 +102369,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102412,10 +102412,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102432,7 +102432,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102459,10 +102459,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102479,7 +102479,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102512,10 +102512,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102532,7 +102532,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102575,10 +102575,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102595,7 +102595,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102622,10 +102622,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102642,7 +102642,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102675,10 +102675,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102695,7 +102695,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102738,10 +102738,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102758,7 +102758,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102785,10 +102785,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102805,7 +102805,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -102838,10 +102838,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+        "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-        "current": false,
+        "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -102858,7 +102858,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3"
+            "source": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c"
           }
         ]
       }
@@ -248071,13 +248071,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
-      "residentPeakBytes": 28483736072,
+      "residentAnchorId": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
+      "residentPeakBytes": 28620483412,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 8300962963,
+      "minimumBytes": 8899079411,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+      "minimumSource": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

@@ -5372,7 +5372,7 @@
       }
     },
     {
-      "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-f57be7aa4ddecc3bd8d3",
+      "id": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
       "modelQuantId": "kolors:mlx:q8",
       "modelId": "kolors",
       "modelFamily": "kolors",
@@ -5400,11 +5400,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/kolors-q8-mlx-evidence.json",
-        "sha256": "4f75b537c70b30b9d6b8449c36d1bee836de749f9edc66d247a41c0389d65094",
-        "recordId": "imc-f57be7aa4ddecc3bd8d3",
+        "path": "docs/calibration/sw-f398/kolors-q8-mlx-evidence.json",
+        "sha256": "fb6d9eb0b3d67e4bc8050f9e75c79d98ac8bb90ac993b88314f988b8e6bc2551",
+        "recordId": "imc-562d450188126f716a0c",
         "calibrationFingerprint": "kolors-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "fb7c2818072023fc9ff9cc2917758f822d2a0cbd844f425639dd7152e80fd183"
+        "loaderClosureDigest": "614fc605bfe8f6ffcbd9be79294242741a505be993025ebf1aaa01ef65b122a1"
       },
       "geometry": {
         "width": 1024,
@@ -5413,16 +5413,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 13056955744,
-        "denoise": 13320838948,
-        "decode": 28483736072
+        "conditioning": 13655072192,
+        "denoise": 13655072192,
+        "decode": 28620483412
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23175193754,
-        "denoise": 24007705742,
-        "decode": 81717838466
+        "conditioning": 24544626082,
+        "denoise": 24591671762,
+        "decode": 82202488678
       },
-      "overallAllocatorEnvelopeBytes": 81717838466,
+      "overallAllocatorEnvelopeBytes": 82202488678,
       "componentBytes": {
         "conditioning": 5607825203,
         "transformer": 4588220621,
