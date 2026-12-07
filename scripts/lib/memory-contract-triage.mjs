@@ -20,9 +20,8 @@
 //
 // Still not a gate. This classifies a report; nothing fails on it (Michael, 2026-08-17).
 //
-// The `cause` half comes from `collectMemoryContractMismatches`, recorded at each emit site. The
-// engine_manifest leg needs a second input: WHY the manifest carries no declaration is a property of
-// the projection, so `planProjection` from `manifest-memory-declarations.mjs` is joined on here.
+// The `cause` half comes from `collectMemoryContractMismatches` / `reconcileSgaCapabilityContracts`,
+// recorded at each emit site.
 
 /** @typedef {"by-construction" | "drift"} Disposition */
 

@@ -22,15 +22,11 @@ export function discoverRootTests(dir = root) {
 export function rootTestConcurrency(parallelism = availableParallelism()) {
   return Math.min(4, parallelism);
 }
-// Keep this suite in its original invocation after all parallel tests finish.
-export const SERIAL_TEST = "scripts/matrix-removed-sources.test.mjs";
 export function rootTestGroups(files = discoverRootTests()) {
-  if (files.filter((file) => file === SERIAL_TEST).length !== 1 || new Set(files).size !== files.length) {
-    throw new Error("Root test inventory is duplicated or missing its serial suite");
+  if (!files.length || new Set(files).size !== files.length) {
+    throw new Error("Root test inventory is empty or duplicated");
   }
-  const parallel = files.filter((file) => file !== SERIAL_TEST);
-  if (!parallel.length) throw new Error("No parallel root Node tests discovered");
-  return [parallel, [SERIAL_TEST]];
+  return [files];
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   for (const tests of rootTestGroups()) {
