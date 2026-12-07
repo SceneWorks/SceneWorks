@@ -58,3 +58,22 @@
 .overflow-menu-item.danger {
   color: var(--danger);
 }
+
+/* A link item (a download) reads like the button items; an on/off item carries its check mark at the
+   end of the row. */
+a.overflow-menu-item {
+  display: block;
+  text-decoration: none;
+}
+
+.overflow-menu-item[role="menuitemcheckbox"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.overflow-menu-check {
+  flex: none;
+  color: var(--accent-strong);
+}

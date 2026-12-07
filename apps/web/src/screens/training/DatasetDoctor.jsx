@@ -1,6 +1,7 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import { errorMessage } from "../../errorMessage.js";
+import { Icon } from "../../components/Icons.jsx";
 
 import {
   aestheticScore,
@@ -298,6 +299,59 @@ function MetricHistogram({ label, metric }) {
           />
         )}
       </div>
+    </div>
+  );
+}
+
+// The Doctor collapsed to one line on the Data Sets page (SW-7467): the ready count and the report's
+// finding counts, with a Review findings toggle that reveals the full readout (rendered by the caller
+// under `controlsId`). Before the first report arrives it says the check is running instead.
+export function DatasetDoctorSummary({
+  report,
+  loading = false,
+  progress = null,
+  readyCount = 0,
+  itemCount = 0,
+  expanded = false,
+  onToggle,
+  controlsId,
+}) {
+  const counts = report?.counts ?? {};
+  const checking = loading
+    ? progress?.total > 0 ? `Checking dataset… ${progress.checked} of ${progress.total} images` : "Checking dataset…"
+    : "";
+  const tone = report ? gateMeta(report.gate).tone : "pending";
+  return (
+    <div className={`dataset-doctor-line tone-${tone}`} role="group" aria-label="Dataset Doctor summary">
+      <span className="dataset-doctor-band-icon" aria-hidden="true">
+        <Icon.Stethoscope size={16} />
+      </span>
+      <strong>Dataset Doctor</strong>
+      {report ? (
+        <span className="dataset-doctor-line-ready">
+          <span className="dataset-num">{readyCount}</span> of <span className="dataset-num">{itemCount}</span> ready
+        </span>
+      ) : null}
+      {report && counts.fatal ? (
+        <span className="dataset-doctor-line-count tone-fatal"><span className="dataset-num">{counts.fatal}</span> blocking</span>
+      ) : null}
+      {report && counts.warn ? (
+        <span className="dataset-doctor-line-count tone-warn"><span className="dataset-num">{counts.warn}</span> to review</span>
+      ) : null}
+      {report && !counts.fatal && !counts.warn ? <span className="dataset-doctor-line-count">No findings</span> : null}
+      {checking ? <span className="dataset-doctor-line-checking">{checking}</span> : null}
+      {report ? (
+        <button
+          aria-controls={controlsId}
+          aria-expanded={expanded}
+          className="secondary-action dataset-doctor-line-toggle"
+          onClick={onToggle}
+          type="button"
+        >
+          Review findings
+          <Icon.ChevDown size={14} />
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -120,12 +120,29 @@ export function selectionAfterDuplicateRemoval({ dataset, currentSelection = [],
   };
 }
 
+// Filenames collide case-insensitively: the duplicate-filename count and the Duplicate names filter
+// share this key so they agree on what a collision is.
+function filenameKey(asset) {
+  return imageAssetName(asset).toLowerCase();
+}
+
+// Ids of every member whose filename collides with another member's — all the copies, where
+// `datasetHealth().duplicateFilenames` counts only the extras. Drives the Duplicate names filter.
+export function duplicateFilenameAssetIds(assets) {
+  const idsByName = new Map();
+  for (const asset of assets ?? []) {
+    const key = filenameKey(asset);
+    idsByName.set(key, [...(idsByName.get(key) ?? []), asset.id]);
+  }
+  return new Set([...idsByName.values()].filter((ids) => ids.length > 1).flat());
+}
+
 export function datasetHealth({ activeDataset, imageAssets, selectedAssetIds }) {
   const assetsById = new Map(imageAssets.map((asset) => [asset.id, asset]));
   const selectedAssets = selectedAssetIds.map((id) => assetsById.get(id)).filter(Boolean);
   const missingAssets = selectedAssetIds.filter((id) => !assetsById.has(id)).length;
   const disabledItems = selectedAssets.filter((asset) => asset.status?.rejected || asset.status?.trashed).length + missingAssets;
-  const names = selectedAssets.map((asset) => imageAssetName(asset).toLowerCase());
+  const names = selectedAssets.map(filenameKey);
   const duplicateFilenames = names.filter((name, index) => names.indexOf(name) !== index).length;
   const captionsByAssetId = new Map(
     (activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), captionText(item)]),

@@ -62,3 +62,41 @@ it("closes on Escape without closing the dialog around it", async () => {
   expect(container.querySelector('[role="menu"]')).toBeNull();
   expect(onDialogKey).not.toHaveBeenCalled();
 });
+
+it("carries an icon-only trigger, on/off items, link items and item titles", async () => {
+  const toggle = vi.fn();
+  await act(async () =>
+    root.render(
+      <OverflowMenu
+        chevron={false}
+        className="ai-action"
+        items={[
+          { label: "Edit pairs", checked: true, onSelect: toggle },
+          { label: "Download", href: "/export.zip", download: true },
+          { label: "Import", disabled: true, title: "Name the dataset first", onSelect: vi.fn() },
+        ]}
+        label={<span className="glyph" />}
+        name="Tools"
+      />,
+    ),
+  );
+  const button = container.querySelector('button[aria-label="Tools"]');
+  expect(button.className).toContain("ai-action");
+  expect(button.querySelector("svg"), "no chevron").toBeNull();
+  const items = await openMenu(container, "Tools");
+  expect(container.querySelector('[role="menu"]').getAttribute("aria-label")).toBe("Tools");
+  expect(items.get("Edit pairs").getAttribute("role")).toBe("menuitemcheckbox");
+  expect(items.get("Edit pairs").getAttribute("aria-checked")).toBe("true");
+  expect(items.get("Download").tagName).toBe("A");
+  expect(items.get("Download").getAttribute("href")).toBe("/export.zip");
+  expect(items.get("Download").hasAttribute("download")).toBe(true);
+  expect(items.get("Import").title).toBe("Name the dataset first");
+  // Arrow keys reach the on/off and link items too.
+  expect(document.activeElement).toBe(items.get("Edit pairs"));
+  await key("ArrowDown");
+  expect(document.activeElement).toBe(items.get("Download"));
+  await key("ArrowDown");
+  expect(document.activeElement).toBe(items.get("Edit pairs"));
+  await click(items.get("Edit pairs"));
+  expect(toggle).toHaveBeenCalledTimes(1);
+});

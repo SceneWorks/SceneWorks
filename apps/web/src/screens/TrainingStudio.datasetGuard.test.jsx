@@ -1,5 +1,5 @@
 import { deferred } from "../testUtils/async.js";
-import { settle } from "../testUtils/dom.js";
+import { chooseMenuItem, settle } from "../testUtils/dom.js";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -89,13 +89,15 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     vi.restoreAllMocks();
   });
 
+  // Move to workspace… lives in the ⋯ Dataset options menu and opens a small dialog (SW-7467).
   async function selectMoveDestination() {
-    const select = container.querySelector('select[aria-label="Destination workspace"]');
+    await chooseMenuItem(container, "Dataset options", "Move to workspace…");
+    const select = document.body.querySelector('select[aria-label="Destination workspace"]');
     await act(async () => {
       select.value = "project-b";
       select.dispatchEvent(new window.Event("change", { bubbles: true }));
     });
-    return [...container.querySelectorAll("button")].find((button) => button.textContent === "Move dataset");
+    return [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Move dataset");
   }
 
   it("confirms a move, sends the saved version, and clears the source editor", async () => {
@@ -109,6 +111,7 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     expect(appConfirmMock).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: "Move dataset" }));
     expect(moveTrainingDataset).toHaveBeenCalledWith("dataset-1", "project-b", 2, "project-a");
     expect(nameInput(container).value).toBe("");
+    expect(document.body.querySelector('[aria-labelledby="dataset-move-title"]'), "closes with the cleared editor").toBeNull();
     expect(container.textContent).toContain("Dataset moved to B");
   });
 
@@ -188,10 +191,7 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     });
     await settle();
 
-    const refreshButton = [...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh");
-    await act(async () => {
-      refreshButton.click();
-    });
+    await chooseMenuItem(container, "Dataset options", "Refresh from disk");
     await vi.waitFor(() => expect(context.loadTrainingDataset).toHaveBeenCalledTimes(2));
 
     await typeName(container, "Mira Set edited while refresh reloads");
@@ -228,10 +228,7 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     });
     await settle();
 
-    const refreshButton = [...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh");
-    await act(async () => {
-      refreshButton.click();
-    });
+    await chooseMenuItem(container, "Dataset options", "Refresh from disk");
     await typeName(container, "Mira Set renamed");
     await act(async () => {
       refresh.resolve();
@@ -258,10 +255,7 @@ describe("TrainingStudio dataset draft guard (sc-11970)", () => {
     });
     await settle();
 
-    const refreshButton = [...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh");
-    await act(async () => {
-      refreshButton.click();
-    });
+    await chooseMenuItem(container, "Dataset options", "Refresh from disk");
     await vi.waitFor(() => expect(context.loadTrainingDataset).toHaveBeenCalledTimes(2));
     await typeName(container, "Mira Set edited during reload");
     await act(async () => {

@@ -29,7 +29,8 @@ it("renders current dataset thumbnails when membership, dataset, or project chan
     await render(context);
     expect(thumb()).toBeNull();
     await click(button("Add images"));
-    await click(button("Asset Library"));
+    await click(button("From the library…"));
+    expect(button("Asset Library").getAttribute("aria-selected")).toBe("true");
     await click(document.querySelector(".dataset-add-card"));
     await click(button("Add 1"));
     expect(thumb()?.getAttribute("src")).toContain("first.jpg");

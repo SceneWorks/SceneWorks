@@ -9,7 +9,9 @@ import {
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
+  datasetHealth,
   datasetSaveValidation,
+  duplicateFilenameAssetIds,
   editPairDatasetIssues,
   preserveUneditedDatasetCaptions,
   referenceDraftsDiffer,
@@ -17,6 +19,21 @@ import {
   selectionAfterDuplicateRemoval,
   trainingTargetReferenceCap,
 } from "./datasetHelpers.js";
+
+describe("duplicate filenames", () => {
+  const image = (id, path) => ({ id, type: "image", file: { path } });
+  const assets = [image("a", "one/Photo.png"), image("b", "two/photo.png"), image("c", "c.png"), image("d", "three/PHOTO.png")];
+
+  it("names every member in a case-insensitive filename collision, not just the extras", () => {
+    expect([...duplicateFilenameAssetIds(assets)].sort()).toEqual(["a", "b", "d"]);
+    expect(duplicateFilenameAssetIds([image("x", "x.png")]).size).toBe(0);
+  });
+
+  it("agrees with the health count on what collides", () => {
+    const health = datasetHealth({ activeDataset: null, imageAssets: assets, selectedAssetIds: assets.map((asset) => asset.id) });
+    expect(health.duplicateFilenames).toBe(2);
+  });
+});
 
 describe("background caption results", () => {
   const manual = (text) => ({ text, source: "manual", triggerWords: [] });

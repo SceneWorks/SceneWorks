@@ -96,6 +96,8 @@ export const Icon = {
   // result-tile download affordance, the selected-option tick in a picker sheet, and
   // the preview/warning banner. Additive — no existing render site changes.
   Menu: (p) => <I {...p} d="M4 6h16M4 12h16M4 18h16" />,
+  // Three dots — an "options" (⋯) menu trigger.
+  More: (p) => <I strokeWidth="3" {...p} d="M5 12h.01M12 12h.01M19 12h.01" />,
   Download: (p) => <I {...p} d="M12 3v11M8 10.5l4 4 4-4M4 19h16" />,
   // "Download, with the embedded recipe struck out" (sc-15953). Sits beside `Download` in the
   // Simple shell, which is the DEFAULT on a phone and where a right-click context menu — the only

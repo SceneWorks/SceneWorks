@@ -105,8 +105,10 @@ it("reaches unmounted rows through keyboard boundaries and retains focus while r
   });
   expect(document.activeElement.closest(".training-caption-card").dataset.captionId).toBe(`asset-${nextIndex}`);
   await scroll(0);
-  const missing = [...container.querySelectorAll("button")].find((button) => button.textContent === "Missing");
+  const missing = [...container.querySelectorAll(".dataset-health-tile")]
+    .find((tile) => tile.querySelector(".dataset-health-tile-label").textContent === "Missing caption");
   await act(async () => missing.click());
+  expect(missing.getAttribute("aria-pressed")).toBe("true");
   const input = caption(0);
   await act(async () => input.focus());
   await type(input, "now has a caption");
@@ -133,7 +135,8 @@ it("submits the selected Loop caption tier and keeps training caption modes", as
     control.value = value;
     control.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await act(async () => button("Caption all").click());
+  await act(async () => button("Caption").click());
+  await act(async () => button("Caption all images…").click());
   await select("Method", "sensenova_loop");
   await select("Tier", "q8");
   await select("Mode", "subjectOnly");

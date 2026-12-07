@@ -5411,21 +5411,65 @@ label {
   gap: 10px;
 }
 
-/* ---------- Data Sets hero (sc-10481) ----------
-   The Purpose zone of the Data Sets page: one work-panel whose rows — identity,
-   tools, health rail, Dataset Doctor — are separated by .work-panel-divider
-   hairlines. The dataset name is the panel's most prominent element; the selector
-   and Refresh sit above the Save CTA, with the save-state pill below it. */
+/* ---------- Data Sets hero (sc-10481, regrouped SW-7467) ----------
+   The Purpose zone of the Data Sets page: one work-panel holding a breadcrumb row
+   (the dataset switcher), one identity row (thumb, name, chip, meta | save state,
+   Save, ⋯), a hairline, the toolbar, the health tiles that filter the grid, and the
+   Dataset Doctor summary line. Every row wraps at narrow widths. */
+.dataset-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.dataset-breadcrumb-sep {
+  color: var(--text-faint);
+}
+
 .dataset-identity-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--gap-4);
+  gap: var(--gap-3) var(--gap-4);
   flex-wrap: wrap;
 }
 
 .dataset-identity {
-  flex: 1 1 280px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.dataset-identity-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-faint);
+}
+
+.dataset-identity-thumb img,
+.dataset-identity-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dataset-identity-text {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -5433,8 +5477,19 @@ label {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 8px;
   flex-wrap: wrap;
+}
+
+.dataset-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+/* Counts and versions read in the mono face across the Data Sets panel. */
+.dataset-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .dataset-name-inline {
@@ -5514,26 +5569,23 @@ input.dataset-name-input.boxed:focus {
   font-size: 11.5px;
 }
 
-.dataset-identity-copy {
-  margin: 8px 0 0;
-  max-width: 62ch;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
 .dataset-identity-actions {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 9px;
-}
-
-.dataset-identity-controls {
-  display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--gap-2);
   flex-wrap: wrap;
+}
+
+/* Validation chips break onto their own line under the save controls. */
+.dataset-identity-actions > .validation-chips {
+  flex-basis: 100%;
   justify-content: flex-end;
+}
+
+.dataset-options-button {
+  width: var(--control-h);
+  padding: 0;
 }
 
 .dataset-save {
@@ -5579,50 +5631,32 @@ input.dataset-name-input.boxed:focus {
   gap: 8px;
 }
 
-.dataset-discard-button {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: color-mix(in oklch, var(--warn) 78%, var(--text));
-}
-
-.dataset-tools-row {
+/* Toolbar (SW-7467): four entry points — Add images ▾, Caption ▾, Subject masks,
+   Tools ▾. The AI entries wear the violet `--ai` tokens, never the accent. */
+.dataset-toolbar {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.dataset-field {
-  display: grid;
-  gap: 6px;
-  flex: 1 1 220px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.dataset-prefix-field {
-  flex: 0 0 180px;
-}
-
-.dataset-prefix-field > span {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-.dataset-prefix-field input {
-  font-family: var(--font-mono);
-  font-size: 13px;
-}
-
-.dataset-tools-actions {
-  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  margin-left: auto;
   flex-wrap: wrap;
+}
+
+.secondary-action.ai-action {
+  border-color: color-mix(in oklch, var(--ai) 45%, var(--border));
+  color: var(--ai);
+  font-weight: 600;
+}
+
+.secondary-action.ai-action:hover:not(:disabled) {
+  background: var(--ai-soft);
+}
+
+/* The ordered-rename prefix, now inside its Tools dialog. */
+.dataset-prefix-input {
+  font-family: var(--font-mono);
+}
+
+.dataset-small-modal {
+  width: min(460px, 96vw);
 }
 
 /* A secondary button carrying primary weight — the recommended next action in a
@@ -5645,55 +5679,77 @@ input.dataset-name-input.boxed:focus {
   color: var(--text-muted);
 }
 
-/* Health rail (sc-10481): three counts plus a wide tile carrying the readiness dot
-   and sentence, which used to sit in a separate row below the grid. */
-.training-health-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(230px, auto);
-  gap: 12px;
-  align-items: stretch;
+/* Health tiles (SW-7467): the grid filters. Each tile is a toggle button with its
+   count; the pressed tile takes the accent edge. The readiness dot + sentence trail
+   the tiles and drop under them when the row wraps. */
+.dataset-health-tiles {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+  flex-wrap: wrap;
 }
 
-.training-health-grid > div {
+.dataset-health-tile-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dataset-health-tile {
   display: grid;
-  gap: 2px;
-  align-content: center;
-  padding: 13px 16px;
+  justify-items: start;
+  gap: 1px;
+  min-width: 104px;
+  padding: 8px 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
 }
 
-.training-health-grid strong {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+.dataset-health-tile:hover:not(:disabled) {
+  border-color: var(--border-strong);
 }
 
-.training-health-grid span {
+.dataset-health-tile.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.dataset-health-tile-count {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dataset-health-tile-label {
   color: var(--text-muted);
   font-size: 11.5px;
 }
 
-.training-health-grid .needs-attention {
+.dataset-health-tile.needs-attention {
   border-color: color-mix(in oklch, var(--warn) 40%, var(--border));
 }
 
-.training-health-grid .needs-attention strong {
+.dataset-health-tile.needs-attention .dataset-health-tile-count {
   color: color-mix(in oklch, var(--warn) 80%, var(--text));
 }
 
-/* Vertical padding so the tile keeps its height when the rail stacks to one column
-   on narrow viewports; at rail width it stretches to match the stat tiles anyway. */
-.training-health-grid > div.training-health-status {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 13px 20px;
+.dataset-health-tile.active.needs-attention {
+  border-color: var(--accent);
 }
 
-.training-health-grid .training-health-status-text {
-  color: var(--text);
+.dataset-health-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
   font-size: 12.5px;
   line-height: 1.35;
 }
@@ -13415,8 +13471,45 @@ input.dataset-name-input.boxed:focus {
 /* Dataset Doctor — pre-training quality readout + per-thumbnail badges (sc-6534).
    Tone vocabulary: good = success, warn = amber (no global token), fatal = danger,
    pending = muted. Amber is defined inline so it reads on both light/dark surfaces. */
+/* Doctor summary line (SW-7467): the Doctor collapsed to its ready count and finding
+   counts, with Review findings expanding the band below. */
+.dataset-doctor-line {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.dataset-doctor-line strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dataset-doctor-line-ready,
+.dataset-doctor-line-count,
+.dataset-doctor-line-checking {
+  color: var(--text-muted);
+}
+
+.dataset-doctor-line-count.tone-fatal {
+  color: var(--danger);
+}
+
+.dataset-doctor-line-count.tone-warn {
+  color: color-mix(in oklch, var(--warn) 80%, var(--text));
+}
+
+.dataset-doctor-line-toggle {
+  margin-left: auto;
+}
+
+.dataset-doctor-line-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
 /* Doctor band (sc-10481): the readout, near-duplicate clusters and the metric
-   distributions grouped under one labelled header inside the hero work-panel. */
+   distributions, revealed under the summary line by Review findings. */
 .dataset-doctor-band {
   display: flex;
   flex-direction: column;
@@ -13424,32 +13517,15 @@ input.dataset-name-input.boxed:focus {
   min-width: 0;
 }
 
-.dataset-doctor-band-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.dataset-doctor-band-head strong {
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
 .dataset-doctor-band-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent-strong);
-}
-
-.dataset-doctor-band-count {
-  color: var(--text-muted);
-  font-size: 12px;
 }
 
 .dataset-doctor {
@@ -14603,7 +14679,6 @@ input.dataset-name-input.boxed:focus {
 
   .nav-list,
 .library-layout,
-.training-health-grid,
 .training-caption-card,
 .training-config-grid,
 .training-advanced-grid,
