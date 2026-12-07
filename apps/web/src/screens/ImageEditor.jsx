@@ -37,7 +37,7 @@ export { HISTORY_LIMIT, emptyHistory, historyCheckpoint, historyUndo, historyRed
 import { InlineLayerName } from "./imageEditor/InlineLayerName.jsx";
 export { InlineLayerName } from "./imageEditor/InlineLayerName.jsx";
 import { JOB_PATHS } from "../api/jobs.js";
-import { mediaResponseWithTicketRetry } from "../api/media.js";
+import { mediaResponseWithTicketRetry } from "../api/mediaTicketRetry.js";
 import { blobToImage } from "../imageDimensions.js";
 import React, { useInsertionEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";

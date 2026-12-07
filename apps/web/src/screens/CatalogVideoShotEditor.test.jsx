@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CatalogVideoShotEditor } from "./CatalogVideoShotEditor.jsx";
 
 const { videoUrl } = vi.hoisted(() => ({ videoUrl: vi.fn() }));
-vi.mock("../api/media.js", () => ({ catalogVideoUrl: videoUrl }));
+vi.mock("../api/catalogsMedia.js", () => ({ catalogVideoUrl: videoUrl }));
 
 let container;
 let root;

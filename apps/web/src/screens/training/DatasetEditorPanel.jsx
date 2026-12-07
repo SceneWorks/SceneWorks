@@ -3,7 +3,7 @@ import React from "react";
 import { itemSplit } from "../../training/irisCurricula.js";
 
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
-import { videoDatasetExportUrl } from "../../api/media.js";
+import { videoDatasetExportUrl } from "../../api/catalogsMedia.js";
 import { CompactSelector } from "../../components/CompactSelector.jsx";
 import { DatasetAddDialog } from "../../components/DatasetAddDialog.jsx";
 import { DatasetCaptionDialog } from "../../components/DatasetCaptionDialog.jsx";

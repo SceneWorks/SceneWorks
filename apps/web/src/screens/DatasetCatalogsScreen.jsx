@@ -6,7 +6,7 @@ import { projectsApi } from "../api/projectsResources.js";
 import { systemApi } from "../api/systemResources.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "../api.js";
-import { catalogThumbnailUrl } from "../api/media.js";
+import { catalogThumbnailUrl } from "../api/catalogsMedia.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { CatalogImageShortlist } from "./CatalogImageShortlist.jsx";

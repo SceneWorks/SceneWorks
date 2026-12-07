@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { mediaResponseWithTicketRetry } from "../api/media.js";
+import { mediaResponseWithTicketRetry } from "../api/mediaTicketRetry.js";
 import { assetUrl } from "../components/assetMedia.jsx";
 import { loadImage } from "../imageDimensions.js";
 import { useMediaTicket } from "./useMediaTicket.js";

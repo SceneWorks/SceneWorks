@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { isAbortError } from "../api.js";
 import { catalogsApi } from "../api/catalogsResources.js";
-import { videoDatasetExportUrl } from "../api/media.js";
+import { videoDatasetExportUrl } from "../api/catalogsMedia.js";
 
 const initialProfile = {
   target: "ltx25",

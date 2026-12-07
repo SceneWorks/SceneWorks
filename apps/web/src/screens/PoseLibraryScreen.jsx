@@ -3,7 +3,7 @@ import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { isImageUpload } from "../uploadFiles.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "../api.js";
-import { posePreviewUrl } from "../api/media.js";
+import { posePreviewUrl } from "../api/poses.js";
 import { AssetDetail, AssetGrid, FullscreenPreview, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { AssetThumbnail } from "../components/assetMedia.jsx";
 import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";

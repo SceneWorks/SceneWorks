@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { catalogVideoUrl } from "../api/media.js";
+import { catalogVideoUrl } from "../api/catalogsMedia.js";
 
 export function formatCatalogVideoTime(microseconds) {
   const milliseconds = Math.floor(microseconds / 1000);
