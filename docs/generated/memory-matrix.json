@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:54237d1f9c2a8795633dc96e675e0a0f4d4d5559a3267216c2e0d73f1b752596",
+    "sceneWorksRevision": "source-tree:283744d9ab2ced896ecd2ac72f89ae1b8e2c916cb820f4d6ce68d73e8e892f01",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "34d9a28e1bc77e350c5f2f7c27070f99e384d5a4bb2f70d372e9814faa2e9842"
+        "sha256": "7e2d465c30dd95343407a0c0a5e3a1fd102b8bac8fd89ce277641efa9527fe6b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "f8fd05a41f29e25d29fea37acf4e9ed420cf51f803020f628b275a5f5e7a5d49"
+        "sha256": "ac14e01c8ed825710bb2bba7ce7745fc4533159944f9a46db2a1b37476c2e6ad"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -241289,11 +241289,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 8464966898,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#z_image_edit:candle:q4:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-8f091cd9715d9154d988",
+      "optimizedAnchorId": "regime:z_image_edit:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e9a9135ae33d307cfb01",
+      "optimizedPeakBytes": 12995002368,
+      "minimumBytes": 12995002368,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:z_image_edit:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e9a9135ae33d307cfb01",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
