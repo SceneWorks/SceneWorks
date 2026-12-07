@@ -1082,6 +1082,47 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(8);
   });
 
+  it.each([
+    { sourcePrecision: { label: "BF16" } },
+    { runtimeQuantTiers: ["q8"] },
+    {},
+  ])("releases the recipe tier when explicitly switching to a Krea fine tune for Identity Edit (%j)", async (precision) => {
+    const base = { ...EVERY_LANE, capabilities: ["text_to_image", "edit_image"],
+      hasVariantMatrix: true, variants: [{ variant: "bf16", installState: "installed" }] };
+    const fineTune = { ...base, id: "kreamania_v5", name: "KreaMania V5", family: "krea_2",
+      hasVariantMatrix: false, variants: [], ...precision };
+    const editLora = { id: "krea2_identity_edit", name: "Krea 2 Identity Edit", family: "krea_2",
+      conditioningRole: "image_edit", installState: "installed", defaultWeight: 1 };
+    const createImageJob = vi.fn(async () => ({ id: "kreamania-edit" }));
+    await render(baseContext({ imageModels: [base, fineTune], models: [base, fineTune],
+      assets: [FLUX3_REFERENCE], loras: [editLora], createImageJob,
+      studioLaunch: launch({ model: base.id, mode: "edit_image", prompt: "change the jacket to green",
+        normalizedSettings: { width: 1024, height: 1024, sourceAssetId: FLUX3_REFERENCE.id },
+        rawAdapterSettings: { mlxQuantize: 0 } }) }));
+    await act(async () => {
+      await import("../portableValidation.js");
+      await import("../portableValidationServer.js");
+    });
+    expect(buttonByText("Generate").disabled).toBe(false);
+    await openSettingsTab("Model");
+    await act(async () => {
+      const picker = modelSelect();
+      picker.value = fineTune.id;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).not.toContain("unavailable. Install it on a supported worker");
+    expect(buttonByText("Generate").disabled).toBe(false);
+    await click(buttonByText("Generate"));
+    const payload = createImageJob.mock.calls[0][0];
+    expect(payload.model).toBe(fineTune.id);
+    expect(payload.mode).toBe("edit_image");
+    expect(payload.sourceAssetId).toBe(FLUX3_REFERENCE.id);
+    expect(payload.loras).toEqual([expect.objectContaining({ id: editLora.id, conditioningRole: "image_edit" })]);
+    if (precision.runtimeQuantTiers) expect(payload.advanced.mlxQuantize).toBe(8);
+    else expect(payload.advanced).not.toHaveProperty("mlxQuantize");
+    expect(payload.advanced).not.toHaveProperty("quantTier");
+  });
+
 
   it("serializes a sole installed FP8R tier even without a picker or prior explicit pick", async () => {
     const packed = { ...FLUX3, hasVariantMatrix: true, variants: [{ variant: "fp8r", installState: "installed" }] };

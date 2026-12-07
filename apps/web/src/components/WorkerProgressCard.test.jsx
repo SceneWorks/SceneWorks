@@ -52,6 +52,9 @@ function render(ui, contextValue) {
   });
   return {
     container,
+    rerender(nextUi) {
+      act(() => root.render(<AppContext.Provider value={contextValue}>{nextUi}</AppContext.Provider>));
+    },
     cleanup() {
       act(() => root.unmount());
       container.remove();
@@ -1108,6 +1111,56 @@ describe("live denoise preview", () => {
     // The data URL must reach the <img> byte-identical: no API prefix, no media
     // ticket, no thumbnail param (any of those would corrupt the base64 body).
     expect(img.getAttribute("src")).toBe(DATA_URL);
+  });
+
+  it("keeps each batch slot visible between previews and replaces them with committed assets", () => {
+    const onThumbnailClick = vi.fn();
+    const card = (job, assets = []) => <WorkerProgressCard job={job} thumbnailsVariant="image-grid"
+      expectedThumbnailCount={4} thumbnailAssets={assets} onThumbnailClick={onThumbnailClick} />;
+    const base = { ...previewJob("running"), type: "image_edit" };
+    api = render(card(base), makeContext([]));
+    const sources = () => [...api.container.querySelectorAll(".worker-progress-card__thumb-cell img")].map((img) => img.getAttribute("src"));
+    for (let index = 0; index < 4; index += 1) {
+      const dataUrl = `${DATA_URL}${index}`;
+      api.rerender(card({ ...base, result: { previewFrame: { imageIndex: index, current: 1, total: 1, dataUrl } } }));
+      api.rerender(card({ ...base, result: { expectedCount: 4 } }));
+      expect(sources()).toEqual(Array.from({ length: index + 1 }, (_, slot) => `${DATA_URL}${slot}`));
+      expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell")).toHaveLength(4);
+    }
+    expect(api.container.querySelector("button.worker-progress-card__thumb-cell.interim")).toBeNull();
+    const finals = Array.from({ length: 4 }, (_, index) => ({ id: `asset-${index}`, type: "image", url: `/final-${index}.png` }));
+    api.rerender(card({ ...base, status: "completed", result: {} }, finals));
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell.interim")).toHaveLength(0);
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell")).toHaveLength(4);
+  });
+
+  it("does not carry cached previews into a retry, another job, or cancellation", () => {
+    const card = (job) => <WorkerProgressCard job={job} thumbnailsVariant="image-grid" />;
+    const base = previewJob("running");
+    api = render(card(base), makeContext([]));
+    api.rerender(card({ ...base, attempts: 2, result: {} }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+    api.rerender(card(base));
+    api.rerender(card({ ...base, id: "other-job", result: {} }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+    api.rerender(card(base));
+    api.rerender(card({ ...base, status: "canceled" }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+    api.rerender(card({ ...base, result: {} }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+  });
+
+  it("updates the current slot and lets a published asset replace its retained preview", () => {
+    const base = previewJob("running");
+    const card = (job, assets = []) => <WorkerProgressCard job={job} thumbnailsVariant="image-grid" thumbnailAssets={assets} />;
+    api = render(card(base), makeContext([]));
+    const updatedUrl = `${DATA_URL}new`;
+    api.rerender(card({ ...base, result: { previewFrame: { ...base.result.previewFrame, dataUrl: updatedUrl } } }));
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell.interim")).toHaveLength(1);
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell img").getAttribute("src")).toBe(updatedUrl);
+    api.rerender(card({ ...base, result: {} }, [{ id: "asset-0", type: "image", batchIndex: 0, url: "/final.png" }]));
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell")).toHaveLength(1);
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
   });
 
   it("never shows a frame on a terminal job, even when one survived in the record", () => {
