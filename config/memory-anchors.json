@@ -4470,6 +4470,77 @@
       }
     },
     {
+      "id": "illustrious_xl_v1:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-c4d517520ce1d29040d4",
+      "modelQuantId": "illustrious_xl_v1:mlx:bf16",
+      "modelId": "illustrious_xl_v1",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-evidence.json",
+        "sha256": "d828e92aee17d23b65d7fd6b201621017c7e4183cd8714b075172b7427eceab3",
+        "recordId": "imc-c4d517520ce1d29040d4",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "3bd2f61c5d06a2df772d276e1359f85e84b61844dd9c3d2077766104088b9d32"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 4218968034,
+        "denoise": 4762626162,
+        "decode": 21348743368
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5723851394,
+        "denoise": 6797138000,
+        "decode": 21348743368
+      },
+      "overallAllocatorEnvelopeBytes": 23383255206,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1596367013,
+        "transformer": 5344359132,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
       "modelQuantId": "illustrious_xl_v2:candle:bf16",
       "modelId": "illustrious_xl_v2",
@@ -15975,17 +16046,6 @@
       "route": "flux3_klein_base",
       "backend": "mlx",
       "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:illustrious_xl_v1:mlx:bf16",
-      "modelId": "illustrious_xl_v1",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "backend": "mlx",
-      "tier": "bf16",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
