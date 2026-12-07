@@ -2436,7 +2436,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b_kv:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-kv-rehost-t2i-v1:imc-65523a87f176ffd6aa59",
+      "id": "flux2_klein_9b_kv:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-kv-rehost-t2i-v1:imc-85c8f21d39b103d16e41",
       "modelQuantId": "flux2_klein_9b_kv:mlx:q4",
       "modelId": "flux2_klein_9b_kv",
       "modelFamily": "flux2-klein",
@@ -2464,11 +2464,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-kv-q4-mlx-evidence.json",
-        "sha256": "da0217658b583e3f859048656670136791f72c342437fc738b8ff2027397ccde",
-        "recordId": "imc-65523a87f176ffd6aa59",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-mlx-evidence.json",
+        "sha256": "b0218c0b9671a00083ae1db6ae4674f4faf0918bf937e0706620f68dbb0ae4e8",
+        "recordId": "imc-85c8f21d39b103d16e41",
         "calibrationFingerprint": "flux2-klein-9b-q4-mlx-shared-ladder-kv-rehost-t2i-v1",
-        "loaderClosureDigest": "b08a46f7b8f4464a67f1a4811858fdd8dd6065dc9e7da672d8275d5f8af59f4e"
+        "loaderClosureDigest": "4cfc6f674482fa064d76e948d7ea9196b87fff5062ade9ad5f68aafa30f9f244"
       },
       "geometry": {
         "width": 768,
@@ -2477,16 +2477,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 15138041888,
-        "denoise": 23001933016,
-        "decode": 30928210336
+        "conditioning": 17935711306,
+        "denoise": 19697448222,
+        "decode": 27374549158
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 15138043936,
-        "denoise": 29064196772,
-        "decode": 61956089480
+        "conditioning": 18911679562,
+        "denoise": 19697448222,
+        "decode": 52639998504
       },
-      "overallAllocatorEnvelopeBytes": 61956089480,
+      "overallAllocatorEnvelopeBytes": 52639998504,
       "componentBytes": {
         "conditioning": 10041294170,
         "transformer": 11323161510,
