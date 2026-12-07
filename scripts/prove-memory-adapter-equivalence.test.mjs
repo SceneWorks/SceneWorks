@@ -685,7 +685,23 @@ process.stdout.write(${JSON.stringify(JSON.stringify(frag))});
   };
   delete runEnv.GITHUB_ACTIONS;
 
-  const code = await main(["--run"], runEnv);
+  const mlxHostDeps = {
+    platform: "darwin",
+    arch: "arm64",
+    toolVersion: async (cmd) => ({ available: true, version: `${cmd} mock` }),
+  };
+
+  // Explicit non-Mac host check: MLX proof must still fail closed on Linux hosts.
+  const wrongHostCode = await main(["--run"], runEnv, {
+    platform: "linux",
+    arch: "x64",
+    toolVersion: mlxHostDeps.toolVersion,
+  });
+  assert.equal(wrongHostCode, 1);
+  const wrongHostReceipt = JSON.parse(await readFile(path.join(work, "evidence", "equivalence-proof-receipt.json"), "utf8"));
+  assert.match(wrongHostReceipt.fatal ?? "", /native Apple-silicon Mac/);
+
+  const code = await main(["--run"], runEnv, mlxHostDeps);
   const receipt = JSON.parse(await readFile(path.join(work, "evidence", "equivalence-proof-receipt.json"), "utf8"));
   assert.equal(code, 0, JSON.stringify({ fatal: receipt.fatal, failures: receipt.failures }));
   const contract = JSON.parse(await readFile(contractFile, "utf8"));
@@ -715,7 +731,7 @@ process.stdout.write(${JSON.stringify(JSON.stringify(frag))});
     }),
     "utf8",
   );
-  const failCode = await main(["--run"], runEnv);
+  const failCode = await main(["--run"], runEnv, mlxHostDeps);
   assert.equal(failCode, 1);
   const failReceipt = JSON.parse(await readFile(path.join(work, "evidence", "equivalence-proof-receipt.json"), "utf8"));
   assert.equal(failReceipt.status, "failed");

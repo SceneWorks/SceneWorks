@@ -662,6 +662,9 @@ test("an Iris cell is runnable only on the files its own task loads", async () =
       SCENEWORKS_IRIS_3B_DEPTH_REPOSITORY: repo,
       SCENEWORKS_IRIS_3B_DEPTH_REVISION: REVISION,
       SCENEWORKS_IRIS_3B_DEPTH_ROOT: path.join(snapshot, "depth"),
+      SCENEWORKS_ADAPTER_REPOSITORY: repo,
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: path.join(snapshot, "depth"),
     });
     assert.equal(depth.inventoryFiles, undefined, "a task folder is inventoried whole");
     const restore = await classify("iris_3b_restore", backend);
@@ -701,7 +704,11 @@ test("an Iris cell is runnable only on the files its own task loads", async () =
       SCENEWORKS_IRIS_3B_REPOSITORY: repo,
       SCENEWORKS_IRIS_3B_REVISION: REVISION,
       SCENEWORKS_IRIS_3B_ROOT: snapshot,
+      SCENEWORKS_ADAPTER_REPOSITORY: repo,
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshot,
       SCENEWORKS_IRIS_3B_COMPONENT_TEXT_ENCODER: encoderRoot,
+      SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: encoderRoot,
     });
     // The snapshot root also holds the two task folders, so the generation cell inventories ONLY
     // its own files: its artifact identity must not depend on which other tasks are installed.
@@ -959,8 +966,13 @@ test("a Supra2 cell binds the upstream checkpoint and both pinned components on 
       SCENEWORKS_SUPRA2_IMG_REPOSITORY: SUPRA2_REPOSITORY,
       SCENEWORKS_SUPRA2_IMG_REVISION: REVISION,
       SCENEWORKS_SUPRA2_IMG_ROOT: snapshot,
+      SCENEWORKS_ADAPTER_REPOSITORY: SUPRA2_REPOSITORY,
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshot,
       SCENEWORKS_SUPRA2_IMG_COMPONENT_TEXT_ENCODER: encoderRoot,
+      SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER: encoderRoot,
       SCENEWORKS_SUPRA2_IMG_COMPONENT_VAE: vaeRoot,
+      SCENEWORKS_ADAPTER_COMPONENT_VAE: vaeRoot,
     });
     // The artifact identity is the checkpoint alone, whatever else the upstream snapshot holds.
     assert.deepEqual(row.inventoryFiles, SUPRA2_SOURCE_FILES);
@@ -1004,6 +1016,9 @@ test("classification: runnable anchors carry the adapter env family and the cano
     SCENEWORKS_QWEN_IMAGE_REPOSITORY: "SceneWorks/qwen-image-mlx",
     SCENEWORKS_QWEN_IMAGE_REVISION: REVISION,
     SCENEWORKS_QWEN_IMAGE_ROOT: snapshotPath(hub, "SceneWorks/qwen-image-mlx", REVISION, "q4"),
+    SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/qwen-image-mlx",
+    SCENEWORKS_ADAPTER_REVISION: REVISION,
+    SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/qwen-image-mlx", REVISION, "q4"),
   });
 
   const minimax = await classifyAnchor("minimax_h3:q4:mlx", { provider: "minimax_h3" }, context);
@@ -1161,6 +1176,9 @@ test("the z-image family: the base model has its own env family, and the edit al
       SCENEWORKS_Z_IMAGE_BASE_REPOSITORY: "SceneWorks/z-image-mlx",
       SCENEWORKS_Z_IMAGE_BASE_REVISION: UPSTREAM,
       SCENEWORKS_Z_IMAGE_BASE_ROOT: snapshotPath(hub, "SceneWorks/z-image-mlx", UPSTREAM, "q8"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/z-image-mlx",
+      SCENEWORKS_ADAPTER_REVISION: UPSTREAM,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/z-image-mlx", UPSTREAM, "q8"),
     }, "the base model must never be served from the Turbo family's env or artifact");
     const baseMissing = await classifyAnchor(`z_image:q4:${backend}`, { provider: "z_image" }, context);
     assert.equal(baseMissing.status, "weights_missing");
@@ -1175,6 +1193,9 @@ test("the z-image family: the base model has its own env family, and the edit al
       SCENEWORKS_Z_IMAGE_REPOSITORY: "SceneWorks/z-image-turbo-mlx",
       SCENEWORKS_Z_IMAGE_REVISION: REVISION,
       SCENEWORKS_Z_IMAGE_ROOT: snapshotPath(hub, "SceneWorks/z-image-turbo-mlx", REVISION, "q4"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/z-image-turbo-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/z-image-turbo-mlx", REVISION, "q4"),
     });
   }
 });
@@ -1195,6 +1216,9 @@ test("each SD3.5 member binds its OWN artifact family on both lanes", async () =
       SCENEWORKS_SD3_5_LARGE_REPOSITORY: "SceneWorks/sd3.5-large-mlx",
       SCENEWORKS_SD3_5_LARGE_REVISION: REVISION,
       SCENEWORKS_SD3_5_LARGE_ROOT: snapshotPath(hub, "SceneWorks/sd3.5-large-mlx", REVISION, "q4"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/sd3.5-large-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/sd3.5-large-mlx", REVISION, "q4"),
     });
 
     const turbo = await classifyAnchor(`sd3_5_large_turbo:q4:${backend}`, { provider: "sd3_5_large_turbo" }, context);
@@ -1203,6 +1227,9 @@ test("each SD3.5 member binds its OWN artifact family on both lanes", async () =
       SCENEWORKS_SD3_5_LARGE_TURBO_REPOSITORY: "SceneWorks/sd3.5-large-turbo-mlx",
       SCENEWORKS_SD3_5_LARGE_TURBO_REVISION: REVISION,
       SCENEWORKS_SD3_5_LARGE_TURBO_ROOT: snapshotPath(hub, "SceneWorks/sd3.5-large-turbo-mlx", REVISION, "q4"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/sd3.5-large-turbo-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/sd3.5-large-turbo-mlx", REVISION, "q4"),
     });
     // Turbo is its own env family, so a Large root can never stand in for it.
     assert.notDeepEqual(Object.keys(turbo.env), Object.keys(large.env));
@@ -1289,6 +1316,9 @@ test("the flux2-klein family: two catalog models on one provider id resolve thei
       SCENEWORKS_FLUX2_KLEIN_REPOSITORY: "SceneWorks/flux2-klein-9b-mlx",
       SCENEWORKS_FLUX2_KLEIN_REVISION: REVISION,
       SCENEWORKS_FLUX2_KLEIN_ROOT: snapshotPath(hub, "SceneWorks/flux2-klein-9b-mlx", REVISION, "q8"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/flux2-klein-9b-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/flux2-klein-9b-mlx", REVISION, "q8"),
     });
     // The KV model shares `provider` with the row above and MUST NOT share its artifact family:
     // a KV plan served from the base rehost would re-label the base checkpoint's peaks.
@@ -1299,6 +1329,9 @@ test("the flux2-klein family: two catalog models on one provider id resolve thei
       SCENEWORKS_FLUX2_KLEIN_KV_REPOSITORY: "SceneWorks/flux2-klein-9b-kv-mlx",
       SCENEWORKS_FLUX2_KLEIN_KV_REVISION: UPSTREAM,
       SCENEWORKS_FLUX2_KLEIN_KV_ROOT: snapshotPath(hub, "SceneWorks/flux2-klein-9b-kv-mlx", UPSTREAM, "q8"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/flux2-klein-9b-kv-mlx",
+      SCENEWORKS_ADAPTER_REVISION: UPSTREAM,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/flux2-klein-9b-kv-mlx", UPSTREAM, "q8"),
     });
     // And the per-model override never leaks back into the shared row.
     assert.equal(providerFamily("flux2_klein_9b", "flux2_klein_9b").env, "FLUX2_KLEIN");
@@ -1331,6 +1364,9 @@ test("the qwen edit family derives the tier root on both lanes, and Lightning al
       SCENEWORKS_QWEN_IMAGE_EDIT_REPOSITORY: "SceneWorks/qwen-image-edit-2511-mlx",
       SCENEWORKS_QWEN_IMAGE_EDIT_REVISION: REVISION,
       SCENEWORKS_QWEN_IMAGE_EDIT_ROOT: snapshotPath(hub, "SceneWorks/qwen-image-edit-2511-mlx", REVISION, "q4"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/qwen-image-edit-2511-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/qwen-image-edit-2511-mlx", REVISION, "q4"),
     }, "the production id loads the tier root and nothing else");
 
     const lightning = await classifyAnchor(`qwen_image_edit_2511_lightning:q4:${backend}`, planned, context);
@@ -1810,6 +1846,9 @@ test("the flux.1 family: the two base providers bind their own artifacts, and Pu
         SCENEWORKS_FLUX1_DEV_REPOSITORY: "SceneWorks/flux1-dev-mlx",
         SCENEWORKS_FLUX1_DEV_REVISION: REVISION,
         SCENEWORKS_FLUX1_DEV_ROOT: snapshotPath(hub, "SceneWorks/flux1-dev-mlx", REVISION, "q4"),
+        SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/flux1-dev-mlx",
+        SCENEWORKS_ADAPTER_REVISION: REVISION,
+        SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/flux1-dev-mlx", REVISION, "q4"),
       });
 
       // The identity stack is not a manifest download on either lane, so the anchor binds the
@@ -1838,6 +1877,9 @@ test("the flux.1 family: the two base providers bind their own artifacts, and Pu
         SCENEWORKS_FLUX1_DEV_REPOSITORY: "SceneWorks/flux1-dev-mlx",
         SCENEWORKS_FLUX1_DEV_REVISION: REVISION,
         SCENEWORKS_FLUX1_DEV_ROOT: snapshotPath(hub, "SceneWorks/flux1-dev-mlx", REVISION, "q4"),
+        SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/flux1-dev-mlx",
+        SCENEWORKS_ADAPTER_REVISION: REVISION,
+        SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/flux1-dev-mlx", REVISION, "q4"),
         SCENEWORKS_PULID_WEIGHTS: bundle,
       });
     }
@@ -1862,6 +1904,9 @@ test("the sana family binds a different artifact per lane, and chroma1 binds one
     SCENEWORKS_SANA_REPOSITORY: "SceneWorks/Sana_1600M_1024px_mlx",
     SCENEWORKS_SANA_REVISION: REVISION,
     SCENEWORKS_SANA_ROOT: snapshotPath(hub, "SceneWorks/Sana_1600M_1024px_mlx", REVISION, "q4"),
+    SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/Sana_1600M_1024px_mlx",
+    SCENEWORKS_ADAPTER_REVISION: REVISION,
+    SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/Sana_1600M_1024px_mlx", REVISION, "q4"),
   });
 
   // Candle: the upstream dense snapshot, at its ROOT — no tier component, because that is what
@@ -1872,6 +1917,9 @@ test("the sana family binds a different artifact per lane, and chroma1 binds one
     SCENEWORKS_SANA_DENSE_REPOSITORY: "Efficient-Large-Model/Sana_1600M_1024px_diffusers",
     SCENEWORKS_SANA_DENSE_REVISION: UPSTREAM,
     SCENEWORKS_SANA_DENSE_ROOT: snapshotPath(hub, "Efficient-Large-Model/Sana_1600M_1024px_diffusers", UPSTREAM),
+    SCENEWORKS_ADAPTER_REPOSITORY: "Efficient-Large-Model/Sana_1600M_1024px_diffusers",
+    SCENEWORKS_ADAPTER_REVISION: UPSTREAM,
+    SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "Efficient-Large-Model/Sana_1600M_1024px_diffusers", UPSTREAM),
   });
   assert.equal(candle.roots.find((root) => root.label === "snapshot root").path, candle.env.SCENEWORKS_SANA_DENSE_ROOT);
 
@@ -1883,6 +1931,9 @@ test("the sana family binds a different artifact per lane, and chroma1 binds one
       SCENEWORKS_CHROMA1_HD_REPOSITORY: "SceneWorks/chroma1-hd-mlx",
       SCENEWORKS_CHROMA1_HD_REVISION: REVISION,
       SCENEWORKS_CHROMA1_HD_ROOT: snapshotPath(hub, "SceneWorks/chroma1-hd-mlx", REVISION, "q4"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/chroma1-hd-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/chroma1-hd-mlx", REVISION, "q4"),
     });
   }
 });
@@ -3652,6 +3703,9 @@ test("the turnkey still family binds one artifact per member, and Ideogram's bf1
       SCENEWORKS_KOLORS_REPOSITORY: "SceneWorks/kolors-mlx",
       SCENEWORKS_KOLORS_REVISION: REVISION,
       SCENEWORKS_KOLORS_ROOT: snapshotPath(hub, "SceneWorks/kolors-mlx", REVISION, "q4"),
+      SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/kolors-mlx",
+      SCENEWORKS_ADAPTER_REVISION: REVISION,
+      SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/kolors-mlx", REVISION, "q4"),
     });
 
     // Both Ideogram members: q4 from the packed turnkey, bf16 from the second repository.
@@ -3662,6 +3716,9 @@ test("the turnkey still family binds one artifact per member, and Ideogram's bf1
         SCENEWORKS_IDEOGRAM_REPOSITORY: "SceneWorks/ideogram-4-mlx",
         SCENEWORKS_IDEOGRAM_REVISION: REVISION,
         SCENEWORKS_IDEOGRAM_ROOT: snapshotPath(hub, "SceneWorks/ideogram-4-mlx", REVISION, "q4"),
+        SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/ideogram-4-mlx",
+        SCENEWORKS_ADAPTER_REVISION: REVISION,
+        SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/ideogram-4-mlx", REVISION, "q4"),
       });
       const dense = await classifyAnchor(`${modelId}:bf16:${backend}`, { provider }, context);
       assert.equal(dense.status, "runnable", `${backend} ${modelId}: ${dense.reason}`);
@@ -3669,6 +3726,9 @@ test("the turnkey still family binds one artifact per member, and Ideogram's bf1
         SCENEWORKS_IDEOGRAM_BF16_REPOSITORY: "SceneWorks/ideogram-4",
         SCENEWORKS_IDEOGRAM_BF16_REVISION: UPSTREAM,
         SCENEWORKS_IDEOGRAM_BF16_ROOT: snapshotPath(hub, "SceneWorks/ideogram-4", UPSTREAM, "bf16"),
+        SCENEWORKS_ADAPTER_REPOSITORY: "SceneWorks/ideogram-4",
+        SCENEWORKS_ADAPTER_REVISION: UPSTREAM,
+        SCENEWORKS_ADAPTER_WEIGHTS_ROOT: snapshotPath(hub, "SceneWorks/ideogram-4", UPSTREAM, "bf16"),
       });
     }
 
@@ -8765,4 +8825,255 @@ test("candle packed-tier cells follow the manifest's candle twin rows", async ()
   qwen.downloads = qwen.downloads.filter((row) => row.repo !== "SceneWorks/qwen-image-candle");
   for (const row of qwen.downloads) delete row.platforms;
   assert.equal(candleTwinRepo([qwen], "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), undefined);
+});
+
+test("SW-F355 Round 1: classifyAnchor and ltx25ProviderEnvironment emit canonical SCENEWORKS_ADAPTER_* and adapter JSON alongside legacy env vars", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const {
+    capturePlannedCase,
+    ltx25ProviderEnvironment,
+    planAnchor,
+    prepareLtx25CaptureArtifacts,
+  } = await import("./memory-calibration-harness.mjs");
+  const { QWEN_EDIT_LIGHTNING_LORA } = await import("./measure-memory-catalog.mjs");
+
+  const tempRoot = await mkdtemp(path.join(tmpdir(), "sw-f355-canonical-env-"));
+  t.after(() => rm(tempRoot, { recursive: true, force: true }));
+
+  const models = await readManifestModels();
+  const plan = await readPlan();
+
+  // 1. Wan 2.2 TI2V 5B (MLX + Candle) emits canonical SCENEWORKS_ADAPTER_* matching legacy env vars.
+  const wanHub = path.join(tempRoot, "wan-hub");
+  const wanMlxDownload = tierDownload(models, "wan_2_2", "SceneWorks/wan2.2-ti2v-5b-mlx", "q4");
+  const wanMlxRoot = snapshotPath(wanHub, "SceneWorks/wan2.2-ti2v-5b-mlx", wanMlxDownload.revision, "q4");
+  await mkdir(wanMlxRoot, { recursive: true });
+  await writeFile(path.join(wanMlxRoot, "config.json"), "{}");
+
+  const wanCandleDownload = tierDownload(models, "wan_2_2", "SceneWorks/wan2.2-ti2v-5b-candle-ggml", "q4");
+  const wanCandleRoot = snapshotPath(wanHub, "SceneWorks/wan2.2-ti2v-5b-candle-ggml", wanCandleDownload.revision, "q4");
+  await mkdir(wanCandleRoot, { recursive: true });
+  await writeFile(path.join(wanCandleRoot, "config.json"), "{}");
+
+  const wanMlxRow = await classifyAnchor("wan_2_2:q4:mlx", plan.anchors["wan_2_2:q4:mlx"], {
+    models, backend: "mlx", hubs: [wanHub], current: new Map(), captured: new Map(),
+  });
+  assert.equal(wanMlxRow.status, "runnable", wanMlxRow.reason);
+  assert.equal(wanMlxRow.env.SCENEWORKS_WAN22_TI2V_5B_MLX_ROOT, wanMlxRoot);
+  assert.equal(wanMlxRow.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, wanMlxRoot);
+  assert.equal(wanMlxRow.env.SCENEWORKS_ADAPTER_REPOSITORY, "SceneWorks/wan2.2-ti2v-5b-mlx");
+  assert.equal(wanMlxRow.env.SCENEWORKS_ADAPTER_REVISION, wanMlxDownload.revision);
+
+  const wanCandleRow = await classifyAnchor("wan_2_2:q4:candle", plan.anchors["wan_2_2:q4:candle"], {
+    models, backend: "candle", hubs: [wanHub], current: new Map(), captured: new Map(),
+  });
+  assert.equal(wanCandleRow.status, "runnable", wanCandleRow.reason);
+  assert.equal(wanCandleRow.env.SCENEWORKS_WAN22_TI2V_5B_CANDLE_ROOT, wanCandleRoot);
+  assert.equal(wanCandleRow.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, wanCandleRoot);
+  assert.equal(wanCandleRow.env.SCENEWORKS_ADAPTER_REPOSITORY, "SceneWorks/wan2.2-ti2v-5b-candle-ggml");
+  assert.equal(wanCandleRow.env.SCENEWORKS_ADAPTER_REVISION, wanCandleDownload.revision);
+
+  // 2. Qwen-Image-Edit-2511 Lightning emits SCENEWORKS_ADAPTER_ADAPTERS_JSON with the pinned distill LoRA.
+  const qwenHub = path.join(tempRoot, "qwen-hub");
+  const qwenDownload = tierDownload(models, "qwen_image_edit_2511_lightning", "SceneWorks/qwen-image-edit-2511-mlx", "q4");
+  const qwenTierRoot = snapshotPath(qwenHub, "SceneWorks/qwen-image-edit-2511-mlx", qwenDownload.revision, "q4");
+  await mkdir(qwenTierRoot, { recursive: true });
+  await writeFile(path.join(qwenTierRoot, "config.json"), "{}");
+  const lightningRoot = snapshotPath(qwenHub, QWEN_EDIT_LIGHTNING_LORA.repo, QWEN_EDIT_LIGHTNING_LORA.revision);
+  await mkdir(lightningRoot, { recursive: true });
+  await writeFile(path.join(lightningRoot, QWEN_EDIT_LIGHTNING_LORA.file), "stub-lora");
+
+  const lightningRow = await classifyAnchor(
+    "qwen_image_edit_2511_lightning:q4:mlx",
+    plan.anchors["qwen_image_edit_2511_lightning:q4:mlx"],
+    { models, backend: "mlx", hubs: [qwenHub], current: new Map(), captured: new Map() },
+  );
+  assert.equal(lightningRow.status, "runnable", lightningRow.reason);
+  assert.equal(lightningRow.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, qwenTierRoot);
+  assert.equal(lightningRow.env.SCENEWORKS_QWEN_EDIT_LIGHTNING_LORA_ROOT, lightningRoot);
+  const parsedAdapters = JSON.parse(lightningRow.env.SCENEWORKS_ADAPTER_ADAPTERS_JSON);
+  assert.deepEqual(parsedAdapters, [{
+    path: path.join(lightningRoot, QWEN_EDIT_LIGHTNING_LORA.file),
+    scale: 1.0,
+    kind: "lora",
+    role: "lora",
+    name: QWEN_EDIT_LIGHTNING_LORA.env,
+    repository: QWEN_EDIT_LIGHTNING_LORA.repo,
+    revision: QWEN_EDIT_LIGHTNING_LORA.revision,
+  }]);
+
+  // Plain Qwen edit row does NOT emit a Lightning LoRA adapter.
+  const plainEditRow = await classifyAnchor(
+    "qwen_image_edit_2511:q4:mlx",
+    plan.anchors["qwen_image_edit_2511:q4:mlx"],
+    { models, backend: "mlx", hubs: [qwenHub], current: new Map(), captured: new Map() },
+  );
+  assert.equal(plainEditRow.status, "runnable", plainEditRow.reason);
+  assert.equal(plainEditRow.env.SCENEWORKS_ADAPTER_ADAPTERS_JSON, undefined);
+
+  // 3. ltx25ProviderEnvironment emits canonical SCENEWORKS_ADAPTER_* alongside SCENEWORKS_LTX25_*.
+  const ltxSnapshot = path.join(
+    tempRoot,
+    "ltx-hub",
+    "models--SceneWorks--ltx-2.5-mlx",
+    "snapshots",
+    "081658ce6886cacba20817ce0359bbefef706ff2",
+  );
+  await mkdir(path.join(ltxSnapshot, "dev", "q4"), { recursive: true });
+  await mkdir(path.join(ltxSnapshot, "enhancer"), { recursive: true });
+  await mkdir(path.join(ltxSnapshot, "distilled_lora"), { recursive: true });
+  await writeFile(path.join(ltxSnapshot, "dev", "q4", "weights.safetensors"), "stub-ltx-q4");
+  await writeFile(path.join(ltxSnapshot, "dev", "q4", "split_model.json"), "{}\n");
+  await writeFile(path.join(ltxSnapshot, "dev", "q4", "vae_decoder.safetensors"), "stub-conv");
+  await writeFile(
+    path.join(ltxSnapshot, "dev", "q4", "vae_diffusion_decoder.safetensors"),
+    "stub-diffvae",
+  );
+  await writeFile(path.join(ltxSnapshot, "enhancer", "weights.safetensors"), "stub-enhancer");
+  await writeFile(
+    path.join(ltxSnapshot, "distilled_lora", "ltx-2.5-22b-distilled-lora-450-bf16.safetensors"),
+    "stub-dev-lora",
+  );
+  const { realpath } = await import("node:fs/promises");
+  const canonicalLtxSnapshot = await realpath(ltxSnapshot);
+  const ltxPlanned = planAnchor(plan, "ltx_2_5:q4:mlx");
+  const preparedLtx = await prepareLtx25CaptureArtifacts(canonicalLtxSnapshot, [ltxPlanned]);
+  const ltxEnv = ltx25ProviderEnvironment(preparedLtx, ltxPlanned, {});
+  assert.equal(ltxEnv.SCENEWORKS_ADAPTER_WEIGHTS_ROOT, ltxEnv.SCENEWORKS_LTX25_ROOT);
+  assert.equal(ltxEnv.SCENEWORKS_ADAPTER_REPOSITORY, ltxEnv.SCENEWORKS_LTX25_REPOSITORY);
+  assert.equal(ltxEnv.SCENEWORKS_ADAPTER_REVISION, ltxEnv.SCENEWORKS_LTX25_REVISION);
+  assert.equal(ltxEnv.SCENEWORKS_ADAPTER_COMPONENT_ENHANCER, preparedLtx.enhancer.root);
+  const ltxAdapters = JSON.parse(ltxEnv.SCENEWORKS_ADAPTER_ADAPTERS_JSON);
+  assert.equal(ltxAdapters.length, 1);
+  assert.equal(ltxAdapters[0].path, preparedLtx.devAdapter.path);
+  const ltxExtraInputs = JSON.parse(ltxEnv.SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON);
+  assert.deepEqual(ltxExtraInputs.map((entry) => entry.role), ["enhancer", "adapter"]);
+
+  // 4. capturePlannedCase accepts a runtime_complete fragment with generic physical_mlx sourceCapture.
+  const initTinyGit = async (name) => {
+    const repo = path.join(tempRoot, name);
+    await mkdir(repo, { recursive: true });
+    await writeFile(path.join(repo, "README.md"), `${name}\n`);
+    for (const args of [
+      ["init", "-q"],
+      ["add", "."],
+      ["commit", "-qm", `init ${name}`],
+    ]) {
+      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], {
+        cwd: repo, encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+    }
+    return repo;
+  };
+  const swRepo = await initTinyGit("sw-repo");
+  const infRepo = await initTinyGit("inf-repo");
+  const rawLogDir = path.join(tempRoot, "raw-logs");
+  const sourcePrefix = "docs/calibration/sw-f355-test";
+  const qwenPlanned = planAnchor(plan, "qwen_image:q4:mlx");
+  const pixels = Buffer.alloc(qwenPlanned.target.geometry.width * qwenPlanned.target.geometry.height * 3, 42);
+  const rgbSha = createHash("sha256").update(pixels).digest("hex");
+  const invSha = "a".repeat(64);
+  const receiptDir = path.join(rawLogDir, ...sourcePrefix.split("/"));
+  await mkdir(receiptDir, { recursive: true });
+  const selectedName = `${qwenPlanned.logicalCaseId}-selected_rgb-${qwenPlanned.target.geometry.width}x${qwenPlanned.target.geometry.height}-${rgbSha}.rgb`;
+  const referenceName = `${qwenPlanned.logicalCaseId}-reference_rgb-${qwenPlanned.target.geometry.width}x${qwenPlanned.target.geometry.height}-${rgbSha}.rgb`;
+  const selectedLocal = path.join(receiptDir, selectedName);
+  const referenceLocal = path.join(receiptDir, referenceName);
+  await writeFile(selectedLocal, pixels);
+  await writeFile(referenceLocal, pixels);
+
+  const bundle = await capturePlannedCase({
+    planned: qwenPlanned,
+    providerCommand: ["stub-adapter"],
+    sceneWorksRepo: swRepo,
+    inferenceRepo: infRepo,
+    rawLogDir,
+    sourcePathPrefix: sourcePrefix,
+    closureDigestFor: async () => "c".repeat(64),
+    executeProvider: async (_cmd, _args, stdin) => {
+      const req = JSON.parse(stdin);
+      if (req.action === "probe") {
+        return JSON.stringify({
+          hardware: {
+            probe: "stub",
+            model: "MacBook Pro",
+            chip: "Apple M3 Max",
+            osVersion: "macOS 15.0",
+            metalDevice: "Apple M3 Max",
+            memoryBytes: 64 * 1024 ** 3,
+            mlxMemoryLimitBytes: 48 * 1024 ** 3,
+            wiredLimitBytes: 48 * 1024 ** 3,
+          },
+        });
+      }
+      const artifact = {
+        repository: "SceneWorks/qwen-image-mlx",
+        resolvedRevision: "1".repeat(40),
+        variant: "q4",
+        inventorySha256: invSha,
+      };
+      return JSON.stringify({
+        status: "runtime_complete",
+        strategy: qwenPlanned.strategy,
+        loadShape: qwenPlanned.loadShape,
+        artifact,
+        sweep: { axes: [], cases: [{ parameters: qwenPlanned.strategy.parameters, result: "passed" }], rangeVerified: true },
+        scenarios: [
+          { name: "exact_fit", result: "passed", predictedBytes: 4 * 1024 ** 3, effectiveBudgetBytes: 4 * 1024 ** 3 },
+          { name: "unknown_budget", result: "passed" },
+          { name: "stale_evidence", result: "passed" },
+          { name: "warm_repeat", result: "passed", reason: "identical-input warm repeat matched measured RGB output within determinism thresholds" },
+          { name: "cancel", result: "not_run", reason: "runtime_complete" },
+          { name: "error", result: "not_run", reason: "runtime_complete" },
+          { name: "loadability", result: "passed" },
+          { name: "overlay", result: "not_applicable", reason: "plain target" },
+        ],
+        predictedPeakBytes: { conditioning: 2 * 1024 ** 3, denoise: 4 * 1024 ** 3, decode: 3 * 1024 ** 3, overall: 4 * 1024 ** 3 },
+        observedMemory: {
+          conditioning: { activeBytes: 1024 ** 3, allocatorBytes: 1024 ** 3, reclaimableBytes: 0 },
+          denoise: { activeBytes: 3 * 1024 ** 3, allocatorBytes: 3 * 1024 ** 3, reclaimableBytes: 0 },
+          decode: { activeBytes: 2 * 1024 ** 3, allocatorBytes: 2 * 1024 ** 3, reclaimableBytes: 0 },
+          overall: { activeBytes: 3 * 1024 ** 3, allocatorBytes: 3 * 1024 ** 3, reclaimableBytes: 0 },
+        },
+        quality: {
+          contract: "registered route deterministic RGB comparison against warm repeat",
+          identicalInputs: true,
+          warmPasses: 2,
+          result: "passed",
+          maximumError: 0,
+          meanError: 0,
+          rootMeanSquareError: 0,
+          maximumErrorThreshold: 3 / 255,
+          meanErrorThreshold: 1 / 255,
+          rootMeanSquareErrorThreshold: 1.5 / 255,
+        },
+        negativeMutation: null,
+        loadability: { result: "passed", resolvedPathFingerprint: `${artifact.repository}@${artifact.resolvedRevision}:${artifact.variant}` },
+        diagnostics: { adapter: "memory-mlx-adapter", execution: "executed", blockers: [], measurements: [] },
+        capturedAt: "2026-12-06T00:00:00Z",
+        sourceCapture: {
+          kind: "physical_mlx",
+          inputs: [{
+            role: "base",
+            path: "/stub/qwen/q4",
+            bytes: 123456,
+            sha256: invSha,
+            repository: artifact.repository,
+            resolvedRevision: artifact.resolvedRevision,
+            variant: artifact.variant,
+          }],
+          outputs: [
+            { role: "selected_rgb", path: `${sourcePrefix}/${selectedName}`, localPath: selectedLocal, sha256: rgbSha, bytes: pixels.length },
+            { role: "reference_rgb", path: `${sourcePrefix}/${referenceName}`, localPath: referenceLocal, sha256: rgbSha, bytes: pixels.length },
+          ],
+          claims: ["memory", "quality", "negative_mutation", "lifecycle", "loadability", "overlay"],
+        },
+      });
+    },
+  });
+  assert.equal(bundle.records.length, 1);
+  assert.equal(bundle.records[0].status, "runtime_complete");
+  assert.equal(bundle.sourceSessions.length, 1);
+  assert.equal(bundle.sourceSessions[0].kind, "physical_mlx");
 });

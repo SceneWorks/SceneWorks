@@ -1092,7 +1092,7 @@ export function validateBundle(bundle) {
     const isAuthoritativeQwenMlx = record.backend === "mlx"
       && record.target.modelId === "qwen_image"
       && record.evidenceScope === "authoritative"
-      && record.status === "complete";
+      && ["complete", "runtime_complete"].includes(record.status);
     if (record.sourceProvenance !== undefined
         && (record.sourceProvenance !== "physical_mlx_v1" || !isAuthoritativeQwenMlx)) {
       fail(`${record.id}: sourceProvenance is valid only for complete authoritative Qwen MLX evidence`);
@@ -2126,6 +2126,12 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
   const environment = { ...baseEnvironment };
   for (const name of [
     "SCENEWORKS_LTX25_ROOT",
+    "SCENEWORKS_ADAPTER_WEIGHTS_ROOT",
+    "SCENEWORKS_ADAPTER_REPOSITORY",
+    "SCENEWORKS_ADAPTER_REVISION",
+    "SCENEWORKS_ADAPTER_COMPONENT_ENHANCER",
+    "SCENEWORKS_ADAPTER_ADAPTERS_JSON",
+    "SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON",
     "SCENEWORKS_MEMORY_MODEL_BYTES",
     "SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256",
     "SCENEWORKS_LTX25_ENHANCER_BYTES",
@@ -2136,15 +2142,25 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
   ]) delete environment[name];
   environment.SCENEWORKS_LTX25_REPOSITORY = prepared.repository;
   environment.SCENEWORKS_LTX25_REVISION = prepared.revision;
+  environment.SCENEWORKS_ADAPTER_REPOSITORY = prepared.repository;
+  environment.SCENEWORKS_ADAPTER_REVISION = prepared.revision;
   if (planned) {
     const key = ltx25ArtifactKey(planned);
     const artifact = prepared.artifacts.get(key);
     if (!artifact) fail(`LTX-2.5 prepared snapshot has no inventory for ${key}`);
     environment.SCENEWORKS_LTX25_ROOT = artifact.root;
+    environment.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = artifact.root;
     environment.SCENEWORKS_MEMORY_MODEL_BYTES = String(artifact.bytes);
     environment.SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256 = artifact.sha256;
     environment.SCENEWORKS_LTX25_ENHANCER_BYTES = String(prepared.enhancer.bytes);
     environment.SCENEWORKS_LTX25_ENHANCER_INVENTORY_SHA256 = prepared.enhancer.sha256;
+    if (prepared.enhancer?.root) {
+      environment.SCENEWORKS_ADAPTER_COMPONENT_ENHANCER = prepared.enhancer.root;
+    }
+    const extraSourceInputs = ltx25ExpectedSourceInputs(prepared, planned).filter((input) => input.role !== "base");
+    if (extraSourceInputs.length > 0) {
+      environment.SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON = JSON.stringify(extraSourceInputs);
+    }
     if (planned.target.transformerVariant === "dev") {
       if (!prepared.devAdapter) fail("LTX-2.5 prepared snapshot has no dev adapter inventory");
       environment.SCENEWORKS_LTX25_DEV_ADAPTER_BYTES = String(prepared.devAdapter.bytes);
@@ -2159,6 +2175,19 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
       // in place so that a future candle `dev` anchor is served by the same prepared, re-hashed
       // snapshot as the mlx one; adding that plan row is what would first exercise it.
       environment.SCENEWORKS_LTX25_DISTILL_LORA_ROOT = prepared.snapshotRoot;
+      if (prepared.devAdapter.path) {
+        environment.SCENEWORKS_ADAPTER_ADAPTERS_JSON = JSON.stringify([
+          {
+            path: prepared.devAdapter.path,
+            scale: 1.0,
+            kind: "lora",
+            role: "adapter",
+            name: "dev_refinement_lora",
+            repository: prepared.repository,
+            revision: prepared.revision,
+          },
+        ]);
+      }
     }
   }
   return environment;

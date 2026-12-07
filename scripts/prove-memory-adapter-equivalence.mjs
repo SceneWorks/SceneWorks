@@ -1430,8 +1430,12 @@ export async function stageProofModel(env, cfg, plan, { runDownload = null, fs =
 }
 
 // ---- preflight, build, run, cleanup -------------------------------------------------------------
-async function preflight(env, cfg) {
-  validateAcceptancePlatform(cfg.backend, env);
+async function preflight(
+  env,
+  cfg,
+  { platform = process.platform, arch = process.arch, toolVersion: checkToolVersion = toolVersion } = {},
+) {
+  validateAcceptancePlatform(cfg.backend, env, platform, arch);
   if (cfg.backend === "cuda") {
     for (const key of ["CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "SCENEWORKS_GPU_ID"]) {
       fact(env[key] === cfg.physicalGpu, `${key} must match physical GPU${cfg.physicalGpu}`);
@@ -1459,16 +1463,16 @@ async function preflight(env, cfg) {
     );
   }
   const tools = {
-    cargo: await toolVersion("cargo", ["--version"]),
-    node: await toolVersion(process.execPath, ["--version"]),
-    git: await toolVersion("git", ["--version"]),
+    cargo: await checkToolVersion("cargo", ["--version"]),
+    node: await checkToolVersion(process.execPath, ["--version"]),
+    git: await checkToolVersion("git", ["--version"]),
   };
   if (cfg.backend === "mlx") {
-    tools.python312 = await toolVersion("python3.12", ["--version"]);
+    tools.python312 = await checkToolVersion("python3.12", ["--version"]);
     fact(tools.python312.available, "python3.12 is required by the shared Metal execution lock");
   } else {
-    tools.python = await toolVersion("python", ["--version"]);
-    tools.nvidiaSmi = await toolVersion(nvidiaSmiPath(env), [
+    tools.python = await checkToolVersion("python", ["--version"]);
+    tools.nvidiaSmi = await checkToolVersion(nvidiaSmiPath(env, platform), [
       "-i",
       cfg.physicalGpu,
       "--query-gpu=index,uuid,name,memory.total",
@@ -1482,7 +1486,7 @@ async function preflight(env, cfg) {
     workFreeBytes === null || workFreeBytes >= 20 * GIB,
     `only ${gib(workFreeBytes)} free for shared adapter target and evidence; at least 20 GiB required`,
   );
-  const plan = await resolveProofPlan(cfg);
+  const plan = await resolveProofPlan(cfg, { platform });
   return {
     base,
     head,
@@ -1492,8 +1496,8 @@ async function preflight(env, cfg) {
     plan,
     device: {
       runnerName: env.RUNNER_NAME ?? null,
-      platform: process.platform,
-      arch: process.arch,
+      platform,
+      arch,
       totalMemoryBytes: os.totalmem(),
       physicalGpu: cfg.backend === "cuda" ? cfg.physicalGpu : null,
       nvidiaSmi: tools.nvidiaSmi?.version ?? null,
@@ -1907,10 +1911,10 @@ export async function executePairedProof(env, cfg, info, signal, deps = {}) {
   };
 }
 
-async function cleanup(env, cfg) {
+async function cleanup(env, cfg, { home = os.homedir() } = {}) {
   const allowedRoots = [env.RUNNER_TEMP, env.GITHUB_WORKSPACE].filter(Boolean);
   fact(allowedRoots.length > 0, "--cleanup requires RUNNER_TEMP or GITHUB_WORKSPACE");
-  const protectedRoots = [...cfg.hubs, ...defaultHubs(cfg.backend)];
+  const protectedRoots = [...cfg.hubs, ...defaultHubs(cfg.backend, home, env)];
   let failed = 0;
   for (const target of [cfg.work, cfg.baseDir, cfg.headDir]) {
     try {
@@ -1937,8 +1941,12 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     "exactly one of --preflight-only, --stage-model, --build-only, --run, --cleanup is required",
   );
   const mode = modes[argv[0]];
-  const cfg = resolveEquivalenceConfig(env);
-  if (mode === "cleanup") return cleanup(env, cfg);
+  const platform = deps.platform ?? process.platform;
+  const arch = deps.arch ?? process.arch;
+  const home = deps.home ?? os.homedir();
+  const checkToolVersion = deps.toolVersion ?? toolVersion;
+  const cfg = resolveEquivalenceConfig(env, { platform, home });
+  if (mode === "cleanup") return cleanup(env, cfg, { home });
 
   const startedAt = new Date().toISOString();
   const evidenceDir = path.join(cfg.work, "evidence");
@@ -1964,11 +1972,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
 
   try {
     progress({ phase: "started", mode, backend: cfg.backend, route: cfg.routeId });
-    const info = await preflight(env, cfg);
+    const info = await preflight(env, cfg, { platform, arch, toolVersion: checkToolVersion });
 
     if (mode === "stage-model") {
       receipt.staging = await stageProofModel(env, cfg, info.plan, { signal: controller.signal });
-      const rechecked = await resolveProofPlan(cfg);
+      const rechecked = await resolveProofPlan(cfg, { platform });
       fact(rechecked.weightsPresent, `snapshot for ${cfg.routeId} is still incomplete after --stage-model`);
       receipt.contract = buildComparisonContract({
         cfg,

@@ -26,7 +26,7 @@ use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, Mod
 use serde_json::{json, Map, Value};
 
 const DEFAULT_CALIBRATION_PROMPT: &str =
-    "editorial studio photograph of a ceramic vase on brushed limestone, soft daylight";
+    "a photorealistic red apple on a wooden table, studio lighting";
 const DEFAULT_AUDIO_PROMPT: &str = "clear calm spoken studio narration in a quiet room";
 const DEFAULT_VECTOR_PROMPT: &str = "minimalist geometric emblem of a compass rose";
 const DEFAULT_CALIBRATION_SEED: u64 = 16_402;
@@ -475,9 +475,9 @@ impl ResolvedRoutePlan<'_> {
         let contract = contract_override.or(self.memory_contract.as_ref());
         let calibration = contract.and_then(|c| c.calibration.as_ref());
         let calibration_abi = calibration.map_or(1, |c| c.abi);
-        let calibration_fingerprint = calibration
-            .map(|c| c.fingerprint.clone())
-            .unwrap_or_else(|| self.target.calibration_fingerprint.clone());
+        // Preserve the planned calibration fingerprint rather than replacing it with the loaded
+        // provider's fingerprint so downstream safety checks still catch stale plans.
+        let calibration_fingerprint = self.target.calibration_fingerprint.clone();
         let load_shape = calibration
             .map(|c| c.load_shape)
             .unwrap_or(self.target.load_shape);
@@ -1136,22 +1136,162 @@ fn download_identity_from_spec(
     select(true).or_else(|| select(false))
 }
 
-fn env_stems(target: &PlannedTarget, route_family: Option<&str>) -> (Vec<String>, Vec<String>) {
-    let mut explicit = Vec::new();
-    for raw in [&target.provider, &target.model_id] {
-        let stem = env_stem(raw);
-        if !stem.is_empty() && !explicit.contains(&stem) {
-            explicit.push(stem);
+fn push_unique(list: &mut Vec<String>, value: String) {
+    if !value.is_empty() && !list.contains(&value) {
+        list.push(value);
+    }
+}
+
+/// Collapse underscores between adjacent digits (`WAN2_2_TI2V_5B` -> `WAN22_TI2V_5B`,
+/// `LTX_2_5` -> `LTX_25`) and around digit transitions (`LTX_2_5` -> `LTX25`) generically so
+/// legacy environment prefixes resolve without hardcoding model IDs.
+fn expand_stem_variants(stem: &str, out: &mut Vec<String>) {
+    push_unique(out, stem.to_owned());
+
+    let bytes = stem.as_bytes();
+    let mut digit_pairs = String::with_capacity(stem.len());
+    let mut alnum_digits = String::with_capacity(stem.len());
+    for (idx, &b) in bytes.iter().enumerate() {
+        let prev = idx.checked_sub(1).and_then(|i| bytes.get(i).copied());
+        let next = bytes.get(idx + 1).copied();
+        let between_digits = b == b'_'
+            && prev.is_some_and(|c| c.is_ascii_digit())
+            && next.is_some_and(|c| c.is_ascii_digit());
+        let before_digit = b == b'_'
+            && prev.is_some_and(|c| c.is_ascii_alphanumeric())
+            && next.is_some_and(|c| c.is_ascii_digit());
+        if !between_digits {
+            digit_pairs.push(b as char);
+        }
+        if !between_digits && !before_digit {
+            alnum_digits.push(b as char);
         }
     }
+    push_unique(out, digit_pairs);
+    push_unique(out, alnum_digits);
+}
+
+fn env_stems(
+    target: &PlannedTarget,
+    route_family: Option<&str>,
+    backend: &str,
+) -> (Vec<String>, Vec<String>) {
+    let mut base_explicit = Vec::new();
+    for raw in [&target.provider, &target.model_id] {
+        let stem = env_stem(raw);
+        expand_stem_variants(&stem, &mut base_explicit);
+    }
+
+    let backend_upper = env_stem(backend);
+    let tier_upper = env_stem(&target.tier);
+    let mut explicit = Vec::new();
+    for stem in &base_explicit {
+        push_unique(&mut explicit, stem.clone());
+        if !backend_upper.is_empty() {
+            push_unique(&mut explicit, format!("{stem}_{backend_upper}"));
+        }
+        if !tier_upper.is_empty() {
+            push_unique(&mut explicit, format!("{stem}_{tier_upper}"));
+        }
+        if target.tier.eq_ignore_ascii_case("bf16") {
+            push_unique(&mut explicit, format!("{stem}_DENSE"));
+        }
+    }
+
     let mut all = explicit.clone();
     if let Some(family) = route_family {
         let stem = env_stem(family);
-        if !stem.is_empty() && !all.contains(&stem) {
-            all.push(stem);
+        let mut family_variants = Vec::new();
+        expand_stem_variants(&stem, &mut family_variants);
+        for variant in family_variants {
+            push_unique(&mut all, variant.clone());
+            if !backend_upper.is_empty() {
+                push_unique(&mut all, format!("{variant}_{backend_upper}"));
+            }
+            if !tier_upper.is_empty() {
+                push_unique(&mut all, format!("{variant}_{tier_upper}"));
+            }
+            if target.tier.eq_ignore_ascii_case("bf16") {
+                push_unique(&mut all, format!("{variant}_DENSE"));
+            }
         }
     }
     (explicit, all)
+}
+
+fn parse_adapter_items(items: &[Value]) -> Result<Vec<AdapterSpec>, String> {
+    let mut adapters = Vec::with_capacity(items.len());
+    for item in items {
+        let path = item
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "artifact.adapters[].path must be a non-empty string".to_owned())?;
+        let scale = item
+            .get("scale")
+            .or_else(|| item.get("weight"))
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0) as f32;
+        if !scale.is_finite() {
+            return Err("artifact.adapters[].scale must be a finite number".to_owned());
+        }
+        let kind = match item.get("kind").and_then(Value::as_str).unwrap_or("lora") {
+            "lora" => AdapterKind::Lora,
+            "lokr" => AdapterKind::Lokr,
+            other => return Err(format!("unsupported adapter kind {other:?}")),
+        };
+        adapters.push(AdapterSpec::new(PathBuf::from(path), scale, kind));
+    }
+    Ok(adapters)
+}
+
+fn resolve_lora_file_path(raw_path: &str, file_hint: Option<&str>) -> Result<PathBuf, String> {
+    let base = PathBuf::from(raw_path);
+    if let Some(file) = file_hint.filter(|value| !value.trim().is_empty()) {
+        return Ok(base.join(file));
+    }
+    if base.is_dir() {
+        let mut candidates = Vec::new();
+        let entries = std::fs::read_dir(&base)
+            .map_err(|error| format!("read LoRA directory {}: {error}", base.display()))?;
+        for entry in entries {
+            let path = entry
+                .map_err(|error| format!("read LoRA entry in {}: {error}", base.display()))?
+                .path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+            {
+                candidates.push(path);
+            }
+        }
+        candidates.sort();
+        if candidates.len() == 1 {
+            return Ok(candidates.remove(0));
+        }
+        if candidates.len() > 1 {
+            return Err(format!(
+                "ambiguous LoRA directory {} contains {} .safetensors files; pass SCENEWORKS_ADAPTER_ADAPTERS_JSON or an explicit file path",
+                base.display(),
+                candidates.len()
+            ));
+        }
+    }
+    Ok(base)
+}
+
+fn target_env_tokens(target: &PlannedTarget) -> BTreeSet<String> {
+    let mut tokens = BTreeSet::new();
+    for raw in [&target.model_id, &target.provider] {
+        for token in env_stem(raw).split('_') {
+            if !token.is_empty() {
+                tokens.insert(token.to_owned());
+            }
+        }
+    }
+    tokens
 }
 
 fn path_to_weights_source(path: &str) -> WeightsSource {
@@ -1175,7 +1315,7 @@ fn resolve_artifact_source(
     env_keys: Option<&[String]>,
 ) -> Result<ResolvedArtifactSource, String> {
     let route_family = route_record.map(|r| r.family).or_else(|| dispatch.family());
-    let (explicit_stems, all_stems) = env_stems(target, route_family);
+    let (explicit_stems, all_stems) = env_stems(target, route_family, backend);
 
     let env_for_stems = |stems: &[String], suffix: &str| -> Option<String> {
         stems
@@ -1326,18 +1466,59 @@ fn resolve_artifact_source(
         .or_else(|| request.pointer("/artifact/adapters"))
         .and_then(Value::as_array)
     {
-        for item in items {
-            let path = item
-                .get("path")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "artifact.adapters[].path must be a string".to_owned())?;
-            let scale = item.get("scale").and_then(Value::as_f64).unwrap_or(1.0) as f32;
-            let kind = match item.get("kind").and_then(Value::as_str).unwrap_or("lora") {
-                "lora" => AdapterKind::Lora,
-                "lokr" => AdapterKind::Lokr,
-                other => return Err(format!("unsupported adapter kind {other:?}")),
-            };
-            adapters.push(AdapterSpec::new(PathBuf::from(path), scale, kind));
+        adapters = parse_adapter_items(items)?;
+    } else if let Some(raw_json) =
+        env("SCENEWORKS_ADAPTER_ADAPTERS_JSON").filter(|value| !value.trim().is_empty())
+    {
+        let parsed: Value = serde_json::from_str(&raw_json)
+            .map_err(|error| format!("parse SCENEWORKS_ADAPTER_ADAPTERS_JSON: {error}"))?;
+        let items = parsed
+            .as_array()
+            .ok_or_else(|| "SCENEWORKS_ADAPTER_ADAPTERS_JSON must be a JSON array".to_owned())?;
+        adapters = parse_adapter_items(items)?;
+    } else {
+        // Generic env fallback derived strictly from route/model stems (zero per-family arms).
+        let direct_lora = first_nonempty([
+            env("SCENEWORKS_ADAPTER_LORA_PATH"),
+            env("SCENEWORKS_ADAPTER_LORA_ROOT"),
+            env_for_stems(&explicit_stems, "LORA_PATH"),
+            env_for_stems(&explicit_stems, "LORA_ROOT"),
+        ]);
+        if let Some(raw_path) = direct_lora {
+            let file_hint = first_nonempty([
+                env("SCENEWORKS_ADAPTER_LORA_FILE"),
+                env_for_stems(&explicit_stems, "LORA_FILE"),
+            ]);
+            let resolved_path = resolve_lora_file_path(&raw_path, file_hint.as_deref())?;
+            adapters.push(AdapterSpec::new(resolved_path, 1.0, AdapterKind::Lora));
+        } else if let Some(keys) = env_keys {
+            let tokens = target_env_tokens(target);
+            let mut matched_keys: Vec<(&str, &str)> = keys
+                .iter()
+                .filter_map(|key| {
+                    let stem = key.strip_prefix("SCENEWORKS_").and_then(|rest| {
+                        rest.strip_suffix("_LORA_PATH")
+                            .or_else(|| rest.strip_suffix("_LORA_ROOT"))
+                    })?;
+                    let stem_tokens: Vec<&str> =
+                        stem.split('_').filter(|part| !part.is_empty()).collect();
+                    if stem_tokens.is_empty()
+                        || stem_tokens.iter().any(|part| !tokens.contains(*part))
+                    {
+                        return None;
+                    }
+                    Some((key.as_str(), stem))
+                })
+                .collect();
+            matched_keys.sort_unstable();
+            for (key, stem) in matched_keys {
+                if let Some(raw_path) = env(key).filter(|value| !value.trim().is_empty()) {
+                    let file_hint = env(&format!("SCENEWORKS_{stem}_LORA_FILE"));
+                    let resolved_path = resolve_lora_file_path(&raw_path, file_hint.as_deref())?;
+                    adapters.push(AdapterSpec::new(resolved_path, 1.0, AdapterKind::Lora));
+                    break;
+                }
+            }
         }
     }
 
@@ -2861,6 +3042,330 @@ mod tests {
         assert_eq!(
             plan_override.load_spec.components.get("vae"),
             Some(&WeightsSource::Dir(PathBuf::from("/weights/request-vae")))
+        );
+    }
+
+    #[test]
+    fn legacy_compact_digit_and_canonical_adapter_envs_resolve_weights_generically() {
+        fn ltx_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "ltx_2_5",
+                family: "ltx",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn wan_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "wan2_2_ti2v_5b",
+                family: "wan",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn z_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "z_image_turbo",
+                family: "z_image",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        let make = |route_id: &'static str, family: &'static str, desc: fn() -> ModelDescriptor| {
+            RouteRecord {
+                route_id,
+                family,
+                backend: "mlx",
+                modality: Modality::Image,
+                mac_only: false,
+                structure: RouteStructure::default(),
+                limits: gen_core::ProductLimits {
+                    min_size: 64,
+                    max_size: 1024,
+                    ..Default::default()
+                },
+                seed_and_batch: SeedAndBatchSemantics::default(),
+                defaults: RouteDefaults::default(),
+                bindings: RouteBindings::generator(desc, dummy_load),
+            }
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(make("ltx_2_5", "ltx", ltx_desc))
+            .register_route(make("wan2_2_ti2v_5b", "wan", wan_desc))
+            .register_route(make("z_image_turbo", "z_image", z_desc))
+            .build()
+            .unwrap();
+        let mlx_catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+        let candle_catalog = CatalogRef {
+            backend: "candle",
+            platform: "windows",
+            media: &media,
+            audio: None,
+        };
+
+        // 1. Compact-digit legacy stem: `ltx_2_5` -> `SCENEWORKS_LTX25_ROOT` (no hardcoded model IDs).
+        let ltx_req = test_plan_request("ltx_2_5", "ltx_2_5", "q4", "resident", json!({}));
+        let ltx_env = BTreeMap::from([
+            ("SCENEWORKS_LTX25_ROOT", "/weights/ltx25/dev/q4"),
+            ("SCENEWORKS_LTX25_REPOSITORY", "SceneWorks/ltx-2.5-mlx"),
+            (
+                "SCENEWORKS_LTX25_REVISION",
+                "081658ce6886cacba20817ce0359bbefef706ff2",
+            ),
+        ]);
+        let ltx_plan = resolve_planned_route_with_env(&mlx_catalog, &ltx_req, &|name| {
+            ltx_env.get(name).map(|v| (*v).to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            ltx_plan.load_spec.weights,
+            WeightsSource::Dir(PathBuf::from("/weights/ltx25/dev/q4"))
+        );
+        assert_eq!(ltx_plan.artifact.repository, "SceneWorks/ltx-2.5-mlx");
+
+        // 2. Compact-digit + backend-qualified legacy stems for Wan 2.2 on MLX and Candle.
+        let wan_mlx_req =
+            test_plan_request("wan_2_2", "wan2_2_ti2v_5b", "q4", "resident", json!({}));
+        let wan_mlx_env = BTreeMap::from([
+            ("SCENEWORKS_WAN22_TI2V_5B_MLX_ROOT", "/weights/wan-mlx/q4"),
+            (
+                "SCENEWORKS_WAN22_TI2V_5B_MLX_REPOSITORY",
+                "SceneWorks/wan2.2-ti2v-5b-mlx",
+            ),
+        ]);
+        let wan_mlx_plan = resolve_planned_route_with_env(&mlx_catalog, &wan_mlx_req, &|name| {
+            wan_mlx_env.get(name).map(|v| (*v).to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            wan_mlx_plan.load_spec.weights,
+            WeightsSource::Dir(PathBuf::from("/weights/wan-mlx/q4"))
+        );
+
+        let mut wan_candle_req = wan_mlx_req.clone();
+        wan_candle_req["planned"]["backend"] = json!("candle");
+        let wan_candle_env = BTreeMap::from([
+            (
+                "SCENEWORKS_WAN22_TI2V_5B_CANDLE_ROOT",
+                "/weights/wan-candle/q4",
+            ),
+            (
+                "SCENEWORKS_WAN22_TI2V_5B_CANDLE_REPOSITORY",
+                "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+            ),
+        ]);
+        let wan_candle_plan =
+            resolve_planned_route_with_env(&candle_catalog, &wan_candle_req, &|name| {
+                wan_candle_env.get(name).map(|v| (*v).to_owned())
+            })
+            .unwrap();
+        assert_eq!(
+            wan_candle_plan.load_spec.weights,
+            WeightsSource::Dir(PathBuf::from("/weights/wan-candle/q4"))
+        );
+
+        // 3. Canonical SCENEWORKS_ADAPTER_* takes priority over legacy env vars.
+        let z_req = test_plan_request(
+            "z_image_turbo",
+            "z_image_turbo",
+            "q4",
+            "resident",
+            json!({}),
+        );
+        let z_env = BTreeMap::from([
+            ("SCENEWORKS_ADAPTER_WEIGHTS_ROOT", "/weights/canonical/q4"),
+            (
+                "SCENEWORKS_ADAPTER_REPOSITORY",
+                "SceneWorks/z-image-turbo-mlx",
+            ),
+            (
+                "SCENEWORKS_ADAPTER_REVISION",
+                "1111111111111111111111111111111111111111",
+            ),
+            ("SCENEWORKS_Z_IMAGE_ROOT", "/weights/legacy-shadowed/q4"),
+        ]);
+        let z_plan = resolve_planned_route_with_env(&mlx_catalog, &z_req, &|name| {
+            z_env.get(name).map(|v| (*v).to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            z_plan.load_spec.weights,
+            WeightsSource::Dir(PathBuf::from("/weights/canonical/q4"))
+        );
+        assert_eq!(
+            z_plan.artifact.resolved_revision,
+            "1111111111111111111111111111111111111111"
+        );
+    }
+
+    #[test]
+    fn qwen_edit_lightning_campaign_env_populates_pinned_lora_in_load_spec() {
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-qwen-lightning-lora-")
+            .tempdir()
+            .unwrap();
+        let lora_file = temp_dir
+            .path()
+            .join("Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors");
+        std::fs::write(&lora_file, b"stub-lightning-lora").unwrap();
+
+        fn qwen_edit_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "qwen_image_edit",
+                family: "qwen_image_edit",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        let route = RouteRecord {
+            route_id: "qwen_image_edit",
+            family: "qwen_image_edit",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults::default(),
+            bindings: RouteBindings::generator(qwen_edit_desc, dummy_load),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        let lightning_req = test_plan_request(
+            "qwen_image_edit_2511_lightning",
+            "qwen_image_edit",
+            "q4",
+            "resident",
+            json!({}),
+        );
+
+        // 1. Canonical SCENEWORKS_ADAPTER_ADAPTERS_JSON emitted by classifyAnchor.
+        let adapters_json = json!([{
+            "path": lora_file.to_string_lossy(),
+            "scale": 1.0,
+            "kind": "lora",
+            "role": "lora",
+            "name": "QWEN_EDIT_LIGHTNING_LORA",
+        }])
+        .to_string();
+        let canonical_env = BTreeMap::from([
+            (
+                "SCENEWORKS_ADAPTER_WEIGHTS_ROOT",
+                "/weights/qwen-edit/q4".to_owned(),
+            ),
+            ("SCENEWORKS_ADAPTER_ADAPTERS_JSON", adapters_json),
+        ]);
+        let canonical_keys: Vec<String> = canonical_env.keys().map(|k| (*k).to_owned()).collect();
+        let canonical_plan = resolve_planned_route_with_env_keys(
+            &catalog,
+            &lightning_req,
+            &|name| canonical_env.get(name).cloned(),
+            Some(&canonical_keys),
+        )
+        .unwrap();
+        assert_eq!(canonical_plan.load_spec.adapters.len(), 1);
+        assert_eq!(canonical_plan.load_spec.adapters[0].path, lora_file);
+        assert_eq!(canonical_plan.load_spec.adapters[0].scale, 1.0);
+        assert_eq!(canonical_plan.load_spec.adapters[0].kind, AdapterKind::Lora);
+
+        // 2. Direct legacy SCENEWORKS_QWEN_EDIT_LIGHTNING_LORA_ROOT fallback resolves the pinned file.
+        let legacy_env = BTreeMap::from([
+            (
+                "SCENEWORKS_QWEN_IMAGE_EDIT_ROOT",
+                "/weights/qwen-edit/q4".to_owned(),
+            ),
+            (
+                "SCENEWORKS_QWEN_EDIT_LIGHTNING_LORA_ROOT",
+                temp_dir.path().to_string_lossy().into_owned(),
+            ),
+        ]);
+        let legacy_keys: Vec<String> = legacy_env.keys().map(|k| (*k).to_owned()).collect();
+        let legacy_plan = resolve_planned_route_with_env_keys(
+            &catalog,
+            &lightning_req,
+            &|name| legacy_env.get(name).cloned(),
+            Some(&legacy_keys),
+        )
+        .unwrap();
+        assert_eq!(legacy_plan.load_spec.adapters.len(), 1);
+        assert_eq!(legacy_plan.load_spec.adapters[0].path, lora_file);
+
+        // 3. Plain qwen_image_edit_2511 does NOT pick up the Lightning LoRA env var.
+        let plain_req = test_plan_request(
+            "qwen_image_edit_2511",
+            "qwen_image_edit",
+            "q4",
+            "resident",
+            json!({}),
+        );
+        let plain_plan = resolve_planned_route_with_env_keys(
+            &catalog,
+            &plain_req,
+            &|name| legacy_env.get(name).cloned(),
+            Some(&legacy_keys),
+        )
+        .unwrap();
+        assert!(
+            plain_plan.load_spec.adapters.is_empty(),
+            "plain edit route must not inherit Lightning LoRA"
         );
     }
 }

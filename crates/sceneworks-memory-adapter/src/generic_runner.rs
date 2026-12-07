@@ -12,10 +12,13 @@ use gen_core::{
     Modality, OffloadPolicy, Progress, RenderPlan, Transform, VideoRenderPlan,
 };
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 
+use crate::native_boundary;
 use crate::registered_route::{
-    resolve_planned_route, resolve_planned_route_with_env, route_supports_sequential_offload,
-    CatalogRef, ResolvedDispatch, ResolvedRoutePlan, SynthesizedRequest,
+    resolve_planned_route_with_env_keys, route_supports_sequential_offload, CatalogRef,
+    ResolvedDispatch, ResolvedRoutePlan, SynthesizedRequest,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -185,6 +188,39 @@ pub struct EndpointMeasurementContext<'a> {
     pub inventory_sha256: Option<&'a str>,
 }
 
+fn offload_policy_key(policy: OffloadPolicy) -> &'static str {
+    match policy {
+        OffloadPolicy::Resident => "resident",
+        OffloadPolicy::Sequential => "sequential",
+    }
+}
+
+fn is_endpoint_capture(request: &Value) -> bool {
+    request.get("endpoint").and_then(Value::as_str).is_some()
+        || request
+            .get("sdxlEndpoint")
+            .and_then(Value::as_str)
+            .is_some()
+}
+
+fn executed_settings_json(req: &GenerationRequest, flash_attn: bool) -> Value {
+    json!({
+        "prompt": req.prompt,
+        "negativePrompt": req.negative_prompt,
+        "seed": req.seed,
+        "steps": req.steps,
+        "sampler": req.sampler,
+        "scheduler": req.scheduler,
+        "guidance": req.guidance,
+        "memory": format!("{:?}", req.memory),
+        "flashAttn": flash_attn,
+        "count": req.count,
+        "cfgInterval": req.cfg_interval,
+        "guidanceMethod": req.guidance_method,
+        "schedulerShift": req.scheduler_shift,
+    })
+}
+
 /// Assemble and attach `fragment["endpointMeasurement"]` generically from a completed capture
 /// fragment and request defaults. Fails closed when `fragment["status"] != "runtime_complete"`,
 /// when peak memory is missing/zero, or when `outputPath` was requested without a retained output.
@@ -248,6 +284,28 @@ pub fn assemble_endpoint_measurement(
         );
     }
 
+    let executed = fragment
+        .as_object_mut()
+        .and_then(|obj| obj.remove("_endpointExecution"));
+
+    let offload_policy = executed
+        .as_ref()
+        .and_then(|v| v.get("offloadPolicy"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            if ctx.endpoint == "resident"
+                || request
+                    .pointer("/planned/strategy/rung")
+                    .and_then(Value::as_str)
+                    == Some("resident")
+            {
+                "resident".to_owned()
+            } else {
+                "sequential".to_owned()
+            }
+        });
+
     let count = request
         .pointer("/planned/target/geometry/batch")
         .and_then(Value::as_u64)
@@ -270,8 +328,69 @@ pub fn assemble_endpoint_measurement(
         .cloned()
         .unwrap_or(Value::Null);
 
+    let settings = executed
+        .as_ref()
+        .and_then(|v| v.get("settings"))
+        .cloned()
+        .unwrap_or_else(|| {
+            let req_settings = request.get("settings");
+            json!({
+                "prompt": req_settings
+                    .and_then(|s| s.get("prompt"))
+                    .and_then(Value::as_str)
+                    .or_else(|| request.get("prompt").and_then(Value::as_str))
+                    .unwrap_or("a photorealistic red apple on a wooden table, studio lighting"),
+                "negativePrompt": req_settings
+                    .and_then(|s| s.get("negativePrompt"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "seed": req_settings
+                    .and_then(|s| s.get("seed"))
+                    .and_then(Value::as_u64)
+                    .or_else(|| {
+                        request
+                            .pointer("/planned/fixture")
+                            .and_then(Value::as_str)
+                            .and_then(|fixture| {
+                                fixture.split('-').find_map(|token| {
+                                    token
+                                        .strip_prefix("seed")
+                                        .and_then(|s| s.parse::<u64>().ok())
+                                })
+                            })
+                    })
+                    .unwrap_or(16_402),
+                "steps": req_settings
+                    .and_then(|s| s.get("steps"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "sampler": req_settings
+                    .and_then(|s| s.get("sampler"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "scheduler": req_settings
+                    .and_then(|s| s.get("scheduler"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "guidance": req_settings
+                    .and_then(|s| s.get("guidance"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "memory": req_settings
+                    .and_then(|s| s.get("memory"))
+                    .cloned()
+                    .unwrap_or_else(|| json!("None")),
+                "flashAttn": flash_attn,
+                "count": count,
+                "cfgInterval": cfg_interval,
+                "guidanceMethod": guidance_method,
+                "schedulerShift": scheduler_shift,
+            })
+        });
+
     let mut measurement = json!({
         "endpoint": ctx.endpoint,
+        "offloadPolicy": offload_policy,
         "inferencePin": crate::INFERENCE_PIN,
         "deviceUuid": ctx.device_uuid,
         "cudaContextUuid": ctx.cuda_context_uuid,
@@ -285,13 +404,7 @@ pub fn assemble_endpoint_measurement(
             "afterBytes": ctx.after_bytes,
             "generatorDropped": true,
         },
-        "settings": {
-            "flashAttn": flash_attn,
-            "count": count,
-            "cfgInterval": cfg_interval,
-            "guidanceMethod": guidance_method,
-            "schedulerShift": scheduler_shift,
-        },
+        "settings": settings,
         "engineBuild": {
             "adapterCandleFeature": ctx.adapter_candle_feature,
             "cudaComputeCapabilityCompileTarget": option_env!("CUDA_COMPUTE_CAP"),
@@ -326,13 +439,419 @@ pub fn run_probe(
     Ok(response)
 }
 
+#[derive(Debug)]
+enum PreflightContractRejection {
+    FingerprintMismatch(String),
+    ParameterRejection(String),
+}
+
+impl PreflightContractRejection {
+    fn into_parts(self) -> (String, &'static str) {
+        match self {
+            Self::FingerprintMismatch(reason) => (reason, "contractFingerprintMismatch"),
+            Self::ParameterRejection(reason) => (reason, "contractParameterRejection"),
+        }
+    }
+
+    fn into_reason(self) -> String {
+        self.into_parts().0
+    }
+}
+
+/// Shared preflight + post-load contract validator checking calibration fingerprint equality and
+/// selection validity for both single-route runs and multi-rung batches.
+fn validate_plan_against_contract(
+    plan: &ResolvedRoutePlan<'_>,
+    contract: Option<&MemoryProviderContract>,
+) -> Result<(), PreflightContractRejection> {
+    let Some(contract) = contract else {
+        return Ok(());
+    };
+    if let Some(calibration) = &contract.calibration {
+        if plan.target.calibration_fingerprint != calibration.fingerprint {
+            return Err(PreflightContractRejection::FingerprintMismatch(format!(
+                "plan/provider calibration mismatch: plan={}, pinned provider={} at {}",
+                plan.target.calibration_fingerprint,
+                calibration.fingerprint,
+                crate::INFERENCE_PIN
+            )));
+        }
+    }
+    if let Err(reason) = contract.validate_selection(&plan.selection) {
+        return Err(PreflightContractRejection::ParameterRejection(format!(
+            "pinned provider rejected planned parameters before load: {reason}"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct SourceCapturePlan {
+    output_dir: PathBuf,
+    source_prefix: String,
+    logical_case_id: String,
+    inventory_bytes: u64,
+    inventory_sha256: String,
+    extra_inputs: Vec<Value>,
+}
+
+fn prepare_source_capture(
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<SourceCapturePlan>, String> {
+    let capture_dir = request
+        .pointer("/sourceCapture/captureDir")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| env("SCENEWORKS_MEMORY_CAPTURE_DIR").filter(|v| !v.trim().is_empty()));
+    let source_prefix = request
+        .pointer("/sourceCapture/sourcePathPrefix")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| env("SCENEWORKS_MEMORY_SOURCE_PATH_PREFIX").filter(|v| !v.trim().is_empty()));
+
+    let (capture_dir, source_prefix) = match (capture_dir, source_prefix) {
+        (None, None) => return Ok(None),
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(
+                "SCENEWORKS_MEMORY_CAPTURE_DIR and SCENEWORKS_MEMORY_SOURCE_PATH_PREFIX must be supplied together"
+                    .to_owned(),
+            );
+        }
+        (Some(dir), Some(prefix)) => (dir, prefix),
+    };
+
+    let parts: Vec<&str> = source_prefix.split('/').collect();
+    if parts.len() < 3
+        || parts[..2] != ["docs", "calibration"]
+        || parts
+            .iter()
+            .any(|part| part.is_empty() || *part == "." || *part == ".." || part.contains('\\'))
+    {
+        return Err(
+            "SCENEWORKS_MEMORY_SOURCE_PATH_PREFIX must be a normalized path below docs/calibration"
+                .to_owned(),
+        );
+    }
+
+    let logical_case_id = crate::planned_str(request, "/logicalCaseId")?.to_owned();
+    let raw_bytes = env("SCENEWORKS_MEMORY_MODEL_BYTES")
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| {
+            "missing required environment variable SCENEWORKS_MEMORY_MODEL_BYTES".to_owned()
+        })?;
+    let inventory_bytes: u64 = raw_bytes
+        .parse()
+        .map_err(|error| format!("parse SCENEWORKS_MEMORY_MODEL_BYTES: {error}"))?;
+    if inventory_bytes == 0 {
+        return Err("SCENEWORKS_MEMORY_MODEL_BYTES must be greater than zero".to_owned());
+    }
+    let inventory_sha256 = env("SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256")
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| {
+            "missing required environment variable SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256"
+                .to_owned()
+        })?;
+    crate::validate_lowercase_sha256(
+        &inventory_sha256,
+        "SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256",
+    )?;
+
+    let mut extra_inputs = Vec::new();
+    if let Some(raw_inputs) =
+        env("SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON").filter(|v| !v.trim().is_empty())
+    {
+        let parsed: Value = serde_json::from_str(&raw_inputs)
+            .map_err(|error| format!("parse SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON: {error}"))?;
+        let items = parsed.as_array().ok_or_else(|| {
+            "SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON must be a JSON array".to_owned()
+        })?;
+        for item in items {
+            if !item.is_object() {
+                return Err(
+                    "SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON entries must be objects".to_owned(),
+                );
+            }
+            extra_inputs.push(item.clone());
+        }
+    }
+
+    let output_dir = parts
+        .iter()
+        .fold(PathBuf::from(capture_dir), |dir, part| dir.join(part));
+    Ok(Some(SourceCapturePlan {
+        output_dir,
+        source_prefix,
+        logical_case_id,
+        inventory_bytes,
+        inventory_sha256,
+        extra_inputs,
+    }))
+}
+
+fn write_immutable_source_file(path: &Path, bytes: &[u8], role: &str) -> Result<(), String> {
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => file
+            .write_all(bytes)
+            .map_err(|error| format!("write physical source {role} output: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = std::fs::read(path)
+                .map_err(|read_err| format!("read existing physical source {role}: {read_err}"))?;
+            if existing == bytes {
+                Ok(())
+            } else {
+                Err(format!(
+                    "immutable physical source {role} output at {} already exists with different bytes",
+                    path.display()
+                ))
+            }
+        }
+        Err(error) => Err(format!(
+            "create immutable physical source {role} output: {error}"
+        )),
+    }
+}
+
+fn persist_physical_rgb(
+    plan: &SourceCapturePlan,
+    role: &str,
+    image: &Image,
+) -> Result<Value, String> {
+    let sha = format!("{:x}", Sha256::digest(&image.pixels));
+    let file_name = format!(
+        "{}-{role}-{}x{}-{sha}.rgb",
+        plan.logical_case_id, image.width, image.height
+    );
+    let local_path = plan.output_dir.join(&file_name);
+    write_immutable_source_file(&local_path, &image.pixels, role)?;
+    Ok(json!({
+        "role": role,
+        "path": format!("{}/{file_name}", plan.source_prefix),
+        "localPath": local_path,
+        "sha256": sha,
+        "bytes": image.pixels.len(),
+    }))
+}
+
+fn encode_physical_av_bytes(
+    frames: &[Image],
+    fps: u32,
+    audio: &AudioTrack,
+) -> Result<Vec<u8>, String> {
+    let first = frames.first().ok_or_else(|| {
+        "cannot encode physical A/V source capture with zero video frames".to_owned()
+    })?;
+    let frame_count =
+        u32::try_from(frames.len()).map_err(|_| "video frame count exceeds u32".to_owned())?;
+    let channels = audio.channels;
+    let sample_count = audio.samples.len() as u64;
+    let total_pixels: usize = frames.iter().map(|f| 16 + f.pixels.len()).sum();
+    let mut bytes = Vec::with_capacity(45 + total_pixels + audio.samples.len() * 4);
+    bytes.extend_from_slice(b"SCENEWORKS_AV1\0");
+    bytes.extend_from_slice(&first.width.to_le_bytes());
+    bytes.extend_from_slice(&first.height.to_le_bytes());
+    bytes.extend_from_slice(&frame_count.to_le_bytes());
+    bytes.extend_from_slice(&fps.to_le_bytes());
+    bytes.extend_from_slice(&audio.sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_count.to_le_bytes());
+    for frame in frames {
+        bytes.extend_from_slice(&frame.width.to_le_bytes());
+        bytes.extend_from_slice(&frame.height.to_le_bytes());
+        bytes.extend_from_slice(&(frame.pixels.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&frame.pixels);
+    }
+    for &sample in &audio.samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn persist_physical_av(
+    plan: &SourceCapturePlan,
+    role: &str,
+    frames: &[Image],
+    fps: u32,
+    audio: &AudioTrack,
+) -> Result<Value, String> {
+    let first = frames.first().ok_or_else(|| {
+        "physical A/V source capture requires at least one video frame".to_owned()
+    })?;
+    let bytes = encode_physical_av_bytes(frames, fps, audio)?;
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let file_name = format!(
+        "{}-{role}-{}x{}-f{}-{sha}.avbin",
+        plan.logical_case_id,
+        first.width,
+        first.height,
+        frames.len()
+    );
+    let local_path = plan.output_dir.join(&file_name);
+    write_immutable_source_file(&local_path, &bytes, role)?;
+    Ok(json!({
+        "role": role,
+        "path": format!("{}/{file_name}", plan.source_prefix),
+        "localPath": local_path,
+        "sha256": sha,
+        "bytes": bytes.len(),
+    }))
+}
+
+type DiagnosticScalar = (&'static str, &'static str, u64);
+
+fn build_source_capture_receipt(
+    source_plan: &SourceCapturePlan,
+    route_plan: &ResolvedRoutePlan<'_>,
+    measured: &CompletedGeneration,
+    warm: Option<&CompletedGeneration>,
+) -> Result<(Value, Vec<DiagnosticScalar>), String> {
+    std::fs::create_dir_all(&source_plan.output_dir)
+        .map_err(|error| format!("create physical source capture directory: {error}"))?;
+
+    let mut inputs = vec![json!({
+        "role": "base",
+        "path": route_plan.artifact.weights_path(),
+        "bytes": source_plan.inventory_bytes,
+        "sha256": source_plan.inventory_sha256,
+        "repository": route_plan.artifact.repository,
+        "resolvedRevision": route_plan.artifact.resolved_revision,
+        "variant": route_plan.target.tier,
+    })];
+    inputs.extend(source_plan.extra_inputs.iter().cloned());
+
+    let mut outputs = Vec::new();
+    let mut extra_measurements: Vec<(&'static str, &'static str, u64)> = Vec::new();
+    if let Some(GenerationOutput::Video {
+        frames,
+        fps,
+        audio: Some(track),
+    }) = &measured.generation.output
+    {
+        outputs.push(persist_physical_av(
+            source_plan,
+            "selected_av",
+            frames,
+            *fps,
+            track,
+        )?);
+        extra_measurements.push(("outputFps", "fps", u64::from(*fps)));
+        extra_measurements.push(("audioSampleRate", "hz", u64::from(track.sample_rate)));
+        extra_measurements.push(("audioChannels", "count", u64::from(track.channels)));
+        extra_measurements.push(("audioSamples", "count", track.samples.len() as u64));
+        if let Some(GenerationOutput::Video {
+            frames: ref_frames,
+            fps: ref_fps,
+            audio: Some(ref_track),
+        }) = warm.and_then(|w| w.generation.output.as_ref())
+        {
+            outputs.push(persist_physical_av(
+                source_plan,
+                "reference_av",
+                ref_frames,
+                *ref_fps,
+                ref_track,
+            )?);
+        }
+    } else if let Some(selected_img) = first_rgb_image(measured.generation.output.as_ref()) {
+        let reference_img = warm
+            .and_then(|w| first_rgb_image(w.generation.output.as_ref()))
+            .unwrap_or(selected_img);
+        outputs.push(persist_physical_rgb(
+            source_plan,
+            "selected_rgb",
+            selected_img,
+        )?);
+        outputs.push(persist_physical_rgb(
+            source_plan,
+            "reference_rgb",
+            reference_img,
+        )?);
+    } else {
+        return Err(
+            "sourceCapture requires either an RGB image output or a video+audio output".to_owned(),
+        );
+    }
+
+    let receipt = json!({
+        "kind": "physical_mlx",
+        "inputs": inputs,
+        "outputs": outputs,
+        "claims": [
+            "memory",
+            "quality",
+            "negative_mutation",
+            "lifecycle",
+            "loadability",
+            "overlay",
+        ],
+    });
+    Ok((receipt, extra_measurements))
+}
+
+/// Prepare a validated production single-use reservation input if an invocation permit env var or
+/// explicit resource request flag is active. Fails closed before loading any model weights.
+fn prepare_production_permit(
+    backend: &str,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<Value>, String> {
+    let raw_invocation = native_boundary::active_invocation_env(env);
+    let requires_permit = native_boundary::request_requires_resource_permit(request);
+    let Some(raw) = raw_invocation else {
+        if requires_permit {
+            return Err(format!(
+                "BLOCKED: native-boundary: resource invocation requires {} or {}",
+                native_boundary::RESOURCE_INVOCATION_ENV,
+                native_boundary::LEGACY_FLUX3_INVOCATION_ENV,
+            ));
+        }
+        return Ok(None);
+    };
+    let expected_case_id = request
+        .pointer("/resourceCase/caseId")
+        .and_then(Value::as_str);
+    let expected_kind = if request.get("resourceCase").is_some() {
+        Some("resource_supplemental")
+    } else if request.get("resourceEnvelope") == Some(&Value::Bool(true)) {
+        Some("resource_anchor")
+    } else {
+        None
+    };
+    let expected_digest = request.get("requestSha256").and_then(Value::as_str);
+    let input = native_boundary::parse_production_reservation_input(
+        &raw,
+        backend,
+        expected_case_id,
+        expected_kind,
+        expected_digest,
+    )?;
+    Ok(Some(input))
+}
+
 /// Execute `"run"` for any registered route through `CatalogRef` + `sceneworks_core::registry`.
 pub fn run_registered_route(
     hooks: &dyn BackendAdapterHooks,
     catalog: &CatalogRef<'_>,
     request: &Value,
 ) -> Result<Value, String> {
-    run_registered_route_with_env(hooks, catalog, request, &|name| std::env::var(name).ok())
+    let keys: Vec<String> = std::env::vars().map(|(k, _)| k).collect();
+    let env = |name: &str| std::env::var(name).ok();
+    let mut transport = |input: &Value| native_boundary::reserve_with_node_script(input, &env);
+    run_registered_route_with_env_keys_and_reserve(
+        hooks,
+        catalog,
+        request,
+        &env,
+        Some(&keys),
+        &mut transport,
+    )
 }
 
 /// Env-injectable variant of [`run_registered_route`] for deterministic weights-free tests.
@@ -342,11 +861,32 @@ pub fn run_registered_route_with_env(
     request: &Value,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Value, String> {
+    let mut transport = |input: &Value| native_boundary::reserve_with_node_script(input, env);
+    run_registered_route_with_env_keys_and_reserve(
+        hooks,
+        catalog,
+        request,
+        env,
+        None,
+        &mut transport,
+    )
+}
+
+/// Env- and permit-transport-injectable variant of [`run_registered_route`] for deterministic
+/// unit tests of permit reservation, `sourceCapture`, and dynamic env discovery.
+pub fn run_registered_route_with_env_keys_and_reserve(
+    hooks: &dyn BackendAdapterHooks,
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    env_keys: Option<&[String]>,
+    permit_transport: &mut dyn FnMut(&Value) -> Result<Value, String>,
+) -> Result<Value, String> {
     if let Some(refusal) = hooks.check_exceeded_bound(request)? {
         return Err(refusal);
     }
 
-    let plan = resolve_planned_route_with_env(catalog, request, env)?;
+    let plan = resolve_planned_route_with_env_keys(catalog, request, env, env_keys)?;
     if let ResolvedDispatch::UtilityUnsupported { reason, .. } = &plan.dispatch {
         return Err(reason.clone());
     }
@@ -360,37 +900,22 @@ pub fn run_registered_route_with_env(
         .unwrap_or(plan.target.load_shape);
 
     // Preflight contract validation (weights-free) before touching disk or loading weights.
-    if let Some(contract) = &plan.memory_contract {
-        if let Some(calibration) = &contract.calibration {
-            if plan.target.calibration_fingerprint != calibration.fingerprint {
-                return build_preflight_gated_fragment(
-                    hooks,
-                    request,
-                    &plan,
-                    &strategy_json,
-                    effective_load_shape,
-                    format!(
-                        "plan/provider calibration mismatch: plan={}, pinned provider={} at {}",
-                        plan.target.calibration_fingerprint,
-                        calibration.fingerprint,
-                        crate::INFERENCE_PIN
-                    ),
-                    "contractFingerprintMismatch",
-                );
-            }
-        }
-        if let Err(reason) = contract.validate_selection(&plan.selection) {
-            return build_preflight_gated_fragment(
-                hooks,
-                request,
-                &plan,
-                &strategy_json,
-                effective_load_shape,
-                format!("pinned provider rejected planned parameters before load: {reason}"),
-                "contractParameterRejection",
-            );
-        }
+    if let Err(rejection) = validate_plan_against_contract(&plan, plan.memory_contract.as_ref()) {
+        let (reason, measurement_name) = rejection.into_parts();
+        return build_preflight_gated_fragment(
+            hooks,
+            request,
+            &plan,
+            &strategy_json,
+            effective_load_shape,
+            reason,
+            measurement_name,
+        );
     }
+
+    // Validate production permit & raw-log provenance prerequisites BEFORE loading weights.
+    let permit_input = prepare_production_permit(hooks.backend_name(), request, env)?;
+    let source_capture_plan = prepare_source_capture(request, env)?;
 
     if !plan.artifact.weights_exist() {
         return build_preflight_gated_fragment(
@@ -409,7 +934,16 @@ pub fn run_registered_route_with_env(
     }
 
     let mut telemetry = hooks.open_telemetry_session(request)?;
-    execute_loaded_plan(hooks, catalog, request, &plan, telemetry.as_mut())
+    execute_loaded_plan(
+        hooks,
+        catalog,
+        request,
+        &plan,
+        telemetry.as_mut(),
+        source_capture_plan.as_ref(),
+        permit_input,
+        permit_transport,
+    )
 }
 
 /// Choose the single `LoadSpec` used to load a generator across a multi-rung batch (`SW-7068`).
@@ -436,6 +970,33 @@ pub fn run_registered_batch(
     hooks: &dyn BackendAdapterHooks,
     catalog: &CatalogRef<'_>,
     request: &Value,
+) -> Result<Value, String> {
+    let keys: Vec<String> = std::env::vars().map(|(k, _)| k).collect();
+    run_registered_batch_with_env_keys(
+        hooks,
+        catalog,
+        request,
+        &|name| std::env::var(name).ok(),
+        Some(&keys),
+    )
+}
+
+/// Env-injectable variant of [`run_registered_batch`] for deterministic weights-free tests.
+pub fn run_registered_batch_with_env(
+    hooks: &dyn BackendAdapterHooks,
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Value, String> {
+    run_registered_batch_with_env_keys(hooks, catalog, request, env, None)
+}
+
+fn run_registered_batch_with_env_keys(
+    hooks: &dyn BackendAdapterHooks,
+    catalog: &CatalogRef<'_>,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    env_keys: Option<&[String]>,
 ) -> Result<Value, String> {
     let planned_items = request
         .get("planned")
@@ -480,7 +1041,17 @@ pub fn run_registered_batch(
         if let Some(refusal) = hooks.check_exceeded_bound(&per_rung_request)? {
             return Err(refusal);
         }
-        let rung_plan = resolve_planned_route(catalog, &per_rung_request)?;
+        let rung_plan =
+            resolve_planned_route_with_env_keys(catalog, &per_rung_request, env, env_keys)?;
+        // Perform the exact same weights-free strategy and contract preflight validation used by
+        // single-route runs on EVERY batch rung BEFORE touching disk or invoking `registry.load`.
+        attested_strategy(
+            &per_rung_request,
+            &rung_plan.selection,
+            rung_plan.memory_contract.as_ref(),
+        )?;
+        validate_plan_against_contract(&rung_plan, rung_plan.memory_contract.as_ref())
+            .map_err(PreflightContractRejection::into_reason)?;
         per_rung_requests.push(per_rung_request);
         rung_plans.push(rung_plan);
     }
@@ -517,6 +1088,9 @@ pub fn run_registered_batch(
         .load(load_id, &batch_load_spec)
         .map_err(|error| format!("load registered generator {load_id:?}: {error}"))?;
 
+    let mut noop_transport = |_: &Value| -> Result<Value, String> {
+        Err("BLOCKED: run_batch does not support single-use resource permits".to_owned())
+    };
     let mut fragments = Vec::with_capacity(planned_items.len());
     let mut settled_baseline: Option<u64> = None;
     for (per_rung_request, rung_plan) in per_rung_requests.iter().zip(&rung_plans) {
@@ -529,6 +1103,9 @@ pub fn run_registered_batch(
             per_rung_request,
             rung_plan,
             telemetry.as_mut(),
+            None,
+            None,
+            &mut noop_transport,
         )?;
         fragments.push(fragment);
         telemetry.clear_cache();
@@ -595,7 +1172,7 @@ pub fn assess_registered_batch_with_env(
         let mut item = planned_items[0].clone();
         item["loadShape"] = json!(load_shape_str);
         probe_request["planned"] = item;
-        let plan = resolve_planned_route_with_env(catalog, &probe_request, env)?;
+        let plan = resolve_planned_route_with_env_keys(catalog, &probe_request, env, None)?;
         if let Some(calibration) = plan
             .memory_contract
             .as_ref()
@@ -643,12 +1220,16 @@ pub fn assess_registered_batch_with_env(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_loaded_plan(
     hooks: &dyn BackendAdapterHooks,
     catalog: &CatalogRef<'_>,
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
+    source_capture_plan: Option<&SourceCapturePlan>,
+    permit_input: Option<Value>,
+    permit_transport: &mut dyn FnMut(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let registry = catalog
         .registry(plan.dispatch.lane())
@@ -668,6 +1249,9 @@ fn execute_loaded_plan(
                 request,
                 plan,
                 telemetry,
+                source_capture_plan,
+                permit_input,
+                permit_transport,
             )
         }
         ResolvedDispatch::FeatureRoute {
@@ -691,15 +1275,30 @@ fn execute_loaded_plan(
                 request,
                 plan,
                 telemetry,
+                source_capture_plan,
+                permit_input,
+                permit_transport,
             )
         }
         ResolvedDispatch::Transform { route_id, .. } => {
+            if permit_input.is_some() {
+                return Err(
+                    "BLOCKED: native-boundary: single-use resource permits apply to Generator routes only"
+                        .to_owned(),
+                );
+            }
             let transform = registry
                 .load_transform(route_id, &plan.load_spec)
                 .map_err(|error| format!("load registered transform {route_id:?}: {error}"))?;
             execute_loaded_transform(hooks, transform.as_ref(), request, plan, telemetry)
         }
         ResolvedDispatch::AudioTransform { route_id, .. } => {
+            if permit_input.is_some() {
+                return Err(
+                    "BLOCKED: native-boundary: single-use resource permits apply to Generator routes only"
+                        .to_owned(),
+                );
+            }
             let transform = registry
                 .load_audio_transform(route_id, &plan.load_spec)
                 .map_err(|error| {
@@ -820,6 +1419,9 @@ fn execute_loaded_generator(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
+    source_capture_plan: Option<&SourceCapturePlan>,
+    permit_input: Option<Value>,
+    permit_transport: &mut dyn FnMut(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let loaded_contract = generator
         .memory_strategy_contract()
@@ -831,6 +1433,11 @@ fn execute_loaded_generator(
                 .flatten()
         })
         .or_else(|| plan.memory_contract.clone());
+
+    // Re-validate calibration fingerprint & selection against the loaded provider contract
+    // BEFORE opening telemetry or calling `Generator::generate*`.
+    validate_plan_against_contract(plan, loaded_contract.as_ref())
+        .map_err(PreflightContractRejection::into_reason)?;
 
     let strategy_json = attested_strategy(request, &plan.selection, loaded_contract.as_ref())?;
     let effective_load_shape = loaded_contract
@@ -879,10 +1486,27 @@ fn execute_loaded_generator(
     }
 
     let modality = generator.descriptor().modality;
-    let policy = capture_policy_for_modality(request, modality)?;
+    let has_resource_permit = permit_input.is_some();
+    let policy = if has_resource_permit {
+        // A single-use resource permit authorizes strictly ONE `Generator::generate*` invocation.
+        crate::CapturePolicy::for_lane(crate::CaptureLane::Video)
+    } else {
+        capture_policy_for_modality(request, modality)?
+    };
+
+    let mut reservation_event: Option<Value> = None;
+    let mut pending_permit = permit_input;
+    let mut reserve_once = || -> Result<Value, String> {
+        let Some(input) = pending_permit.take() else {
+            return Err("BLOCKED: native-boundary: single-use permit already consumed".to_owned());
+        };
+        let event = native_boundary::spawn_reservation(input, |v| permit_transport(v))?;
+        reservation_event = Some(event.clone());
+        Ok(event)
+    };
 
     telemetry.begin_phase_window()?;
-    let measured = run_one_generator_pass(
+    let (measured, executed_request) = run_one_generator_pass(
         generator,
         loaded_spec,
         base_request.clone(),
@@ -890,6 +1514,11 @@ fn execute_loaded_generator(
         video_plan.as_ref(),
         render_plan.as_ref(),
         &mut |progress| telemetry.on_progress(progress),
+        if has_resource_permit {
+            Some(&mut reserve_once)
+        } else {
+            None
+        },
     )?;
     hooks.after_render_notes();
     let observed = telemetry.finish_phase_window()?;
@@ -902,7 +1531,7 @@ fn execute_loaded_generator(
             loaded_contract.as_ref(),
         );
         for _ in 0..policy.warm_passes {
-            let warm = run_one_generator_pass(
+            let (warm, _) = run_one_generator_pass(
                 generator,
                 loaded_spec,
                 base_request.clone(),
@@ -910,6 +1539,7 @@ fn execute_loaded_generator(
                 video_plan.as_ref(),
                 render_plan.as_ref(),
                 &mut |_| {},
+                None,
             )?;
             hooks.after_render_notes();
             warm_outputs.push(warm);
@@ -954,6 +1584,40 @@ fn execute_loaded_generator(
     if let Some(receipt) = retained_output {
         fragment["retainedOutput"] = receipt;
     }
+    if let Some(source_plan) = source_capture_plan {
+        let (source_receipt, extra_measurements) =
+            build_source_capture_receipt(source_plan, plan, &measured, warm_outputs.first())?;
+        if let Some(artifact) = fragment.get_mut("artifact").and_then(Value::as_object_mut) {
+            artifact.insert(
+                "inventorySha256".to_owned(),
+                json!(source_plan.inventory_sha256),
+            );
+        }
+        if !extra_measurements.is_empty() {
+            if let Some(measurements) = fragment
+                .pointer_mut("/diagnostics/measurements")
+                .and_then(Value::as_array_mut)
+            {
+                for (name, unit, value) in extra_measurements {
+                    measurements.push(json!({ "name": name, "unit": unit, "value": value }));
+                }
+            }
+        }
+        fragment["sourceCapture"] = source_receipt;
+    }
+    if let Some(event) = reservation_event {
+        fragment["reservation"] = event;
+    }
+    if is_endpoint_capture(request) {
+        let flash_attn = request
+            .pointer("/planned/strategy/parameters/flashAttn")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        fragment["_endpointExecution"] = json!({
+            "offloadPolicy": offload_policy_key(loaded_spec.offload_policy),
+            "settings": executed_settings_json(&executed_request, flash_attn),
+        });
+    }
     Ok(fragment)
 }
 
@@ -966,7 +1630,8 @@ fn run_one_generator_pass(
     video_plan: Option<&VideoRenderPlan>,
     render_plan: Option<&RenderPlan>,
     on_progress: &mut dyn FnMut(Progress),
-) -> Result<CompletedGeneration, String> {
+    reserve_before_generate: Option<&mut dyn FnMut() -> Result<Value, String>>,
+) -> Result<(CompletedGeneration, GenerationRequest), String> {
     let handle = generator
         .prepare_memory_execution(&req, context, render_plan)
         .map_err(|error| format!("prepare_memory_execution: {error}"))?;
@@ -988,6 +1653,14 @@ fn run_one_generator_pass(
             };
         }
         let (execution, mut guard) = handle.into_parts();
+        if let Some(reserve) = reserve_before_generate {
+            if let Err(error) = reserve() {
+                let _ = guard.finish(MemoryRunOutcome::Error {
+                    message: error.clone(),
+                });
+                return Err(error);
+            }
+        }
         let result = if let Some(video_plan) = video_plan {
             video_plan
                 .bind_admission(load_spec, Some(context), &req)
@@ -1018,7 +1691,9 @@ fn run_one_generator_pass(
 
         if matches!(result, Err(gen_core::Error::ProcessPoisoned(_))) {
             std::mem::forget(guard);
-            return result.map_err(|err| err.to_string());
+            return result
+                .map(|completed| (completed, req))
+                .map_err(|err| err.to_string());
         }
         let outcome = match &result {
             Ok(_) => MemoryRunOutcome::Complete,
@@ -1029,7 +1704,7 @@ fn run_one_generator_pass(
         };
         let finish = guard.finish(outcome);
         match (result, finish) {
-            (Ok(completed), Ok(())) => Ok(completed),
+            (Ok(completed), Ok(())) => Ok((completed, req)),
             (Err(err), Ok(())) => Err(err.to_string()),
             (Ok(_), Err(finish_err)) => Err(format!("finish memory execution: {finish_err}")),
             (Err(err), Err(finish_err)) => {
@@ -1037,6 +1712,9 @@ fn run_one_generator_pass(
             }
         }
     } else {
+        if let Some(reserve) = reserve_before_generate {
+            reserve()?;
+        }
         let result = if let Some(video_plan) = video_plan {
             video_plan
                 .bind_admission(load_spec, Some(context), &req)
@@ -1058,7 +1736,9 @@ fn run_one_generator_pass(
         } else {
             generator.generate_with_memory_execution(&req, None, None, on_progress)
         };
-        result.map_err(|error| error.to_string())
+        result
+            .map(|completed| (completed, req))
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -1408,6 +2088,19 @@ fn assemble_runtime_complete_fragment(
         }
     }
 
+    let (conditioning_key, denoise_key, decode_key) = if hooks.backend_name() == "mlx" {
+        (
+            "conditioningActivePeak",
+            "denoiseActivePeak",
+            "decodeActivePeak",
+        )
+    } else {
+        (
+            "conditioningDevicePeakDelta",
+            "denoiseDevicePeakDelta",
+            "decodeDevicePeakDelta",
+        )
+    };
     let mut fragment = json!({
         "status": status,
         "strategy": strategy_json,
@@ -1436,7 +2129,17 @@ fn assemble_runtime_complete_fragment(
             hooks.adapter_name(),
             "executed",
             notes,
-            [("registeredRouteExecuted", "count", 1)],
+            [
+                (conditioning_key, "bytes", observed.conditioning.active_bytes),
+                (denoise_key, "bytes", observed.denoise.active_bytes),
+                (decode_key, "bytes", observed.decode.active_bytes),
+                (
+                    "overallAllocatorEnvelope",
+                    "bytes",
+                    observed.overall.allocator_bytes,
+                ),
+                ("registeredRouteExecuted", "count", 1),
+            ],
         ),
         "capturedAt": crate::captured_at(),
     });
@@ -2541,8 +3244,17 @@ mod tests {
             evidence_revision: "test".to_owned(),
             low_res_start: None,
         };
-        let err = run_one_generator_pass(&generator, &spec, req, &context, None, None, &mut |_| {})
-            .unwrap_err();
+        let err = run_one_generator_pass(
+            &generator,
+            &spec,
+            req,
+            &context,
+            None,
+            None,
+            &mut |_| {},
+            None,
+        )
+        .unwrap_err();
         assert!(err.contains("injected apply_to_request failure"), "{err}");
         let recorded = outcomes.lock().unwrap();
         assert!(
@@ -3077,18 +3789,1070 @@ mod tests {
         assert_eq!(m["output"]["height"], 1024);
         assert_eq!(m["output"]["channels"], 3);
         assert_eq!(m["output"]["spatiallyNonFlat"], true);
+        assert_eq!(m["offloadPolicy"], "resident");
         assert_eq!(
-            m["settings"],
-            json!({
-                "flashAttn": true,
-                "count": 1,
-                "cfgInterval": null,
-                "guidanceMethod": null,
-                "schedulerShift": null,
-            })
+            m["settings"]["prompt"],
+            "a photorealistic red apple on a wooden table, studio lighting"
         );
+        assert_eq!(m["settings"]["seed"], 16_402);
+        assert_eq!(m["settings"]["flashAttn"], true);
+        assert_eq!(m["settings"]["count"], 1);
+        assert_eq!(m["settings"]["cfgInterval"], Value::Null);
+        assert_eq!(m["settings"]["guidanceMethod"], Value::Null);
+        assert_eq!(m["settings"]["schedulerShift"], Value::Null);
         assert_eq!(m["engineBuild"]["adapterCandleFeature"], true);
         assert_eq!(m["engineBuild"]["flashAttentionKernelCompiled"], false);
         assert_eq!(m["engineBuild"]["sdxlFlashAttentionKernelCompiled"], false);
+    }
+
+    #[test]
+    fn generic_runner_emits_physical_mlx_source_capture_and_validates_prereqs_before_load() {
+        let (media, audio) = build_mock_registries();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: Some(&audio),
+        };
+        let hooks = FakeHooks { refusal: None };
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-source-capture-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+        let capture_dir = temp_dir.path().join("raw");
+        let inv_sha = "a".repeat(64);
+
+        let mut req = mock_request("mock_image_gen", "text_to_image", &weights_dir);
+        req["planned"]["logicalCaseId"] = json!("implan-0123456789abcdef0123");
+
+        // Half-configured provenance must fail closed before loading.
+        let half_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_MEMORY_CAPTURE_DIR" => Some(capture_dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let half_err =
+            run_registered_route_with_env(&hooks, &catalog, &req, &half_env).unwrap_err();
+        assert!(half_err.contains("supplied together"), "{half_err}");
+
+        // Fully configured raw-log provenance emits physical_mlx sourceCapture + files on disk.
+        let full_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_MEMORY_CAPTURE_DIR" => Some(capture_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_MEMORY_SOURCE_PATH_PREFIX" => {
+                Some("docs/calibration/sw-f355-unit".to_owned())
+            }
+            "SCENEWORKS_MEMORY_MODEL_BYTES" => Some("4096".to_owned()),
+            "SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256" => Some(inv_sha.clone()),
+            _ => None,
+        };
+        let fragment = run_registered_route_with_env(&hooks, &catalog, &req, &full_env).unwrap();
+        assert_eq!(fragment["status"], "runtime_complete");
+        assert_eq!(fragment["artifact"]["inventorySha256"], json!(inv_sha));
+        let sc = &fragment["sourceCapture"];
+        assert_eq!(sc["kind"], "physical_mlx");
+        assert_eq!(sc["inputs"][0]["role"], "base");
+        assert_eq!(sc["inputs"][0]["sha256"], json!(inv_sha));
+        assert_eq!(sc["inputs"][0]["bytes"], 4096);
+        let outputs = sc["outputs"].as_array().unwrap();
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0]["role"], "selected_rgb");
+        assert_eq!(outputs[1]["role"], "reference_rgb");
+        for output in outputs {
+            let local = PathBuf::from(output["localPath"].as_str().unwrap());
+            let bytes = std::fs::read(&local).unwrap();
+            assert_eq!(bytes.len() as u64, output["bytes"].as_u64().unwrap());
+            let digest = format!("{:x}", Sha256::digest(&bytes));
+            assert_eq!(digest, output["sha256"].as_str().unwrap());
+        }
+    }
+
+    #[test]
+    fn production_generation_consumes_single_use_permit_before_generate_and_refuses_invalid_permits(
+    ) {
+        use std::collections::BTreeSet;
+
+        let events: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let gen_calls = Arc::new(AtomicUsize::new(0));
+
+        // Thread-local hook for static fn loader.
+        static PERMIT_EVENTS: Mutex<Option<Arc<Mutex<Vec<&'static str>>>>> = Mutex::new(None);
+        static PERMIT_GEN_CALLS: Mutex<Option<Arc<AtomicUsize>>> = Mutex::new(None);
+        *PERMIT_EVENTS.lock().unwrap() = Some(events.clone());
+        *PERMIT_GEN_CALLS.lock().unwrap() = Some(gen_calls.clone());
+
+        struct PermitAwareGenerator {
+            descriptor: ModelDescriptor,
+        }
+        impl Generator for PermitAwareGenerator {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.descriptor
+            }
+            fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                if let Some(log) = PERMIT_EVENTS.lock().unwrap().as_ref() {
+                    log.lock().unwrap().push("generate");
+                }
+                if let Some(cnt) = PERMIT_GEN_CALLS.lock().unwrap().as_ref() {
+                    cnt.fetch_add(1, Ordering::SeqCst);
+                }
+                on_progress(Progress::ConditioningComplete);
+                on_progress(Progress::Step {
+                    current: 1,
+                    total: 1,
+                });
+                on_progress(Progress::Decoding);
+                Ok(GenerationOutput::Images(vec![Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels: vec![128_u8; (req.width as usize) * (req.height as usize) * 3],
+                }]))
+            }
+        }
+        fn permit_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "permit_route",
+                family: "permit_family",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 16,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn load_permit(_: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            Ok(Box::new(PermitAwareGenerator {
+                descriptor: permit_desc(),
+            }))
+        }
+
+        let route = RouteRecord {
+            route_id: "permit_route",
+            family: "permit_family",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 16,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(1),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(permit_desc, load_permit),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+        let hooks = FakeHooks { refusal: None };
+
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-permit-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+
+        let make_invocation = |backend: &str, invocation_id: &str| {
+            json!({
+                "approvalFile": "/tmp/approval.json",
+                "admissionFile": "/tmp/admission.json",
+                "sourceSha": "1".repeat(40),
+                "binarySha256": "2".repeat(64),
+                "ledgerRoot": "/tmp/ledger",
+                "ledgerId": "ledger-1",
+                "approvedPlanSha256": "3".repeat(64),
+                "invocationId": invocation_id,
+                "backend": backend,
+                "caseId": "mlx.distilled.resource-native.bf16",
+                "kind": "resource_anchor",
+                "requestSha256": "4".repeat(64),
+            })
+            .to_string()
+        };
+
+        let mut req = mock_request("permit_route", "text_to_image", &weights_dir);
+        req["resourceEnvelope"] = json!(true);
+
+        // 1. Missing permit when resourceEnvelope=true fails closed before generate.
+        let missing_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let mut unused_transport = |_: &Value| -> Result<Value, String> {
+            unreachable!("transport must not be called when permit env is absent")
+        };
+        let err = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &req,
+            &missing_env,
+            None,
+            &mut unused_transport,
+        )
+        .unwrap_err();
+        assert!(err.contains("SCENEWORKS_RESOURCE_INVOCATION"), "{err}");
+        assert_eq!(gen_calls.load(Ordering::SeqCst), 0);
+
+        // 2. Mismatched backend in SCENEWORKS_FLUX3_INVOCATION fails closed before generate.
+        let wrong_backend_inv = make_invocation("candle", "inv-wrong-backend");
+        let wrong_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(wrong_backend_inv.clone()),
+            _ => None,
+        };
+        let err = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &req,
+            &wrong_env,
+            None,
+            &mut unused_transport,
+        )
+        .unwrap_err();
+        assert!(err.contains("backend differs"), "{err}");
+        assert_eq!(gen_calls.load(Ordering::SeqCst), 0);
+
+        // 3. Valid single-use permit reserves BEFORE calling generate, and reuse refuses cleanly.
+        let valid_inv = make_invocation("mlx", "inv-valid-1");
+        let valid_env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(valid_inv.clone()),
+            _ => None,
+        };
+        let mut ledger: BTreeSet<String> = BTreeSet::from(["inv-valid-1".to_owned()]);
+        let events_for_transport = events.clone();
+        let mut transport = |input: &Value| -> Result<Value, String> {
+            events_for_transport.lock().unwrap().push("reserve");
+            let id = input["invocationId"].as_str().unwrap_or_default();
+            if !ledger.remove(id) {
+                return Err("BLOCKED: scripted permit already spent".to_owned());
+            }
+            let mut event = input.clone();
+            event["eventSha256"] = json!("e".repeat(64));
+            event["hardwareObservation"] = json!({
+                "adapterPid": input["adapterPid"],
+                "sourceSha": input["sourceSha"],
+                "binarySha256": input["binarySha256"],
+                "approvedPlanSha256": input["approvedPlanSha256"],
+                "invocationId": input["invocationId"],
+                "caseId": input["caseId"],
+                "requestSha256": input["requestSha256"],
+            });
+            Ok(event)
+        };
+
+        let fragment = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &req,
+            &valid_env,
+            None,
+            &mut transport,
+        )
+        .unwrap();
+        assert_eq!(gen_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*events.lock().unwrap(), vec!["reserve", "generate"]);
+        assert_eq!(fragment["reservation"]["invocationId"], "inv-valid-1");
+
+        // Reused permit must fail BEFORE calling generate again.
+        events.lock().unwrap().clear();
+        let reuse_err = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &req,
+            &valid_env,
+            None,
+            &mut transport,
+        )
+        .unwrap_err();
+        assert!(reuse_err.contains("already spent"), "{reuse_err}");
+        assert_eq!(gen_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*events.lock().unwrap(), vec!["reserve"]);
+    }
+
+    #[test]
+    fn endpoint_measurement_pair_passes_sceneworks_core_load_sdxl_cuda_memory_endpoints() {
+        use sceneworks_core::memory_anchor::sdxl_cuda_memory_endpoints::load_sdxl_cuda_memory_endpoints;
+
+        fn sdxl_mock_route_record() -> RouteRecord {
+            let mut structure = RouteStructure::default();
+            structure.sampling.supports_guidance = true;
+            RouteRecord {
+                route_id: "sdxl",
+                family: "sdxl",
+                backend: "candle",
+                modality: Modality::Image,
+                mac_only: false,
+                structure,
+                limits: gen_core::ProductLimits {
+                    min_size: 64,
+                    max_size: 2048,
+                    ..Default::default()
+                },
+                seed_and_batch: SeedAndBatchSemantics::default(),
+                defaults: RouteDefaults {
+                    steps: Some(30),
+                    guidance: Some(7.0),
+                    dimensions: Some((1024, 1024)),
+                    ..Default::default()
+                },
+                bindings: RouteBindings::generator(sdxl_mock_desc, load_sdxl_mock),
+            }
+        }
+        fn sdxl_mock_desc() -> ModelDescriptor {
+            sdxl_mock_route_record().compute_descriptor()
+        }
+        fn sdxl_mock_contract(_spec: &LoadSpec) -> gen_core::Result<MemoryProviderContract> {
+            let mut contract = MemoryProviderContract::compatibility_default(
+                "sdxl",
+                MemoryBackendRealization::CandleCuda {
+                    device_residency: true,
+                    host_backed_weights: false,
+                    host_to_device_block_materialization: false,
+                    block_materialization:
+                        gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+                },
+            );
+            contract.lifecycle.phases = vec![
+                MemoryPhase::Conditioning,
+                MemoryPhase::Denoise,
+                MemoryPhase::Decode,
+            ];
+            contract.lifecycle.synchronized_phase_release = true;
+            contract.lifecycle.decode_tiling = true;
+            contract.lifecycle.attention_chunking = true;
+            contract.lifecycle.transformer_window_materialization = true;
+            for cap in &mut contract.strategies {
+                cap.support = MemoryStrategySupport::Implemented;
+                match cap.strategy {
+                    MemoryStrategy::BoundedDecode => {
+                        cap.parameters.decode_tile_edges = vec![256];
+                        cap.parameters.decode_overlaps = vec![64];
+                    }
+                    MemoryStrategy::BoundedAttention => {
+                        cap.parameters.attention_chunk_sizes = vec![16_777_216];
+                    }
+                    MemoryStrategy::BoundedTransformerResidency => {
+                        cap.parameters.transformer_window_sizes = vec![1];
+                    }
+                    MemoryStrategy::Resident | MemoryStrategy::StagedResidency => {}
+                }
+            }
+            contract.calibration = Some(MemoryCalibrationIdentity::new(
+                "sdxl-candle-sdxl-staged-decode-attention-v3",
+                LoadShape::EagerMaterialization,
+            ));
+            assert!(
+                contract.conformance_errors().is_empty(),
+                "mock SDXL contract must be conformant: {:?}",
+                contract.conformance_errors()
+            );
+            Ok(contract)
+        }
+        fn sdxl_mock_safety_check(
+            _spec: &LoadSpec,
+            contract: &MemoryProviderContract,
+            context: &MemoryRunContext,
+        ) -> MemorySafetyDecision {
+            gen_core::default_memory_strategy_safety_check(contract, context)
+        }
+        struct SdxlMockGenerator {
+            descriptor: ModelDescriptor,
+            contract: MemoryProviderContract,
+        }
+        struct NoopGuard;
+        impl RequestExecutionGuard for NoopGuard {
+            fn finish(&mut self, _: MemoryRunOutcome) -> gen_core::Result<()> {
+                Ok(())
+            }
+        }
+        impl Generator for SdxlMockGenerator {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.descriptor
+            }
+            fn memory_strategy_contract(&self) -> Option<&MemoryProviderContract> {
+                Some(&self.contract)
+            }
+            fn memory_strategy_safety_check(
+                &self,
+                context: &MemoryRunContext,
+            ) -> MemorySafetyDecision {
+                gen_core::default_memory_strategy_safety_check(&self.contract, context)
+            }
+            fn prepare_memory_execution(
+                &self,
+                _req: &GenerationRequest,
+                context: &MemoryRunContext,
+                _render_plan: Option<&RenderPlan>,
+            ) -> gen_core::Result<Option<MemoryRunHandle<'_>>> {
+                let execution = PreparedMemoryExecution::from_contract(&self.contract, context)?;
+                Ok(Some(MemoryRunHandle::new(execution, NoopGuard)))
+            }
+            fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                on_progress(Progress::ConditioningComplete);
+                on_progress(Progress::Step {
+                    current: 1,
+                    total: req.steps.unwrap_or(30),
+                });
+                on_progress(Progress::Decoding);
+                let mut pixels = vec![12_u8; (req.width as usize) * (req.height as usize) * 3];
+                pixels[0] = 240;
+                Ok(GenerationOutput::Images(vec![Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels,
+                }]))
+            }
+        }
+        fn load_sdxl_mock(spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            Ok(Box::new(SdxlMockGenerator {
+                descriptor: sdxl_mock_desc(),
+                contract: sdxl_mock_contract(spec)?,
+            }))
+        }
+
+        let route = sdxl_mock_route_record();
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .register_memory_strategy(gen_core::MemoryRegistration {
+                provider_id: "sdxl",
+                contract: sdxl_mock_contract,
+                safety_check: sdxl_mock_safety_check,
+            })
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "candle",
+            platform: "windows",
+            media: &media,
+            audio: None,
+        };
+
+        struct CudaEndpointTelemetry {
+            peak_bytes: u64,
+        }
+        impl CaptureTelemetrySession for CudaEndpointTelemetry {
+            fn begin_phase_window(&mut self) -> Result<(), String> {
+                Ok(())
+            }
+            fn on_progress(&mut self, _: Progress) {}
+            fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String> {
+                let sample = |b: u64| PhaseMemorySample {
+                    active_bytes: b,
+                    allocator_bytes: b,
+                    reclaimable_bytes: 0,
+                };
+                Ok(ObservedPhaseMemory {
+                    conditioning: sample(self.peak_bytes / 2),
+                    denoise: sample(self.peak_bytes),
+                    decode: sample(self.peak_bytes * 3 / 4),
+                    overall: sample(self.peak_bytes),
+                })
+            }
+            fn clear_cache(&mut self) {}
+            fn settled_bytes(&self) -> Result<u64, String> {
+                Ok(512 * MIB)
+            }
+        }
+        struct CudaEndpointHooks {
+            peak_bytes: u64,
+        }
+        impl BackendAdapterHooks for CudaEndpointHooks {
+            fn backend_name(&self) -> &'static str {
+                "candle"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "memory-candle-adapter"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                Ok(json!({ "hardware": { "memoryBytes": 32 * 1024 * MIB } }))
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                _: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                Ok(Box::new(CudaEndpointTelemetry {
+                    peak_bytes: self.peak_bytes,
+                }))
+            }
+            fn on_measured_image(
+                &self,
+                request: &Value,
+                image: &Image,
+            ) -> Result<Option<Value>, String> {
+                let path = request
+                    .get("outputPath")
+                    .and_then(Value::as_str)
+                    .unwrap_or("/tmp/out.png");
+                Ok(Some(json!({
+                    "path": path,
+                    "rgbPath": format!("{path}.rgb"),
+                    "width": image.width,
+                    "height": image.height,
+                    "channels": 3,
+                    "rgbBytes": image.pixels.len(),
+                    "spatiallyNonFlat": true,
+                    "minimumChannel": 12,
+                    "maximumChannel": 240,
+                    "rgbSha256": format!("{:x}", Sha256::digest(&image.pixels)),
+                })))
+            }
+        }
+
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-sdxl-endpoints-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("sdxl-q4");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+
+        let gpu_uuid = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
+        let repo = "SceneWorks/sdxl-base-mlx";
+        let rev = "1".repeat(40);
+        let sw_rev = "2".repeat(40);
+        let file_sha = "3".repeat(64);
+        let inv_entries: [(&str, u64); 4] = [
+            ("base/model.safetensors", 1024),
+            ("components/tokenizer_clip_l/tokenizer.json", 128),
+            ("components/tokenizer_clip_bigg/tokenizer.json", 128),
+            (
+                "components/vae_fp16_fix/diffusion_pytorch_model.safetensors",
+                512,
+            ),
+        ];
+        let mut inv_hasher = Sha256::new();
+        for (path, bytes) in &inv_entries {
+            inv_hasher.update(path.as_bytes());
+            inv_hasher.update(b"\0");
+            inv_hasher.update(bytes.to_string().as_bytes());
+            inv_hasher.update(b"\0");
+            inv_hasher.update(file_sha.as_bytes());
+            inv_hasher.update(b"\n");
+        }
+        let inv_sha = format!("{:x}", inv_hasher.finalize());
+        let inv_total_bytes: u64 = inv_entries.iter().map(|(_, b)| *b).sum();
+        let env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_ADAPTER_REPOSITORY" => Some(repo.to_owned()),
+            "SCENEWORKS_ADAPTER_REVISION" => Some(rev.clone()),
+            _ => None,
+        };
+        let hardware = json!({
+            "probe": "nvidia-smi selected through CUDA_VISIBLE_DEVICES",
+            "memoryBytes": 32_u64 * 1024 * MIB,
+            "deviceId": gpu_uuid,
+            "name": "NVIDIA GeForce RTX 5090",
+            "computeCapability": "12.0",
+            "driverVersion": "576.02",
+            "runtimeVersion": "12.8",
+        });
+        let repositories = json!({
+            "sceneWorks": {
+                "revision": sw_rev,
+                "matrixSourceRevision": format!("source-tree:{}", "6".repeat(64)),
+                "dirty": false,
+            },
+            "inference": {
+                "revision": crate::INFERENCE_PIN,
+                "dirty": false,
+                "closureDigest": "7".repeat(64),
+            },
+        });
+
+        let build_endpoint =
+            |name: &str, strategy: Value, peak_bytes: u64, record_id: &str, logical_id: &str| {
+                let planned = json!({
+                    "logicalCaseId": logical_id,
+                    "evidenceScope": "authoritative",
+                    "backend": "candle",
+                    "loadShape": "eager_materialization",
+                    "target": {
+                        "modelId": "sdxl",
+                        "provider": "sdxl",
+                        "tier": "q4",
+                        "mode": "text_to_image",
+                        "overlay": "none",
+                        "geometry": { "width": 1024, "height": 1024, "batch": 1, "frames": 1 },
+                    },
+                    "strategy": strategy,
+                    "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+                    "fixture": "fresh-five-rung-sdxl-q4-1024-seed16402-default-steps",
+                });
+                let req = json!({
+                    "action": "run",
+                    "sdxlEndpoint": name,
+                    "outputPath": format!("/tmp/{name}.png"),
+                    "hardware": hardware,
+                    "planned": planned,
+                });
+                let hooks = CudaEndpointHooks { peak_bytes };
+                let raw_frag = run_registered_route_with_env(&hooks, &catalog, &req, &env).unwrap();
+                let ctx = EndpointMeasurementContext {
+                    endpoint: name,
+                    device_uuid: gpu_uuid,
+                    cuda_context_uuid: gpu_uuid,
+                    baseline_bytes: 512 * MIB,
+                    after_bytes: 512 * MIB,
+                    adapter_candle_feature: true,
+                    inventory_sha256: Some(&inv_sha),
+                };
+                let mut assembled = assemble_endpoint_measurement(&req, raw_frag, &ctx).unwrap();
+                let mut receipt = assembled
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("endpointMeasurement")
+                    .unwrap();
+                // Simulate CUDA runner build target + post-exit cleanup + PNG hashes.
+                receipt["engineBuild"]["cudaComputeCapabilityCompileTarget"] = json!("120");
+                receipt["output"]["pngSha256"] = json!("4".repeat(64));
+                receipt["output"]["pngBytes"] = json!(12345);
+                receipt["cleanup"] = json!({
+                    "beforeBytes": 512 * MIB,
+                    "afterBytes": 512 * MIB,
+                    "toleranceBytes": 64 * MIB,
+                    "adapterProcessExited": true,
+                });
+                receipt["planned"] = planned.clone();
+                receipt["recordId"] = json!(record_id);
+
+                let mut record = assembled;
+                record["id"] = json!(record_id);
+                record["logicalCaseId"] = json!(logical_id);
+                record["evidenceScope"] = json!("authoritative");
+                record["backend"] = json!("candle");
+                record["repositories"] = repositories.clone();
+                record["hardware"] = hardware.clone();
+                record["target"] = planned["target"].clone();
+                record["calibrationFingerprint"] = planned["calibrationFingerprint"].clone();
+                record["fixture"] = planned["fixture"].clone();
+                record["harnessVersion"] = json!("sceneworks-memory-v5");
+
+                let bundle = json!({
+                    "schemaVersion": 6,
+                    "harnessVersion": "sceneworks-memory-v5",
+                    "records": [record],
+                });
+                let bundle_str = serde_json::to_string(&bundle).unwrap();
+                let bundle_sha = format!("{:x}", Sha256::digest(bundle_str.as_bytes()));
+                receipt["evidenceSha256"] = json!(bundle_sha);
+                (bundle_str, bundle_sha, receipt)
+            };
+
+        let resident_strategy = json!({
+            "rung": "resident",
+            "engagedRungs": ["resident"],
+            "parameters": {},
+        });
+        let sequential_strategy = json!({
+            "rung": "bounded_attention",
+            "engagedRungs": ["resident", "staged_residency", "bounded_decode", "bounded_attention"],
+            "parameters": {
+                "stageResidency": true,
+                "decodeTileEdge": 256,
+                "decodeOverlap": 64,
+                "attentionChunkSize": 16_777_216,
+            },
+        });
+        let (res_bundle, res_sha, res_receipt) = build_endpoint(
+            "resident",
+            resident_strategy,
+            6 * 1024 * MIB,
+            "imc-11111111111111111111",
+            "implan-11111111111111111111",
+        );
+        let (seq_bundle, seq_sha, seq_receipt) = build_endpoint(
+            "sequential",
+            sequential_strategy,
+            4 * 1024 * MIB,
+            "imc-22222222222222222222",
+            "implan-22222222222222222222",
+        );
+
+        let summary_json = json!({
+            "schemaVersion": 1,
+            "profile": "sdxl-cuda-endpoints",
+            "reserveIncludedInMeasuredPeaks": false,
+            "reserveBytes": 2_u64 * 1024 * 1024 * 1024,
+            "inferencePin": crate::INFERENCE_PIN,
+            "artifactInventory": {
+                "sha256": inv_sha,
+                "files": inv_entries.len(),
+                "bytes": inv_total_bytes,
+                "entries": inv_entries
+                    .iter()
+                    .map(|(path, bytes)| json!({
+                        "path": path,
+                        "bytes": bytes,
+                        "sha256": file_sha,
+                    }))
+                    .collect::<Vec<_>>(),
+            },
+            "resolvedDefaults": {
+                "steps": 30,
+                "guidance": 7.0,
+                "sampler": "euler",
+            },
+            "endpoints": [res_receipt, seq_receipt],
+            "qualityComparison": {
+                "result": "measured",
+                "reference": "resident",
+                "selected": "sequential",
+                "channels": 1024 * 1024 * 3,
+                "changedChannels": 0,
+                "maximumAbsoluteRgbDelta255": 0,
+                "meanAbsoluteRgbDelta255": 0.0,
+                "identical": true,
+                "maximumAbsoluteError": 0.0,
+                "meanAbsoluteError": 0.0,
+            },
+        });
+        let summary_str = serde_json::to_string(&summary_json).unwrap();
+        let summary_sha = format!("{:x}", Sha256::digest(summary_str.as_bytes()));
+
+        let make_anchor = |id: &str,
+                           is_sequential: bool,
+                           peak_bytes: u64,
+                           record_id: &str,
+                           path: &str,
+                           sha: &str| {
+            let phase_peaks = json!({
+                "conditioning": peak_bytes / 2,
+                "denoise": peak_bytes,
+                "decode": peak_bytes * 3 / 4,
+            });
+            json!({
+                "id": id,
+                "modelFamily": "sdxl",
+                "modelId": "sdxl",
+                "route": "sdxl",
+                "provider": "sdxl",
+                "backend": "candle",
+                "tier": "q4",
+                "mode": "text_to_image",
+                "loadShape": "eager_materialization",
+                "overlay": null,
+                "referenceCount": 0,
+                "transformerVariant": null,
+                "decoder": null,
+                "measuredRegime": {
+                    "decodeTiled": is_sequential,
+                    "transformerWindowed": false,
+                    "staged": is_sequential,
+                    "attentionChunked": is_sequential,
+                },
+                "geometry": { "width": 1024, "height": 1024, "frames": 1, "fps": null },
+                "overallAllocatorEnvelopeBytes": peak_bytes,
+                "phaseActivePeakBytes": phase_peaks,
+                "phaseAllocatorEnvelopeBytes": phase_peaks,
+                "source": {
+                    "path": path,
+                    "sha256": sha,
+                    "recordId": record_id,
+                    "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+                    "loaderClosureDigest": "5".repeat(64),
+                },
+            })
+        };
+
+        let config_json = json!({
+            "schemaVersion": 1,
+            "pair": {
+                "resident": make_anchor(
+                    "sdxl:candle:q4:resident:imc-11111111111111111111",
+                    false,
+                    6 * 1024 * MIB,
+                    "imc-11111111111111111111",
+                    "resident-evidence.json",
+                    &res_sha,
+                ),
+                "sequential": make_anchor(
+                    "sdxl:candle:q4:sequential:imc-22222222222222222222",
+                    true,
+                    4 * 1024 * MIB,
+                    "imc-22222222222222222222",
+                    "sequential-evidence.json",
+                    &seq_sha,
+                ),
+                "summary": {
+                    "path": "sdxl-cuda-endpoints.json",
+                    "sha256": summary_sha,
+                },
+            },
+        });
+        let config_str = serde_json::to_string(&config_json).unwrap();
+        let sources: [(&str, &str); 3] = [
+            ("resident-evidence.json", &res_bundle),
+            ("sequential-evidence.json", &seq_bundle),
+            ("sdxl-cuda-endpoints.json", &summary_str),
+        ];
+
+        let loaded = load_sdxl_cuda_memory_endpoints(&config_str, &sources)
+            .expect(
+                "assemble_endpoint_measurement output must satisfy load_sdxl_cuda_memory_endpoints",
+            )
+            .expect("pair must be Some");
+        assert_eq!(loaded.resident_load_peak_bytes, 3 * 1024 * MIB);
+        assert_eq!(loaded.sequential_load_peak_bytes, 2 * 1024 * MIB);
+    }
+
+    #[test]
+    fn run_registered_batch_refuses_stale_calibration_fingerprint_before_loading() {
+        static BATCH_LOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
+        BATCH_LOAD_CALLS.store(0, Ordering::SeqCst);
+
+        fn calibrated_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "cal_batch_route",
+                family: "cal_family",
+                backend: "mlx",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 16,
+                    max_size: 1024,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn calibrated_contract(_spec: &LoadSpec) -> gen_core::Result<MemoryProviderContract> {
+            let mut contract = MemoryProviderContract::compatibility_default(
+                "cal_batch_route",
+                MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: true,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            );
+            contract.lifecycle.phases = vec![
+                MemoryPhase::Conditioning,
+                MemoryPhase::Denoise,
+                MemoryPhase::Decode,
+            ];
+            contract.lifecycle.synchronized_phase_release = true;
+            contract.lifecycle.decode_tiling = true;
+            contract.lifecycle.attention_chunking = true;
+            contract.lifecycle.transformer_window_materialization = true;
+            for cap in &mut contract.strategies {
+                cap.support = MemoryStrategySupport::Implemented;
+                match cap.strategy {
+                    MemoryStrategy::BoundedDecode => {
+                        cap.parameters.decode_tile_edges = vec![256];
+                        cap.parameters.decode_overlaps = vec![64];
+                    }
+                    MemoryStrategy::BoundedAttention => {
+                        cap.parameters.attention_chunk_sizes = vec![16_777_216];
+                    }
+                    MemoryStrategy::BoundedTransformerResidency => {
+                        cap.parameters.transformer_window_sizes = vec![1];
+                    }
+                    MemoryStrategy::Resident | MemoryStrategy::StagedResidency => {}
+                }
+            }
+            contract.calibration = Some(MemoryCalibrationIdentity::new(
+                "cal-batch-fp-v1",
+                LoadShape::EagerMaterialization,
+            ));
+            assert!(
+                contract.conformance_errors().is_empty(),
+                "mock calibrated batch contract must be conformant: {:?}",
+                contract.conformance_errors()
+            );
+            Ok(contract)
+        }
+        fn load_counting(_spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            BATCH_LOAD_CALLS.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(MockGenerator {
+                descriptor: calibrated_desc(),
+                reject_safety: false,
+                ignore_budget: false,
+                drift_on_warm: false,
+                call_count: Cell::new(0),
+            }))
+        }
+
+        let route = RouteRecord {
+            route_id: "cal_batch_route",
+            family: "cal_family",
+            backend: "mlx",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 16,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(2),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(calibrated_desc, load_counting),
+        };
+        fn cal_batch_safety_check(
+            _spec: &LoadSpec,
+            contract: &MemoryProviderContract,
+            context: &MemoryRunContext,
+        ) -> MemorySafetyDecision {
+            gen_core::default_memory_strategy_safety_check(contract, context)
+        }
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .register_memory_strategy(gen_core::MemoryRegistration {
+                provider_id: "cal_batch_route",
+                contract: calibrated_contract,
+                safety_check: cal_batch_safety_check,
+            })
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+        let hooks = FakeHooks { refusal: None };
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-batch-fp-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+
+        let rungs = [
+            (
+                "resident",
+                json!(["resident"]),
+                json!({}),
+                "cal-batch-fp-v1",
+            ),
+            (
+                "staged_residency",
+                json!(["resident", "staged_residency"]),
+                json!({ "stageResidency": true }),
+                "cal-batch-fp-v1",
+            ),
+            (
+                "bounded_decode",
+                json!(["resident", "staged_residency", "bounded_decode"]),
+                json!({ "stageResidency": true, "decodeTileEdge": 256, "decodeOverlap": 64 }),
+                "cal-batch-fp-STALE",
+            ),
+            (
+                "bounded_attention",
+                json!([
+                    "resident",
+                    "staged_residency",
+                    "bounded_decode",
+                    "bounded_attention"
+                ]),
+                json!({ "stageResidency": true, "decodeTileEdge": 256, "decodeOverlap": 64, "attentionChunkSize": 16_777_216 }),
+                "cal-batch-fp-v1",
+            ),
+            (
+                "bounded_transformer_residency",
+                json!([
+                    "resident",
+                    "staged_residency",
+                    "bounded_decode",
+                    "bounded_attention",
+                    "bounded_transformer_residency"
+                ]),
+                json!({ "stageResidency": true, "decodeTileEdge": 256, "decodeOverlap": 64, "attentionChunkSize": 16_777_216, "transformerWindowSize": 1 }),
+                "cal-batch-fp-v1",
+            ),
+        ];
+        let planned_items: Vec<Value> = rungs
+            .iter()
+            .map(|(rung, engaged, params, fp)| {
+                json!({
+                    "logicalCaseId": format!("implan-batch-{rung}"),
+                    "evidenceScope": "authoritative",
+                    "backend": "mlx",
+                    "loadShape": "eager_materialization",
+                    "target": {
+                        "modelId": "cal_batch_route",
+                        "provider": "cal_batch_route",
+                        "tier": "bf16",
+                        "mode": "text_to_image",
+                        "overlay": "none",
+                        "geometry": { "width": 64, "height": 64, "batch": 1, "frames": 1 },
+                    },
+                    "strategy": {
+                        "rung": rung,
+                        "engagedRungs": engaged,
+                        "parameters": params,
+                    },
+                    "calibrationFingerprint": fp,
+                    "fixture": "batch-fp-seed1-step2",
+                })
+            })
+            .collect();
+        let batch_request = json!({
+            "action": "run_batch",
+            "hardware": { "memoryBytes": 64_u64 * 1024 * MIB },
+            "planned": planned_items,
+        });
+        let env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+
+        let err = run_registered_batch_with_env(&hooks, &catalog, &batch_request, &env)
+            .expect_err("mutated calibrationFingerprint on one rung must be refused before load");
+        assert!(
+            err.contains("plan/provider calibration mismatch")
+                && err.contains("cal-batch-fp-STALE"),
+            "{err}"
+        );
+        assert_eq!(
+            BATCH_LOAD_CALLS.load(Ordering::SeqCst),
+            0,
+            "registry.load must never be invoked when any batch rung has a stale calibrationFingerprint"
+        );
     }
 }

@@ -33,13 +33,35 @@ pub const SELF_TEST_ENV: &str = "SCENEWORKS_NATIVE_BOUNDARY_SELF_TEST";
 /// Legacy environment guard alias retained for existing self-test callers.
 pub const LEGACY_FLUX3_SELF_TEST_ENV: &str = "SCENEWORKS_FLUX3_BOUNDARY_SELF_TEST";
 
+/// Generic environment variable carrying a single-use production resource permit binding.
+pub const RESOURCE_INVOCATION_ENV: &str = "SCENEWORKS_RESOURCE_INVOCATION";
+/// Legacy FLUX3 environment variable alias for the single-use production resource permit binding.
+pub const LEGACY_FLUX3_INVOCATION_ENV: &str = "SCENEWORKS_FLUX3_INVOCATION";
+/// Generic Node executable binding for the production inner-generate reservation transport.
+pub const RESOURCE_BUDGET_NODE_ENV: &str = "SCENEWORKS_RESOURCE_BUDGET_NODE";
+/// Legacy FLUX3 Node executable binding alias for the production reservation transport.
+pub const LEGACY_FLUX3_BUDGET_NODE_ENV: &str = "SCENEWORKS_FLUX3_BUDGET_NODE";
+
 /// Present on production resource runs; never allowed in self-test mode.
 const PRODUCTION_ENV: [&str; 4] = [
-    "SCENEWORKS_RESOURCE_INVOCATION",
-    "SCENEWORKS_FLUX3_INVOCATION",
-    "SCENEWORKS_FLUX3_BUDGET_NODE",
+    RESOURCE_INVOCATION_ENV,
+    LEGACY_FLUX3_INVOCATION_ENV,
+    LEGACY_FLUX3_BUDGET_NODE_ENV,
     "SCENEWORKS_FLUX3_KLEIN_ROOT",
 ];
+
+/// Return the raw JSON resource invocation binding when a production resource permit is active.
+pub fn active_invocation_env(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    env(RESOURCE_INVOCATION_ENV)
+        .or_else(|| env(LEGACY_FLUX3_INVOCATION_ENV))
+        .filter(|value| !value.trim().is_empty())
+}
+
+/// Return true when a run request explicitly demands guarded resource execution.
+pub fn request_requires_resource_permit(request: &Value) -> bool {
+    request.get("resourceEnvelope") == Some(&Value::Bool(true))
+        || request.get("resourceCase").is_some()
+}
 
 fn blocked(detail: impl std::fmt::Display) -> String {
     format!("BLOCKED: native-boundary: {detail}")
@@ -326,44 +348,114 @@ impl Generator for CountingGenerator {
     }
 }
 
-fn validate_reservation_input(
-    plan: &GenericBoundaryPlan,
+const RESERVATION_REQUIRED_KEYS: [&str; 12] = [
+    "approvalFile",
+    "admissionFile",
+    "sourceSha",
+    "binarySha256",
+    "ledgerRoot",
+    "ledgerId",
+    "approvedPlanSha256",
+    "invocationId",
+    "backend",
+    "caseId",
+    "kind",
+    "requestSha256",
+];
+
+const RESERVATION_ALLOWED_KEYS: [&str; 13] = [
+    "approvalFile",
+    "admissionFile",
+    "adapterPid",
+    "sourceSha",
+    "binarySha256",
+    "ledgerRoot",
+    "ledgerId",
+    "approvedPlanSha256",
+    "invocationId",
+    "backend",
+    "caseId",
+    "kind",
+    "requestSha256",
+];
+
+/// Shared production + self-test reservation input validator: rejects unknown or missing fields,
+/// checks backend/case/kind/digest bindings, and stamps the current adapter PID.
+pub fn parse_production_reservation_input(
     invocation: &str,
+    expected_backend: &str,
+    expected_case_id: Option<&str>,
+    expected_kind: Option<&str>,
+    expected_request_sha256: Option<&str>,
 ) -> Result<Value, String> {
     let mut input: Value = serde_json::from_str(invocation).map_err(blocked)?;
-    exact_keys(
-        &input,
-        &[
-            "approvalFile",
-            "admissionFile",
-            "adapterPid",
-            "sourceSha",
-            "binarySha256",
-            "ledgerRoot",
-            "ledgerId",
-            "approvedPlanSha256",
-            "invocationId",
-            "backend",
-            "caseId",
-            "kind",
-            "requestSha256",
-        ],
-        "reservation invocation",
-    )?;
-    if input["backend"] != plan.lane
-        || input["caseId"] != plan.case_id
-        || input["kind"] != plan.kind
-        || input["requestSha256"] != plan.request_sha256
-    {
+    let object = input
+        .as_object()
+        .ok_or_else(|| blocked("reservation invocation must be an object"))?;
+    for key in object.keys() {
+        if !RESERVATION_ALLOWED_KEYS.contains(&key.as_str()) {
+            return Err(blocked(format!(
+                "unknown reservation invocation field {key}"
+            )));
+        }
+    }
+    for key in RESERVATION_REQUIRED_KEYS {
+        required_text(&input, key).map_err(blocked)?;
+    }
+    let kind = input["kind"].as_str().unwrap_or_default();
+    if !matches!(kind, "resource_anchor" | "resource_supplemental") {
+        return Err(blocked(format!(
+            "unsupported reservation kind {kind:?}; expected resource_anchor or resource_supplemental"
+        )));
+    }
+    let request_sha = input["requestSha256"].as_str().unwrap_or_default();
+    crate::validate_lowercase_sha256(request_sha, "reservation.requestSha256").map_err(blocked)?;
+    if input["backend"].as_str() != Some(expected_backend) {
         return Err(blocked(
-            "reservation target/request differs from actual native invocation",
+            "reservation target backend differs from actual native invocation",
         ));
+    }
+    if let Some(case_id) = expected_case_id {
+        if input["caseId"].as_str() != Some(case_id) {
+            return Err(blocked(
+                "reservation target/request differs from actual native invocation",
+            ));
+        }
+    }
+    if let Some(expected_kind) = expected_kind {
+        if kind != expected_kind {
+            return Err(blocked(
+                "reservation target/request differs from actual native invocation",
+            ));
+        }
+    }
+    if let Some(expected_sha) = expected_request_sha256 {
+        if request_sha != expected_sha {
+            return Err(blocked(
+                "reservation target/request differs from actual native invocation",
+            ));
+        }
     }
     input["adapterPid"] = json!(std::process::id());
     Ok(input)
 }
 
-fn spawn_reservation(
+fn validate_reservation_input(
+    plan: &GenericBoundaryPlan,
+    invocation: &str,
+) -> Result<Value, String> {
+    parse_production_reservation_input(
+        invocation,
+        &plan.lane,
+        Some(&plan.case_id),
+        Some(&plan.kind),
+        Some(&plan.request_sha256),
+    )
+}
+
+/// Shared production + self-test reservation transport wrapper: invokes the ledger transport and
+/// verifies every returned identity and hardware/build/PID observation field.
+pub fn spawn_reservation(
     input: Value,
     transport: impl FnOnce(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
@@ -396,6 +488,45 @@ fn spawn_reservation(
         }
     }
     Ok(event)
+}
+
+/// Production single-use permit reservation transport backed by `scripts/flux3-resource-reserve.mjs`.
+pub fn reserve_with_node_script(
+    input: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Value, String> {
+    let node = env(RESOURCE_BUDGET_NODE_ENV)
+        .or_else(|| env(LEGACY_FLUX3_BUDGET_NODE_ENV))
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            blocked(format!(
+                "missing required Node executable binding ({RESOURCE_BUDGET_NODE_ENV} or {LEGACY_FLUX3_BUDGET_NODE_ENV})"
+            ))
+        })?;
+    let script = env("SCENEWORKS_RESOURCE_RESERVE_SCRIPT")
+        .filter(|value| !value.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/flux3-resource-reserve.mjs")
+        });
+    let mut child = Command::new(node)
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(blocked)?;
+    let write = child
+        .stdin
+        .take()
+        .ok_or_else(|| blocked("reservation stdin unavailable"))?
+        .write_all(&serde_json::to_vec(input).map_err(blocked)?);
+    let result = child.wait_with_output().map_err(blocked)?;
+    write.map_err(blocked)?;
+    if !result.status.success() {
+        return Err(blocked(String::from_utf8_lossy(&result.stderr).trim()));
+    }
+    serde_json::from_slice(&result.stdout).map_err(blocked)
 }
 
 fn scripted_ledger(permits: &RefCell<BTreeSet<String>>, input: &Value) -> Result<Value, String> {

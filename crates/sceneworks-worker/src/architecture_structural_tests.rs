@@ -4896,9 +4896,7 @@ fn tool_strip_script_comments(source: &str, ext: &str) -> String {
                     let esc = source[i..].chars().next().unwrap();
                     out.push(esc);
                     i += esc.len_utf8();
-                } else if ch as u32 == quote as u32 {
-                    break;
-                } else if is_c_style && quote != b'`' && ch == '\n' {
+                } else if ch as u32 == quote as u32 || (is_c_style && quote != b'`' && ch == '\n') {
                     break;
                 }
             }
@@ -5409,15 +5407,11 @@ fn tool3_web_mirror_import_violations(rel_path: &str, source: &str) -> Vec<Strin
 #[test]
 fn tool3_zero_web_catalog_or_tier_suggestion_hand_mirrors() {
     // 1. Negative + positive fixture verification (filesystem + source import guard).
-    let unique = format!(
-        "sceneworks-tool3-guard-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let temp_root = std::env::temp_dir().join(unique);
+    let temp_dir = tempfile::Builder::new()
+        .prefix("sceneworks-tool3-guard-")
+        .tempdir()
+        .expect("create TOOL-3 fixture tempdir");
+    let temp_root = temp_dir.path();
     let temp_web_src = temp_root.join("apps/web/src");
     std::fs::create_dir_all(&temp_web_src).unwrap();
 
@@ -5428,7 +5422,7 @@ fn tool3_zero_web_catalog_or_tier_suggestion_hand_mirrors() {
     )
     .unwrap();
     assert!(
-        tool3_present_web_hand_mirrors(&temp_root).is_empty(),
+        tool3_present_web_hand_mirrors(temp_root).is_empty(),
         "TOOL-3 positive filesystem fixture with only quantTier.js must pass"
     );
 
@@ -5438,8 +5432,8 @@ fn tool3_zero_web_catalog_or_tier_suggestion_hand_mirrors() {
         "export const MIRROR = {};\n",
     )
     .unwrap();
-    let present = tool3_present_web_hand_mirrors(&temp_root);
-    let _ = std::fs::remove_dir_all(&temp_root);
+    let present = tool3_present_web_hand_mirrors(temp_root);
+    drop(temp_dir);
     assert_eq!(
         present,
         vec!["apps/web/src/tierSuggestion.js"],

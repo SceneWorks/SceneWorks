@@ -3020,6 +3020,12 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   row.env.SCENEWORKS_FLUX3_KLEIN_REVISION = revision;
   row.env.SCENEWORKS_FLUX3_KLEIN_ROOT = root;
   row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT = original;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = repository;
+  row.env.SCENEWORKS_ADAPTER_REVISION = revision;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = root;
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_ORIGINAL = original;
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER = path.join(original, "text_encoder");
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER = path.join(original, "ae.safetensors");
   row.artifact = { repository: repository, resolvedRevision: revision, variant: tier };
   return row;
 }
@@ -3232,6 +3238,9 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   row.env[`SCENEWORKS_${artifact.env}_REPOSITORY`] = artifact.repo;
   row.env[`SCENEWORKS_${artifact.env}_REVISION`] = resolved.revision;
   row.env[`SCENEWORKS_${artifact.env}_ROOT`] = tierRoot;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = artifact.repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = resolved.revision;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = tierRoot;
   row.tierRoot = tierRoot;
   // sc-25690: a root that is SHARED with other artifacts (the Iris generation backbone lives at the
   // snapshot root beside the `depth/` and `upscaler/` task exports) inventories only its own
@@ -3348,6 +3357,9 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       };
     }
     row.env[`SCENEWORKS_${sibling.env}_ROOT`] = siblingRoot;
+    const siblingComponent = sibling.dir.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    if (siblingComponent) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${siblingComponent}`] = siblingRoot;
+    if (sibling.env.endsWith("_TEXT_ENCODER")) row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT = siblingRoot;
   }
   if (family.upstream) {
     const upstream = tierDownload(models, parts.modelId, family.upstream.repo, parts.tier);
@@ -3377,6 +3389,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
     row.env[`SCENEWORKS_${family.upstream.env}_REVISION`] = upstream.revision;
     row.env[`SCENEWORKS_${family.upstream.env}_ROOT`] = upstreamRoot;
+    row.env.SCENEWORKS_ADAPTER_COMPONENT_UPSTREAM = upstreamRoot;
   }
   // sc-22729: the caller-staged SDXL components. Their revisions come from the model's own
   // corequisite downloads, which are exactly the revisions `candle-gen-sdxl` validates against.
@@ -3418,6 +3431,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       }
     }
     row.env[component.env] = root;
+    const componentMatch = /_COMPONENT_([A-Z0-9_]+)$/.exec(component.env);
+    if (componentMatch) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${componentMatch[1]}`] = root;
   }
   // An identity stack the worker fetches on first use rather than declaring as a manifest download
   // has nothing for the harness to resolve, so the operator stages it and names it here. An unset
@@ -3468,6 +3483,18 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${side.env}_REPOSITORY`] = side.repo;
     row.env[`SCENEWORKS_${side.env}_REVISION`] = side.revision;
     row.env[`SCENEWORKS_${side.env}_ROOT`] = sideRoot;
+    const adapterPath = side.file ? path.join(sideRoot, side.file) : sideRoot;
+    row.env.SCENEWORKS_ADAPTER_ADAPTERS_JSON = JSON.stringify([
+      {
+        path: adapterPath,
+        scale: side.scale ?? 1.0,
+        kind: side.kind ?? "lora",
+        role: side.role ?? "lora",
+        name: side.env,
+        repository: side.repo,
+        revision: side.revision,
+      },
+    ]);
   }
   row.sourceCapture = backend === "mlx" && family.sourceCapture === true;
   row.physical = backend === "mlx" && family.physical === true;
