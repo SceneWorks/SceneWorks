@@ -17965,6 +17965,77 @@
       }
     },
     {
+      "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
+      "modelQuantId": "krea_2_raw:candle:bf16",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-raw-bf16-candle-resident-evidence.json",
+        "sha256": "1a9c00b8f3a3e3bbc9b2de9fbdd3fb4955de33ae30f805dc85d72bb4bc875e4b",
+        "recordId": "imc-596fc324bcdc2c01d6e0",
+        "calibrationFingerprint": "krea-2-raw-bf16-cuda-staged-residency-v1",
+        "loaderClosureDigest": "62a9be7d5305d68d5468c4624f239a84a945cfef7a626242177b9c73e19dfa87"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34954280960,
+        "decode": 41463840768
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34954280960,
+        "decode": 41463840768
+      },
+      "overallAllocatorEnvelopeBytes": 41463840768,
+      "componentBytes": {
+        "conditioning": 7457173394,
+        "transformer": 28053176103,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_turbo:candle:q4:base:base:optimized:krea-turbo-cuda-phase-curves-v1:imc-06fbd2ff6dcba95f8555",
       "modelQuantId": "krea_2_turbo:candle:q4",
       "modelId": "krea_2_turbo",
