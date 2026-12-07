@@ -854,6 +854,29 @@ test("waitForCudaVramSettle passes immediately when stable within 64 MiB", async
   assert.deepEqual(sleepCalls, [200, 200, 200, 200]);
 });
 
+test("waitForCudaVramSettle passes when VRAM settles flat below pre-base baseline (co-tenant release)", async () => {
+  const baseline = summarizeVramWindow([53555, 53555, 53555, 53555, 53555]);
+  let now = 20_000;
+  const postReadings = [53076, 53076, 53076, 53076, 53076];
+  const settle = await waitForCudaVramSettle({
+    baseline,
+    gpu: "1",
+    clock: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+    queryUsedMib: async () => postReadings.shift(),
+    onProgress: () => {},
+  });
+
+  assert.equal(settle.settled, true);
+  assert.equal(settle.attempts, 1);
+  assert.equal(settle.preBaseBaselineMib, 53555);
+  assert.equal(settle.postBaseSettledMib, 53076);
+  assert.equal(settle.deltasMib.median, -479);
+  assert.equal(settle.deltasMib.max, -479);
+});
+
 test("waitForCudaVramSettle retries through transient WDDM drain and elevated plateaus before settling", async () => {
   const baseline = summarizeVramWindow([1000, 1000, 1000, 1000, 1000]);
   let now = 10_000;

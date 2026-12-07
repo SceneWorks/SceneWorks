@@ -1194,8 +1194,8 @@ export async function waitForCudaVramSettle({
     const medianDeltaMib = window.medianMib - baseline.medianMib;
     const maxDeltaMib = window.maxMib - baseline.medianMib;
     const settled = window.spreadMib <= maxSpreadMib
-      && Math.abs(medianDeltaMib) <= maxDriftMib
-      && Math.abs(maxDeltaMib) <= maxDriftMib;
+      && medianDeltaMib <= maxDriftMib
+      && maxDeltaMib <= maxDriftMib;
 
     if (settled) {
       onProgress?.({
