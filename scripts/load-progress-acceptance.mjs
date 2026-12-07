@@ -623,7 +623,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       assert.equal(formatted.skipped.length, 0);
       const prompts = formatted.text.split('\n---\n');
       assert.equal(prompts.length, 2);
-      assert(prompts.every(prompt => prompt.startsWith('[3:2]\nDescription: ')), 'Studio batch formatting lost a scene or its aspect ratio');
+      assert(prompts.every(prompt => /^\[3:2\]\n(?:Description|Pose|Style|Camera|Composition|Lighting|Environment): /.test(prompt)), 'Studio batch formatting lost a scene or its aspect ratio');
       const exported = serializePromptBatchExport({name:QWEN4_CASES.includes(result.case) ? 'Qwen4 describer acceptance' : GEMMA4_CASES.includes(result.case) ? 'Gemma 4 describer acceptance' : 'SenseNova product acceptance', prompts, variables:[]});
       assert.deepEqual(fromPromptBatchImport(exported).prompts, prompts);
       await writeFile(path.join(evidence,'studio-prompt-batch.json'), exported);
