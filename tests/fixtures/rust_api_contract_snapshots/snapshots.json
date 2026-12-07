@@ -14,10 +14,10 @@
       "file": {
         "duration": null,
         "fps": null,
-        "height": null,
+        "height": 1,
         "mimeType": "image/png",
         "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-        "width": null
+        "width": 1
       },
       "generationSetId": null,
       "id": "asset_fixture",
@@ -65,10 +65,10 @@
       "file": {
         "duration": null,
         "fps": null,
-        "height": null,
+        "height": 1,
         "mimeType": "image/png",
         "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-        "width": null
+        "width": 1
       },
       "generationSetId": null,
       "id": "asset_fixture",
@@ -126,10 +126,10 @@
       "file": {
         "duration": null,
         "fps": null,
-        "height": null,
+        "height": 1,
         "mimeType": "image/png",
         "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-        "width": null
+        "width": 1
       },
       "generationSetId": null,
       "id": "asset_fixture",
@@ -177,10 +177,10 @@
     "file": {
       "duration": null,
       "fps": null,
-      "height": null,
+      "height": 1,
       "mimeType": "image/png",
       "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-      "width": null
+      "width": 1
     },
     "generationSetId": null,
     "id": "asset_fixture",
@@ -233,10 +233,10 @@
     "file": {
       "duration": null,
       "fps": null,
-      "height": null,
+      "height": 1,
       "mimeType": "image/png",
       "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-      "width": null
+      "width": 1
     },
     "generationSetId": null,
     "id": "asset_fixture",
@@ -280,10 +280,10 @@
     "file": {
       "duration": null,
       "fps": null,
-      "height": null,
+      "height": 1,
       "mimeType": "image/png",
       "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-      "width": null
+      "width": 1
     },
     "generationSetId": null,
     "id": "asset_fixture",
@@ -326,10 +326,10 @@
     "file": {
       "duration": null,
       "fps": null,
-      "height": null,
+      "height": 1,
       "mimeType": "image/png",
       "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-      "width": null
+      "width": 1
     },
     "generationSetId": null,
     "id": "asset_fixture",
@@ -518,10 +518,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -569,10 +569,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -608,10 +608,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -669,10 +669,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -708,10 +708,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -760,10 +760,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -799,10 +799,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -873,10 +873,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -912,10 +912,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -949,10 +949,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -988,10 +988,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -1064,10 +1064,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -1115,10 +1115,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -1172,10 +1172,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -1209,10 +1209,10 @@
           "file": {
             "duration": null,
             "fps": null,
-            "height": null,
+            "height": 1,
             "mimeType": "image/png",
             "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-            "width": null
+            "width": 1
           },
           "id": "asset_fixture",
           "status": {
@@ -5936,10 +5936,10 @@
     "file": {
       "duration": null,
       "fps": null,
-      "height": null,
+      "height": 1,
       "mimeType": "image/png",
       "path": "assets/uploads/fixture-image-<upload-suffix>.png",
-      "width": null
+      "width": 1
     },
     "generationSetId": null,
     "id": "asset_fixture",
