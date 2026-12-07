@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:7cb8d2e53c5cba4addfd172f283c4199c2c3ac5db26b25cf0840e184cfc6b400",
+    "sceneWorksRevision": "source-tree:182937594a5506a2cf1e782b7f450f89cab7f1335f3fe336a8e112b8a7a25434",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "05a8516807c64c1c75cc6fe51993229c426848949736394bb6bdc9700df31b25"
+        "sha256": "7fdeaa31273b200616086c939aa649b230c51715fe2db6fb5ad43a92016d4a12"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "197cc8d61db9d1fdcf7df09445664b45ad2acef45fa7a8b061bfb6c35a4e5888"
+        "sha256": "44284d5124ea5a3f05e1602023eb245135fb670bf3c6c151e375b06f825d8c9d"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -238945,13 +238945,13 @@
       "decoder": null,
       "residentAnchorId": "regime:qwen_image:candle:bf16:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-c2320bfef5d51420e445",
       "residentPeakBytes": 80990961664,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 32804543891,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:qwen_image:candle:bf16:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-c2320bfef5d51420e445",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:qwen_image:candle:bf16:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a2a7da3c96ec7d2c5180",
+      "optimizedPeakBytes": 29717692416,
+      "minimumBytes": 29717692416,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image:candle:bf16:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-a2a7da3c96ec7d2c5180",
+      "residentDerivedOptimizedBytes": 32804543891,
+      "residentDerivedGapBytes": 3086851475
     },
     {
       "modelQuantId": "qwen_image:candle:q4",
