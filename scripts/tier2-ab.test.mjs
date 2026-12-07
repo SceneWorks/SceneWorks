@@ -1739,3 +1739,63 @@ test("shared-target head build cleans SceneWorks workspace packages without wipi
   const source = await readFile(path.join(root, "scripts/tier2-ab.mjs"), "utf8");
   assert.match(source, /if \(label === "head" && built\.base\)[\s\S]*sharedTargetWorkspaceCleanArgs\(workspaceMemberPackageNames/);
 });
+
+test("memory-adapter-equivalence suite dispatches cleanly through tier2-ab without altering existing suites", async () => {
+  const baseInput = { profile: "tier2-ab", ref: HEAD, backend: "mlx", inference_sha: "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f" };
+  const preflight = dispatchOptions(
+    { ...baseInput, moss_options_json: JSON.stringify({ suite: "memory-adapter-equivalence", base_sha: BASE, head_sha: HEAD }) },
+    HEAD,
+  );
+  assert.deepEqual(preflight, {
+    suite: "memory-adapter-equivalence",
+    cuda_physical_index: "1",
+    base_sha: BASE,
+    head_sha: HEAD,
+    backend: "mlx",
+    routes: "",
+    hubs: "",
+    preflight_only: true,
+    inference_sha: "ac2551fc3fe2a1d24c28bdf967625e9f61ae541f",
+  });
+  const cudaRun = dispatchOptions(
+    {
+      ...baseInput,
+      backend: "candle",
+      download_missing: true,
+      moss_options_json: JSON.stringify({
+        suite: "memory-adapter-equivalence",
+        base_sha: BASE,
+        head_sha: HEAD,
+        routes: ["z_image_turbo:q4"],
+        hubs: ["E:\\huggingface\\hub"],
+        preflight_only: false,
+      }),
+    },
+    HEAD,
+  );
+  assert.equal(cudaRun.backend, "cuda");
+  assert.equal(cudaRun.cuda_physical_index, "1");
+  assert.equal(cudaRun.routes, '["z_image_turbo:q4"]');
+  assert.equal(cudaRun.preflight_only, false);
+
+  for (const bad of [
+    { download_missing: true, moss_options_json: JSON.stringify({ suite: "memory-adapter-equivalence", base_sha: BASE, head_sha: HEAD, preflight_only: true }) },
+    { moss_options_json: JSON.stringify({ suite: "memory-adapter-equivalence", base_sha: BASE, head_sha: HEAD, cuda_physical_index: "0" }) },
+    { moss_options_json: JSON.stringify({ suite: "memory-adapter-equivalence", base_sha: BASE, head_sha: HEAD, routes: ["unknown:q4"] }) },
+    { backend: "candle", moss_options_json: JSON.stringify({ suite: "memory-adapter-equivalence", base_sha: BASE, head_sha: HEAD, hubs: ["/posix/hub"] }) },
+    { qwen_persistent_weights: true, moss_options_json: JSON.stringify({ suite: "memory-adapter-equivalence", base_sha: BASE, head_sha: HEAD }) },
+  ]) {
+    assert.throws(() => dispatchOptions({ ...baseInput, ...bad }, HEAD), undefined, JSON.stringify(bad));
+  }
+
+  const reusable = await workflowText("tier2-ab.yml");
+  const mlxOrig = job(reusable, "mlx"), cudaOrig = job(reusable, "cuda");
+  const equivMlx = job(reusable, "memory-adapter-equivalence-mlx");
+  const equivCuda = job(reusable, "memory-adapter-equivalence-cuda");
+  assert.match(mlxOrig, /if: \$\{\{ inputs\.backend == 'mlx' && inputs\.suite != 'memory-adapter-equivalence' \}\}/);
+  assert.match(cudaOrig, /if: \$\{\{ inputs\.backend == 'cuda' && inputs\.suite != 'memory-adapter-equivalence' \}\}/);
+  assert.match(equivMlx, /if: \$\{\{ inputs\.backend == 'mlx' && inputs\.suite == 'memory-adapter-equivalence' \}\}/);
+  assert.match(equivMlx, /runs-on: \[self-hosted, macOS, ARM64, real-weights, cv-validation\]/);
+  assert.match(equivCuda, /if: \$\{\{ inputs\.backend == 'cuda' && inputs\.suite == 'memory-adapter-equivalence' \}\}/);
+  assert.match(equivCuda, /runs-on: \[self-hosted, Windows, X64, cuda, real-weights\]/);
+});
