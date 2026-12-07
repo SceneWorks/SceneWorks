@@ -18606,7 +18606,7 @@
       }
     },
     {
-      "id": "regime:minimax_h3_image:candle:q4:base:base:lora:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-f01770f2b7b1a5015c5d",
+      "id": "regime:minimax_h3_image:candle:q4:base:base:lora:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-414cfa2499ffed86cfb2",
       "modelQuantId": "minimax_h3_image:candle:q4",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -18635,11 +18635,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-lora-evidence.json",
-        "sha256": "8919db4348a899d91c87019ef2997f480c817eee859cd9ebf56081eae7e32dc7",
-        "recordId": "imc-f01770f2b7b1a5015c5d",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q4-candle-lora-evidence.json",
+        "sha256": "64dc240e3bc6869d975546e9bd701bfaa7a9145fce8c39d150ef5c6070180543",
+        "recordId": "imc-414cfa2499ffed86cfb2",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -18648,16 +18648,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 40106983424,
-        "denoise": 21081620480,
-        "decode": 2494562304
+        "conditioning": 40119566336,
+        "denoise": 20727201792,
+        "decode": 2607808512
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 40106983424,
-        "denoise": 21081620480,
-        "decode": 2494562304
+        "conditioning": 40119566336,
+        "denoise": 20727201792,
+        "decode": 2607808512
       },
-      "overallAllocatorEnvelopeBytes": 40106983424,
+      "overallAllocatorEnvelopeBytes": 40119566336,
       "componentBytes": {
         "conditioning": 20597623690,
         "transformer": 18789037468,
