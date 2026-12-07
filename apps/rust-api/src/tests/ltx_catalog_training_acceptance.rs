@@ -623,16 +623,23 @@ pub(super) async fn exercise(
     let completed = execute(api, worker, root, retry_id, "completed", "trained").await?;
     let result = &completed["result"];
     let retry_messages = progress_messages(&ledger.rows.lock().unwrap(), retry_id);
-    let finished_step = format!("Training step {STEPS} of {STEPS} (loss ");
+    // The completed result reports the exact step count. Progress delivery can coalesce
+    // the last optimizer update with the adapter save, so look for an actual training update.
+    let step_total = format!(" of {STEPS} (loss ");
+    let reported_training_step = retry_messages.iter().any(|message| {
+        message
+            .strip_prefix("Training step ")
+            .and_then(|message| message.split_once(&step_total))
+            .and_then(|(step, _)| step.parse::<u64>().ok())
+            .is_some_and(|step| (1..=STEPS).contains(&step))
+    });
     let final_loss = result["finalLoss"]
         .as_f64()
         .filter(|loss| loss.is_finite())
         .ok_or("native trainer did not report finite loss")?;
     require(
         retry_messages.iter().any(|msg| msg == REUSED_FIRST)
-            && retry_messages
-                .iter()
-                .any(|msg| msg.starts_with(&finished_step))
+            && reported_training_step
             && result["stepsCompleted"] == STEPS
             && result["backend"] == worker.gpu_id
             && result["trainingSamples"]
