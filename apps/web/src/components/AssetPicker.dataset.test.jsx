@@ -65,6 +65,30 @@ afterEach(async () => {
 });
 
 describe("Dataset sources across the shared picker family", () => {
+  it.each(["unchanged", "library", "upload"])("confirms an existing dataset source from %s without visiting Dataset", async (selection) => {
+    const source = { id: "dataset-item:d1:one", projectId: "p1", type: "image", datasetOwned: true, origin: "dataset_source", displayName: "Saved dataset source" };
+    const onChange = vi.fn();
+    const importAsset = vi.fn(async () => ({ id: "uploaded", projectId: "p1", type: "image", origin: "upload" }));
+    await render(<ImageEditSourcePickerField assets={[library, source]} projectId="p1" values={[source.id]} multiple reuseDatasetSources onChange={onChange} importAsset={importAsset} />);
+    await click(button("Change"));
+    if (selection === "upload") {
+      await click(tab("File Upload"));
+      await act(async () => {
+        const input = document.querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", { configurable: true, value: [new File(["upload"], "uploaded.png", { type: "image/png" })] });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    } else {
+      if (selection === "library") await click(cards()[0]);
+      await click(button("Use Selection"));
+    }
+    expect(onChange).toHaveBeenCalledWith([source.id, ...(selection === "library" ? [library.id] : selection === "upload" ? ["uploaded"] : [])]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(importAsset).toHaveBeenCalledTimes(selection === "upload" ? 1 : 0);
+    expect(trainingApi.datasets).not.toHaveBeenCalled();
+    expect(projectFileBlob).not.toHaveBeenCalled();
+  });
+
   it("preserves Video Studio dataset-backed frames and references after a restart", async () => {
     const noop = () => {};
     let uploads = 0;

@@ -95,7 +95,7 @@ export function useDatasetPickerData({ enabled, assets, projectId: suppliedProje
     return { files, assetIds };
   }
 
-  async function resolveSelection(ids, { reuseSources = false } = {}) {
+  async function resolveSelection(ids) {
     const controller = operation.current;
     const imported = imports.current;
     const index = new Map(allAssets.map((asset) => [asset.id, asset]));
@@ -106,9 +106,6 @@ export function useDatasetPickerData({ enabled, assets, projectId: suppliedProje
       controller.signal.throwIfAborted();
       const asset = index.get(id);
       if (!asset?.datasetOwned) { resolved.push(id); continue; }
-      // Image editing references the saved dataset file through the shared asset
-      // lookup. Keep its stable dataset-item ID; only File Upload creates an upload.
-      if (reuseSources) { resolved.push(id); continue; }
       if (!imported.has(id)) {
         if (!importAsset) throw new Error("Dataset asset import is unavailable in this context.");
         const file = await readFile(asset, controller.signal);

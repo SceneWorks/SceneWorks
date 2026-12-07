@@ -548,14 +548,14 @@ export function MediaSourcePickerModal({
 
   async function confirmSelection(ids) {
     if (preparing) return;
-    if (!ids.some((id) => selectableAssets.find((asset) => asset.id === id)?.datasetOwned)) {
+    if (reuseDatasetSources || !ids.some((id) => selectableAssets.find((asset) => asset.id === id)?.datasetOwned)) {
       onConfirm(ids);
       return;
     }
     setPreparing(true);
     setUploadError("");
     try {
-      onConfirm(await datasetPicker.resolveSelection(ids, { reuseSources: reuseDatasetSources }));
+      onConfirm(await datasetPicker.resolveSelection(ids));
     } catch (error) {
       if (error.name !== "AbortError") setUploadError(error.message ?? "Could not use the dataset selection.");
     } finally {

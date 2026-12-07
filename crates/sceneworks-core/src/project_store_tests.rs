@@ -75,6 +75,32 @@ fn dataset_source_assets_reuse_saved_files_without_catalog_entries() {
     // A source is read-only: asset mutation APIs must never delete dataset files.
     assert!(store.find_asset_sidecar(&root, &id).is_err());
     assert!(saved.is_file());
+    // The native worker records its first reference as the generated image's
+    // source parent. Publication must resolve that read-only source too.
+    let mut fact = orphan_test_fact("dataset-edit");
+    fact["mode"] = json!("edit_image");
+    fact["model"] = json!("minimax_h3_image");
+    fact["sourceAssetId"] = json!(id);
+    let output = root.join(fact["mediaPath"].as_str().unwrap());
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, &edited).unwrap();
+    let published = store
+        .persist_generated_asset(&project.id, "edit-job", "genset", &fact)
+        .unwrap();
+    assert_eq!(published["lineage"]["parents"], json!([id]));
+    assert_eq!(
+        store.get_asset(&project.id, "dataset-edit").unwrap()["id"],
+        "dataset-edit"
+    );
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(
+        listed.len(),
+        2,
+        "publish only the output, never a copied source"
+    );
+    assert!(listed.iter().all(|asset| asset["id"] != id));
     let other = store.create_project("Other project").unwrap();
     assert!(store.get_asset(&other.id, &id).is_err());
     for invalid in [
