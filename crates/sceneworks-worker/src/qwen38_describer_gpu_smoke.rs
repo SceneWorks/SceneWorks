@@ -2488,8 +2488,21 @@ async fn run_gemma4_describer_comparison(backend: &str) {
     let temp = tempfile::tempdir().expect("comparison tempdir creates");
     let settings = Settings::for_test(temp.path().join("data"));
     let entries = gemma4_compare_entries(&tier);
-    let mut runs = Vec::with_capacity(entries.len());
-    for entry in &entries {
+    // Execute largest-first (Qwen4-35B-A3B bf16 needs ~73.6 GB, while the other four models are
+    // <= 63.6 GB) so the heaviest model runs on a fresh 128 GiB macOS host before sequential file
+    // reads accumulate unified-memory cache pressure, then restore canonical `entries` order.
+    let mut exec_order: Vec<usize> = (0..entries.len()).collect();
+    exec_order.sort_by_key(|&index| match entries[index].key {
+        "qwen4_35b_a3b" => 0,
+        "gemma4_31b" => 1,
+        "google_gemma4_31b" => 2,
+        "qwen38_27b" => 3,
+        "gemma4_26b_a4b" => 4,
+        _ => 5,
+    });
+    let mut runs_by_index: Vec<Option<Gemma4ModelRun>> = (0..entries.len()).map(|_| None).collect();
+    for idx in exec_order {
+        let entry = &entries[idx];
         let options = CompareRunOptions {
             run_tag: format!("sw-f397-compare-{}", entry.key),
             log_prefix: "COMPARE_GEMMA4",
@@ -2503,7 +2516,7 @@ async fn run_gemma4_describer_comparison(backend: &str) {
                 .then_some(&GEMMA4_BUDGET_SUBSET_TOKENS[..]),
         };
         let outcome = describe_comparison_set(&options, &tier, &settings, &images).await;
-        runs.push(Gemma4ModelRun {
+        runs_by_index[idx] = Some(Gemma4ModelRun {
             key: entry.key,
             label: entry.label,
             is_gemma4: entry.is_gemma4,
@@ -2515,8 +2528,15 @@ async fn run_gemma4_describer_comparison(backend: &str) {
             .await
             .expect("the describer evicts");
         #[cfg(target_os = "macos")]
-        crate::inference_runtime::mlx::clear_cache();
+        {
+            crate::inference_runtime::mlx::clear_cache();
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
     }
+    let runs: Vec<Gemma4ModelRun> = runs_by_index
+        .into_iter()
+        .map(|run| run.expect("every comparison entry ran"))
+        .collect();
     let (at2, verdict) = gemma4_comparison_verdict(&runs);
     let models_map: serde_json::Map<String, Value> = runs
         .iter()
