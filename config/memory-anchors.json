@@ -11252,7 +11252,7 @@
       }
     },
     {
-      "id": "sdxl:candle:bf16:base:base:sdxl-candle-sdxl-staged-decode-attention-v1:imc-cda64646109c3a9bae98",
+      "id": "sdxl:candle:bf16:base:base:sdxl-candle-sdxl-staged-decode-attention-v3:imc-8c2eaaa60f6242024439",
       "modelQuantId": "sdxl:candle:bf16",
       "modelId": "sdxl",
       "modelFamily": "sdxl",
@@ -11280,11 +11280,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sdxl-bf16-candle-evidence.json",
-        "sha256": "3895e3a26ddb2e247345c1c916c276d799f595a2be5bbeb89b72bacf37710d96",
-        "recordId": "imc-cda64646109c3a9bae98",
-        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "d255bf5acbd4a403b49f519be008fcdc14f2061a0071f67287dd80dc48b46293"
+        "path": "docs/calibration/sw-f398/sdxl-bf16-candle-evidence.json",
+        "sha256": "51ca5097d97c9629d790931bb760a797d6fafece594c287ad8d3f75ebb314573",
+        "recordId": "imc-8c2eaaa60f6242024439",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
       },
       "geometry": {
         "width": 1024,
@@ -11293,16 +11293,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 6169821184,
-        "denoise": 13184794624,
-        "decode": 17915969536
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8211398656
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6169821184,
-        "denoise": 13184794624,
-        "decode": 17915969536
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8211398656
       },
-      "overallAllocatorEnvelopeBytes": 17915969536,
+      "overallAllocatorEnvelopeBytes": 8211398656,
       "componentBytes": {
         "conditioning": 1557885536,
         "transformer": 5215529840,
