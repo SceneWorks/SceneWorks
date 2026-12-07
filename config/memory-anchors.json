@@ -6588,7 +6588,7 @@
       }
     },
     {
-      "id": "ltx_2_3:mlx:q4:base:base:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-2ef125f6374216a361d6",
+      "id": "ltx_2_3:mlx:q4:base:base:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-fd55c097d2cebb6e16ea",
       "modelQuantId": "ltx_2_3:mlx:q4",
       "modelId": "ltx_2_3",
       "modelFamily": "ltx-video",
@@ -6616,11 +6616,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ltx-2-3-q4-mlx-evidence.json",
-        "sha256": "b2486c6918d72653bc9f9e124f48991783d2b30dba701105952cbc7202cc5c89",
-        "recordId": "imc-2ef125f6374216a361d6",
+        "path": "docs/calibration/sw-f398/ltx-2-3-q4-mlx-evidence.json",
+        "sha256": "780ec466e1942cc291e910e1b9774e12f1a56961a7742ddc62da62c7f3243e1c",
+        "recordId": "imc-fd55c097d2cebb6e16ea",
         "calibrationFingerprint": "sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2",
-        "loaderClosureDigest": "45ac16983aabfab89e3eae3a060f0b77f73c9d8cf125a369771931782b1da6d3"
+        "loaderClosureDigest": "8a94d02d661e17735e78ebf149533c5d3c2e705b0b31333377a6d5ecc101bec6"
       },
       "geometry": {
         "width": 768,
@@ -6629,16 +6629,16 @@
         "fps": 30
       },
       "phaseActivePeakBytes": {
-        "conditioning": 35309220010,
-        "denoise": 15800122314,
-        "decode": 21585137844
+        "conditioning": 38260579432,
+        "denoise": 15799677320,
+        "decode": 19946045268
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 36157579042,
-        "denoise": 15800122314,
-        "decode": 21585137844
+        "conditioning": 39175035148,
+        "denoise": 15799677320,
+        "decode": 19946045268
       },
-      "overallAllocatorEnvelopeBytes": 36157579042,
+      "overallAllocatorEnvelopeBytes": 39175035148,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 26427894918,
