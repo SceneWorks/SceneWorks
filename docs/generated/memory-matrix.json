@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:fb08ca5b8aca24b6f1d13406730887319f938ce9040f9c4781436357c400bd76",
+    "sceneWorksRevision": "source-tree:f8969890b8d8be2490956c62e0387de45300c60bdee86fb1104c94da225681fd",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "b27448c01d0b61cd4240bc06f4a4cee1b83b4682f15de9df979719f716170e97"
+        "sha256": "d8d3151ac137268dd03c9b47dd17ca526597b5fd6dccebbd9d88da0a253eb7f4"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "c066e6ebe8e7b4c0f8025143e6634e537fcbea57d0b82c2624076061f34827e6"
+        "sha256": "d2ed8782ca2fb8cbf15171053111f04e20de10f0246cae55105fd347261f0341"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 208,
+    "staleAnchors": 207,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5440,7 +5440,7 @@
       "cells": 20
     },
     {
-      "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+      "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
       "modelId": "flux2_klein_9b",
       "backend": "mlx",
       "tier": "q4",
@@ -5452,8 +5452,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux2-klein-9b-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux2-klein-9b-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 20
     },
@@ -46095,10 +46095,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46115,7 +46115,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46157,10 +46157,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46177,7 +46177,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46231,10 +46231,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46251,7 +46251,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46280,10 +46280,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46300,7 +46300,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46329,10 +46329,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46349,7 +46349,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46395,10 +46395,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46415,7 +46415,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46457,10 +46457,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46477,7 +46477,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46531,10 +46531,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46551,7 +46551,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46580,10 +46580,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46600,7 +46600,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -46629,10 +46629,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -46649,7 +46649,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52011,10 +52011,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52031,7 +52031,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52073,10 +52073,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52093,7 +52093,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52147,10 +52147,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52167,7 +52167,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52196,10 +52196,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52216,7 +52216,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52245,10 +52245,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52265,7 +52265,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52311,10 +52311,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52331,7 +52331,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52373,10 +52373,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52393,7 +52393,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52447,10 +52447,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52467,7 +52467,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52496,10 +52496,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52516,7 +52516,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -52545,10 +52545,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+        "id": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -52565,7 +52565,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9"
+            "source": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc"
           }
         ]
       }
@@ -236929,13 +236929,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
-      "residentPeakBytes": 30928210336,
+      "residentAnchorId": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
+      "residentPeakBytes": 27374549158,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 15138041888,
+      "minimumBytes": 17935711306,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-1a84fe34ab42004a9ab9",
+      "minimumSource": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
