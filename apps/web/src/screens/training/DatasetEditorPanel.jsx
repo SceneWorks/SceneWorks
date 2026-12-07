@@ -249,7 +249,7 @@ export function DatasetEditorPanel({
   }
 
   const cardHandlers = useLatestHandlers({
-    preview: (asset) => onPreview(asset, memberAssets),
+    preview: (asset) => onPreview(asset, visibleAssets),
     toggleItemAck: onToggleItemAck,
     pickReferences: setReferencePickerFor,
     setItemReferences,

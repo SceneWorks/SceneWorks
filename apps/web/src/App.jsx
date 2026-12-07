@@ -354,6 +354,9 @@ export function App() {
   // character's assets. `null` falls back to "all assets" for any legacy caller
   // that opens the preview without a scope.
   const [previewScopeIds, setPreviewScopeIds] = useState(null);
+  // The launching gallery's own asset objects by id, for scope entries that are not
+  // project-catalog assets (dataset-owned file/Parquet imports have synthetic ids).
+  const [previewScopeSnapshot, setPreviewScopeSnapshot] = useState(null);
   // Which way the user last scrolled in the fullscreen preview, so discarding an
   // asset advances in that same direction.
   const previewDirectionRef = useRef("next");
@@ -365,9 +368,15 @@ export function App() {
   const openPreview = useCallback((asset, scopeAssets) => {
     if (!asset) {
       setPreviewScopeIds(null);
+      setPreviewScopeSnapshot(null);
       setPreviewAsset(null);
       return;
     }
+    setPreviewScopeSnapshot(
+      Array.isArray(scopeAssets) && scopeAssets.length
+        ? new Map(scopeAssets.map((item) => [item.id, item]))
+        : null,
+    );
     setPreviewScopeIds(
       Array.isArray(scopeAssets) && scopeAssets.length
         ? scopeAssets.map((item) => item.id)
@@ -377,6 +386,7 @@ export function App() {
   }, []);
   const closePreview = useCallback(() => {
     setPreviewScopeIds(null);
+    setPreviewScopeSnapshot(null);
     setPreviewAsset(null);
   }, []);
   const [studioLaunch, setStudioLaunch] = useState(null);
@@ -1026,10 +1036,19 @@ export function App() {
   });
   // The ordered, folded set the preview can navigate — restricted to the launch
   // collection so scrolling never escapes into the Library or another character.
-  const previewScopeAssets = useMemo(
-    () => restrictFoldedToScope(foldedPreviewAssets, previewScopeIds),
-    [foldedPreviewAssets, previewScopeIds],
-  );
+  const previewScopeAssets = useMemo(() => {
+    // Only ids the catalog has never held fall back to the launcher's object, so a
+    // trashed/purged catalog asset still drops out of the sequence.
+    let fallbackById = null;
+    if (previewScopeSnapshot && previewScopeIds) {
+      const catalogIds = new Set(assets.map((asset) => asset.id));
+      fallbackById = new Map();
+      for (const [id, asset] of previewScopeSnapshot) {
+        if (!catalogIds.has(id)) fallbackById.set(id, asset);
+      }
+    }
+    return restrictFoldedToScope(foldedPreviewAssets, previewScopeIds, fallbackById);
+  }, [assets, foldedPreviewAssets, previewScopeIds, previewScopeSnapshot]);
   // The source image an edit was derived from (asset.lineage.sourceAssetId), resolved
   // from the live asset set so the Image Viewer can offer an Original↔Edited side-by-side
   // compare (the edit stays its own separate tile — this is a view link, not a fold).
