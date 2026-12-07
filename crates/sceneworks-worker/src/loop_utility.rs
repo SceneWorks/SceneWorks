@@ -41,6 +41,20 @@ pub(crate) fn load(
     )
 }
 
+/// Apply minimum-aware admission composition (`SW-7421`, `SW-7428` / `OPT-1`) to a Loop
+/// `LoadSpec`: drops the optional MTP head when `!composition.allow_mtp_head` and sets
+/// `layer_residency` (`Sequential` in optimized composition, `Resident` when the resident anchor
+/// fits).
+pub(crate) fn apply_composition(
+    mut spec: gen_core::core_llm::LoadSpec,
+    composition: &crate::admission::utility::LlmVlmComposition,
+) -> gen_core::core_llm::LoadSpec {
+    if !composition.allow_mtp_head {
+        spec.mtp_head_source = None;
+    }
+    crate::admission::utility::apply_llm_layer_residency(spec, composition.layer_residency)
+}
+
 /// All Loop utility paths use the same vision-capable provider and resident snapshot. Only JSON
 /// tasks apply a constraint to the decoding request itself.
 pub(crate) fn requirements() -> gen_core::core_llm::ModelRequirements {
@@ -181,6 +195,8 @@ pub(crate) fn admit_loop_plan(
         crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
         _ => None,
     };
+    let resident_peak_bytes =
+        crate::admission::utility::llm_vlm_resident_peak_bytes(minimum.as_ref(), store);
     crate::admission::utility::select_llm_vlm_admission(
         crate::admission::utility::LlmVlmAdmissionInputs {
             route_id: "sensenova_loop_9b",
@@ -188,7 +204,7 @@ pub(crate) fn admit_loop_plan(
             backend,
             tier,
             minimum: minimum.as_ref(),
-            resident_peak_bytes: None,
+            resident_peak_bytes,
             live_budget_bytes,
             implements_optimization: true,
             default_kv_compression: default_kv,
@@ -387,8 +403,46 @@ mod tests {
             .expect("Loop at exact minimum must be admitted");
             assert!(at_min.composition.optimized);
             assert!(!at_min.composition.allow_mtp_head);
+            assert_eq!(
+                at_min.composition.layer_residency,
+                gen_core::core_llm::LayerResidency::Sequential
+            );
             assert_eq!(at_min.plan.rung_key(), "bounded_attention");
             assert_eq!(at_min.plan.minimum_basis, Some(EvidenceBasis::Floor));
+
+            // Apply composition to LoadSpec: optimized selects Sequential & drops MTP head.
+            let mut base_spec = gen_core::core_llm::LoadSpec::dense("/hub/loop-q4");
+            base_spec.mtp_head_source = Some("/hub/loop-mtp".to_owned());
+            let opt_spec = apply_composition(base_spec.clone(), &at_min.composition);
+            assert_eq!(
+                opt_spec.layer_residency,
+                gen_core::core_llm::LayerResidency::Sequential
+            );
+            assert_eq!(opt_spec.mtp_head_source, None);
+
+            // Ample headroom above floor -> resident composition keeps LayerResidency::Resident.
+            let ample = admit_loop_plan(
+                &JobType::DatasetBatchDescribe,
+                &payload,
+                backend,
+                "q4",
+                Some(floor_gb),
+                Some(floor_gb + 4.0),
+                store,
+            )
+            .expect("Loop with ample headroom must be admitted");
+            assert!(!ample.composition.optimized);
+            assert!(ample.composition.allow_mtp_head);
+            assert_eq!(
+                ample.composition.layer_residency,
+                gen_core::core_llm::LayerResidency::Resident
+            );
+            let res_spec = apply_composition(base_spec, &ample.composition);
+            assert_eq!(
+                res_spec.layer_residency,
+                gen_core::core_llm::LayerResidency::Resident
+            );
+            assert_eq!(res_spec.mtp_head_source.as_deref(), Some("/hub/loop-mtp"));
 
             let mut stamped = JsonObject::new();
             sceneworks_core::admission::stamp_memory_decision(&mut stamped, &at_min.plan);

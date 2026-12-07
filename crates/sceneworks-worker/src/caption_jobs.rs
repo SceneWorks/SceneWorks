@@ -233,8 +233,8 @@ async fn run_training_caption_job_using(
     if let Some(warning) = admitted_memory.warning.as_ref() {
         crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
     }
-    let allow_loop_mtp_head = admitted_memory.composition.allow_mtp_head;
-    let loop_kv_compression = admitted_memory.composition.kv_compression;
+    let admitted_composition = admitted_memory.composition;
+    let loop_kv_compression = admitted_composition.kv_compression;
     let admitted_plan = Some(admitted_memory.plan);
     let backend = backend_label(&settings.gpu_id);
 
@@ -367,11 +367,9 @@ async fn run_training_caption_job_using(
     );
     let blocking = if loop_model {
         // Loop loads as batch describe loads it, so a switch between the two reuses it (SW-F394).
-        let (mut spec, requirements) =
+        let (spec, requirements) =
             crate::loop_utility::load(&weights_dir, &settings.data_dir, &job.payload);
-        if !allow_loop_mtp_head {
-            spec.mtp_head_source = None;
-        }
+        let mut spec = crate::loop_utility::apply_composition(spec, &admitted_composition);
         spec.cancel = Some(load_cancel);
         crate::load_progress::spawn(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -1503,5 +1501,26 @@ mod tests {
         assert!(error.to_string().contains("faceOnly"), "{error}");
         assert!(!loaded);
         assert!(api_state.sidecars.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn loop_caption_load_spec_selects_sequential_layer_residency_in_optimized_composition() {
+        use crate::admission::utility::LlmVlmComposition;
+        use gen_core::core_llm::{KvCompressionPolicy, LayerResidency, LoadSpec};
+
+        let mut base = LoadSpec::dense("/hub/loop-q4");
+        base.mtp_head_source = Some("/hub/loop-mtp".to_owned());
+
+        let resident = crate::loop_utility::apply_composition(
+            base.clone(),
+            &LlmVlmComposition::resident(KvCompressionPolicy::Off),
+        );
+        assert_eq!(resident.layer_residency, LayerResidency::Resident);
+        assert_eq!(resident.mtp_head_source.as_deref(), Some("/hub/loop-mtp"));
+
+        let optimized =
+            crate::loop_utility::apply_composition(base, &LlmVlmComposition::optimized(false));
+        assert_eq!(optimized.layer_residency, LayerResidency::Sequential);
+        assert_eq!(optimized.mtp_head_source, None);
     }
 }

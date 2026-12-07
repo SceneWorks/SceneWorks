@@ -93,6 +93,12 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
+/// Chunk size for tiered dataset describe when live budget covers batched speculative decoding
+/// (`SW-7432` / `OPT-5`, `equiv-speed-droppable`): engaged in the resident composition and
+/// dropped cleanly to `1` in optimized composition / tight memory budgets.
+#[cfg(native_lane)]
+pub(crate) const BATCH_SPECULATIVE_CHUNK_SIZE: usize = 4;
+
 /// Longest error kept on a failed item (an engine error can embed a long backtrace).
 #[cfg(native_lane)]
 const MAX_ITEM_ERROR_CHARS: usize = 1_000;
@@ -450,6 +456,8 @@ pub(crate) fn admit_tiered_describer_plan(
         crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
         _ => None,
     };
+    let resident_peak_bytes =
+        crate::admission::utility::llm_vlm_resident_peak_bytes(minimum.as_ref(), store);
     crate::admission::utility::select_llm_vlm_admission(
         crate::admission::utility::LlmVlmAdmissionInputs {
             route_id: labels.route_id,
@@ -457,7 +465,7 @@ pub(crate) fn admit_tiered_describer_plan(
             backend,
             tier,
             minimum: minimum.as_ref(),
-            resident_peak_bytes: None,
+            resident_peak_bytes,
             live_budget_bytes,
             implements_optimization: true,
             default_kv_compression: default_kv,
@@ -523,6 +531,8 @@ pub(crate) async fn admit_non_refusing_llm_vlm_job(
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
     let default_kv = crate::llm_kv_cache::job_policy(payload)
         .unwrap_or_else(|_| crate::llm_kv_cache::worker_default_policy());
+    let resident_peak_bytes =
+        crate::admission::utility::llm_vlm_resident_peak_bytes(minimum.as_ref(), store);
     crate::admission::utility::select_llm_vlm_admission(
         crate::admission::utility::LlmVlmAdmissionInputs {
             route_id,
@@ -530,7 +540,7 @@ pub(crate) async fn admit_non_refusing_llm_vlm_job(
             backend,
             tier: &tier,
             minimum: minimum.as_ref(),
-            resident_peak_bytes: None,
+            resident_peak_bytes,
             live_budget_bytes,
             implements_optimization,
             default_kv_compression: default_kv,
@@ -1555,6 +1565,26 @@ pub(crate) trait BatchDescriber: Send + Sync {
     }
 }
 
+/// Select the batch chunk size for `model` under `composition` (`SW-7432` / `OPT-5`, `E11`):
+/// - Tiered describers (`Qwen3.8-27B`, `Qwen4-35B-A3B`) engage batched speculative decoding
+///   ([`BATCH_SPECULATIVE_CHUNK_SIZE`]) as a droppable speed rung when live budget covers the
+///   resident composition (`composition.allow_batched_speculation`).
+/// - In optimized composition or when live budget is near the minimum, drops batch size cleanly to
+///   `1` so the job completes within minimum memory without OOM.
+/// - Non-tiered describers stay sequential (`1`).
+#[cfg(native_lane)]
+pub(crate) fn select_describe_batch_chunk_size(
+    model: DescribeModel,
+    composition: &crate::admission::utility::LlmVlmComposition,
+) -> usize {
+    match model {
+        DescribeModel::Tiered(_) if composition.allow_batched_speculation => {
+            BATCH_SPECULATIVE_CHUNK_SIZE
+        }
+        _ => 1,
+    }
+}
+
 /// The Vision Captioner (Qwen3-VL) describer: a JSON-constrained decode on the resident refine-model
 /// cache, the model loaded once and reused across the dataset's images.
 #[cfg(native_lane)]
@@ -1571,6 +1601,13 @@ pub(crate) struct VisionCaptionerDescriber {
     mtp_head_source: Option<String>,
     /// Optional KV compression policy selected by minimum-aware admission (`E6`).
     kv_compression: Option<gen_core::core_llm::KvCompressionPolicy>,
+    /// Decoder-layer residency selected by admission (`SW-7428` / `OPT-1`).
+    layer_residency: gen_core::core_llm::LayerResidency,
+    /// Whether block-draft / speculative verification is allowed for this run (`SW-7430` / `E11`).
+    allow_block_draft: bool,
+    /// Batch chunk size (`1` by default and in optimized composition; `BATCH_SPECULATIVE_CHUNK_SIZE`
+    /// for tiered describers in resident composition, `SW-7432` / `OPT-5`).
+    batch_chunk_size: usize,
     /// Optional admitted memory plan stamped onto the job result via `stamp_memory_decision`.
     admitted_plan: Option<crate::admission::AdmittedPlan>,
     /// What this job's generations decoded with, for the job record's `decode` block.
@@ -1588,6 +1625,9 @@ impl VisionCaptionerDescriber {
             block_draft: None,
             mtp_head_source: None,
             kv_compression: None,
+            layer_residency: gen_core::core_llm::LayerResidency::Resident,
+            allow_block_draft: true,
+            batch_chunk_size: 1,
             admitted_plan: None,
             decode: match model {
                 DescribeModel::Tiered(describer) => {
@@ -1614,11 +1654,29 @@ impl VisionCaptionerDescriber {
     }
 
     /// The same describer requesting `policy` for KV cache compression (`SW-7421`, `E6`).
+    #[cfg(test)]
     pub(crate) fn with_kv_compression(
         mut self,
         policy: gen_core::core_llm::KvCompressionPolicy,
     ) -> Self {
         self.kv_compression = Some(policy);
+        self
+    }
+
+    /// Apply every admitted LLM/VLM composition knob (`SW-7421`, `SW-7428`, `SW-7430`, `SW-7432`)
+    /// consistently: KV compression, decoder-layer residency, block-draft enablement, and batched
+    /// speculative chunk sizing.
+    pub(crate) fn with_composition(
+        mut self,
+        composition: &crate::admission::utility::LlmVlmComposition,
+    ) -> Self {
+        self.kv_compression = Some(composition.kv_compression);
+        self.layer_residency = composition.layer_residency;
+        self.allow_block_draft = composition.allow_block_draft;
+        if !composition.allow_block_draft {
+            self.block_draft = None;
+        }
+        self.batch_chunk_size = select_describe_batch_chunk_size(self.model, composition);
         self
     }
 
@@ -1641,6 +1699,11 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
     let decode_seconds = timings.map(|t| t.decode.as_secs_f64());
     let generated = output.usage.generated_tokens;
     let decode = output.decode.as_ref();
+    let batch_speculative_fallback = decode.is_some_and(|d| {
+        d.fallbacks
+            .iter()
+            .any(|reason| reason.contains(gen_core::core_llm::BATCH_SPECULATIVE_NOT_ADMITTED))
+    });
     crate::emit_event(
         "describe_generation_stats",
         json!({
@@ -1661,6 +1724,7 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
             "sampler": decode.map(|d| d.sampler.clone()),
             "cudaGraphsReplayed": decode.map(|d| d.cuda_graphs.replayed),
             "cudaGraphsEager": decode.map(|d| d.cuda_graphs.eager),
+            "batchSpeculativeFallback": batch_speculative_fallback,
             "fallbacks": decode.map(|d| d.fallbacks.clone()).unwrap_or_default(),
         }),
     );
@@ -1758,23 +1822,34 @@ impl VisionCaptionerDescriber {
         gen_core::core_llm::LoadSpec,
         gen_core::core_llm::ModelRequirements,
     ) {
-        describer_load(
+        let effective_draft = self.block_draft.as_ref().filter(|_| self.allow_block_draft);
+        let (spec, requirements) = describer_load(
             self.model,
             &self.weights_dir,
-            self.block_draft.as_ref(),
+            effective_draft,
             self.mtp_head_source.clone(),
-        )
+        );
+        let spec = crate::block_draft::with_block_draft_for_composition(
+            spec,
+            effective_draft,
+            self.allow_block_draft,
+        );
+        let spec = crate::admission::utility::apply_llm_layer_residency(spec, self.layer_residency);
+        (spec, requirements)
     }
 }
 
 /// One image describe request: the system and user prompts with the image, the reply schema,
 /// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
-/// the tiered describers and Loop), checked linearly (SW-7204). The engine selects an admitted
-/// proposer and can demote it to plain decoding.
+/// the tiered describers and Loop) with the engine's measured verify layout from `block_draft`
+/// (`SW-7430` / `OPT-3`), or dropped cleanly in optimized composition (`allow_block_draft ==
+/// false`).
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn describe_request(
+pub(crate) fn describe_request_with_draft(
     product: Option<gen_core::core_llm::Speculative>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    allow_block_draft: bool,
     system: String,
     user: String,
     image: gen_core::core_llm::ImageRef,
@@ -1798,7 +1873,8 @@ pub(crate) fn describe_request(
         capabilities,
         thinking,
     );
-    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
+    let (speculative, speculative_verify) =
+        crate::block_draft::request_speculation(product, block_draft, allow_block_draft);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![
@@ -1830,18 +1906,51 @@ pub(crate) fn describe_request(
     }
 }
 
-/// One text-only condense request: plain text, thinking off, the describer's speculative option
-/// checked linearly (SW-7204).
-#[cfg(native_lane)]
-pub(crate) fn condense_request(
+/// Convenience wrapper over [`describe_request_with_draft`] with default resident speculation
+/// (`allow_block_draft = true`, no custom draft verify override).
+#[cfg(all(test, native_lane))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn describe_request(
     product: Option<gen_core::core_llm::Speculative>,
+    system: String,
+    user: String,
+    image: gen_core::core_llm::ImageRef,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+    review_mode: DescribeReviewMode,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    describe_request_with_draft(
+        product,
+        None,
+        true,
+        system,
+        user,
+        image,
+        capabilities,
+        review_mode,
+        cancel,
+        kv_compression,
+    )
+}
+
+/// One text-only condense request: plain text, thinking off, and the describer's speculative
+/// option with the engine's measured verify layout (`SW-7430` / `OPT-3`), or dropped cleanly in
+/// optimized composition (`allow_block_draft == false`).
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn condense_request_with_draft(
+    product: Option<gen_core::core_llm::Speculative>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    allow_block_draft: bool,
     system: String,
     user: String,
     cancel: CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     use gen_core::core_llm::{Message, Sampling, TextLlmRequest, ThinkingMode};
-    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
+    let (speculative, speculative_verify) =
+        crate::block_draft::request_speculation(product, block_draft, allow_block_draft);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![Message::system(system), Message::user(user)],
@@ -1859,6 +1968,18 @@ pub(crate) fn condense_request(
         kv_compression,
         ..Default::default()
     }
+}
+
+/// Convenience wrapper over [`condense_request_with_draft`] with default resident speculation.
+#[cfg(all(test, native_lane))]
+pub(crate) fn condense_request(
+    product: Option<gen_core::core_llm::Speculative>,
+    system: String,
+    user: String,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    condense_request_with_draft(product, None, true, system, user, cancel, kv_compression)
 }
 
 #[cfg(native_lane)]
@@ -2168,6 +2289,10 @@ pub(crate) fn run_vision_condense_batch_on_model(
 
 #[cfg(native_lane)]
 impl BatchDescriber for VisionCaptionerDescriber {
+    fn batch_chunk_size(&self) -> usize {
+        self.batch_chunk_size.max(1)
+    }
+
     fn describe(
         &self,
         image: image::DynamicImage,
@@ -2187,7 +2312,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
             .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let product_speculative = self.model.speculative();
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -2200,8 +2326,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                         return Ok(Err(format!("The image could not be prepared: {error}")))
                     }
                 };
-                let mut request = describe_request(
+                let mut request = describe_request_with_draft(
                     product_speculative,
+                    block_draft.as_ref(),
+                    allow_block_draft,
                     system,
                     user,
                     image,
@@ -2246,7 +2374,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
             .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let product_speculative = self.model.speculative();
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -2261,8 +2390,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     match crate::prompt_refine_jobs::vision_image_ref(image) {
                         Ok(image_ref) => {
                             request_slots.push(slot);
-                            requests.push(describe_request(
+                            requests.push(describe_request_with_draft(
                                 product_speculative,
+                                block_draft.as_ref(),
+                                allow_block_draft,
                                 system.clone(),
                                 user.clone(),
                                 image_ref,
@@ -2345,15 +2476,23 @@ impl BatchDescriber for VisionCaptionerDescriber {
             .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let product_speculative = self.model.speculative();
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
             requirements,
             format!("{name} load failed"),
             move |model| -> WorkerResult<Result<CondenseReply, String>> {
-                let mut request =
-                    condense_request(product_speculative, system, user, cancel, kv_compression);
+                let mut request = condense_request_with_draft(
+                    product_speculative,
+                    block_draft.as_ref(),
+                    allow_block_draft,
+                    system,
+                    user,
+                    cancel,
+                    kv_compression,
+                );
                 run_vision_condense_on_model(
                     model,
                     &name,
@@ -2384,7 +2523,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
             .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let product_speculative = self.model.speculative();
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -2394,8 +2534,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 let mut requests: Vec<gen_core::core_llm::TextLlmRequest> = items
                     .iter()
                     .map(|item| {
-                        condense_request(
+                        condense_request_with_draft(
                             product_speculative,
+                            block_draft.as_ref(),
+                            allow_block_draft,
                             item.system.clone(),
                             item.user.clone(),
                             cancel.clone(),
@@ -3076,7 +3218,7 @@ pub(crate) async fn run_dataset_batch_describe_job(
                     )?,
                     job.id.clone(),
                 )
-                .with_kv_compression(admitted.composition.kv_compression)
+                .with_composition(&admitted.composition)
                 .with_admitted_plan(Some(admitted.plan)),
             )
         }
@@ -3085,8 +3227,10 @@ pub(crate) async fn run_dataset_batch_describe_job(
             let tier = request.tier.unwrap_or(tiered.default_tier);
             let weights_dir = tiered_describer_weights_dir(settings, tiered, tier)?;
             // SW-7204: the installed block draft rides the load where `auto` prefers it; under
-            // SW-7421 (E6, E11), the optimized composition drops the optional block draft when the
-            // live budget covers only the minimum.
+            // SW-7421 (E6, E11), SW-7430 (OPT-3), and SW-7432 (OPT-5), the optimized composition
+            // drops the optional block draft, shadow LM head, and batched speculation (`B = 1`)
+            // and enables sequential layer residency (`OPT-1`) when the live budget covers only
+            // the minimum.
             let block_draft = crate::block_draft::installed_block_draft(
                 &settings.data_dir,
                 tiered.model_id,
@@ -3111,7 +3255,7 @@ pub(crate) async fn run_dataset_batch_describe_job(
             Box::new(
                 VisionCaptionerDescriber::new(request.model, weights_dir, job.id.clone())
                     .with_block_draft(effective_block_draft)
-                    .with_kv_compression(admitted.composition.kv_compression)
+                    .with_composition(&admitted.composition)
                     .with_admitted_plan(Some(admitted.plan)),
             )
         }
@@ -3136,7 +3280,7 @@ pub(crate) async fn run_dataset_batch_describe_job(
             Box::new(
                 VisionCaptionerDescriber::new(DescribeModel::Loop, weights_dir, job.id.clone())
                     .with_mtp_head_source(mtp_head_source)
-                    .with_kv_compression(admitted.composition.kv_compression)
+                    .with_composition(&admitted.composition)
                     .with_admitted_plan(Some(admitted.plan)),
             )
         }

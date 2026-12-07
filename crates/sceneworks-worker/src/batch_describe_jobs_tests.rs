@@ -1822,6 +1822,8 @@ fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_recor
         precision: "q4",
         decided_for: "Mlx q4".to_owned(),
         auto_keeps_mtp: None,
+        draft_lm_head_quantize: None,
+        verify: gen_core::core_llm::SpeculativeVerify::Linear,
     };
     let (spec, _) = vision_describer_load(Path::new("/hub/q4-full"), Some(&draft));
     assert_eq!(spec.source, "/hub/q4-full");
@@ -5940,5 +5942,420 @@ fn ac2_qwen38_describe_at_minimum_is_admitted_with_optimized_composition_stamped
                 .contains(&QWEN38_27B_DESCRIBER.display_name()),
             "{below_reserve}"
         );
+    }
+}
+
+/// SW-7428 (OPT-1) & SW-7432 (OPT-5): when a model quant has both resident and optimized anchors,
+/// a budget between them selects the optimized composition (`LayerResidency::Sequential`,
+/// `batch_chunk_size == 1`, block draft & shadow LM head dropped), while a budget covering the
+/// resident anchor keeps `LayerResidency::Resident`, block draft + shadow LM head, and
+/// `batch_chunk_size == BATCH_SPECULATIVE_CHUNK_SIZE`.
+#[test]
+fn opt1_and_opt5_select_layer_residency_and_batch_size_from_resident_vs_optimized_anchors() {
+    use crate::block_draft::BlockDraftChoice;
+    use gen_core::core_llm::{LayerResidency, Quantize, SpeculativeVerify};
+    use sceneworks_core::memory_anchor::{
+        AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let base_store =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged memory anchors");
+
+    let bf16_draft = BlockDraftChoice {
+        repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
+        revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+        dir: PathBuf::from("/hub/dflash2"),
+        precision: "q8",
+        decided_for: "Mlx bf16".to_owned(),
+        auto_keeps_mtp: None,
+        draft_lm_head_quantize: Some(Quantize::Q8),
+        verify: SpeculativeVerify::Linear,
+    };
+
+    for backend in ["mlx", "candle"] {
+        let mut store = base_store.clone();
+        let anchor_backend = if backend == "mlx" {
+            AnchorBackend::Mlx
+        } else {
+            AnchorBackend::Candle
+        };
+        let facts = LlmVlmArchitectureFacts {
+            num_layers: 64,
+            num_kv_layers: Some(16),
+            num_kv_heads: 4,
+            head_dim: 128,
+            kv_dtype_bytes: 2,
+            hidden_size: Some(5120),
+            vision_activation_bytes_per_token: None,
+        };
+        // Optimized anchor at 10 GiB (layer streaming + draft-free), resident anchor at 30 GiB.
+        store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: format!("vision_describe_qwen3_8_27b:{backend}:bf16:optimized"),
+            model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:bf16")),
+            model_id: QWEN38_27B_DESCRIBER.model_id.to_owned(),
+            backend: anchor_backend,
+            tier: "bf16".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: facts,
+            peak_bytes: 10 * GIB,
+            weights_bytes: Some(8 * GIB),
+            kv_compression_engaged: true,
+            speculative_draft_engaged: false,
+            source_capture: None,
+        });
+        store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: format!("vision_describe_qwen3_8_27b:{backend}:bf16:resident"),
+            model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:bf16")),
+            model_id: QWEN38_27B_DESCRIBER.model_id.to_owned(),
+            backend: anchor_backend,
+            tier: "bf16".to_owned(),
+            anchor_role: AnchorRole::Resident,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: facts,
+            peak_bytes: 30 * GIB,
+            weights_bytes: Some(27 * GIB),
+            kv_compression_engaged: false,
+            speculative_draft_engaged: true,
+            source_capture: None,
+        });
+
+        let payload = json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "bf16",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let reserve_for = |avail_gb: f64| {
+            if backend == "mlx" {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::mlx_unified_reserve_bytes(avail_gb),
+                )
+            } else {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::candle_vram_reserve_bytes(),
+                )
+            }
+        };
+
+        // 1. Tight budget between optimized (10 GiB) and resident (30 GiB) anchors ->
+        //    optimized composition: Sequential layer residency, B = 1, draft & shadow head dropped.
+        let between_avail = 20.0 + reserve_for(20.0);
+        let tight = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(56.0),
+            Some(between_avail),
+            Some(&store),
+        )
+        .expect(
+            "budget between optimized and resident anchors must admit in optimized composition",
+        );
+        assert!(tight.composition.optimized);
+        assert_eq!(
+            tight.composition.layer_residency,
+            LayerResidency::Sequential
+        );
+        assert!(!tight.composition.allow_block_draft);
+        assert!(!tight.composition.allow_batched_speculation);
+
+        let tight_describer = VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            PathBuf::from("/hub/qwen38-bf16"),
+            "job-tight".to_owned(),
+        )
+        .with_block_draft(Some(bf16_draft.clone()))
+        .with_composition(&tight.composition);
+        assert_eq!(tight_describer.batch_chunk_size(), 1);
+        let (tight_spec, _) = tight_describer.load_key();
+        assert_eq!(tight_spec.layer_residency, LayerResidency::Sequential);
+        assert_eq!(tight_spec.draft_source, None);
+        assert_eq!(tight_spec.draft_quantize, None);
+        assert_eq!(tight_spec.draft_lm_head_quantize, None);
+
+        // 2. Budget covering the resident anchor (30 GiB) -> resident composition:
+        //    Resident layer residency, B > 1 batched speculation, block draft & shadow LM head kept.
+        let ample_avail = 36.0 + reserve_for(48.0);
+        let resident = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(56.0),
+            Some(ample_avail),
+            Some(&store),
+        )
+        .expect("budget covering resident anchor must admit in resident composition");
+        assert!(!resident.composition.optimized);
+        assert_eq!(
+            resident.composition.layer_residency,
+            LayerResidency::Resident
+        );
+        assert!(resident.composition.allow_block_draft);
+        assert!(resident.composition.allow_batched_speculation);
+
+        let resident_describer = VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            PathBuf::from("/hub/qwen38-bf16"),
+            "job-resident".to_owned(),
+        )
+        .with_block_draft(Some(bf16_draft.clone()))
+        .with_composition(&resident.composition);
+        assert_eq!(
+            resident_describer.batch_chunk_size(),
+            BATCH_SPECULATIVE_CHUNK_SIZE
+        );
+        let (res_spec, _) = resident_describer.load_key();
+        assert_eq!(res_spec.layer_residency, LayerResidency::Resident);
+        assert_eq!(res_spec.draft_source.as_deref(), Some("/hub/dflash2"));
+        assert_eq!(res_spec.draft_quantize, Some(Quantize::Q8));
+        assert_eq!(res_spec.draft_lm_head_quantize, Some(Quantize::Q8));
+
+        // Non-tiered describers stay sequential (`batch_chunk_size == 1`) even in resident mode.
+        for non_tiered in [DescribeModel::VisionCaptioner, DescribeModel::Loop] {
+            let desc = VisionCaptionerDescriber::new(
+                non_tiered,
+                PathBuf::from("/hub/other"),
+                "job-other".to_owned(),
+            )
+            .with_composition(&resident.composition);
+            assert_eq!(desc.batch_chunk_size(), 1, "{non_tiered:?} stays B=1");
+        }
+    }
+}
+
+/// SW-7432 (OPT-5): batched describe forwards `speculative` & `speculative_verify` options to
+/// `generate_batch`, aggregates proposer counters in `DecodeTally` (`proposer`, `proposedTokens`,
+/// `acceptedTokens`, `targetPasses`, `acceptedTokensPerPass`), and surfaces
+/// `BATCH_SPECULATIVE_NOT_ADMITTED` fallbacks when the engine drops batched speculation for memory.
+#[test]
+fn opt5_batched_describe_forwards_speculation_aggregates_proposer_counters_and_surfaces_fallback() {
+    use crate::block_draft::BlockDraftChoice;
+    use gen_core::core_llm::{
+        DecodeDraft, DecodeReport, DraftReport, FinishReason, LoadReport, ProposerKind,
+        Speculative, SpeculativeVerify, StreamEvent, TextLlm, TextLlmCapabilities,
+        TextLlmDescriptor, TextLlmOutput, TextLlmRequest, Usage, BATCH_SPECULATIVE_NOT_ADMITTED,
+    };
+    use std::sync::OnceLock;
+
+    struct CapturingBatchTextLlm {
+        seen_speculative: Mutex<Vec<(Option<Speculative>, SpeculativeVerify)>>,
+        load_report: LoadReport,
+        batch_outcomes: Mutex<VecDeque<Vec<gen_core::core_llm::Result<TextLlmOutput>>>>,
+    }
+
+    impl TextLlm for CapturingBatchTextLlm {
+        fn descriptor(&self) -> &TextLlmDescriptor {
+            static DESC: OnceLock<TextLlmDescriptor> = OnceLock::new();
+            DESC.get_or_init(|| TextLlmDescriptor {
+                id: "stub-batched-spec".to_owned(),
+                family: "qwen3_5".to_owned(),
+                backend: "stub".to_owned(),
+                capabilities: TextLlmCapabilities::default(),
+            })
+        }
+
+        fn load_report(&self) -> Option<LoadReport> {
+            Some(self.load_report.clone())
+        }
+
+        fn validate(&self, _req: &TextLlmRequest) -> gen_core::core_llm::Result<()> {
+            Ok(())
+        }
+
+        fn generate(
+            &self,
+            _req: &TextLlmRequest,
+            _on_event: &mut dyn FnMut(StreamEvent),
+        ) -> gen_core::core_llm::Result<TextLlmOutput> {
+            unreachable!("batched describe path should call generate_batch")
+        }
+
+        fn generate_batch(
+            &self,
+            reqs: &[TextLlmRequest],
+            _on_event: &mut dyn FnMut(usize, StreamEvent),
+        ) -> Vec<gen_core::core_llm::Result<TextLlmOutput>> {
+            let mut seen = self.seen_speculative.lock().unwrap();
+            for req in reqs {
+                seen.push((req.speculative, req.speculative_verify));
+            }
+            self.batch_outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("queued batch outcomes")
+        }
+    }
+
+    let draft = BlockDraftChoice {
+        repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
+        revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+        dir: PathBuf::from("/hub/dflash2"),
+        precision: "q8",
+        decided_for: "Mlx bf16".to_owned(),
+        auto_keeps_mtp: None,
+        draft_lm_head_quantize: Some(gen_core::core_llm::Quantize::Q8),
+        verify: SpeculativeVerify::Linear,
+    };
+
+    let spec_output = |desc: &str, verify_steps: u64, proposed: u64, accepted: u64| {
+        Ok(TextLlmOutput {
+            text: reply(&[("description", json!(desc))]),
+            usage: Usage {
+                prompt_tokens: 64,
+                generated_tokens: accepted as u32,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            decode: Some(DecodeReport {
+                path: "continuous".to_owned(),
+                proposer: ProposerKind::BlockDraft,
+                draft_tokens: Some(4),
+                draft: Some(DecodeDraft {
+                    source: "/hub/dflash2".to_owned(),
+                    format: "dflash2".to_owned(),
+                    precision: "q8".to_owned(),
+                }),
+                verify_steps,
+                proposed_tokens: proposed,
+                accepted_tokens: accepted,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+
+    let fallback_output = |desc: &str, tokens: u64| {
+        Ok(TextLlmOutput {
+            text: reply(&[("description", json!(desc))]),
+            usage: Usage {
+                prompt_tokens: 64,
+                generated_tokens: tokens as u32,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            decode: Some(DecodeReport {
+                path: "continuous".to_owned(),
+                proposer: ProposerKind::None,
+                verify_steps: tokens,
+                proposed_tokens: 0,
+                accepted_tokens: tokens,
+                fallbacks: vec![BATCH_SPECULATIVE_NOT_ADMITTED.to_owned()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+
+    let model = CapturingBatchTextLlm {
+        seen_speculative: Mutex::new(Vec::new()),
+        load_report: LoadReport {
+            draft: Some(DraftReport::resident("/hub/dflash2")),
+            ..Default::default()
+        },
+        batch_outcomes: Mutex::new(VecDeque::from([
+            // Batch 1: speculative block_draft succeeds across B=2 images.
+            vec![
+                spec_output("coastal cliff at dawn", 6, 24, 18),
+                spec_output("forest trail in fog", 4, 16, 12),
+            ],
+            // Batch 2: live memory pressure fires BATCH_SPECULATIVE_NOT_ADMITTED.
+            vec![
+                fallback_output("city skyline at dusk", 10),
+                fallback_output("snowy ridge", 10),
+            ],
+        ])),
+    };
+
+    let image = gen_core::core_llm::ImageRef {
+        width: 2,
+        height: 2,
+        pixels: vec![0; 2 * 2 * 3],
+    };
+    let make_batch_reqs = |allow_block_draft: bool| -> Vec<_> {
+        (0..2)
+            .map(|i| {
+                describe_request_with_draft(
+                    Some(Speculative::Auto),
+                    Some(&draft),
+                    allow_block_draft,
+                    "sys".to_owned(),
+                    format!("usr {i}"),
+                    image.clone(),
+                    &describer_capabilities(true),
+                    DescribeReviewMode::Fast,
+                    CancelFlag::new(),
+                    Default::default(),
+                )
+            })
+            .collect()
+    };
+
+    // 1. Batched speculative describe forwards Auto + measured verify layout and aggregates counters.
+    let tally = crate::block_draft::SharedDecodeTally::default();
+    let mut batch1 = make_batch_reqs(true);
+    let results1 = run_vision_describe_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "job-opt5",
+        &mut batch1,
+        &[],
+        false,
+        &tally,
+        Some(&draft),
+    )
+    .expect("batched speculative describe succeeds");
+    assert_eq!(results1.len(), 2);
+    assert!(results1.iter().all(Result::is_ok));
+    assert_eq!(
+        *model.seen_speculative.lock().unwrap(),
+        vec![
+            (Some(Speculative::Auto), SpeculativeVerify::Linear),
+            (Some(Speculative::Auto), SpeculativeVerify::Linear),
+        ]
+    );
+    let rec1 = &tally.lock().unwrap().record()["describe"];
+    assert_eq!(rec1["generations"], 2);
+    assert_eq!(rec1["proposer"], "block_draft");
+    assert_eq!(rec1["targetPasses"], 10);
+    assert_eq!(rec1["proposedTokens"], 40);
+    assert_eq!(rec1["acceptedTokens"], 30);
+    assert_eq!(rec1["acceptedTokensPerPass"], 3.0);
+    assert_eq!(rec1["draft"]["format"], "dflash2");
+    assert_eq!(rec1["batchSpeculativeFallbacks"], 0);
+    assert_eq!(rec1["draftFallback"], Value::Null);
+
+    // 2. When BATCH_SPECULATIVE_NOT_ADMITTED fires, the tally surfaces it cleanly.
+    let fallback_tally = crate::block_draft::SharedDecodeTally::default();
+    let mut batch2 = make_batch_reqs(true);
+    let results2 = run_vision_describe_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "job-opt5-fallback",
+        &mut batch2,
+        &[],
+        false,
+        &fallback_tally,
+        Some(&draft),
+    )
+    .expect("batch fallback to plain continuous decoding succeeds");
+    assert_eq!(results2.len(), 2);
+    let rec2 = &fallback_tally.lock().unwrap().record()["describe"];
+    assert_eq!(rec2["proposer"], "none");
+    assert_eq!(rec2["batchSpeculativeFallbacks"], 2);
+    assert_eq!(rec2["draftFallback"], BATCH_SPECULATIVE_NOT_ADMITTED);
+    assert_eq!(rec2["fallbacks"], json!([BATCH_SPECULATIVE_NOT_ADMITTED]));
+
+    // 3. Optimized composition request drops speculation to Off + Linear.
+    let opt_reqs = make_batch_reqs(false);
+    for req in opt_reqs {
+        assert_eq!(req.speculative, Some(Speculative::Off));
+        assert_eq!(req.speculative_verify, SpeculativeVerify::Linear);
     }
 }

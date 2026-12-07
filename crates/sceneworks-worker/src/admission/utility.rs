@@ -519,7 +519,7 @@ pub const LLM_RESIDENT_COMPOSITION_FEATURE_ID: &str = "llm_resident_composition"
 pub const LLM_OPTIMIZED_COMPOSITION_FEATURE_ID: &str = "llm_optimized_composition";
 
 /// Equivalent memory optimizations selected for an LLM / VLM run (`SW-7421` / `MMA-5`, `E5`, `E6`,
-/// `E11`).
+/// `E11`, `SW-7428` / `OPT-1`, `SW-7432` / `OPT-5`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LlmVlmComposition {
     /// True when admission selected the cell's optimized composition (budget at minimum or below
@@ -530,6 +530,14 @@ pub struct LlmVlmComposition {
     pub allow_block_draft: bool,
     /// Whether an optional companion MTP head (e.g. Loop's `mtp.safetensors`) may ride the load.
     pub allow_mtp_head: bool,
+    /// Whether batched speculative decoding (`B > 1` with proposer, `SW-7432` / `OPT-5`) is
+    /// admitted as a droppable speed rung (`true` in resident composition, `false` in optimized
+    /// composition so batch size drops cleanly to `1`).
+    pub allow_batched_speculation: bool,
+    /// Decoder-layer residency strategy (`SW-7428` / `OPT-1`): [`LayerResidency::Resident`] when
+    /// the resident anchor fits, [`LayerResidency::Sequential`] when admission selects the
+    /// optimized composition.
+    pub layer_residency: gen_core::core_llm::LayerResidency,
     /// KV cache compression policy requested of `core_llm`: `Qualified` in the optimized
     /// composition unless the request explicitly set `kvCompression: "off"`.
     pub kv_compression: gen_core::core_llm::KvCompressionPolicy,
@@ -541,6 +549,8 @@ impl LlmVlmComposition {
             optimized: false,
             allow_block_draft: true,
             allow_mtp_head: true,
+            allow_batched_speculation: true,
+            layer_residency: gen_core::core_llm::LayerResidency::Resident,
             kv_compression: default_kv,
         }
     }
@@ -550,6 +560,8 @@ impl LlmVlmComposition {
             optimized: true,
             allow_block_draft: false,
             allow_mtp_head: false,
+            allow_batched_speculation: false,
+            layer_residency: gen_core::core_llm::LayerResidency::Sequential,
             kv_compression: if explicit_kv_off {
                 gen_core::core_llm::KvCompressionPolicy::Off
             } else {
@@ -557,6 +569,59 @@ impl LlmVlmComposition {
             },
         }
     }
+}
+
+/// Look up the measured resident anchor peak bytes for `minimum`'s LLM/VLM model quant from
+/// `store`, if both a minimum and a resident anchor exist (`SW-7428` / `OPT-1`).
+///
+/// When a model quant records both a resident anchor and an optimized anchor, returning the
+/// resident anchor's measured peak lets [`select_llm_vlm_admission`] select
+/// [`LayerResidency::Sequential`] for budgets between the optimized and resident anchors while
+/// keeping [`LayerResidency::Resident`] whenever the resident anchor fits.
+pub fn llm_vlm_resident_peak_bytes(
+    minimum: Option<&ComputedMinimum>,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+) -> Option<u64> {
+    let min = minimum?;
+    let store = store?;
+    let anchor_backend = match min.backend.as_str() {
+        "mlx" => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        "candle" => sceneworks_core::memory_anchor::AnchorBackend::Candle,
+        _ => return None,
+    };
+    let key = sceneworks_core::memory_anchor::ModelQuantKey::llm_vlm(
+        &min.model_id,
+        anchor_backend,
+        &min.tier,
+    );
+    store
+        .llm_vlm_anchors_for_model_quant(&key)
+        .resident
+        .map(|anchor| anchor.peak_bytes)
+}
+
+/// Apply decoder-layer residency (`SW-7428` / `OPT-1`) to a `core_llm::LoadSpec`.
+///
+/// Selects [`LayerResidency::Sequential`] when admission chose sequential residency AND the load
+/// is a safetensors snapshot without an external LoRA adapter (both `mlx-llm` and `candle-llm`
+/// refuse `Sequential` on `.gguf` files and LoRA-adapted loads). Keeps
+/// [`LayerResidency::Resident`] whenever the resident anchor fits or sequential streaming is
+/// unsupported by the source.
+pub fn apply_llm_layer_residency(
+    spec: gen_core::core_llm::LoadSpec,
+    layer_residency: gen_core::core_llm::LayerResidency,
+) -> gen_core::core_llm::LoadSpec {
+    let is_gguf = spec
+        .source_path()
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"));
+    let effective = if layer_residency.is_sequential() && spec.adapter.is_none() && !is_gguf {
+        gen_core::core_llm::LayerResidency::Sequential
+    } else {
+        gen_core::core_llm::LayerResidency::Resident
+    };
+    spec.with_layer_residency(effective)
 }
 
 /// Outcome of minimum-aware LLM / VLM admission through [`AdmissionPipeline`] (`SW-7421` / `MMA-5`).
@@ -700,11 +765,14 @@ pub fn select_llm_vlm_admission(
             let selected_optimized = plan.selected_feature_id.as_deref()
                 == Some(LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
                 || !inputs.implements_optimization;
-            let composition = if selected_optimized {
+            let mut composition = if selected_optimized {
                 LlmVlmComposition::optimized(inputs.explicit_kv_off)
             } else {
                 LlmVlmComposition::resident(inputs.default_kv_compression)
             };
+            if !inputs.implements_optimization {
+                composition.layer_residency = gen_core::core_llm::LayerResidency::Resident;
+            }
             record_admitted_memory_context(&plan);
             return Ok(LlmVlmAdmitted {
                 plan,
@@ -773,9 +841,13 @@ pub fn select_llm_vlm_admission(
             inputs.warning_phase,
         );
         record_admitted_memory_context(&plan);
+        let mut composition = LlmVlmComposition::optimized(inputs.explicit_kv_off);
+        if !inputs.implements_optimization {
+            composition.layer_residency = gen_core::core_llm::LayerResidency::Resident;
+        }
         return Ok(LlmVlmAdmitted {
             plan,
-            composition: LlmVlmComposition::optimized(inputs.explicit_kv_off),
+            composition,
             warning: Some(warning),
         });
     }

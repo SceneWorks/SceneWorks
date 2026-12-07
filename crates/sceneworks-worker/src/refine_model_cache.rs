@@ -23,7 +23,8 @@ use std::thread;
 use std::time::Duration;
 
 use gen_core::core_llm::{
-    Constraint, LlmAdapterSpec, LoadSpec, ModelRequirements, Quantize, TextLlm, WeightsSource,
+    Constraint, LayerResidency, LlmAdapterSpec, LoadSpec, ModelRequirements, OffloadPolicy,
+    Quantize, TextLlm, WeightsSource,
 };
 
 use crate::cache_thread::{self, CacheJob, CacheThread, Fingerprint, SeamMessages};
@@ -68,6 +69,13 @@ pub(crate) struct RefineModelCacheKey {
     /// draft is not the model a load naming it asks for.
     draft_source: Option<String>,
     draft_quantize: Option<Quantize>,
+    /// Optional draft-only shadow LM head quantization for dense BF16 targets (SW-7430 / OPT-3).
+    draft_lm_head_quantize: Option<Quantize>,
+    /// Component-residency policy (vision tower staging, SW-7429 / OPT-2).
+    offload_policy: OffloadPolicy,
+    /// Decoder-layer residency policy (resident vs sequential streaming, SW-7428 / OPT-1):
+    /// resident and sequential loads must never collide in the cache.
+    layer_residency: LayerResidency,
     mtp_head: Option<(String, Fingerprint)>,
     adapter: Option<(LlmAdapterSpec, Fingerprint)>,
     vision: bool,
@@ -92,6 +100,9 @@ impl RefineModelCacheKey {
             quantize: spec.quantize,
             draft_source: spec.draft_source.clone(),
             draft_quantize: spec.draft_quantize,
+            draft_lm_head_quantize: spec.draft_lm_head_quantize,
+            offload_policy: spec.offload_policy,
+            layer_residency: spec.layer_residency,
             mtp_head: spec
                 .mtp_head_source
                 .as_ref()
@@ -1327,5 +1338,63 @@ pub(crate) mod tests {
 
         drop(tx);
         worker.join().expect("cache worker exits");
+    }
+
+    #[tokio::test]
+    async fn cache_key_distinguishes_layer_residency_and_draft_lm_head_quantize() {
+        let reqs = ModelRequirements::default();
+        let resident = spec("/models/qwen38-bf16");
+        let sequential = resident
+            .clone()
+            .with_layer_residency(LayerResidency::Sequential);
+        assert_ne!(
+            RefineModelCacheKey::new(&resident, &reqs),
+            RefineModelCacheKey::new(&sequential, &reqs),
+            "SW-7428: resident and sequential layer_residency loads must never collide"
+        );
+        assert_eq!(
+            RefineModelCacheKey::new(&sequential, &reqs),
+            RefineModelCacheKey::new(&sequential, &reqs),
+            "identical sequential layer_residency loads hit the same cache key"
+        );
+
+        let staged_offload = resident
+            .clone()
+            .with_offload_policy(OffloadPolicy::Sequential);
+        assert_ne!(
+            RefineModelCacheKey::new(&resident, &reqs),
+            RefineModelCacheKey::new(&staged_offload, &reqs),
+            "different offload_policy must yield distinct cache keys"
+        );
+
+        let mut with_shadow_q8 = resident.clone();
+        with_shadow_q8.draft_source = Some("/models/dflash2".to_owned());
+        with_shadow_q8.draft_quantize = Some(Quantize::Q8);
+        let without_shadow = with_shadow_q8.clone();
+        with_shadow_q8.draft_lm_head_quantize = Some(Quantize::Q8);
+        assert_ne!(
+            RefineModelCacheKey::new(&without_shadow, &reqs),
+            RefineModelCacheKey::new(&with_shadow_q8, &reqs),
+            "SW-7430: draft_lm_head_quantize must distinguish cached models"
+        );
+        let mut with_shadow_q4 = with_shadow_q8.clone();
+        with_shadow_q4.draft_lm_head_quantize = Some(Quantize::Q4);
+        assert_ne!(
+            RefineModelCacheKey::new(&with_shadow_q8, &reqs),
+            RefineModelCacheKey::new(&with_shadow_q4, &reqs),
+        );
+
+        // End-to-end cache worker proof: resident -> sequential triggers a reload (2 loads),
+        // followed by a repeat sequential hit (still 2 loads).
+        let loads = models_loaded_for(vec![
+            (resident, reqs.clone()),
+            (sequential.clone(), reqs.clone()),
+            (sequential, reqs),
+        ])
+        .await;
+        assert_eq!(
+            loads, 2,
+            "switching between Resident and Sequential layer_residency must reload, not collide"
+        );
     }
 }
