@@ -18107,6 +18107,77 @@
       }
     },
     {
+      "id": "regime:krea_2_turbo:candle:bf16:base:base:resident:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7bcff597896214b7ab63",
+      "modelQuantId": "krea_2_turbo:candle:bf16",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-resident-evidence.json",
+        "sha256": "4c39764ba00e51067c2b8ede64d681c4f0915fe6bbfa6de7b2dd13f7f1b8071c",
+        "recordId": "imc-7bcff597896214b7ab63",
+        "calibrationFingerprint": "krea-2-turbo-bf16-cuda-phase-curves-v1",
+        "loaderClosureDigest": "298ad4fe70803d37ca4b3f49f4e959e47d8739d82e18ee2a00b7e72b67cae63c"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34920726528,
+        "decode": 41430286336
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 34134294528,
+        "denoise": 34920726528,
+        "decode": 41430286336
+      },
+      "overallAllocatorEnvelopeBytes": 41430286336,
+      "componentBytes": {
+        "conditioning": 7457173029,
+        "transformer": 28053174729,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_turbo:candle:q4:base:base:optimized:krea-turbo-cuda-phase-curves-v1:imc-06fbd2ff6dcba95f8555",
       "modelQuantId": "krea_2_turbo:candle:q4",
       "modelId": "krea_2_turbo",

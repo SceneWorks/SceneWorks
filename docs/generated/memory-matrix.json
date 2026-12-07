@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:6f695c1d75208e85b8fc0177795af9cc5ec85c91be57c773fd649e0291185ff6",
+    "sceneWorksRevision": "source-tree:7509e2ed147f4892058fefcf50109e605ae384d2f0caa15cedc6758f1bf3e477",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "33f684457d0e8eda1de81bce63444853c92fa46fbc784d3d10888e4250b78035"
+        "sha256": "803a7867c854536467cfa5c183e44386cec250e8ad2fbfeb1ed40509b1099c50"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "833b528af5b76fb86aec589ab1ed4ad38a496b217e03939570f8c6af4b10f4f3"
+        "sha256": "2952cb2a8dd0ec7737347e9114e967f2268bf5b7732dbf23f8e3767684e9aaef"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -238081,15 +238081,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:krea_2_turbo:candle:bf16:base:base:resident:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7bcff597896214b7ab63",
+      "residentPeakBytes": 41430286336,
       "optimizedAnchorId": "regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
       "optimizedPeakBytes": 8546942976,
       "minimumBytes": 8546942976,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 34134294528,
+      "residentDerivedGapBytes": 25587351552
     },
     {
       "modelQuantId": "krea_2_turbo:candle:q4",
