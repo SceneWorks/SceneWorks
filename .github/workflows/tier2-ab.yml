@@ -42,7 +42,7 @@ on:
         type: string
         default: "1"
       suite:
-        description: "Empty for the original Tier 2 A/B, or krea-scoped-acceptance for SW-F336"
+        description: "Empty for the original Tier 2 A/B, krea-scoped-acceptance for SW-F336, or memory-adapter-equivalence for SW-7071"
         required: false
         type: string
         default: ""
@@ -87,7 +87,7 @@ permissions:
 
 jobs:
   mlx:
-    if: ${{ inputs.backend == 'mlx' }}
+    if: ${{ inputs.backend == 'mlx' && inputs.suite != 'memory-adapter-equivalence' }}
     # Both provisioned Apple-silicon runners carry the real-weight role.
     runs-on: [self-hosted, macOS, ARM64, rw-mage]
     # Two release builds (the second reuses the first's dependency units) plus at most three cold
@@ -217,7 +217,7 @@ jobs:
           exit "$status"
 
   cuda:
-    if: ${{ inputs.backend == 'cuda' }}
+    if: ${{ inputs.backend == 'cuda' && inputs.suite != 'memory-adapter-equivalence' }}
     # Only the first two Windows listeners carry real-weights; all four share one physical box.
     runs-on: [self-hosted, Windows, X64, cuda, real-weights]
     timeout-minutes: 720
@@ -422,6 +422,250 @@ jobs:
         run: |
           $status = 0
           if (Test-Path -LiteralPath 'tier2-ab-driver\scripts\tier2-ab.mjs') { node tier2-ab-driver\scripts\tier2-ab.mjs --cleanup; $status = $LASTEXITCODE }
+          $driver = "$env:GITHUB_WORKSPACE\tier2-ab-driver"
+          if (Test-Path -LiteralPath $driver) { cmd /c rmdir /s /q "$driver" }
+          exit $status
+
+  # SW-7071 (feature SW-F355, DEC-18): bounded old-vs-new paired equivalence proof for
+  # memory-mlx-adapter (nax-macos-2) and memory-candle-adapter (Windows CUDA GPU1).
+  # Builds ONLY the adapter binary (not API/worker) into one shared scratch target.
+  memory-adapter-equivalence-mlx:
+    if: ${{ inputs.backend == 'mlx' && inputs.suite == 'memory-adapter-equivalence' }}
+    # Route to nax-macos-2 specifically (cv-validation distinguishes it from dev Mac nax-macos).
+    runs-on: [self-hosted, macOS, ARM64, real-weights, cv-validation]
+    timeout-minutes: 120
+    concurrency:
+      group: tier2-ab-equiv-mlx-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      TIER2_AB_BACKEND: mlx
+      TIER2_AB_SUITE: ${{ inputs.suite }}
+      TIER2_AB_BASE_SHA: ${{ inputs.base_sha }}
+      TIER2_AB_HEAD_SHA: ${{ inputs.head_sha }}
+      TIER2_AB_BASE_DIR: ${{ github.workspace }}/tier2-ab-base
+      TIER2_AB_HEAD_DIR: ${{ github.workspace }}/tier2-ab-head
+      TIER2_AB_ROUTES: ${{ inputs.routes }}
+      TIER2_AB_HUBS: ${{ inputs.hubs }}
+      TIER2_AB_INFERENCE_SHA: ${{ inputs.inference_sha }}
+      TIER2_AB_DOWNLOAD_MISSING: ${{ inputs.download_missing }}
+      TIER2_AB_PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+      CARGO_PROFILE_RELEASE_STRIP: none
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    steps:
+      - name: Set attempt-owned scratch directory
+        run: echo "TIER2_AB_WORK=$RUNNER_TEMP/t2ab-equiv-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+      - name: Check out the dispatched driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: tier2-ab-driver
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.base_sha }}
+          path: tier2-ab-base
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head_sha }}
+          path: tier2-ab-head
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Stage selected proof snapshot from its manifest pin
+        if: ${{ inputs.download_missing && !inputs.preflight_only }}
+        run: |
+          if ! command -v hf >/dev/null && ! command -v huggingface-cli >/dev/null; then
+            python3.12 -m venv "$TIER2_AB_WORK/hf-cli"
+            "$TIER2_AB_WORK/hf-cli/bin/python" -m pip install --disable-pip-version-check --no-input -r tier2-ab-driver/.github/requirements-hf.txt
+            export PATH="$TIER2_AB_WORK/hf-cli/bin:$PATH"
+          fi
+          node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --stage-model
+      - name: Preflight equivalence contract (no build, no model)
+        run: node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --preflight-only
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
+        if: ${{ !inputs.preflight_only }}
+        with:
+          toolchain: "1.98.0"
+      - name: Fetch Release libmlx for the pinned mlx-rs (or fall back to source build)
+        if: ${{ !inputs.preflight_only }}
+        working-directory: tier2-ab-head
+        run: |
+          set +e
+          scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "PMETAL_MLX_PREBUILT_DIR=" >> "$GITHUB_ENV"
+            echo "PMETAL_METALLIB_PATH=" >> "$GITHUB_ENV"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+      - name: Build base then head memory-mlx-adapter into one shared scratch target
+        if: ${{ !inputs.preflight_only }}
+        run: node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --build-only
+      - name: Run paired memory-adapter equivalence proof under the shared Metal lock
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          echo "[memory-adapter-equiv] $(date -u +%Y-%m-%dT%H:%M:%SZ) phase=waiting_for_metal_lock wait_s=3600"
+          source tier2-ab-driver/scripts/ci/metal_execution_entry.sh
+          metal_execution_entry 3600 node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --run
+      - name: Retain memory-adapter equivalence evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-adapter-equivalence-mlx-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.TIER2_AB_WORK }}/evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Remove every scratch directory
+        if: ${{ always() }}
+        run: |
+          status=0
+          if [ -f tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs ]; then node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --cleanup || status=$?; fi
+          rm -rf -- "$GITHUB_WORKSPACE/tier2-ab-driver"
+          exit "$status"
+
+  memory-adapter-equivalence-cuda:
+    if: ${{ inputs.backend == 'cuda' && inputs.suite == 'memory-adapter-equivalence' }}
+    runs-on: [self-hosted, Windows, X64, cuda, real-weights]
+    timeout-minutes: 180
+    concurrency:
+      group: tier2-ab-equiv-cuda-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: powershell
+    env:
+      TIER2_AB_BACKEND: cuda
+      TIER2_AB_SUITE: ${{ inputs.suite }}
+      TIER2_AB_BASE_SHA: ${{ inputs.base_sha }}
+      TIER2_AB_HEAD_SHA: ${{ inputs.head_sha }}
+      TIER2_AB_BASE_DIR: ${{ github.workspace }}\tier2-ab-base
+      TIER2_AB_HEAD_DIR: ${{ github.workspace }}\tier2-ab-head
+      TIER2_AB_ROUTES: ${{ inputs.routes }}
+      TIER2_AB_HUBS: ${{ inputs.hubs }}
+      TIER2_AB_INFERENCE_SHA: ${{ inputs.inference_sha }}
+      TIER2_AB_DOWNLOAD_MISSING: ${{ inputs.download_missing }}
+      TIER2_AB_PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+      TIER2_AB_PHYSICAL_GPU: ${{ inputs.cuda_physical_index }}
+      CUDA_COMPUTE_CAP: "120"
+      CUDA_DEVICE_ORDER: PCI_BUS_ID
+      CUDA_VISIBLE_DEVICES: ${{ inputs.cuda_physical_index }}
+      NVIDIA_VISIBLE_DEVICES: ${{ inputs.cuda_physical_index }}
+      SCENEWORKS_GPU_ID: ${{ inputs.cuda_physical_index }}
+      RUSTC_WRAPPER: ""
+      CARGO_INCREMENTAL: "0"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    steps:
+      - name: Set attempt-owned scratch directory
+        run: Add-Content -Path $env:GITHUB_ENV -Value "TIER2_AB_WORK=$env:RUNNER_TEMP\t2ab-equiv-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Check out the dispatched driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: tier2-ab-driver
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.base_sha }}
+          path: tier2-ab-base
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head_sha }}
+          path: tier2-ab-head
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Stage selected proof snapshot from its manifest pin
+        if: ${{ inputs.download_missing && !inputs.preflight_only }}
+        working-directory: tier2-ab-driver
+        run: |
+          if (!(Get-Command hf,huggingface-cli -CommandType Application -ErrorAction SilentlyContinue)) {
+            $version = python --version
+            if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Python 3\.(?<minor>\d+)\.' -or [int]$Matches.minor -lt 12) {
+              throw "the self-hosted CUDA runner requires Python 3.12 or newer, got: $version"
+            }
+            $venv = Join-Path $env:TIER2_AB_WORK 'hf-cli'
+            python -m venv $venv
+            if ($LASTEXITCODE -ne 0) { throw 'failed to create the job-local provisioning venv' }
+            $scripts = Join-Path $venv 'Scripts'
+            $python = Join-Path $scripts 'python.exe'
+            & $python -m pip install --disable-pip-version-check --no-input -r .github/requirements-hf.txt
+            if ($LASTEXITCODE -ne 0) { throw 'failed to install the pinned Hugging Face client' }
+            $env:Path = "$scripts;$env:Path"
+          }
+          node scripts/prove-memory-adapter-equivalence.mjs --stage-model
+          if ($LASTEXITCODE -ne 0) { throw 'memory-adapter-equivalence model staging failed' }
+      - name: Preflight equivalence contract (no build, no model)
+        run: |
+          node tier2-ab-driver/scripts/prove-memory-adapter-equivalence.mjs --preflight-only
+          if ($LASTEXITCODE -ne 0) { throw 'memory-adapter-equivalence preflight failed' }
+      - name: Prepare the Rust toolchain
+        if: ${{ !inputs.preflight_only }}
+        uses: ./tier2-ab-driver/.github/actions/prepare-rust-runner
+        with:
+          workspace-directory: tier2-ab-head
+      - name: Disable unstable sccache wrapper for the heavy Candle lane
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
+          Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
+      - name: Preserve listener-owned Cargo dependency and kernel build caches
+        if: ${{ !inputs.preflight_only }}
+        working-directory: tier2-ab-head
+        run: |
+          node ..\tier2-ab-driver\scripts\select-windows-cargo-cache.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'isolated persistent Cargo cache selection failed' }
+      - name: Build base then head memory-candle-adapter into one shared scratch target
+        if: ${{ !inputs.preflight_only }}
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b %errorlevel%
+          set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
+          node tier2-ab-driver\scripts\prove-memory-adapter-equivalence.mjs --build-only
+          if errorlevel 1 exit /b 1
+      - name: Run paired memory-adapter equivalence proof under the selected physical GPU lease
+        if: ${{ !inputs.preflight_only }}
+        working-directory: tier2-ab-driver
+        run: |
+          Write-Host "[memory-adapter-equiv] $([DateTime]::UtcNow.ToString('o')) phase=waiting_for_gpu_lease physical_index=$env:TIER2_AB_PHYSICAL_GPU min_free_mib=24576 budget_min=90"
+          python -I scripts/ci/windows_cuda_execution.py --actor tier2-ab-cuda --min-free-mib 24576 --budget-minutes 90 --cuda-ordinals 0 --require-physical-index $env:TIER2_AB_PHYSICAL_GPU -- node scripts/prove-memory-adapter-equivalence.mjs --run
+          if ($LASTEXITCODE -ne 0) { throw 'memory-adapter-equivalence proof failed; see the evidence artifact' }
+      - name: Retain memory-adapter equivalence evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-adapter-equivalence-cuda-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.TIER2_AB_WORK }}/evidence/
+            ${{ runner.temp }}/sceneworks-cuda-execution-${{ github.run_id }}-${{ github.run_attempt }}-tier2-ab-cuda/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Remove every scratch directory
+        if: ${{ always() }}
+        run: |
+          $status = 0
+          if (Test-Path -LiteralPath 'tier2-ab-driver\scripts\prove-memory-adapter-equivalence.mjs') { node tier2-ab-driver\scripts\prove-memory-adapter-equivalence.mjs --cleanup; $status = $LASTEXITCODE }
           $driver = "$env:GITHUB_WORKSPACE\tier2-ab-driver"
           if (Test-Path -LiteralPath $driver) { cmd /c rmdir /s /q "$driver" }
           exit $status
