@@ -3817,7 +3817,10 @@ pub(crate) fn platform_ltx_training_tier(
         } else {
             TrainingBaseStatus::TrainingTierMissing
         };
-        (snapshot.join("dev").join("q4"), status)
+        (
+            snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory()),
+            status,
+        )
     } else {
         let status = if !ltx_q4_tier_files_present(&snapshot) {
             TrainingBaseStatus::TrainingTierMissing
@@ -3898,7 +3901,7 @@ fn ltx23_packed_training_status(snapshots: &[PathBuf]) -> TrainingBaseStatus {
 /// `dev/q4/` and self-contains its Gemma-4 text encoder. Pin the same complete component set
 /// the generation worker requires so a partial nested install cannot pass the training gate.
 fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join("dev").join("q4");
+    let q4 = snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory());
     [
         "split_model.json",
         "transformer.safetensors",
@@ -3921,9 +3924,7 @@ fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
 /// The tier subdirectory training reads, as path segments so the caller joins them with the
 /// platform separator (a `"dev/q4"` literal would embed a forward slash on Windows).
 fn training_tier_segments(target: &TrainingTarget) -> &'static [&'static str] {
-    if target.base_model == "ltx_2_5" {
-        &["dev", "q4"]
-    } else if target.kernel == "ltx_mlx_lora" {
+    if target.kernel == "ltx_mlx_lora" {
         &["q4"]
     } else {
         &["bf16"]
@@ -3955,9 +3956,10 @@ fn tiered_turnkey_train_dir(
     snapshot: std::path::PathBuf,
     target: &TrainingTarget,
 ) -> std::path::PathBuf {
-    // LTX-2.5 nests two transformer identities before the quant tier, so it does not match the
-    // root-level `bf16/q8/q4` turnkey shape tested below.
-    if target.base_model == "ltx_2_5" || snapshot_is_tiered_turnkey(&snapshot) {
+    if target.base_model == "ltx_2_5" {
+        return snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory());
+    }
+    if snapshot_is_tiered_turnkey(&snapshot) {
         return training_tier_segments(target)
             .iter()
             .fold(snapshot, |dir, segment| dir.join(segment));

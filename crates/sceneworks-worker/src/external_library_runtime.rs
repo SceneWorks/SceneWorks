@@ -3048,7 +3048,23 @@ fn rewrite_training_plan_source(
                 .discover_snapshot(&identity.repository, Some(&identity.revision))
                 .map_err(|error| invalid_binding(error.to_string()))?;
             let tier = model.tier.as_deref().unwrap_or("");
-            if !tier.is_empty() && snapshot.join(tier).is_dir() {
+            if model.model_id == "ltx_2_5" {
+                let subdirectory =
+                    sceneworks_core::training_paths::ltx25_training_tier_subdirectory();
+                let manifest = subdirectory.join("split_model.json");
+                if tier != "q4"
+                    || !primary
+                        .files
+                        .iter()
+                        .any(|file| file.relative_path == manifest)
+                    || !snapshot.join(&manifest).is_file()
+                {
+                    return Err(invalid_binding(
+                        "LTX-2.5 training requires the bound Dev/Q4 bundle",
+                    ));
+                }
+                snapshot.join(subdirectory)
+            } else if !tier.is_empty() && snapshot.join(tier).is_dir() {
                 snapshot.join(tier)
             } else {
                 snapshot
@@ -5959,6 +5975,122 @@ mod tests {
                 std::fs::canonicalize(&model).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn training_source_rebinds_both_ltx25_publishers_to_dev_q4() {
+        use sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile;
+        use sceneworks_core::model_artifacts::ArtifactIdentity;
+
+        let temp = TempDir::new().unwrap();
+        let data = temp.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let library = temp.path().join("hf");
+        let components = [
+            "audio_vae.safetensors",
+            "connector.safetensors",
+            "diffusion_vae_encoder.safetensors",
+            "duration_head.safetensors",
+            "embedded_config.json",
+            "spatial_upsampler.safetensors",
+            "split_model.json",
+            "temporal_upsampler.safetensors",
+            "text_encoder.safetensors",
+            "transformer.safetensors",
+            "vae_decoder.safetensors",
+            "vae_diffusion_decoder.safetensors",
+            "vae_encoder.safetensors",
+            "vocoder.safetensors",
+        ];
+        with_library(&library, || {
+            for repo in ["SceneWorks/ltx-2.5-mlx", "SceneWorks/ltx-2.5-candle"] {
+                let snapshot = sceneworks_core::hf_home::model_source_library(&data)
+                    .repository_root(repo)
+                    .unwrap()
+                    .join("snapshots")
+                    .join(REV_A);
+                let mut files = Vec::new();
+                for identity in ["dev", "distilled"] {
+                    let tier = Path::new(identity).join("q4");
+                    std::fs::create_dir_all(snapshot.join(&tier)).unwrap();
+                    for name in components {
+                        let relative_path = tier.join(name);
+                        let bytes = format!("{repo}/{identity}/{name}");
+                        std::fs::write(snapshot.join(&relative_path), &bytes).unwrap();
+                        files.push(PortableArtifactFile {
+                            relative_path,
+                            sha256: format!("sha256:{:x}", Sha256::digest(bytes.as_bytes())),
+                            size_bytes: bytes.len() as u64,
+                        });
+                    }
+                }
+                let dev = snapshot.join("dev").join("q4");
+                let distilled = snapshot.join("distilled").join("q4");
+                let mut payload = training_payload("ltx_2_5", "ltx_mlx_lora", &distilled);
+                payload.insert(
+                    "modelManifestEntry".to_owned(),
+                    json!({"id":"ltx_2_5","downloads":[
+                        {"provider":"huggingface","repo":repo,"revision":REV_A,
+                         "variant":"q4","files":["distilled/q4/*","dev/q4/*"]}
+                    ]}),
+                );
+                let primary = PortableArtifactMember {
+                    role: ArtifactMemberRole::Primary,
+                    component_id: None,
+                    source: PortableSourceIdentity::Revision {
+                        identity: ArtifactIdentity::pinned(repo, REV_A, "q4").unwrap(),
+                    },
+                    tier: Some("q4".to_owned()),
+                    files,
+                };
+                let base = PortableModelBinding::new(
+                    "modelManifestEntry",
+                    "ltx_2_5",
+                    "cpu",
+                    "q4",
+                    Some("q4".to_owned()),
+                    canonical_authored_options_sha256(&json!({})).unwrap(),
+                    vec![primary],
+                )
+                .unwrap();
+                let route =
+                    PortableRouteBinding::new("cpu", std::env::consts::OS, vec![base]).unwrap();
+                let settings = settings(data.clone());
+                let guard = RuntimeSourceGuard::begin_with_binding(
+                    &JobType::LoraTrain,
+                    &payload,
+                    &settings,
+                    Some(&route),
+                )
+                .unwrap();
+                let rebound = guard.dispatch_payload()["plan"]["target"]["baseModelPath"]
+                    .as_str()
+                    .unwrap();
+                assert_eq!(
+                    std::fs::canonicalize(rebound).unwrap(),
+                    std::fs::canonicalize(&dev).unwrap()
+                );
+                assert_eq!(route.models[0].members[0].files.len(), 2 * components.len());
+                drop(guard);
+
+                std::fs::rename(&dev, snapshot.join("dev-unavailable")).unwrap();
+                assert!(RuntimeSourceGuard::begin_with_binding(
+                    &JobType::LoraTrain,
+                    &payload,
+                    &settings,
+                    Some(&route),
+                )
+                .is_err());
+                std::fs::write(&dev, b"not a directory").unwrap();
+                let error = rewrite_training_plan_source(&route, &settings, &mut payload)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("LTX-2.5 training requires the bound Dev/Q4 bundle"),
+                    "{error}"
+                );
+            }
+        });
     }
 
     #[test]
