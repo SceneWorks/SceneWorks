@@ -1284,7 +1284,7 @@ describe("ImageStudio edit source picker", () => {
     );
 
     const sourceTabs = [...dialog.querySelectorAll('[role="tab"]')].map((button) => button.textContent.trim());
-    expect(sourceTabs).toEqual(["Assets1", "File Upload", "Character0"]);
+    expect(sourceTabs).toEqual(["Assets1", "File Upload", "Character0", "Dataset"]);
     expect(dialog.textContent).toContain("Active Plate");
     expect(dialog.textContent).not.toContain("Discarded Plate");
     expect(dialog.textContent).not.toContain("Rejected Plate");
@@ -1420,7 +1420,7 @@ describe("ImageStudio edit source picker", () => {
     await click(headButtons().find((button) => button.textContent === "Select images"));
     const dialog = document.body.querySelector('[role="dialog"]');
     const tabs = [...dialog.querySelectorAll('[role="tab"]')];
-    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character"]);
+    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
     expect(dialog.querySelector('[role="listbox"]').getAttribute("aria-multiselectable")).toBe("true");
     expect(dialog.querySelectorAll(".asset-picker-card")).toHaveLength(1);
     await click(dialog.querySelector(".asset-picker-card"));
@@ -1462,7 +1462,7 @@ describe("ImageStudio edit source picker", () => {
     await click([...container.querySelectorAll(".asset-picker-head button")].find((button) => button.textContent === buttonLabel));
     const dialog = document.body.querySelector('[role="dialog"]');
     const tabs = [...dialog.querySelectorAll('[role="tab"]')];
-    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character"]);
+    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
     await click(tabs.find((tab) => tab.textContent === "File Upload"));
     const input = dialog.querySelector('input[type="file"]');
     expect(input.accept).toBe("image/*");

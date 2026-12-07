@@ -12923,6 +12923,31 @@ input.dataset-name-input.boxed:focus {
   box-shadow: var(--shadow-lg);
 }
 
+/* Keep the four-source dialogs inside the backdrop on narrow viewports. */
+.asset-picker-modal,
+.dataset-add-modal {
+  max-width: calc(100vw - 48px);
+  min-width: 0;
+}
+
+/* The deferred source must pass the modal's bounded grid row to its asset grid. */
+.dataset-picker-source:not([hidden]) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+
+.dataset-picker-source .dataset-add-character > label,
+.dataset-picker-source select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dataset-picker-source .dataset-picker-error {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
 .asset-picker-modal-head,
 .asset-picker-toolbar,
 .asset-picker-footer {

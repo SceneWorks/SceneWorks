@@ -664,6 +664,7 @@ describe("VideoStudio Bernini task modes", () => {
       "Assets1",
       "File Upload",
       "Character0",
+      "Dataset",
     ]);
     await click([...modal.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes("File Upload")));
     expect(modal.querySelector('input[type="file"]').accept).toBe("video/*");

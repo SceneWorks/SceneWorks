@@ -5,6 +5,7 @@ import {
   appendReferences,
   captionDraftsFromDataset,
   datasetOwnedAssets,
+  datasetPickerAssets,
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
@@ -479,5 +480,17 @@ it("saves video captions with the owned clip and provenance intact", () => {
       caption: { text: "My motion caption", source: "manual" },
       videoSource: activeDataset.items[0].videoSource,
     }],
+  });
+});
+
+describe("dataset source files", () => {
+  it("uses saved edited pixels with distinct keys for copies of the same library original", () => {
+    const original = { id: "original", file: { path: "assets/original.png" } };
+    const items = [{ id: "one", assetId: "original", path: "images/cropped.png", displayName: "Cropped" }];
+    const first = datasetPickerAssets({ id: "first", items }, "p", [original])[0];
+    const second = datasetPickerAssets({ id: "second", items }, "p", [original])[0];
+    expect(first.id).not.toBe(second.id);
+    expect(first).toMatchObject({ datasetOwned: true, projectId: "p", displayName: "Cropped", file: { path: "training/datasets/first/images/cropped.png" } });
+    expect(datasetPickerAssets({ id: "legacy", items: [{ assetId: "original" }, { assetId: "missing" }] }, "p", [original])).toEqual([original]);
   });
 });
