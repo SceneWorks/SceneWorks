@@ -7,6 +7,7 @@ publish = false
 autobins = false
 
 [dependencies]
+image = { workspace = true }
 serde_json = { workspace = true }
 # Shared by both lanes: the PuLID identity bundle is named by content digest in every record, and
 # sc-22729's InstantID artifact digest is the worker's own sha256 over the ordered artifact paths,
@@ -17,27 +18,18 @@ sha2 = { workspace = true }
 # once in `sceneworks_core::memory_anchor` and read by both the worker's fit gate and this adapter,
 # never restated here. (Previously a dev-dependency for the sc-19115 corpus mutation test.)
 sceneworks-core = { path = "../sceneworks-core" }
-# sc-24217: the Supra2-IMG arms convert the pinned upstream checkpoint into the native bundle the
-# engine loads, in a separate adapter process BEFORE the measured one loads anything. The convert
-# and its pin contract are gen-core's own backend-neutral `supra2` module (the same code the
-# worker's install-time converter calls), so both lanes share one call path in `lib.rs`.
-sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-memory-wan = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
+sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Keep every first-party bundle dependency on the exact pinned inference revision (REG-5).
 mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe", optional = true }
-runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380", optional = true }
+runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55", optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-image = { workspace = true, optional = true }
-runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380", features = ["testkit"], optional = true }
+runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55", features = ["testkit"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
+sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
 
 [dev-dependencies]
 tempfile = { workspace = true }
@@ -45,7 +37,7 @@ tempfile = { workspace = true }
 [features]
 default = []
 mlx = ["dep:mlx-rs", "dep:runtime-macos"]
-candle = ["dep:runtime-cuda", "dep:image"]
+candle = ["dep:runtime-cuda"]
 
 [[bin]]
 name = "memory-mlx-adapter"

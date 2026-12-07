@@ -8,7 +8,6 @@ import { rootTestGroups } from "./run-root-tests.mjs";
 export const HISTORICAL_TESTS = [
   "scripts/anchor-loader-closure.test.mjs",
   "scripts/measure-memory-catalog.test.mjs",
-  "scripts/manifest-memory-declarations.test.mjs",
   "scripts/starvector-terminal-producer.test.mjs",
 ];
 
@@ -31,8 +30,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const mode = process.argv[2]?.replace(/^--/, "");
   const groups = scaffoldTestGroups(command, mode);
   console.log(`${mode}: ${groups.flat().length} complete test files from npm run check`);
-  // Preserve the original && barrier: matrix-removed-sources mutates scratch copies of source
-  // inputs and must retain its dedicated serial invocation after the parallel suite completes.
+  // Execute each discovered test group sequentially in its preserved partition order.
   for (const files of groups) {
     const child = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit", env: process.env });
     if (child.error) throw child.error;

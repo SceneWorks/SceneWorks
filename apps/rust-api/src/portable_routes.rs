@@ -257,6 +257,30 @@ pub(crate) fn selected_route_source_rows_resolved(
         })?;
         let aux_models =
             sceneworks_core::portable_sources::selected_training_aux_models(&plan, trainer_id)?;
+        use sceneworks_core::training::ltx_clip::{
+            requests_audio_encoder, AUDIO_ENCODER_COMPONENT,
+        };
+        if plan.target.base_model == "ltx_2_5" && requests_audio_encoder(payload) {
+            let (_, entry) = entries
+                .iter()
+                .find(|(slot, _)| slot == training_slot)
+                .ok_or("LTX-2.5 clip preparation lacks its training model carrier")?;
+            let download = entry["downloads"]
+                .as_array()
+                .and_then(|downloads| {
+                    downloads
+                        .iter()
+                        .find(|row| row["componentId"].as_str() == Some(AUDIO_ENCODER_COMPONENT))
+                })
+                .ok_or("Install or update LTX-2.5 Q4 in Models to prepare a saved clip dataset")?;
+            rows.push(SelectedRouteSource {
+                model_slot: training_slot.to_owned(),
+                component_id: AUDIO_ENCODER_COMPONENT.to_owned(),
+                role: ArtifactMemberRole::RequiredComponent,
+                source: SelectedSourceLocation::ManifestDownload(download.clone()),
+                selected_tier: Some("q4".to_owned()),
+            });
+        }
         if sceneworks_core::training::moss_training_preview_dmd(
             &plan.config,
             &plan.target.base_model,

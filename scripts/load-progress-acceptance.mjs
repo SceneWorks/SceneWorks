@@ -23,10 +23,13 @@ export const GEMMA4_CASES = [
   'gemma4_26b_a4b_q4', 'gemma4_26b_a4b_q8', 'gemma4_26b_a4b_bf16',
 ];
 export const TIERED_DESCRIBER_CASES = [...QWEN4_CASES, ...GEMMA4_CASES];
-export const CASES = [...NATIVE_CASES, 'cuda_all', 'ort_cpu', ...senseNovaCases, ...TIERED_DESCRIBER_CASES];
+export const VIDEO_MOTION_CASE = 'qwen4_video_motion';
+export const LTX_CATALOG_CASE = 'ltx25_catalog_training';
+export const CASES = [...NATIVE_CASES, 'cuda_all', 'ort_cpu', ...senseNovaCases, ...TIERED_DESCRIBER_CASES, VIDEO_MOTION_CASE, LTX_CATALOG_CASE];
+const usesTieredDescriberInstall = selectedCase => selectedCase === VIDEO_MOTION_CASE || TIERED_DESCRIBER_CASES.includes(selectedCase);
 const qwen4Model = 'vision_describe_qwen4_35b_a3b';
 function tieredDescriberCase(selectedCase) {
-  if (selectedCase?.startsWith('qwen4_')) {
+  if (QWEN4_CASES.includes(selectedCase)) {
     return { family: 'qwen4', model: qwen4Model, tier: selectedCase.slice('qwen4_'.length) };
   }
   if (selectedCase?.startsWith('gemma4_31b_')) {
@@ -71,6 +74,34 @@ export function validateOrtReceipt(value) {
   for(const field of ['nestedExternalData','omittedLength','aliasesAndOverlaps','decimalOffsetPadding','sourceModelUnchanged','missingTruncatedOverflowRefusals']) assert.equal(value[field],true,`ORT acceptance missing ${field}`);
 }
 
+export function validateLtxCatalogReceipt(value, controller, selection) {
+  assert.equal(value.case, LTX_CATALOG_CASE);
+  assert.equal(value.status, 'passed');
+  assert.equal(value.sourceSha, controller.sourceSha);
+  assert.equal(value.inferenceSha, controller.inferenceSha);
+  assert.equal(selection.sourceOffline, true, 'training must use the offline Catalog dataset');
+  assert(['darwin', 'win32'].includes(controller.platform), 'native macOS or Windows receipt required');
+  const training = value.training;
+  assert.equal(training?.backend, controller.platform === 'darwin' ? 'mlx' : 'cuda');
+  assert.equal(training?.stepsCompleted, 200);
+  const items = selection.dataset?.items;
+  assert(Array.isArray(items) && items.length >= 3, 'the proof needs clips for cache, cold and warm preparation');
+  assert(Array.isArray(training.clips), 'the native run must identify its prepared clips');
+  assert.deepEqual(
+    training.clips.map(clip => [clip.itemId, clip.mediaSha256, clip.caption]),
+    items.map(item => [item.id, item.contentHash, item.caption.text]),
+    'trained clips must match the saved media and captions in order',
+  );
+  assert.deepEqual(
+    training.clips.map(clip => clip.reused),
+    items.map((_, index) => index === 0),
+    'retry must reuse only the first durable clip',
+  );
+  assert(Number.isFinite(training.finalLoss));
+  assert.match(training.adapter?.sha256 ?? '', /^[a-f0-9]{64}$/);
+  assert(training.adapter?.nonzeroB > 0, 'trained adapter must contain an updated B factor');
+}
+
 export function admission(env, platform = process.platform, { execute = true } = {}) {
   assert(CASES.includes(env.LOAD_PROGRESS_CASE), 'select exactly one known LOAD_PROGRESS_CASE');
   assert(['darwin', 'win32'].includes(platform), 'native macOS or Windows runner required');
@@ -86,7 +117,12 @@ export function admission(env, platform = process.platform, { execute = true } =
     return ORT_FILTER;
   }
   if (platform === 'darwin') {
-    if (TIERED_DESCRIBER_CASES.includes(env.LOAD_PROGRESS_CASE)) {
+    assert(!['image_cuda','cuda_all',VIDEO_MOTION_CASE].includes(env.LOAD_PROGRESS_CASE), 'CUDA case needs Windows');
+    if (env.LOAD_PROGRESS_CASE === LTX_CATALOG_CASE) {
+      assert(QWEN4_MAC_RUNNERS.includes(env.LOAD_PROGRESS_MAC_RUNNER ?? 'cv-validation'), 'LTX catalog training requires cv-validation');
+      if (execute) assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME === 'nax-macos-2',
+        'LTX catalog training requires the secondary cv-validation Actions runner');
+    } else if (TIERED_DESCRIBER_CASES.includes(env.LOAD_PROGRESS_CASE)) {
       assert(QWEN4_MAC_RUNNERS.includes(env.LOAD_PROGRESS_MAC_RUNNER ?? 'cv-validation'), 'mac_runner must be cv-validation or nax-macos-2');
       if (execute) assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME && env.RUNNER_NAME !== 'nax-macos',
         'Tiered describer MLX execution requires the self-hosted cv-validation Actions runner, never the dev Mac');
@@ -95,7 +131,6 @@ export function admission(env, platform = process.platform, { execute = true } =
       assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME === runner,
         `SenseNova MLX execution requires the selected self-hosted Actions runner ${runner}`);
     } else if (execute) assert.equal(env.LOAD_PROGRESS_MAC_GO, 'true', "Michael's explicit dev Mac GPU go required");
-    assert(!['image_cuda','cuda_all'].includes(env.LOAD_PROGRESS_CASE), 'CUDA case needs Windows');
   } else {
     assert.notEqual(env.LOAD_PROGRESS_CASE, 'image_mlx', 'MLX case needs Mac');
     // Bind this dedicated acceptance to the authorized physical GPU1.
@@ -135,12 +170,12 @@ export function dispatchOptions(inputs, dispatchedSha) {
   if(cpu) assert.equal(inputs.backend,'candle','ORT CPU requires the Windows candle compiler');
   const backend=cpu?'cpu':inputs.backend==='mlx'?'mlx':'cuda', platform=backend==='mlx'?'darwin':'win32';
   // Qwen4 / Gemma 4 install into their own empty hub; every other GPU case reads an existing frozen hub.
-  if(!cpu && !TIERED_DESCRIBER_CASES.includes(options.case)) assert(typeof options.hf_hub_cache==='string' && (platform==='win32'?path.win32:path.posix).isAbsolute(options.hf_hub_cache), 'absolute existing HF hub cache required');
+  if(!cpu && !usesTieredDescriberInstall(options.case)) assert(typeof options.hf_hub_cache==='string' && (platform==='win32'?path.win32:path.posix).isAbsolute(options.hf_hub_cache), 'absolute existing HF hub cache required');
   assert(!/[\r\n]/.test(options.hf_hub_cache??''), 'invalid cache path');
   const selected={case:options.case,backend,hf_hub_cache:cpu?'':options.hf_hub_cache??'',build_only:options.build_only??true,mac_go:options.mac_go??false};
   // The hosted selector cannot attest the destination machine. Both runner preflight and the
   // native entry check it on-site. Legacy dev Mac execution still requires the explicit go here.
-  const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !TIERED_DESCRIBER_CASES.includes(selected.case);
+  const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !usesTieredDescriberInstall(selected.case) && selected.case !== LTX_CATALOG_CASE;
   admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval});
   return selected;
 }
@@ -200,8 +235,11 @@ const tierPrefix = (row) => `${row.variant}/`;
 // Gemma 4 31B, none for Gemma 4 26B-A4B). Each primary pattern lies in the tier's folder; every
 // other tier's row is listed as excluded. Catalog data only: nothing is read from a hub or downloaded.
 export async function tieredDescriberInstallPlan(selectedCase, platform = process.platform, manifest = null) {
-  assert(TIERED_DESCRIBER_CASES.includes(selectedCase), 'Gemma 4 or Qwen4 case required');
-  const { model, tier } = tieredDescriberCase(selectedCase);
+  assert(usesTieredDescriberInstall(selectedCase), 'Gemma 4 or Qwen4 case required');
+  if (selectedCase === VIDEO_MOTION_CASE) assert.equal(platform, 'win32', 'CUDA case needs Windows');
+  const { model, tier } = selectedCase === VIDEO_MOTION_CASE
+    ? { model: qwen4Model, tier: 'q4' }
+    : tieredDescriberCase(selectedCase);
   const os = platform === 'darwin' ? 'macos' : 'windows';
   const entry = (manifest ?? await catalogModels()).find(item => item.id === model);
   assert(entry, `shipped ${model} entry missing`);
@@ -222,6 +260,55 @@ export async function tieredDescriberInstallPlan(selectedCase, platform = proces
     excluded:excluded.map(row => ({repo:row.repo, variant:row.variant, files:row.files}))};
 }
 export const qwen4InstallPlan = tieredDescriberInstallPlan;
+// Training opens Dev/q4. The portable source guard still binds and checks the complete q4
+// download (both trees), plus the one audio encoder selected by automatic preparation.
+export async function ltxCatalogAssetPlan(platform = process.platform, manifest = null) {
+  assert(['darwin','win32'].includes(platform), 'native LTX training platform required');
+  const os = platform === 'darwin' ? 'macos' : 'windows';
+  const model = 'ltx_2_5';
+  const tier = 'q4';
+  const entry = (manifest ?? await catalogModels()).find(row => row.id === model);
+  const rows = entry?.downloads?.filter(row => row.variant === tier && (!row.platforms || row.platforms.includes(os))) ?? [];
+  const primary = rows.filter(row => row.coRequisite !== true);
+  const audio = rows.filter(row => row.coRequisite === true && row.componentId === 'ltx25_clip_audio_encoder');
+  assert.equal(primary.length, 1, `one pinned q4 training base required on ${os}`);
+  assert.equal(audio.length, 1, `one pinned audio encoder required on ${os}`);
+  assert.deepEqual([...primary[0].files].sort(), ['dev/q4/*','distilled/q4/*']);
+  assert.equal(audio[0].files.length, 1);
+  assert.match(audio[0].files[0], /\/ltx-2\.5-audio-vae-bf16\.safetensors$/);
+  assert.match(audio[0].expectedSha256 ?? '', /^[a-f0-9]{64}$/);
+  assert(Number.isSafeInteger(audio[0].expectedSizeBytes) && audio[0].expectedSizeBytes > 0, 'pinned audio encoder byte count required');
+  const install = [...primary, ...audio].map(row => {
+    assert(/^[a-f0-9]{40}$/.test(row.revision) && !/^0+$/.test(row.revision), 'immutable LTX snapshot required');
+    assert(row.files.every(file => typeof file === 'string' && !file.includes('..') && !path.posix.isAbsolute(file) && !path.win32.isAbsolute(file)), 'relative LTX artifact selector required');
+    return {repo:row.repo, revision:row.revision, variant:row.variant, coRequisite:row.coRequisite === true, component:row.componentId ?? null, files:row.files,
+      expectedSha256:row.expectedSha256, expectedSizeBytes:row.expectedSizeBytes};
+  });
+  return {model,tier,os,install,excluded:[]};
+}
+
+export async function authorizedLtxHub(hub, output, checkout = root) {
+  assert(hub && path.isAbsolute(hub), 'explicit absolute HF_HUB_CACHE required');
+  const resolved = await realpath(hub);
+  const outside = (parent, candidate) => path.isAbsolute(path.relative(parent, candidate)) || outsideCheckout(parent, candidate);
+  const overlaps = (a, b) => !outside(a, b) || !outside(b, a);
+  assert((await stat(resolved)).isDirectory() && resolved !== path.parse(resolved).root &&
+    !overlaps(await realpath(checkout), resolved) && !overlaps(await realpath(output), resolved),
+    'LTX model provisioning needs an existing external Hugging Face cache directory');
+  return resolved;
+}
+
+async function ltxCatalogCache(hub, pinned) {
+  const files = [];
+  for (const row of pinned.install) {
+    for (const {path:file,size:expectedBytes} of row.resolvedFiles) {
+      const target = path.join(hub, `models--${row.repo.replaceAll('/','--')}`, 'snapshots', row.revision, file);
+      const metadata = await stat(target).catch(() => null);
+      files.push({repo:row.repo,revision:row.revision,component:row.component,file,present:expectedBytes > 0 && metadata?.isFile() === true && metadata.size === expectedBytes,expectedBytes,bytes:metadata?.size ?? 0});
+    }
+  }
+  return {requiredFiles:files.length,missing:files.filter(file => !file.present),files};
+}
 // The manifest/download glob contract (Rust `glob::Pattern` defaults: `*` and `?` also cross `/`).
 export function globMatches(pattern, value) {
   const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.');
@@ -239,7 +326,7 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
       for (let page = 0; url && page < 100; page += 1) {
         const response = await fetchImpl(url, {headers:{'user-agent':'sceneworks-ci'}});
         assert(response.ok, `tree listing failed for ${key}: ${response.status}`);
-        for (const item of await response.json()) if (item.type === 'file') files.push({path:item.path, size:item.size});
+        for (const item of await response.json()) if (item.type === 'file') files.push({path:item.path, size:item.size, sha256:item.lfs?.oid});
         url = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
       }
       listings.set(key, files);
@@ -250,7 +337,12 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
   for (const row of plan.install) {
     const files = (await listing(row.repo, row.revision)).filter(file => row.files.some(pattern => globMatches(pattern, file.path)));
     for (const pattern of row.files) assert(files.some(file => globMatches(pattern, file.path)), `${row.repo}: nothing matches ${pattern}`);
-    install.push({...row, resolved:files.map(file => file.path), resolvedBytes:files.reduce((sum, file) => sum + (file.size ?? 0), 0)});
+    if (row.expectedSha256) {
+      assert.equal(files.length, 1, 'a pinned digest identifies one artifact');
+      assert.equal(files[0].sha256, row.expectedSha256, 'publisher audio encoder digest differs from the compiled manifest');
+      assert.equal(files[0].size, row.expectedSizeBytes, 'publisher audio encoder size differs from the compiled manifest');
+    }
+    install.push({...row, resolved:files.map(file => file.path), resolvedFiles:files, resolvedBytes:files.reduce((sum, file) => sum + (file.size ?? 0), 0)});
   }
   const tierRepo = plan.install.find(row => !row.coRequisite);
   const repository = await listing(tierRepo.repo, tierRepo.revision);
@@ -263,39 +355,62 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
   return {install, excluded};
 }
 // The runner labels and command the workflow uses for a selected dispatch (mirrors its runs-on).
-export function tieredDescriberDispatch(selectedCase, backend, {buildOnly = false, macRunner = 'cv-validation'} = {}) {
-  assert(TIERED_DESCRIBER_CASES.includes(selectedCase) && ['mlx','cuda'].includes(backend));
+export function pinnedModelDispatch(selectedCase, backend, {buildOnly = false, macRunner = 'cv-validation'} = {}) {
+  assert((usesTieredDescriberInstall(selectedCase) || selectedCase === LTX_CATALOG_CASE) && ['mlx','cuda'].includes(backend));
+  if (selectedCase === VIDEO_MOTION_CASE) assert.equal(backend, 'cuda', 'CUDA case needs Windows');
   assert(QWEN4_MAC_RUNNERS.includes(macRunner));
   const node = `node scripts/load-progress-acceptance.mjs${buildOnly ? ' --build-only' : ''}`;
   const command = backend === 'mlx' || buildOnly ? node
     : `python -I scripts/ci/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes ${QWEN4_CUDA_BUDGET_MINUTES} --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- ${node}`;
   return {runsOn:QWEN4_RUNNERS[backend], command};
 }
-export const qwen4Dispatch = tieredDescriberDispatch;
+export const tieredDescriberDispatch = pinnedModelDispatch;
+export const qwen4Dispatch = pinnedModelDispatch;
 export const QWEN4_CUDA_BUDGET_MINUTES = 400;
 
 export function needsPublicProvision(caseName, cache, {buildOnly, checkOnly}) {
   return !buildOnly && !checkOnly && ['sensenova_q4','sensenova_q8'].includes(caseName) && cache.missing.some(row => row.repo !== senseNovaRepo);
 }
 
-async function provisionQuant(cache, evidence, env) {
-  const plan = path.join(evidence, 'provision-plan.json');
-  // The official companion is gated and must already be installed. This public-only preparer
-  // continues to provision just the selected quantized target through its existing downloader.
-  const files = cache.files.filter(row => row.repo !== senseNovaRepo);
-  const {repo, revision} = files[0];
-  assert(files.every(row => row.repo === repo && row.revision === revision));
-  await writeFile(plan, JSON.stringify({repo, revision, files:files.map(row => row.file)}));
+export function ltxProvisionPlans(cache) {
+  const groups = new Map();
+  for (const row of cache.missing) {
+    assert(/^SceneWorks\/ltx-2\.5-(mlx|candle)$/.test(row.repo) && /^[a-f0-9]{40}$/.test(row.revision),
+      'LTX provisioning accepts only pinned published SceneWorks model snapshots');
+    const key = `${row.repo}@${row.revision}`;
+    if (!groups.has(key)) groups.set(key, {repo:row.repo, revision:row.revision, files:[]});
+    groups.get(key).files.push(row.file);
+  }
+  return [...groups.values()];
+}
+
+async function provisionPublicSnapshots(plans, evidence, env) {
   assert(env.RUNNER_TEMP && path.isAbsolute(env.RUNNER_TEMP), 'job-local runner temp required for provisioning');
-  const venv = await mkdtemp(path.join(env.RUNNER_TEMP, 'sensenova-provision-'));
+  const venv = await mkdtemp(path.join(env.RUNNER_TEMP, 'public-model-provision-'));
   const windows = process.platform === 'win32';
   const python = path.join(venv, windows ? 'Scripts/python.exe' : 'bin/python');
   const opts = {cwd:root, env:{...env, HF_HUB_OFFLINE:'0', HF_HUB_DISABLE_IMPLICIT_TOKEN:'1',
     HF_HUB_DISABLE_TELEMETRY:'1', HF_HUB_DISABLE_PROGRESS_BARS:'1'}, windowsHide:true};
-  await execFile(windows ? 'python' : 'python3', ['-m','venv',venv], opts);
+  const homebrewPython = '/opt/homebrew/bin/python3';
+  const systemPython = windows ? 'python' :
+    ((await stat(homebrewPython).catch(() => null))?.isFile() ? homebrewPython : 'python3');
+  await execFile(systemPython, ['-m','venv',venv], opts);
   await execFile(python, ['-m','pip','install','--disable-pip-version-check','--no-input','-r','.github/requirements-hf.txt'], opts);
-  await execFile(python, ['-I','-B','scripts/ci/sensenova_product_provision.py',plan,
-    path.join(evidence,'provision-receipt.json')], opts);
+  for (const [index, selection] of plans.entries()) {
+    const suffix = plans.length > 1 ? `-${index + 1}` : '';
+    const plan = path.join(evidence, `provision-plan${suffix}.json`);
+    await writeFile(plan, JSON.stringify(selection));
+    await execFile(python, ['-I','-B','scripts/ci/sensenova_product_provision.py',plan,
+      path.join(evidence,`provision-receipt${suffix}.json`)], opts);
+  }
+}
+
+async function provisionQuant(cache, evidence, env) {
+  // The gated official companion must already be installed.
+  const files = cache.files.filter(row => row.repo !== senseNovaRepo);
+  const {repo, revision} = files[0];
+  assert(files.every(row => row.repo === repo && row.revision === revision));
+  await provisionPublicSnapshots([{repo, revision, files:files.map(row => row.file)}], evidence, env);
 }
 
 export function childEnvironment(env, state, evidence, platform = process.platform) {
@@ -380,9 +495,26 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       receipt.device = {gpuId:'1',cudaVisibleDevices:'1',nvidiaVisibleDevices:'1',cudaDeviceOrder:'PCI_BUS_ID'};
     }
     await persist();
-    const tieredDescriber = TIERED_DESCRIBER_CASES.includes(env.LOAD_PROGRESS_CASE);
-    if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !tieredDescriber) { receipt.status='checked-no-model-execution'; return receipt; }
-    if (tieredDescriber) {
+    const tieredDescriber = usesTieredDescriberInstall(env.LOAD_PROGRESS_CASE);
+    const ltx = env.LOAD_PROGRESS_CASE === LTX_CATALOG_CASE;
+    if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !tieredDescriber && !ltx) { receipt.status='checked-no-model-execution'; return receipt; }
+    if (ltx) {
+      receipt.assetPlan = await ltxCatalogAssetPlan();
+      if (!buildOnly) {
+        const hub = await authorizedLtxHub(env.HF_HUB_CACHE, output);
+        childEnv.HF_HUB_CACHE = hub;
+        const pinned = await resolveInstallFiles(receipt.assetPlan);
+        receipt.cache = await ltxCatalogCache(hub, pinned);
+        const plans = ltxProvisionPlans(receipt.cache);
+        await persist();
+        if (!checkOnly && plans.length) {
+          await provisionPublicSnapshots(plans, evidence, childEnv);
+          receipt.cache = await ltxCatalogCache(hub, pinned);
+          await persist();
+        }
+        assert.equal(receipt.cache.missing.length, 0, 'the pinned LTX training assets must be present; see controller.json');
+      }
+    } else if (tieredDescriber) {
       // The run installs the tier itself into an empty hub under the output (disk checked after the build).
       receipt.installPlan = await tieredDescriberInstallPlan(env.LOAD_PROGRESS_CASE);
       await persist();
@@ -462,8 +594,22 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
     await execute(executable,[filter,'--ignored','--exact','--nocapture','--test-threads=1'],'native');
     const result = JSON.parse(await readFile(path.join(evidence,'case','receipt.json'),'utf8'));
     assert.equal(result.case,env.LOAD_PROGRESS_CASE); assert.equal(result.status,'passed');
+    if (ltx) {
+      const selection = JSON.parse(await readFile(path.join(evidence, 'case', 'catalog-selection.json'), 'utf8'));
+      validateLtxCatalogReceipt(result, receipt, selection);
+    }
     // The test-only setup stop point (LOAD_PROGRESS_QWEN4_SETUP_ONLY) never counts as acceptance.
     assert.notEqual(result.setupOnly, true, 'a setup-only run is not an acceptance run');
+    if (result.case === VIDEO_MOTION_CASE) {
+      assert.equal(result.sourceSha, receipt.sourceSha);
+      assert.equal(result.inferenceSha, receipt.inferenceSha);
+      assert.equal(result.catalogId, receipt.installPlan.model);
+      assert.equal(result.variant, receipt.installPlan.tier);
+      assert.equal(result.motionCaption?.backend, 'cuda');
+      assert.equal(result.motionCaption?.manualPreserved, true);
+      assert.equal(result.motionCaption?.visibleMotionDescribed, true);
+      assert.equal(result.motionCaption?.sourceUnchanged, true);
+    }
     if (senseNovaCases.includes(result.case) || TIERED_DESCRIBER_CASES.includes(result.case)) {
       assert.equal(result.sourceSha, receipt.sourceSha);
       assert.equal(result.inferenceSha, receipt.inferenceSha);
@@ -498,7 +644,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
   } catch(error) { receipt.status='failed'; receipt.error=error.message; throw error; }
   finally {
     // The native test removes its hub itself; this covers a test that failed or died before that.
-    if (TIERED_DESCRIBER_CASES.includes(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
+    if (usesTieredDescriberInstall(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
     receipt.finishedAt=new Date().toISOString(); await persist();
   }
 }
@@ -518,14 +664,17 @@ export async function removeQwen4Hubs(output) {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   if (process.argv.includes('--help')) {
-    process.stdout.write('Set LOAD_PROGRESS_CASE=image_mlx|image_cuda|audio|training|cuda_all|ort_cpu|sensenova_q4|sensenova_q8|sensenova_bf16|sensenova_bf16_product|qwen4_q4|qwen4_q8|qwen4_bf16|gemma4_31b_q4|gemma4_31b_q8|gemma4_31b_bf16|gemma4_26b_a4b_q4|gemma4_26b_a4b_q8|gemma4_26b_a4b_bf16, LOAD_PROGRESS_SOURCE_SHA, LOAD_PROGRESS_INFERENCE_SHA, LOAD_PROGRESS_OUTPUT. SenseNova MLX uses the secondary rw-llm Actions runner unless an explicit dev Mac go selects the primary; other MLX cases require LOAD_PROGRESS_MAC_GO=true; Windows GPU cases use physical GPU1. ort_cpu uses CPU only with empty CUDA/NVIDIA visibility and GPU_ID=cpu. --check-only validates source/device metadata; --build-only compiles ignored tests without model execution. cuda_all runs the three existing CUDA jobs sequentially with one shared build target. Qwen4 and Gemma 4 cases install their tier through the app into an empty run-owned hub (MLX on the cv-validation runner); --plan --case <qwen4_*|gemma4_*> --backend mlx|cuda [--resolve] prints the dispatch and the files the install requests without running anything. Run at the final clean pin pair.\n');
+    process.stdout.write('Set LOAD_PROGRESS_CASE=image_mlx|image_cuda|audio|training|cuda_all|ort_cpu|sensenova_q4|sensenova_q8|sensenova_bf16|sensenova_bf16_product|qwen4_q4|qwen4_q8|qwen4_bf16|gemma4_31b_q4|gemma4_31b_q8|gemma4_31b_bf16|gemma4_26b_a4b_q4|gemma4_26b_a4b_q8|gemma4_26b_a4b_bf16|qwen4_video_motion|ltx25_catalog_training, LOAD_PROGRESS_SOURCE_SHA, LOAD_PROGRESS_INFERENCE_SHA, LOAD_PROGRESS_OUTPUT. SenseNova MLX uses the secondary rw-llm Actions runner unless an explicit dev Mac go selects the primary; other MLX cases require LOAD_PROGRESS_MAC_GO=true; Windows GPU cases use physical GPU1. ort_cpu uses CPU only with empty CUDA/NVIDIA visibility and GPU_ID=cpu. --check-only validates source/device metadata; --build-only compiles ignored tests without model execution. cuda_all runs the three existing CUDA jobs sequentially with one shared build target. Qwen4 and Gemma 4 cases install their tier through the app into an empty run-owned hub (MLX on the cv-validation runner); qwen4_video_motion runs one CUDA q4 clip caption. --plan --case <qwen4_*|gemma4_*> --backend mlx|cuda [--resolve] prints the dispatch and the files the install requests without running anything. Use --plan --case ltx25_catalog_training --backend mlx|cuda --resolve to inspect the required frozen training assets. Run at the final clean pin pair.\n');
   } else if (process.argv.includes('--plan')) {
-    // Metadata-only dry run of a tiered describer (Qwen4 / Gemma 4) dispatch: labels, command and the files the install requests.
+    // Metadata-only dry run of a tiered describer (Qwen4 / Gemma 4) or LTX catalog dispatch: labels, command and the files the install requests.
     try {
       const arg = (name, fallback) => { const at = process.argv.indexOf(name); return at < 0 ? fallback : process.argv[at + 1]; };
-      const selectedCase = arg('--case'), backend = arg('--backend', 'mlx');
-      const plan = await tieredDescriberInstallPlan(selectedCase, backend === 'mlx' ? 'darwin' : 'win32');
-      const report = {case:selectedCase, backend, ...tieredDescriberDispatch(selectedCase, backend, {macRunner:arg('--mac-runner','cv-validation')}), installPlan:plan};
+      const selectedCase = arg('--case'), backend = arg('--backend', selectedCase === VIDEO_MOTION_CASE ? 'cuda' : 'mlx');
+      assert(['mlx','cuda'].includes(backend), 'native backend required');
+      const platform = backend === 'mlx' ? 'darwin' : 'win32';
+      const ltx = selectedCase === LTX_CATALOG_CASE;
+      const plan = ltx ? await ltxCatalogAssetPlan(platform) : await tieredDescriberInstallPlan(selectedCase, platform);
+      const report = {case:selectedCase, backend, ...pinnedModelDispatch(selectedCase, backend, {macRunner:arg('--mac-runner','cv-validation')}), ...(ltx ? {assetPlan:plan} : {installPlan:plan})};
       if (process.argv.includes('--resolve')) report.resolved = await resolveInstallFiles(plan);
       process.stdout.write(JSON.stringify(report, null, 2) + '\n');
     } catch(error) { process.stderr.write(`${error.message}\n`); process.exitCode=1; }

@@ -1288,8 +1288,18 @@ export function configValidation(
     if (!workflows.includes(configDraft.ltxWorkflow)) {
       issues.push(issue.error("ltxWorkflow", "Choose a supported LTX-2.5 workflow"));
     }
-    const missingPrepared = (activeDataset?.items ?? []).filter(
-      (item) => !String(item?.ltxPreparedBundlePath ?? "").trim(),
+    const clipBuild = activeDataset?.catalogMaterialization;
+    const preparesSavedClips =
+      activeDataset?.modality === "video" && clipBuild?.mode === "kept-local-videos" &&
+      clipBuild?.videoProfile?.target === "ltx25" &&
+      ["t2v_lora", "i2v_lora"].includes(configDraft.ltxWorkflow) &&
+      ![configDraft.ltxVideo, configDraft.ltxAudio].some((modality) =>
+        modality?.conditions?.some((condition) => String(condition?.tensorKey ?? "").trim()),
+      );
+    const missingPrepared = (activeDataset?.items ?? []).filter((item) =>
+      !String(item?.ltxPreparedBundlePath ?? "").trim() &&
+      !(preparesSavedClips && item?.videoSource?.hasAudio === true &&
+        clipBuild?.selectedRecordIds?.includes(item.id) && item?.contentHash),
     );
     if (missingPrepared.length) {
       issues.push(issue.error(null, `Attach an LTX prepared bundle to all ${missingPrepared.length} unprepared dataset item(s).`));

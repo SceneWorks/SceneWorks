@@ -2774,15 +2774,6 @@ pub(super) async fn observe_worker_http(
     }
 }
 
-/// Match production startup in the owned temporary config before building the API.
-pub(super) fn seed_acceptance_manifests(settings: &crate::Settings) -> Result<()> {
-    sceneworks_core::builtin_manifests::seed_builtin_manifests(
-        &settings.config_dir,
-        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
-    )
-    .map_err(|error| error.to_string())
-}
-
 async fn run(parent: &str, method: &str, source_backend: &str, cross: bool, preflight: bool) {
     let mut case = Case::admitted(parent, method, source_backend, cross, preflight)
         .unwrap_or_else(|e| panic!("MOSS manual admission refused before model construction: {e}"));

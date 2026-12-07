@@ -1007,7 +1007,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   useEffect(() => {
     const projectId = activeProject?.id;
     const datasetId = activeDataset?.id;
-    if (!projectId || !datasetId || typeof loadTrainingDatasetReadiness !== "function") {
+    if (!projectId || !datasetId || activeDataset.modality === "video" || typeof loadTrainingDatasetReadiness !== "function") {
       setReadiness(null);
       setReadinessLoading(false);
       return undefined;
@@ -1036,6 +1036,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     activeProject?.id,
     activeDataset?.id,
     activeDataset?.version,
+    activeDataset?.modality,
     readinessQuery,
     readinessRefreshTick,
     loadTrainingDatasetReadiness,

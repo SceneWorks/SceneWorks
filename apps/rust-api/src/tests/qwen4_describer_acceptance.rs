@@ -97,23 +97,6 @@ pub(super) fn setup_only() -> bool {
     std::env::var("LOAD_PROGRESS_QWEN4_SETUP_ONLY").as_deref() == Ok("1")
 }
 
-/// The run-owned empty hub the install writes into. Hold the guard for the whole run.
-pub(super) fn fresh_hub(
-    settings: &Settings,
-) -> (
-    sceneworks_core::hf_home::test_support::CacheRootGuard,
-    PathBuf,
-) {
-    let hub = settings.data_dir.join("qwen4-fresh-hub");
-    assert!(!hub.exists(), "fresh hub required");
-    std::fs::create_dir_all(&hub).expect("owned hub");
-    let guard = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
-        settings.data_dir.clone(),
-        hub.clone(),
-    );
-    (guard, hub)
-}
-
 /// One publisher ledger per (repository, revision): every file of the pinned tree.
 pub(super) type PublisherLedger = BTreeMap<(String, String), Vec<PortableArtifactFile>>;
 
@@ -537,6 +520,198 @@ async fn execute(
     Ok(done)
 }
 
+/// SW-7456: one controlled sequence, one actual catalog caption job, and one real decode.
+pub(super) async fn exercise_video_motion(
+    api: &Api,
+    state: &crate::AppState,
+    worker: &sceneworks_worker::Settings,
+    root: &Path,
+    hub: &Path,
+    receipt: &mut Value,
+) -> Result<()> {
+    use sceneworks_core::request_validation::utility_validation::{
+        MAX_VIDEO_MOTION_FRAMES, VIDEO_MOTION_DESCRIBE_PROMPT, VIDEO_MOTION_DESCRIBE_TASK,
+    };
+
+    const TIER: &str = "q4";
+    const MANUAL: &str = "This manually entered training caption must survive generation.";
+    let describer = &QWEN4_35B_A3B_DESCRIBER;
+    receipt["catalogId"] = json!(describer.model_id);
+    receipt["variant"] = json!(TIER);
+    receipt["compiledManifestSha256"] = json!(sha(&serde_json::to_vec(&model_entry(
+        describer.model_id
+    )?)
+    .map_err(|e| e.to_string())?));
+
+    let source = root.join("source-video");
+    std::fs::create_dir(&source).map_err(|e| e.to_string())?;
+    let clip = source.join("sequence.mp4");
+    encode_motion_catalog_fixture(&clip).await?;
+    let original = std::fs::read(&clip).map_err(|e| e.to_string())?;
+    let (status, catalog) = send(
+        api,
+        "POST",
+        "/api/v1/catalogs",
+        json!({
+            "name":"Motion caption acceptance",
+            "path": state.settings.data_dir.join("motion-catalog"),
+            "sourceConfig":{"kind":"local_videos", "paths":[source], "options":{}},
+        }),
+    )
+    .await?;
+    require(status == 201, format!("catalog create: {status} {catalog}"))?;
+    let catalog_id = field(&catalog, "id")?;
+    let catalog_route = format!("/api/v1/catalogs/{catalog_id}");
+    require_fixture_scan(api, state, &catalog_route, root, 1).await?;
+    let page = api
+        .json(
+            "POST",
+            &format!("{catalog_route}/curation/query"),
+            json!({"limit":10}),
+        )
+        .await?;
+    let records = page["items"]
+        .as_array()
+        .ok_or("catalog query has no records")?;
+    require(
+        records.len() == 1,
+        format!("fixture must be one shot: {page}"),
+    )?;
+    let record = &records[0];
+    require(
+        record["metadata"]["acquisition"]["availability"] == "available"
+            && record["metadata"]["localSource"]["relativePath"] == "sequence.mp4"
+            && record["metadata"]["videoShot"]["endFrame"] == 24,
+        format!("the catalog did not index the authored 24-frame clip: {record}"),
+    )?;
+    let record_id = field(record, "id")?;
+    let content_hash = field(&record["metadata"]["acquisition"], "contentHash")?;
+    let route = format!("{catalog_route}/records/{record_id}/video-caption");
+    let manual = api
+        .json(
+            "PUT",
+            &route,
+            json!({"expectedContentHash":content_hash,"text":MANUAL}),
+        )
+        .await?;
+    require(manual["manual"] == MANUAL, "manual caption was not saved")?;
+    receipt["install"] = install(api, worker, root, describer, TIER, hub, HF).await?;
+    save(root, "receipt.json", receipt)?;
+    let (status, job) = send(
+        api,
+        "POST",
+        &route,
+        json!({
+            "expectedContentHash":content_hash, "model":describer.repo, "variant":TIER,
+        }),
+    )
+    .await?;
+    require(
+        status == 201,
+        format!("motion caption enqueue: {status} {job}"),
+    )?;
+    let job_id = field(&job, "id")?;
+    let stored = state
+        .jobs_store
+        .get_job(job_id)
+        .map_err(|e| e.to_string())?;
+    let payload = &stored.payload;
+    require(
+        payload.get("task") == Some(&json!(VIDEO_MOTION_DESCRIBE_TASK))
+            && payload.get("prompt") == Some(&json!(VIDEO_MOTION_DESCRIBE_PROMPT))
+            && payload.get("catalogVideoCaption")
+                == Some(&json!({
+                    "catalogId":catalog_id, "recordId":record_id, "contentHash":content_hash,
+                })),
+        "worker job does not contain the fixed caption instruction and shot identity",
+    )?;
+    let frames = payload
+        .get("imagePaths")
+        .and_then(Value::as_array)
+        .ok_or("missing ordered samples")?;
+    require(
+        (2..=MAX_VIDEO_MOTION_FRAMES).contains(&frames.len()),
+        "wrong motion sample count",
+    )?;
+    let mut red_centers = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        let path = frame.as_str().ok_or("sample has no path")?;
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+            .map_err(|e| e.to_string())?
+            .to_rgb8();
+        let (sum, count) = image
+            .enumerate_pixels()
+            .filter(|(_, _, pixel)| pixel[0] > 140 && pixel[1] < 90 && pixel[2] < 90)
+            .fold((0_u64, 0_u64), |(sum, count), (x, _, _)| {
+                (sum + u64::from(x), count + 1)
+            });
+        require(count > 0, format!("red square absent from sample {index}"))?;
+        red_centers.push(sum / count);
+        std::fs::write(root.join(format!("motion-sample-{index}.jpg")), bytes)
+            .map_err(|e| e.to_string())?;
+    }
+    require(
+        red_centers.windows(2).all(|pair| pair[0] < pair[1]),
+        format!("frames are not chronological: {red_centers:?}"),
+    )?;
+
+    let done = execute(
+        api,
+        worker,
+        &job,
+        "completed",
+        root,
+        "video-motion",
+        describer,
+        TIER,
+    )
+    .await?;
+    let caption = field(&done["result"], "refinedPrompt")?;
+    let checkpoint = api.json("GET", &route, Value::Null).await?;
+    let persisted = api.json("GET", &route, Value::Null).await?;
+    let manual_preserved = checkpoint["manual"] == MANUAL && persisted["manual"] == MANUAL;
+    let source_unchanged = std::fs::read(&clip).map_err(|e| e.to_string())? == original;
+    // Check the controlled subject and motion, allowing natural phrasing and without claiming
+    // that this one clip establishes caption quality across video types.
+    let lower = caption.to_ascii_lowercase();
+    let words: Vec<_> = lower
+        .split(|character: char| !character.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let visible_motion = words.contains(&"red")
+        && ["square", "rectangle", "block", "box"]
+            .iter()
+            .any(|word| words.contains(word))
+        && ["mov", "shift", "slid", "travel", "glid", "travers", "cross"]
+            .iter()
+            .any(|&verb| words.iter().any(|word| word.starts_with(verb)))
+        && !words
+            .windows(3)
+            .any(|words| words == ["right", "to", "left"]);
+    receipt["motionCaption"] = json!({
+        "jobId":job_id, "backend":"cuda", "caption":caption,
+        "contentHash":content_hash, "sourceSha256":sha(&original), "sourceUnchanged":source_unchanged,
+        "redSquareSampleX":red_centers, "manualPreserved":manual_preserved,
+        "visibleMotionDescribed":visible_motion,
+    });
+    require(
+        checkpoint["generated"] == caption
+            && persisted["generated"] == caption
+            && persisted["contentHash"] == content_hash
+            && persisted["jobId"].is_null(),
+        format!("generated caption did not persist to the shot: {persisted}"),
+    )?;
+    require(
+        manual_preserved && source_unchanged,
+        "caption generation altered the manual caption or source video",
+    )?;
+    require(
+        visible_motion,
+        format!("caption did not describe the moving red square: {caption}"),
+    )
+}
+
 /// The inputs both features read: a dataset of the two fixture scenes and both as project assets.
 pub(super) struct Inputs {
     project: String,
@@ -607,23 +782,27 @@ async fn install(
     describer: &TieredDescriber,
     tier: &str,
     hub: &Path,
+    publisher: &str,
 ) -> Result<Value> {
     let entry = model_entry(describer.model_id)?;
     let job = enqueue_install(api, describer, tier, hub).await?;
+    let mut downloader = worker.clone();
+    downloader.huggingface_base_url = publisher.into();
     let mut ran = Vec::new();
     for _ in 0..4 {
-        let Some((utility, claimed)) = claim_download(api, worker, describer).await? else {
+        let Some((utility, claimed)) = claim_download(api, &downloader, describer).await? else {
             break;
         };
         let claimed_job = &claimed["job"];
         let id = field(claimed_job, "id")?.to_owned();
         let snapshot = serde_json::from_value(claimed_job.clone()).map_err(|e| e.to_string())?;
-        native::run_acceptance_utility_job(
+        native::run_acceptance_utility_job_with_attempt(
             &utility,
             snapshot,
             claimed["executionClaimCapability"]
                 .as_str()
                 .map(str::to_owned),
+            Some(crate::tests::support::extract_attempt_claim(&claimed)),
         )
         .await;
         let done = api
@@ -632,7 +811,10 @@ async fn install(
         save(root, &format!("install-job-{}.json", ran.len()), &done)?;
         require(
             done["status"] == "completed",
-            format!("download {id} did not complete: {}", done["message"]),
+            format!(
+                "download {id} did not complete: {} {}",
+                done["message"], done["error"]
+            ),
         )?;
         ran.push(json!({"id":id,"repo":done["payload"]["repo"],"variant":done["payload"]["variant"],"files":done["payload"]["files"]}));
     }
@@ -696,9 +878,7 @@ async fn claim_download(
     worker: &sceneworks_worker::Settings,
     describer: &TieredDescriber,
 ) -> Result<Option<(sceneworks_worker::Settings, Value)>> {
-    let mut downloader = worker.clone();
-    downloader.huggingface_base_url = HF.into();
-    let (utility, _) = native::register_acceptance_cpu_utility_worker(&downloader)
+    let (utility, _) = native::register_acceptance_cpu_utility_worker(worker)
         .await
         .map_err(|e| e.to_string())?;
     // The registered utility worker is keyed, so its claim presents the key the worker sends.
@@ -1158,7 +1338,7 @@ pub(super) async fn exercise(
         .await;
     }
     // Install first: nothing else is queued, so the utility worker claims only the downloads.
-    receipt["install"] = install(api, worker, root, describer, tier, hub).await?;
+    receipt["install"] = install(api, worker, root, describer, tier, hub, HF).await?;
     save(root, "receipt.json", receipt)?;
     let inputs = inputs(api, root, project, describer).await?;
     receipt["notInstalledRefusal"] = refuse_missing_tier(api, &inputs, describer, tier).await?;
@@ -1301,6 +1481,140 @@ fn the_hub_inventory_reads_snapshot_files_of_each_repository() {
     );
 }
 
+#[tokio::test]
+async fn the_q4_install_keeps_each_attempt_through_worker_completion() {
+    use axum::{routing::get, Json, Router};
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut settings = test_settings(&temp);
+    settings.host_os = os().into();
+    seed_acceptance_manifests(&settings).unwrap();
+    let (_guard, hub) = fresh_qwen4_hub(&settings);
+
+    // Serve only invented bytes for the shipped q4 and draft selectors. Never load a model.
+    let mut publisher = Router::new();
+    let mut publisher_ledger = PublisherLedger::new();
+    let model = model_entry(QWEN4_35B_A3B_DESCRIBER.model_id).unwrap();
+    for row in platform_rows(&model)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row["variant"] == "q4" || row["coRequisite"] == true)
+    {
+        let repo = field(&row, "repo").unwrap();
+        let revision = field(&row, "revision").unwrap();
+        let mut files = Vec::new();
+        let mut tree = Vec::new();
+        for selector in patterns(&row).unwrap() {
+            let path = selector.replace('*', "fixture");
+            let bytes = if path.ends_with(".safetensors.index.json") {
+                br#"{"weight_map":{"w":"model-fixture.safetensors"}}"#.to_vec()
+            } else if path.ends_with(".safetensors") {
+                test_safetensors_bytes_with_keys(std::slice::from_ref(&path))
+            } else {
+                serde_json::to_vec(&json!({"fixture": path})).unwrap()
+            };
+            let digest = sha(&bytes);
+            tree.push(
+                json!({"type":"file", "path":path, "size":bytes.len(), "lfs":{"oid":digest}}),
+            );
+            files.push(PortableArtifactFile {
+                relative_path: path.clone().into(),
+                size_bytes: bytes.len() as u64,
+                sha256: format!("sha256:{digest}"),
+            });
+            let commit = revision.to_owned();
+            publisher = publisher.route(
+                &format!("/{repo}/resolve/{revision}/{path}"),
+                get(move || async move { ([("etag", digest), ("x-repo-commit", commit)], bytes) }),
+            );
+        }
+        publisher_ledger.insert((repo.into(), revision.into()), files);
+        publisher = publisher.route(
+            &format!("/api/models/{repo}/tree/{revision}"),
+            get(move || async move { Json(tree) }),
+        );
+    }
+    let publisher_socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let publisher_url = format!("http://{}", publisher_socket.local_addr().unwrap());
+    let (publisher_stop, publisher_stopped) = tokio::sync::oneshot::channel();
+    let publisher_server = tokio::spawn(serve_acceptance_app(
+        publisher_socket,
+        publisher,
+        publisher_stopped,
+    ));
+
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    *state
+        .test_hooks
+        .model_size_estimate_disabled_override
+        .lock() = Some(true);
+    configure_metadata(&state, publisher_ledger);
+    let ledger = HttpLedger::default();
+    let tap = ledger.clone();
+    let app = app.layer(axum::middleware::from_fn(move |request, next| {
+        record_http(tap.clone(), request, next)
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_acceptance_app(listener, app, stopped));
+    let worker = super::super::moss_training_acceptance::worker_settings(
+        url.clone(),
+        &settings,
+        "cpu".into(),
+    );
+    let api = Api {
+        client: reqwest::Client::builder().no_proxy().build().unwrap(),
+        url,
+    };
+    let outcome = install(
+        &api,
+        &worker,
+        temp.path(),
+        &QWEN4_35B_A3B_DESCRIBER,
+        "q4",
+        &hub,
+        &publisher_url,
+    )
+    .await;
+    stop.send(()).unwrap();
+    publisher_stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    publisher_server.await.unwrap().unwrap();
+
+    let install = outcome.unwrap();
+    let jobs = install["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{install}");
+    let events = ledger.rows.lock().unwrap();
+    for job in jobs {
+        let id = field(job, "id").unwrap();
+        let claim = events
+            .iter()
+            .find(|event| {
+                event["route"] == "/api/v1/jobs/claim" && event["response"]["job"]["id"] == id
+            })
+            .unwrap();
+        let attempt = field(&claim["response"], "attemptId").unwrap();
+        let path = format!("/api/v1/jobs/{id}/progress");
+        let progress: Vec<_> = events
+            .iter()
+            .filter(|event| event["route"] == path)
+            .collect();
+        assert!(progress
+            .iter()
+            .any(|event| event["request"]["status"] == "downloading"));
+        assert!(progress
+            .iter()
+            .any(|event| event["request"]["status"] == "completed"));
+        assert!(
+            progress.iter().all(|event| {
+                event["httpStatus"] == 200 && event["request"]["attemptId"] == attempt
+            }),
+            "{progress:?}"
+        );
+    }
+}
+
 /// The enqueue-time checks of (c) and (d) against the real routes on an empty hub with one staged
 /// tier. No worker, no model and no network: admission reads the offline test ledger.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1313,8 +1627,8 @@ async fn refusals_and_the_default_describer_without_a_model() {
         let temp = tempfile::tempdir().unwrap();
         let mut settings = test_settings(&temp);
         settings.host_os = os().into();
-        super::super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-        let (_guard, hub) = fresh_hub(&settings);
+        seed_acceptance_manifests(&settings).unwrap();
+        let (_guard, hub) = fresh_qwen4_hub(&settings);
         // Stage q4 exactly where its download leaves it: one file per selector.
         let row = tier_row(&model_entry(describer.model_id).unwrap(), "q4").unwrap();
         let cache =

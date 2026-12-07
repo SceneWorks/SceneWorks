@@ -62,11 +62,11 @@ function datasetOwnedAsset(dataset, projectId, catalogIds, source, id) {
     assetId: source.assetId ?? null,
     datasetOwned: true,
     projectId,
-    type: "image",
+    type: dataset.modality === "video" ? "video" : "image",
     displayName: source.displayName ?? imageAssetName(source),
     file: {
       path,
-      mimeType: `image/${String(path).split(".").pop() || "png"}`,
+      mimeType: dataset.modality === "video" ? "video/mp4" : `image/${String(path).split(".").pop() || "png"}`,
       width: source.width ?? null,
       height: source.height ?? null,
     },
@@ -196,7 +196,7 @@ export function datasetPayload({
   );
   return {
     name: name.trim(),
-    modality: "image",
+    modality: activeDataset?.modality ?? "image",
     // sc-2022: associate the dataset with a character when one is set (created
     // from a character's images, or images imported from the Character tab).
     ...(associatedCharacterId ? { characterId: associatedCharacterId } : {}),

@@ -1,5 +1,6 @@
 import React from "react";
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
+import { projectFileUrl } from "../../api/media.js";
 import { imageAssetName } from "../../training/datasetHelpers.js";
 import { SUBJECT_MASK_ACCEPT } from "../../training/subjectMasks.js";
 import { EditReferenceRail } from "./EditReferenceRail.jsx";
@@ -47,7 +48,10 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
       className={["training-caption-card", disabled ? "disabled" : ""].filter(Boolean).join(" ")}
       data-caption-id={asset.id}
     >
-      <button className="training-caption-card-thumb" onClick={() => handlers.preview(asset)} type="button">
+      {asset.type === "video" ? (
+        <video aria-label={name} className="training-caption-card-thumb" controls preload="none"
+          src={projectFileUrl(asset.projectId, asset.file?.path)} />
+      ) : <button className="training-caption-card-thumb" onClick={() => handlers.preview(asset)} type="button">
         <AssetThumbnail asset={asset} />
         {maskSrc ? (
           <img
@@ -60,7 +64,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
         {/* Only flash pending on the first load — during an ack-triggered refetch the
             prior report's badges hold steady rather than blinking to "·". */}
         <ReadinessBadge entry={readinessEntry} loading={readinessPending} />
-      </button>
+      </button>}
       <div className="training-caption-card-body">
         <div className="training-caption-card-meta">
           <strong title={name}>{name}</strong>
@@ -110,7 +114,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
           placeholder={
             showEditPairs
               ? "Edit instruction"
-              : "Describe this image…"
+              : asset.type === "video" ? "Describe this clip…" : "Describe this image…"
           }
           rows={3}
           value={draft.text ?? ""}
@@ -179,7 +183,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
           >
             Remove
           </button>
-          <button
+          {asset.type !== "video" ? <button
             aria-label={`Re-caption ${name}`}
             className="secondary-action strong"
             disabled={captioning}
@@ -187,7 +191,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
             type="button"
           >
             Re-Caption
-          </button>
+          </button> : null}
         </div>
         {maskError ? (
           <p className="inline-warning" role="alert">

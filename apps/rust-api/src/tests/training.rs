@@ -2077,6 +2077,21 @@ async fn ltx_prepared_upload_saves_reopens_and_rejects_wrong_schema() {
             updated["items"][0]["ltxPreparedBundlePath"],
             "{workflow} forwards the prepared item extra"
         );
+        if workflow == "t2v_lora" {
+            let job_id = job["id"].as_str().unwrap();
+            let (status, duplicate) = request(
+                app.clone(),
+                "POST",
+                &format!("/api/v1/jobs/{job_id}/duplicate"),
+                json!({"payloadChanges": {}}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+            assert_eq!(
+                duplicate["payload"]["plan"]["dataset"]["items"][0]["ltxPreparedBundlePath"],
+                updated["items"][0]["ltxPreparedBundlePath"]
+            );
+        }
     }
 
     let (status, error) = request_multipart_upload(
@@ -8895,4 +8910,186 @@ async fn minimax_h3_image_edit_dataset_trains_up_to_sixteen_ordered_references()
             "{dataset}"
         );
     }
+}
+
+#[tokio::test]
+async fn saved_ltx_clip_dry_run_freezes_catalog_inputs_without_an_encoder_install() {
+    use sceneworks_core::{
+        project_store::ProjectStore,
+        training_store::{
+            ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput, TrainingDatasetItemInput,
+        },
+    };
+
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (_, project) = create_project_with_request(app.clone(), &"Catalog training", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let catalog = temporary.path().join("catalog");
+    std::fs::create_dir(&catalog).unwrap();
+    let clip = catalog.join("source.mp4");
+    // Materializer input for this metadata-only test; the dedicated native proof checks real MP4.
+    let bytes = b"\x00\x00\x00\x0cftypmp42";
+    std::fs::write(&clip, bytes).unwrap();
+    let profile =
+        json!({"target":"ltx25", "geometry":{"width":512,"height":512,"frames":9,"fps":24}});
+    let digest = sceneworks_core::hashing::sha256_bytes(bytes);
+    let item: TrainingDatasetItemInput = serde_json::from_value(json!({
+        "id":"clip", "caption":{"text":"a turning prism", "triggerWords":["prismtoken"]}
+    }))
+    .unwrap();
+    let create: TrainingDatasetCreateInput = serde_json::from_value(json!({
+        "name":"Verified clips", "modality":"video", "items":[{"id":"clip"}]
+    }))
+    .unwrap();
+    let store = ProjectStore::new(settings.data_dir.clone(), "test");
+    let (dataset, _) = store
+        .create_training_dataset_from_protected_source(
+            project_id,
+            create,
+            vec![ExternalTrainingDatasetItemInput {
+                item,
+                source_path: clip.clone(),
+                expected_content_hash: digest.clone(),
+                expected_width: 512,
+                expected_height: 512,
+                extra: serde_json::from_value(json!({"videoSource": {
+                    "catalogId":"catalog", "recordId":"clip", "profile": profile,
+                    "hasAudio":true, "selectedRange":{"frameCount":25}
+                }}))
+                .unwrap(),
+            }],
+            serde_json::from_value(json!({"catalogMaterialization": {
+                "contractVersion":1,"mode":"kept-local-videos","catalog":{"id":"catalog"},
+                "selectedRecordIds":["clip"],"videoProfile":profile
+            }}))
+            .unwrap(),
+            "ltx-dry-run",
+            &catalog,
+        )
+        .unwrap();
+    std::fs::remove_file(clip).unwrap();
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["id"] == "ltx_2_5_video_lora")
+        .unwrap();
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({"targetId":target["id"],"datasetId":dataset.id,"datasetVersion":dataset.version,
+            "config":target["defaults"],"outputName":"Dry run from saved clips","dryRun":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let job_id = job["id"].as_str().unwrap();
+    let payload = private_training_payload(&settings.data_dir, job_id);
+    let receipt = &payload["ltxClipPreparation"]["items"][0];
+    assert_eq!(receipt["mediaSha256"], digest);
+    assert_eq!(receipt["geometry"]["frames"], 9);
+    let item = &payload["plan"]["dataset"]["items"][0];
+    assert!(item["caption"].as_str().unwrap().contains("prismtoken"));
+    assert!(item["ltxPreparedBundlePath"].is_null());
+    assert!(
+        !sceneworks_core::training::ltx_clip::requests_audio_encoder(payload.as_object().unwrap())
+    );
+
+    let (_, root, _) = state
+        .project_store
+        .training_dataset_for_plan(project_id, &dataset.id)
+        .unwrap();
+    let media = root.join(&dataset.items[0].path);
+    let dataset_path = format!(
+        "/api/v1/projects/{project_id}/training/datasets/{}",
+        dataset.id
+    );
+    let (status, blocked) = request(app.clone(), "PATCH", &dataset_path, json!({"items":[]})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert!(media.is_file());
+
+    let cancel = |id: String| {
+        let app = app.clone();
+        async move { request(app, "POST", &format!("/api/v1/jobs/{id}/cancel"), json!({})).await }
+    };
+    let (status, canceled) = cancel(job_id.to_owned()).await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    for action in ["retry", "duplicate"] {
+        let body = if action == "retry" {
+            json!({"resume": false})
+        } else {
+            json!({"payloadChanges": {}})
+        };
+        let (status, replay) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{action}: {replay}");
+        let replay_id = replay["id"].as_str().unwrap();
+        if action == "retry" {
+            let retried = private_training_payload(&settings.data_dir, replay_id);
+            assert_eq!(retried["plan"]["config"]["advanced"]["resume"], false);
+            assert_eq!(retried["ltxClipPreparation"], payload["ltxClipPreparation"]);
+            assert_eq!(retried["plan"]["dataset"], payload["plan"]["dataset"]);
+        }
+        let (status, canceled) = cancel(replay_id.to_owned()).await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+    }
+
+    let hook = std::sync::Arc::new(crate::test_hooks::BlockingIoTestHook::default());
+    *state
+        .test_hooks
+        .catalog_video_before_dataset_update_once
+        .lock() = Some(hook.clone());
+    let canceled_patch = tokio::spawn({
+        let app = app.clone();
+        let dataset_path = dataset_path.clone();
+        async move { request(app, "PATCH", &dataset_path, json!({"items":[]})).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), hook.wait_until_reached())
+        .await
+        .expect("PATCH reached its blocking dataset mutation");
+    canceled_patch.abort();
+    assert!(canceled_patch.await.unwrap_err().is_cancelled());
+    let workspace = std::path::PathBuf::from(project["path"].as_str().unwrap());
+    let lock =
+        crate::manifest::manifest_write_lock(&state, &workspace.join("training/.scope-transfer"));
+    let mutation_kept_lock = lock.try_lock().is_err();
+    hook.release();
+    tokio::time::timeout(Duration::from_secs(10), hook.wait_until_finished())
+        .await
+        .expect("detached PATCH finished its dataset mutation");
+    assert!(
+        mutation_kept_lock,
+        "the blocking mutation must still exclude new submissions"
+    );
+
+    let (status, removed) = request(app.clone(), "GET", &dataset_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert!(removed["items"].as_array().unwrap().is_empty());
+    assert!(!media.exists());
+    for action in ["retry", "duplicate"] {
+        let (status, refused) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            json!({"payloadChanges": {}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{action}: {refused}");
+        assert_eq!(refused["code"], "catalog_video_clip_unavailable");
+        assert_eq!(refused["context"]["datasetId"], dataset.id);
+        assert_eq!(refused["context"]["itemId"], "clip");
+    }
+    let (status, jobs) = request(app, "GET", "/api/v1/jobs", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    assert_eq!(jobs.as_array().unwrap().len(), 3);
 }

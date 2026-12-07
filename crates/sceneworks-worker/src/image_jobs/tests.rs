@@ -23651,65 +23651,109 @@ fn sc_8253_8278_identity_angle_ab() {
 /// The second assertion closes the one-level-up blind spot from sc-16095: declaration alone is not
 /// enough if the generated model omits the Candle backend entirely, because then the per-backend loop
 /// still emits no Candle control cells.
+#[cfg(native_lane)]
+fn assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence() {
+    // SW-7069: verify every wired Candle pose/control family resolves through its typed builtin
+    // `ModelSpec` Candle route into `config/engine-capabilities/sga/candle-cuda.json` and has
+    // measured registry evidence (`config/manifests/registry/evidence.json`) rather than relying
+    // on heuristic string prefix matching or the retired matrix file.
+    let candle_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/candle-cuda.json"
+    ))
+    .expect("candle-cuda.json must be valid JSON");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json must be valid JSON");
+    let wired: std::collections::BTreeSet<String> =
+        wired_pose_families("candle").into_iter().collect();
+    assert!(
+        !wired.is_empty(),
+        "expected at least one wired Candle pose family"
+    );
+
+    let routes = candle_caps["routes"]
+        .as_object()
+        .expect("candle-cuda.json routes must be an object");
+    let feature_routes = candle_caps["feature_routes"]
+        .as_object()
+        .expect("candle-cuda.json feature_routes must be an object");
+    let evidence_map = evidence
+        .as_object()
+        .expect("evidence.json root must be an object");
+
+    let mut missing_specs = Vec::new();
+    let mut missing_evidence = Vec::new();
+    let mut missing_caps = Vec::new();
+    for model_id in &wired {
+        let has_candle_evidence = evidence_map
+            .get(model_id)
+            .and_then(|entry| entry.get("candle"))
+            .is_some();
+        if !has_candle_evidence {
+            missing_evidence.push(model_id.clone());
+        }
+
+        let Some(spec) = sceneworks_core::registry::builtin_model_spec(model_id) else {
+            missing_specs.push(model_id.clone());
+            continue;
+        };
+        let Some(candle_route) = spec.routes.get("candle") else {
+            missing_caps.push(format!("{model_id} (no candle route in builtin ModelSpec)"));
+            continue;
+        };
+
+        let base_route_id = candle_route.id.as_str();
+        if !routes.contains_key(base_route_id) {
+            missing_caps.push(format!("{model_id} -> {base_route_id}"));
+        }
+
+        let control_route_id = format!("{base_route_id}_control");
+        if !routes.contains_key(&control_route_id)
+            && !feature_routes.contains_key(&control_route_id)
+        {
+            missing_caps.push(format!("{model_id} -> {control_route_id}"));
+        }
+
+        for feature in candle_route.features.values() {
+            if let Some(conditioned) = feature
+                .get("conditioned_routes")
+                .and_then(serde_json::Value::as_object)
+            {
+                for conditioned_route_id in conditioned.keys() {
+                    if !routes.contains_key(conditioned_route_id)
+                        && !feature_routes.contains_key(conditioned_route_id)
+                    {
+                        missing_caps.push(format!("{model_id} -> {conditioned_route_id}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing_specs.is_empty(),
+        "wired Candle pose families missing builtin ModelSpec: {missing_specs:?}"
+    );
+    assert!(
+        missing_evidence.is_empty(),
+        "wired Candle pose families missing a `candle` block in config/manifests/registry/evidence.json: {missing_evidence:?}"
+    );
+    assert!(
+        missing_caps.is_empty(),
+        "wired Candle pose families missing typed routes in config/engine-capabilities/sga/candle-cuda.json: {missing_caps:?}"
+    );
+}
+
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() {
-    // Architecture tripwire retained: this checks the checked-in generator and generated matrix
-    // remain synchronized, an artifact-provenance invariant rather than a runtime route behavior.
-    let generator = include_str!("../../../../scripts/generate-memory-matrix.mjs");
-    let declared_block = generator
-        .split_once("export const CONTROL_LANE_MODELS = [")
-        .expect(
-            "generate-memory-matrix.mjs must declare CONTROL_LANE_MODELS (sc-16069) — if it was \
-             renamed, update this guard rather than deleting it",
-        )
-        .1
-        .split_once("];")
-        .expect("CONTROL_LANE_MODELS must be a closed array literal")
-        .0;
-    let declared: std::collections::BTreeSet<String> = declared_block
-        .split('"')
-        // A `"a", "b"` list alternates between separators and values, so the values are the odd indices.
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect();
-    let wired: std::collections::BTreeSet<String> =
-        wired_pose_families("candle").into_iter().collect();
-    assert_eq!(
-        declared, wired,
-        "the candle control lanes the worker wires and the model ids the memory matrix declares a control \
-         lane for must be the same set. Undeclared to the matrix: {:?}; declared but not wired: {:?}. A \
-         shipping control lane missing from CONTROL_LANE_MODELS generates NO cells, so it reads as a \
-         feature that does not exist rather than one that is unmeasured (sc-16069).",
-        wired.difference(&declared).collect::<Vec<_>>(),
-        declared.difference(&wired).collect::<Vec<_>>(),
-    );
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
+}
 
-    let matrix: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/generated/memory-matrix.json"
-    ))
-    .expect("generated memory matrix must be valid JSON");
-    let candle_backends: std::collections::BTreeSet<String> = matrix["models"]
-        .as_array()
-        .expect("memory matrix models must be an array")
-        .iter()
-        .filter(|model| {
-            model["backends"]
-                .as_array()
-                .is_some_and(|backends| backends.iter().any(|backend| backend == "candle"))
-        })
-        .filter_map(|model| model["id"].as_str().map(str::to_owned))
-        .collect();
-    let omitted: Vec<_> = wired.difference(&candle_backends).cloned().collect();
-    assert!(
-        omitted.is_empty(),
-        "wired Candle pose families omitted from the generated matrix's Candle backends: {omitted:?}. \
-         A shipping lane whose manifest entry has no `candle` block produces no Candle cells at all, \
-         including no control cells, so absent evidence is again misreported as an absent feature \
-         (sc-16095). Add measured Candle manifest evidence and a backend-scoped owner; never fabricate \
-         an empty backend block."
-    );
+#[cfg(native_lane)]
+#[test]
+fn wired_candle_control_lanes_resolve_typed_routes_in_candle_capabilities() {
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
 }
 
 /// Every `CandleImageRoute` arm of `resolve_candle_image_route` that overlays a SECOND network on the
@@ -24822,7 +24866,7 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
         })
         .await
         .unwrap();
-        // Completed Image clears the parked preview and posts the full (non-slim) result.
+        // Completed Image replaces the parked denoise frame with its finished thumbnail.
         tx.send(StreamEvent::Image {
             index: 0,
             seed: Some(42),
@@ -24889,15 +24933,21 @@ async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
     assert_eq!(step3_preview.current, 3);
     assert_eq!(step3_preview.total, 4);
 
-    // Image 0: FULL result post (slim_step == false) with cleared preview slot.
+    // Image 0: non-step update with the finished thumbnail, never the stale denoise frame.
     assert!(
         !sink.updates[3].slim_step,
         "the Image arm must post the FULL result (slim_step == false)"
     );
-    assert!(
-        sink.updates[3].preview.is_none(),
-        "the completed Image update must not carry a stale interim preview"
-    );
+    let finished_preview = sink.updates[3]
+        .preview
+        .as_ref()
+        .expect("the completed Image update carries its finished thumbnail");
+    assert_eq!(finished_preview.item_index, 0);
+    assert_eq!((finished_preview.current, finished_preview.total), (1, 1));
+    assert!(finished_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+    assert_ne!(finished_preview.data_url, step3_preview.data_url);
     assert_eq!(sink.asset_writes.len(), 1);
 }
 

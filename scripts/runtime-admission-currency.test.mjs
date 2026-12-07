@@ -53,7 +53,6 @@ export const RUNTIME_ADMISSION_MODULES = Object.freeze([
  */
 export const TOOLING_CURRENCY_OWNERS = Object.freeze({
   "scripts/measure-memory-catalog.mjs": ["exceeded_current", "--skip-current"],
-  "scripts/generate-memory-matrix.mjs": ["staleAnchors"],
   "scripts/stale-lane-report.mjs": ["stale"],
   "scripts/anchor-loader-closure.mjs": ["--stamp-anchors"],
   "scripts/memory-calibration-harness.mjs": ["closureDigest"],
@@ -290,17 +289,11 @@ mod nested {
     "the existing test-injection seam rule remains strict");
 });
 
-test("capture currency stays owned by probe dispatch, outside the product runtime", async () => {
-  const entry = "crates/sceneworks-memory-adapter/src/bin/mlx.rs";
-  const capture = await rustFacadeSource(entry);
-  const run = await rustFacadeFunction(entry, "run");
-  const runWith = await rustFacadeFunction(entry, "run_with");
-  const predicate = await rustFacadeFunction(entry, "exceeded_bound_is_current");
-  assert.match(run.source, /packaged_anchor_loader_closures\(\)\?/);
-  assert.match(runWith.source, /exceeded_bound_capture_refusal_in/);
-  assert.match(predicate.source, /closures\.digest_for[\s\S]*== Some\(bound\.source\.loader_closure_digest\.as_str\(\)\)/);
-  assert.ok(currencyViolations(capture).length > 0, "capture is explicitly currency aware, never silently blanked");
-  assert.ok(!RUNTIME_ADMISSION_MODULES.includes(entry));
+test("capture currency stays in the capture adapter crate, outside the product runtime", async () => {
+  const runnerPath = "crates/sceneworks-memory-adapter/src/generic_runner.rs";
+  const runner = await source(runnerPath);
+  assert.match(runner, /run_registered_route/);
+  assert.ok(!RUNTIME_ADMISSION_MODULES.includes(runnerPath));
   const boundary = await source("crates/sceneworks-worker/src/architecture_structural_tests.rs");
   assert.match(boundary, /fn capture_adapters_are_not_product_runtime_dependencies\(/);
 });

@@ -71,7 +71,7 @@ pub(crate) async fn continue_training_job(
     Path(job_id): Path<String>,
     ApiJson(request): ApiJson<ContinueTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
-    let _scope_guard =
+    let scope_guard =
         crate::scope_transfers::lock_job_replay(&state, &job_id, &JsonObject::new()).await?;
     if request.additional_steps == 0 {
         return Err(ApiError::bad_request(
@@ -347,6 +347,7 @@ pub(crate) async fn continue_training_job(
             training_job_type: JobType::LoraTrain,
             source_job_id: Some(job_id),
         },
+        scope_guard,
     )
     .await;
     if result.is_err() && !is_iris {

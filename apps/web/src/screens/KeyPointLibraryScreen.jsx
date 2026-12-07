@@ -1,7 +1,7 @@
 import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { getMediaTicket, subscribeMediaTicket } from "../api.js";
-import { mediaResponseWithTicketRetry } from "../api/media.js";
+import { mediaResponseWithTicketRetry } from "../api/mediaTicketRetry.js";
 import { useAppContext, useAppStatic } from "../context/AppContext.js";
 import { useCaptureLifecycle } from "../useCaptureLifecycle.js";
 import { KpsOverlay } from "../components/KpsOverlay.jsx";

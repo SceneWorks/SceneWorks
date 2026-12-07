@@ -1728,7 +1728,10 @@ fn validate_derivation(
     let is_authoritative_qwen_mlx = record.backend == Backend::Mlx
         && record.target.model_id == "qwen_image"
         && record.evidence_scope == EvidenceScope::Authoritative
-        && record.status == RecordStatus::Complete;
+        && matches!(
+            record.status,
+            RecordStatus::Complete | RecordStatus::RuntimeComplete
+        );
     if record.source_provenance.is_some() && !is_authoritative_qwen_mlx {
         return Err(format!(
             "{} sourceProvenance is valid only for complete authoritative Qwen MLX evidence",
@@ -2291,21 +2294,40 @@ fn validate_runtime_complete(
             return Err(format!("{} scenario {name:?} must pass", record.id));
         }
     }
-    for name in [
-        ScenarioName::WarmRepeat,
-        ScenarioName::Cancel,
-        ScenarioName::Error,
+    let warm_repeat = scenarios
+        .get(&ScenarioName::WarmRepeat)
+        .ok_or_else(|| format!("{} is missing scenario WarmRepeat", record.id))?;
+    let cancel = scenarios
+        .get(&ScenarioName::Cancel)
+        .ok_or_else(|| format!("{} is missing scenario Cancel", record.id))?;
+    let error = scenarios
+        .get(&ScenarioName::Error)
+        .ok_or_else(|| format!("{} is missing scenario Error", record.id))?;
+    let lifecycle_not_run = [warm_repeat, cancel, error]
+        .iter()
+        .all(|scenario| scenario.result == ScenarioResult::NotRun);
+    let parity_only_lifecycle = warm_repeat.result == ScenarioResult::Passed
+        && cancel.result == ScenarioResult::NotRun
+        && error.result == ScenarioResult::NotRun;
+    let lifecycle_passed = [warm_repeat, cancel, error]
+        .iter()
+        .all(|scenario| scenario.result == ScenarioResult::Passed)
+        && [cancel, error].iter().all(|scenario| {
+            scenario.cleanup_verified == Some(true) && scenario.warm_follow_up_passed == Some(true)
+        });
+    if !lifecycle_not_run && !parity_only_lifecycle && !lifecycle_passed {
+        return Err(format!(
+            "{} runtime lifecycle must be entirely not_run, parity-only, or fully passed with cleanup and recovery",
+            record.id
+        ));
+    }
+    for (name, scenario) in [
+        (ScenarioName::WarmRepeat, warm_repeat),
+        (ScenarioName::Cancel, cancel),
+        (ScenarioName::Error, error),
     ] {
-        let scenario = scenarios
-            .get(&name)
-            .ok_or_else(|| format!("{} is missing scenario {name:?}", record.id))?;
-        if scenario.result != ScenarioResult::NotRun
-            || scenario.reason.as_deref().is_none_or(str::is_empty)
-        {
-            return Err(format!(
-                "{} scenario {name:?} must remain explicitly not_run",
-                record.id
-            ));
+        if scenario.reason.as_deref().is_none_or(str::is_empty) {
+            return Err(format!("{} scenario {name:?} requires a reason", record.id));
         }
     }
     let exact = scenarios[&ScenarioName::ExactFit];

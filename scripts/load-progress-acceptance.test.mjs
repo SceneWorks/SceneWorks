@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm, mkdir, realpath, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { removeQwen4Hubs, QWEN4_CASES, GEMMA4_CASES, TIERED_DESCRIBER_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, tieredDescriberInstallPlan, qwen4Dispatch, tieredDescriberDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES } from './load-progress-acceptance.mjs';
+import { removeQwen4Hubs, QWEN4_CASES, GEMMA4_CASES, TIERED_DESCRIBER_CASES, QWEN4_RUNNERS, QWEN4_CUDA_BUDGET_MINUTES, qwen4InstallPlan, tieredDescriberInstallPlan, qwen4Dispatch, tieredDescriberDispatch, pinnedModelDispatch, globMatches, resolveInstallFiles, admission, NATIVE_TEST_STACK_BYTES, nativeTestEnvironment, freshOutput, outsideCheckout, workflowEnvironment, childEnvironment, dispatchOptions, cacheInventory, needsPublicProvision, ortSmokeRequired, validateOrtReceipt, ignoredTestRegistration, API_TEST_TARGET, ORT_FILTER, runCudaAll, CUDA_CASES, NATIVE_CASES, CASES, VIDEO_MOTION_CASE } from './load-progress-acceptance.mjs';
+import { LTX_CATALOG_CASE, ltxCatalogAssetPlan, ltxProvisionPlans, authorizedLtxHub, validateLtxCatalogReceipt } from './load-progress-acceptance.mjs';
 const env = {LOAD_PROGRESS_CASE:'image_mlx',LOAD_PROGRESS_SOURCE_SHA:'a'.repeat(40),LOAD_PROGRESS_INFERENCE_SHA:'b'.repeat(40),LOAD_PROGRESS_OUTPUT:'/tmp/load-progress-case',LOAD_PROGRESS_MAC_GO:'true'};
 test('manual selector freezes one exact ignored test and rejects platform mismatch',()=>{
   assert.equal(admission(env,'darwin'),'tests::load_progress_acceptance::image_mlx');
@@ -53,8 +54,8 @@ test('workflow preflight normalizes Windows artifact paths and preserves resourc
 test('actual CUDA acceptance owns the shared UUID lease while build-only stays outside it',async()=>{
   const workflow=await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
   assert.match(workflow,/if "%BUILD_ONLY%"=="true" \(node scripts\/load-progress-acceptance.mjs --build-only\) else \(python -I scripts\/ci\/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes %LOAD_PROGRESS_CUDA_BUDGET_MINUTES% --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts\/load-progress-acceptance.mjs\)/);
-  // The existing cases keep their 170-minute budget; Qwen4 and Gemma 4 install-and-run get longer.
-  assert.match(workflow,/LOAD_PROGRESS_CUDA_BUDGET_MINUTES: \$\{\{ \(startsWith\(inputs.case, 'qwen4_'\) \|\| startsWith\(inputs.case, 'gemma4_'\)\) && '400' \|\| '170' \}\}/);
+  // The existing cases keep their 170-minute budget; Qwen4, Gemma 4 and LTX catalog training get longer.
+  assert(workflow.includes(`LOAD_PROGRESS_CUDA_BUDGET_MINUTES: \${{ (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_') || inputs.case == '${LTX_CATALOG_CASE}') && '400' || '170' }}`));
   for(const key of ['SCENEWORKS_GPU_ID','CUDA_VISIBLE_DEVICES','NVIDIA_VISIBLE_DEVICES']) {
     const assignment=workflow.split('\n').find(line=>line.trimStart().startsWith(`${key}:`));
     assert(assignment.includes("inputs.backend == 'cuda' && '1'"),`${key} must select physical1`);
@@ -415,20 +416,20 @@ test('Qwen4 MLX runs only on the self-hosted cv-validation runner and CUDA on th
     }
   }
   const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
-  assert.match(workflow, new RegExp(`inputs.backend == 'mlx' && \\(startsWith\\(inputs.case, 'qwen4_'\\) \\|\\| startsWith\\(inputs.case, 'gemma4_'\\)\\) && fromJSON\\('${JSON.stringify(QWEN4_RUNNERS.mlx).replace(/[[\]]/g, '\\$&')}'\\)`));
+  assert(workflow.includes(`inputs.backend == 'mlx' && (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_') || inputs.case == '${LTX_CATALOG_CASE}') && fromJSON('${JSON.stringify(QWEN4_RUNNERS.mlx)}')`));
   assert(workflow.includes(`fromJSON('${JSON.stringify(QWEN4_RUNNERS.cuda)}') }}`), 'CUDA cases keep the real-weights Windows labels');
   assert.match(workflow, /options: \[[^\]]*qwen4_q4, qwen4_q8, qwen4_bf16, gemma4_31b_q4, gemma4_31b_q8, gemma4_31b_bf16, gemma4_26b_a4b_q4, gemma4_26b_a4b_q8, gemma4_26b_a4b_bf16\]/);
   assert.match(workflow, /options: \[cv-validation, nax-macos-2\]/);
-  assert.match(workflow, /timeout-minutes: \$\{\{ \(startsWith\(inputs.case, 'qwen4_'\) \|\| startsWith\(inputs.case, 'gemma4_'\)\) && 420 \|\| 180 \}\}/);
-  assert(workflow.includes(`(startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_')) && '${QWEN4_CUDA_BUDGET_MINUTES}'`));
+  assert(workflow.includes(`timeout-minutes: \${{ (startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_') || inputs.case == '${LTX_CATALOG_CASE}') && 420 || 180 }}`));
+  assert(workflow.includes(`(startsWith(inputs.case, 'qwen4_') || startsWith(inputs.case, 'gemma4_') || inputs.case == '${LTX_CATALOG_CASE}') && '${QWEN4_CUDA_BUDGET_MINUTES}'`));
   assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
   const rust = await readFile(new URL('../apps/rust-api/src/tests/load_progress_acceptance.rs',import.meta.url),'utf8');
   assert.match(rust, /#\[ignore = "SW-F394 AT5 [^"]+"\]\s*async fn qwen4\(\)/);
   assert.match(rust, /#\[ignore = "SW-F397 AT5 [^"]+"\]\s*async fn gemma4_31b\(\)/);
   assert.match(rust, /#\[ignore = "SW-F397 AT5 [^"]+"\]\s*async fn gemma4_26b_a4b\(\)/);
-  const mlx = qwen4Dispatch('qwen4_q4', 'mlx');
+  const mlx = pinnedModelDispatch('qwen4_q4', 'mlx');
   assert.deepEqual(mlx, {runsOn:QWEN4_RUNNERS.mlx, command:'node scripts/load-progress-acceptance.mjs'});
-  const command = qwen4Dispatch('qwen4_bf16', 'cuda').command;
+  const command = pinnedModelDispatch('qwen4_bf16', 'cuda').command;
   assert(workflow.includes(command.replace(String(QWEN4_CUDA_BUDGET_MINUTES), '%LOAD_PROGRESS_CUDA_BUDGET_MINUTES%')), 'the dry run names the workflow command');
 });
 
@@ -492,6 +493,127 @@ test('a Qwen4 tier install requests only its own folder and the shared block dra
   const manifest = [{id:'vision_describe_qwen4_35b_a3b', downloads:[{repo:'A/x', revision:'a'.repeat(40), variant:'q4', files:['q8/model.safetensors']}]}];
   await assert.rejects(qwen4InstallPlan('qwen4_q4', 'darwin', manifest), /lie in q4/);
   await assert.rejects(qwen4InstallPlan('sensenova_q4', 'darwin'), /Qwen4 case/);
+});
+
+test('video motion selects only its ignored CUDA test and installs the pinned q4 tier', async () => {
+  const input = {profile:'load-progress-acceptance',ref:env.LOAD_PROGRESS_SOURCE_SHA,inference_sha:env.LOAD_PROGRESS_INFERENCE_SHA,backend:'candle',moss_options_json:JSON.stringify({case:VIDEO_MOTION_CASE,build_only:false})};
+  assert.equal(dispatchOptions(input, input.ref).case, VIDEO_MOTION_CASE);
+  assert.throws(() => dispatchOptions({...input, backend:'mlx'}, input.ref), /CUDA case needs Windows/);
+  const windows = {...env, LOAD_PROGRESS_CASE:VIDEO_MOTION_CASE, LOAD_PROGRESS_OUTPUT:'D:/proof', SCENEWORKS_GPU_ID:'1', CUDA_VISIBLE_DEVICES:'1', NVIDIA_VISIBLE_DEVICES:'1', CUDA_DEVICE_ORDER:'PCI_BUS_ID'};
+  assert.equal(admission(windows, 'win32'), 'tests::load_progress_acceptance::qwen4_video_motion');
+  assert.throws(() => admission({...windows, SCENEWORKS_GPU_ID:'0'}, 'win32'), /GPU_ID=1/);
+  assert.deepEqual(pinnedModelDispatch(VIDEO_MOTION_CASE, 'cuda'), pinnedModelDispatch('qwen4_q4', 'cuda'));
+  assert.deepEqual(await qwen4InstallPlan(VIDEO_MOTION_CASE, 'win32'), await qwen4InstallPlan('qwen4_q4', 'win32'));
+  assert(!CUDA_CASES.includes(VIDEO_MOTION_CASE));
+  const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml',import.meta.url),'utf8');
+  assert.match(workflow, /options: \[[^\]]*qwen4_video_motion/);
+  assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
+  const rust = await readFile(new URL('../apps/rust-api/src/tests/load_progress_acceptance.rs',import.meta.url),'utf8');
+  assert.match(rust, /#\[ignore = "SW-7456 [^"]+"\]\s*async fn qwen4_video_motion\(\)/);
+});
+
+test('LTX catalog training selects one ignored test on the secondary Mac or guarded CUDA device', async () => {
+  const caseEnv = {...env, LOAD_PROGRESS_CASE:LTX_CATALOG_CASE, LOAD_PROGRESS_MAC_GO:'false', GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'self-hosted', RUNNER_NAME:'nax-macos-2'};
+  const filter = 'tests::load_progress_acceptance::ltx25_catalog_training';
+  assert.equal(admission(caseEnv, 'darwin'), filter);
+  assert.throws(() => admission({...caseEnv, RUNNER_NAME:'nax-macos', LOAD_PROGRESS_MAC_GO:'true'}, 'darwin'), /secondary cv-validation/);
+  const windows = {...caseEnv, LOAD_PROGRESS_OUTPUT:'D:/proof', SCENEWORKS_GPU_ID:'1', CUDA_VISIBLE_DEVICES:'1', NVIDIA_VISIBLE_DEVICES:'1', CUDA_DEVICE_ORDER:'PCI_BUS_ID'};
+  assert.equal(admission(windows, 'win32'), filter);
+  assert.throws(() => admission({...windows, CUDA_VISIBLE_DEVICES:'0'}, 'win32'), /required/);
+  const inputs = {profile:'load-progress-acceptance',ref:env.LOAD_PROGRESS_SOURCE_SHA,inference_sha:env.LOAD_PROGRESS_INFERENCE_SHA,backend:'mlx',moss_options_json:JSON.stringify({case:LTX_CATALOG_CASE,build_only:false,hf_hub_cache:'/owned/hub'})};
+  assert.equal(dispatchOptions(inputs, inputs.ref).backend, 'mlx');
+  assert.throws(() => dispatchOptions({...inputs,moss_options_json:JSON.stringify({case:LTX_CATALOG_CASE})}, inputs.ref), /absolute existing HF hub/);
+  assert(!CUDA_CASES.includes(LTX_CATALOG_CASE));
+  const workflow = await readFile(new URL('../.github/workflows/load-progress-acceptance.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /options: \[[^\]]*ltx25_catalog_training/);
+  assert.doesNotMatch(workflow, /^  (push|pull_request|schedule):/m);
+  const rust = await readFile(new URL('../apps/rust-api/src/tests/load_progress_acceptance.rs', import.meta.url), 'utf8');
+  assert.match(rust, /#\[ignore = "SW-7458 [^"]+"\]\s*async fn ltx25_catalog_training\(\)/);
+});
+
+test('LTX acceptance binds training to all selected offline clips and the one reused clip', () => {
+  const controller = {
+    platform: 'win32',
+    sourceSha: env.LOAD_PROGRESS_SOURCE_SHA,
+    inferenceSha: env.LOAD_PROGRESS_INFERENCE_SHA,
+  };
+  const items = ['first', 'second', 'third'].map(id => ({
+    id,
+    contentHash: `bytes-${id}`,
+    caption: {text: `caption-${id}`},
+  }));
+  const selection = {sourceOffline: true, dataset: {items}};
+  const receipt = {
+    case: LTX_CATALOG_CASE,
+    status: 'passed',
+    sourceSha: controller.sourceSha,
+    inferenceSha: controller.inferenceSha,
+    training: {
+      backend: 'cuda',
+      stepsCompleted: 200,
+      finalLoss: 0.5,
+      adapter: {sha256: 'a'.repeat(64), nonzeroB: 1},
+      clips: items.map((item, index) => ({
+        itemId: item.id,
+        mediaSha256: item.contentHash,
+        caption: item.caption.text,
+        reused: index === 0,
+      })),
+    },
+  };
+  validateLtxCatalogReceipt(receipt, controller, selection);
+  assert.throws(() => validateLtxCatalogReceipt(receipt, controller, {
+    ...selection,
+    sourceOffline: false,
+  }), /offline Catalog dataset/);
+  const missing = structuredClone(receipt);
+  missing.training.clips.pop();
+  assert.throws(() => validateLtxCatalogReceipt(missing, controller, selection), /saved media and captions/);
+  const wrongCaption = structuredClone(receipt);
+  wrongCaption.training.clips[1].caption = 'changed';
+  assert.throws(() => validateLtxCatalogReceipt(wrongCaption, controller, selection), /saved media and captions/);
+  const duplicateReuse = structuredClone(receipt);
+  duplicateReuse.training.clips[1].reused = true;
+  assert.throws(() => validateLtxCatalogReceipt(duplicateReuse, controller, selection), /only the first durable clip/);
+});
+
+test('LTX asset preflight selects the platform q4 base and exact audio encoder only', async () => {
+  const video = (platform, repo) => ({repo,variant:'q4',platforms:[platform],revision:'a'.repeat(40),files:['distilled/q4/*','dev/q4/*']});
+  const audio = {repo:'SceneWorks/ltx-2.5-mlx',variant:'q4',componentId:'ltx25_clip_audio_encoder',coRequisite:true,required:'soft',platforms:['macos','windows'],revision:'b'.repeat(40),files:['dev/vae/ltx-2.5-audio-vae-bf16.safetensors'],expectedSha256:'c'.repeat(64),expectedSizeBytes:2048};
+  const mac = video('macos','SceneWorks/ltx-2.5-mlx');
+  const win = video('windows','SceneWorks/ltx-2.5-candle');
+  const manifest = [{id:'ltx_2_5',downloads:[mac,win,audio,{...audio,componentId:'enhancer'}]}];
+  assert.deepEqual((await ltxCatalogAssetPlan('darwin',manifest)).install.map(row => row.repo), [mac.repo,audio.repo]);
+  const plan = await ltxCatalogAssetPlan('win32',manifest);
+  assert.deepEqual(plan.install.map(row => [row.repo,row.revision,row.component]), [[win.repo,win.revision,null],[audio.repo,audio.revision,audio.componentId]]);
+  const metadata = (audioSha) => async (url) => ({ok:true,headers:{get:()=>null},json:async()=>url.includes(win.repo)
+    ? ['dev/q4/transformer.safetensors','distilled/q4/transformer.safetensors'].map(path => ({type:'file',path,size:1024}))
+    : [{type:'file',path:audio.files[0],size:audio.expectedSizeBytes,lfs:{oid:audioSha}}]});
+  assert.equal((await resolveInstallFiles(plan,metadata(audio.expectedSha256))).install[1].resolvedBytes, audio.expectedSizeBytes);
+  await assert.rejects(resolveInstallFiles(plan,metadata('d'.repeat(64))), /audio encoder digest differs/);
+  await assert.rejects(ltxCatalogAssetPlan('win32',[{id:'ltx_2_5',downloads:[win]}]), /audio encoder required/);
+});
+
+test('LTX provisions only missing files grouped by their exact public pins', async () => {
+  const plan = await ltxCatalogAssetPlan('win32');
+  const [primary, audio] = plan.install;
+  const missing = [{...primary, file:'dev/q4/vae_encoder.safetensors'},
+    {...audio, file:audio.files[0]}, {...primary, file:'distilled/q4/config.json'}];
+  assert.deepEqual(ltxProvisionPlans({missing, files:[...missing, {...primary, file:'dev/q4/config.json'}]}), [
+    {repo:primary.repo, revision:primary.revision, files:['dev/q4/vae_encoder.safetensors','distilled/q4/config.json']},
+    {repo:audio.repo, revision:audio.revision, files:[audio.files[0]]},
+  ]);
+  assert.deepEqual(ltxProvisionPlans({missing:[]}), []);
+  assert.throws(() => ltxProvisionPlans({missing:[{...missing[0], repo:'other/unfrozen'}]}), /pinned published/);
+  const temporary = await mkdtemp(path.join(os.tmpdir(), 'ltx-provision-'));
+  try {
+    const [checkout, output, hub] = ['checkout', 'output', 'hub'].map(name => path.join(temporary, name));
+    for (const directory of [checkout, output, hub]) await mkdir(directory);
+    assert.equal(await authorizedLtxHub(hub, output, checkout), await realpath(hub));
+    await assert.rejects(authorizedLtxHub(checkout, output, checkout), /external Hugging Face cache/);
+    await assert.rejects(authorizedLtxHub(temporary, output, checkout), /external Hugging Face cache/);
+    await assert.rejects(authorizedLtxHub(output, output, checkout), /external Hugging Face cache/);
+  } finally { await rm(temporary, {recursive:true, force:true}); }
 });
 
 test('the metadata dry run resolves concrete files and proves other tiers are not requested', async () => {

@@ -5,8 +5,10 @@ import test from "node:test";
 import {
   collectMemoryContractMismatches,
   reconcileMemoryContracts,
+  reconcileSgaCapabilityContracts,
   routeEligibilityFromEngineFacts,
 } from "./lib/memory-contract-reconciliation.mjs";
+import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 
 const PIN = "a".repeat(40);
 
@@ -509,4 +511,86 @@ test("malformed revisions and duplicate-provider failures are mutation-proven", 
     (input) => input.engineFacts[0].memoryContracts[0].selectorDigest = `sha256:${"f".repeat(64)}`,
     /selectorDigest does not bind/,
   );
+});
+
+test("typed sga.capabilities/2 reconciliation compares sga capabilities against specs and evidence", async () => {
+  const sgaMlx = {
+    schema_version: "sga.capabilities/2",
+    backend: "mlx",
+    routes: {
+      alpha: { memory: { has_memory_contract: true } },
+      unhosted_route: { memory: { has_memory_contract: true } },
+    },
+    feature_routes: {},
+    transforms: { image: {} },
+    bespoke_waivers: { memory_route_waivers: [] },
+  };
+  const sgaCandle = {
+    schema_version: "sga.capabilities/2",
+    backend: "candle",
+    routes: {
+      alpha: { memory: { has_memory_contract: true } },
+    },
+    feature_routes: {},
+    transforms: { image: {} },
+    bespoke_waivers: { memory_route_waivers: [] },
+  };
+  const catalog = {
+    models: [
+      {
+        id: "alpha_model",
+        backends: ["mlx", "candle"],
+        resolvedRoute: "alpha",
+        resolvedRoutes: { mlx: "alpha", candle: "alpha" },
+      },
+    ],
+  };
+  const specs = {
+    alpha_model: { routes: { mlx: { id: "alpha" }, candle: { id: "alpha" } } },
+  };
+  const evidence = {
+    alpha_model: {
+      mlx: { memoryStrategyContract: { provider: "alpha" } },
+      candle: { memoryStrategyContract: { provider: "alpha" } },
+    },
+  };
+
+  const clean = reconcileSgaCapabilityContracts({
+    engineFacts: [sgaMlx, sgaCandle],
+    specs,
+    evidence,
+    catalog,
+  });
+  assert.equal(clean.schemaVersion, "sga.capabilities/2");
+  assert.equal(clean.providers, 3);
+  assert.deepEqual(
+    clean.findings.map((f) => [f.leg, f.backend, f.provider, f.cause]),
+    [["engine_manifest", "mlx", "unhosted_route", "engine_provider_unhosted"]],
+  );
+
+  // Mutation: evidence declares a provider absent from sga.capabilities/2 -> manifest_route finding
+  const badEvidence = structuredClone(evidence);
+  badEvidence.alpha_model.candle.memoryStrategyContract.provider = "missing_provider";
+  const withDrift = reconcileMemoryContracts({
+    engineFacts: [sgaMlx, sgaCandle],
+    specs,
+    evidence: badEvidence,
+    catalog,
+  });
+  assert.ok(
+    withDrift.findings.some(
+      (f) => f.leg === "manifest_route" && f.provider === "missing_provider" && f.cause === "declared_route_unwitnessed",
+    ),
+  );
+
+  // Committed repo typed sources assemble cleanly without buildMatrix or manifest-memory-declarations
+  const liveCatalog = await loadMemoryCatalog();
+  const live = reconcileSgaCapabilityContracts({
+    engineFacts: [liveCatalog.capabilities.mlx, liveCatalog.capabilities.candle],
+    specs: liveCatalog.specs,
+    evidence: liveCatalog.evidence,
+    catalog: liveCatalog,
+  });
+  assert.equal(live.schemaVersion, "sga.capabilities/2");
+  assert.ok(live.providers > 0);
 });

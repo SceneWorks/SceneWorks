@@ -7,7 +7,7 @@ import React, { act, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_BASE_URL, getMediaTicket, setMediaTicket, withMediaTicket } from "./api.js";
-import { mediaResponseWithTicketRetry } from "./api/media.js";
+import { mediaResponseWithTicketRetry } from "./api/mediaTicketRetry.js";
 import { AssetMedia, AssetThumbnail, assetUrl, posterUrl } from "./components/assetMedia.jsx";
 import { AssetDetail } from "./components/assetPanels.jsx";
 import { keypointSourceImageUrl } from "./keypointLibrary.js";

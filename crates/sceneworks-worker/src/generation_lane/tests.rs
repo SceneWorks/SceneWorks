@@ -25,7 +25,8 @@ use crate::stream_supervision::StreamControl;
 use crate::{WorkerError, WorkerResult};
 
 use super::consumer::{
-    consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
+    consume_stream_events, encode_output_preview_data_url, StreamConsumeOutcome,
+    StreamConsumerConfig, StreamEvent,
 };
 use super::image_adapter::{ImageRouteContext, ImageRouteResolver};
 use super::{
@@ -40,6 +41,70 @@ struct FakeStreamControl {
     heartbeats: Arc<AtomicUsize>,
     cancel_requested: Arc<AtomicBool>,
     fail_heartbeat: bool,
+}
+
+#[test]
+fn output_preview_is_bounded_display_only_rgb_or_rgba() {
+    use base64::Engine as _;
+    for channels in [3, 4] {
+        let pixels = vec![127; 512 * 1024 * channels];
+        let data_url = encode_output_preview_data_url(512, 1024, &pixels).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data_url.strip_prefix("data:image/jpeg;base64,").unwrap())
+            .unwrap();
+        let preview = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((preview.width(), preview.height()), (128, 256));
+        assert!(bytes.len() < 32 * 1024);
+    }
+    assert!(encode_output_preview_data_url(0, 0, &[]).is_none());
+    assert!(encode_output_preview_data_url(512, 512, &[0; 16]).is_none());
+    assert!(encode_output_preview_data_url(u32::MAX, u32::MAX, &[]).is_none());
+}
+
+#[tokio::test]
+async fn consumer_emits_each_finished_thumbnail_without_engine_live_previews() {
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let producer = tokio::spawn(async move {
+        for index in 0..4 {
+            tx.send(StreamEvent::Image {
+                index,
+                seed: Some(index as i64),
+                width: 4,
+                height: 4,
+                pixels: vec![index as u8 * 40; 4 * 4 * 3],
+                face_likeness: None,
+            })
+            .await
+            .unwrap();
+        }
+        Ok(())
+    });
+    let mut control = FakeStreamControl::new();
+    let mut sink = FakeOutputSink::default();
+    let outcome = consume_stream_events(
+        StreamConsumerConfig::for_image(4, false, JsonObject::new(), None, fast_watchdog()),
+        rx,
+        CancelFlag::new(),
+        producer,
+        &mut control,
+        &mut sink,
+        &MlxWorkerRecovery::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, StreamConsumeOutcome::Completed(_)));
+    let previews: Vec<_> = sink
+        .progress_updates
+        .iter()
+        .filter_map(|update| update.preview.as_ref())
+        .collect();
+    assert_eq!(previews.len(), 4);
+    for (index, preview) in previews.iter().enumerate() {
+        assert_eq!(preview.item_index, index);
+        assert_eq!((preview.current, preview.total), (1, 1));
+        assert!(preview.data_url.starts_with("data:image/jpeg;base64,"));
+    }
+    assert_eq!(sink.asset_writes.len(), 4);
 }
 
 impl FakeStreamControl {
@@ -613,7 +678,7 @@ async fn canonical_pipeline_runs_all_stages_with_render_plan_preview_and_receipt
     assert!(receipt.execution_receipt.is_some());
     assert_eq!(publisher.committed.len(), 1);
 
-    // Live preview arrived on step 2 and was cleared before final image completion.
+    // The denoise frame is replaced by a finished-image thumbnail after staging.
     let step_updates: Vec<&ProgressUpdate> = sink
         .progress_updates
         .iter()
@@ -629,10 +694,16 @@ async fn canonical_pipeline_runs_all_stages_with_render_plan_preview_and_receipt
     assert_eq!(preview.current, 2);
     assert_eq!(preview.total, 4);
     assert!(preview.data_url.starts_with("data:image/jpeg;base64,"));
-    assert!(
-        sink.progress_updates.last().unwrap().preview.is_none(),
-        "final image progress must not carry a stale interim preview"
-    );
+    let finished = sink
+        .progress_updates
+        .last()
+        .unwrap()
+        .preview
+        .as_ref()
+        .unwrap();
+    assert_eq!(finished.item_index, 0);
+    assert_eq!((finished.current, finished.total), (1, 1));
+    assert_ne!(finished.data_url, preview.data_url);
     assert_eq!(sink.stream_completed_steps, Some(Some(4)));
 }
 

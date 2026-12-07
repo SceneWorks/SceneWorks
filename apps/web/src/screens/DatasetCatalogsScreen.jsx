@@ -1,12 +1,17 @@
+import { CatalogVideoQualityControls, CatalogVideoQualityDetails, CatalogVideoQualityFilter } from "./CatalogVideoQuality.jsx";
+import { CatalogVideoShotEditor, formatCatalogVideoTime } from "./CatalogVideoShotEditor.jsx";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { catalogsApi } from "../api/catalogsResources.js";
 import { projectsApi } from "../api/projectsResources.js";
 import { systemApi } from "../api/systemResources.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "../api.js";
-import { catalogThumbnailUrl } from "../api/media.js";
+import { catalogThumbnailUrl } from "../api/catalogsMedia.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { Icon } from "../components/Icons.jsx";
+import { CatalogImageShortlist } from "./CatalogImageShortlist.jsx";
+import { CatalogVideoDataset } from "./CatalogVideoDataset.jsx";
+import { CatalogVideoCaption } from "./CatalogVideoCaption.jsx";
 import { RequiredModelsNotice } from "../components/RequiredModelsNotice.jsx";
 import { PERSON_DETECT_MODEL_ID, POSE_DETECT_MODEL_ID } from "../constants.js";
 import { missingRequiredModels } from "../modelEligibility.js";
@@ -15,6 +20,10 @@ import { useScreenActive } from "../context/ScreenActiveContext.js";
 import { formatBytes } from "../formatting.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
 import { persistNavigationPreferences } from "../uiPreferences.js";
+
+const LOCAL_IMAGE_SOURCE_KIND = "local_images";
+const LOCAL_VIDEO_SOURCE_KIND = "local_videos";
+const isLocalSource = (kind) => kind === LOCAL_IMAGE_SOURCE_KIND || kind === LOCAL_VIDEO_SOURCE_KIND;
 
 const EMPTY_CREATE = {
   name: "",
@@ -64,6 +73,8 @@ function safeCatalogError(error, action) {
   const message = String(error?.message ?? "").toLowerCase();
   if (message.includes("not found")) return "That catalog is no longer attached. Refresh the list and try again.";
   if (message.includes("already")) return "That folder is already attached as a catalog.";
+  if (error?.code === "catalog_source_overlap") return "Choose a catalog folder outside the read-only source and its parent folders.";
+  if (error?.code === "catalog_review_out_of_date") return "The source or bulk review changed. Refresh the catalog and try again.";
   if (message.includes("absolute")) return "Choose or enter an absolute folder path.";
   if (message.includes("incompatible")) return "This catalog was created by an incompatible SceneWorks version.";
   if (message.includes("corrupt") || message.includes("invalid")) {
@@ -88,6 +99,8 @@ function count(value) {
 
 function CatalogListItem({ catalog, selected, onSelect }) {
   const processing = catalog.processing ?? {};
+  const kind = catalog.sourceConfig?.kind;
+  const local = isLocalSource(kind);
   return (
     <button
       aria-current={selected ? "true" : undefined}
@@ -103,9 +116,9 @@ function CatalogListItem({ catalog, selected, onSelect }) {
         {catalog.availability === "available" ? processingLabel(processing.state) : "Unavailable"}
       </span>
       <span className="catalog-list-metrics">
-        {count(catalog.counts?.recordCount)} rows
+        {count(catalog.counts?.recordCount)} {kind === LOCAL_VIDEO_SOURCE_KIND ? "shots" : local ? "images" : "rows"}
         <span aria-hidden="true"> · </span>
-        {count(catalog.counts?.processedCount)} analyzed
+        {count(catalog.counts?.processedCount)} {local ? "scanned" : "analyzed"}
         <span aria-hidden="true"> · </span>
         {formatBytes(catalog.storage?.totalBytes)}
       </span>
@@ -182,6 +195,9 @@ const PRIMARY_CURATION = {
   poseCoverage: "",
   subjectSize: "",
   availability: "available",
+  reviewDecision: "",
+  qualityFinding: "",
+  qualityGroup: "",
   minConfidence: "",
   minWidth: "",
   maxWidth: "",
@@ -190,6 +206,20 @@ const PRIMARY_CURATION = {
   seed: "14959",
   deduplicate: true,
 };
+const LOCAL_CURATION = {
+  ...PRIMARY_CURATION,
+  medium: "",
+  personCount: "",
+  qualifiedSingleFullBody: false,
+  availability: "",
+  seed: "",
+  deduplicate: false,
+};
+const REVIEW_DECISIONS = [
+  ["include", "Keep"], ["exclude", "Reject"], ["default", "Clear decision"],
+];
+const REVIEW_KEYS = { k: "include", r: "exclude", u: "default" };
+
 const MAX_SAFE_INTEGER_SEED = 9_007_199_254_740_991;
 
 function materializationKey(catalogId) {
@@ -206,8 +236,17 @@ function curationBody(query, cursor = null) {
     ["poseCoverage", query.poseCoverage],
     ["subjectSize", query.subjectSize],
     ["availability", query.availability],
+    ["reviewDecision", query.reviewDecision],
+    ["videoQualityGroup", query.qualityGroup],
   ]) {
     if (String(value).trim()) filters.push({ field, values: [String(value).trim()] });
+  }
+  if (query.qualityFinding.startsWith("status:")) {
+    filters.push({ field: "videoQualityStatus", values: [query.qualityFinding.slice(7)] });
+  } else if (query.qualityFinding.startsWith("audio:")) {
+    filters.push({ field: "videoQualityAudioState", values: [query.qualityFinding.slice(6)] });
+  } else if (query.qualityFinding) {
+    filters.push({ field: `videoQuality.${query.qualityFinding}`, values: ["true"] });
   }
   if (query.fullBody) filters.push({ field: "fullBody", values: ["true"] });
   if (query.qualifiedSingleFullBody) {
@@ -246,6 +285,13 @@ function curationFromSaved(saved) {
     poseCoverage: filters.poseCoverage ?? "",
     subjectSize: filters.subjectSize ?? "",
     availability: filters.availability ?? "",
+    reviewDecision: filters.reviewDecision ?? "",
+    qualityFinding: filters.videoQualityStatus
+      ? `status:${filters.videoQualityStatus}`
+      : filters.videoQualityAudioState
+        ? `audio:${filters.videoQualityAudioState}`
+        : Object.keys(filters).find((name) => name.startsWith("videoQuality."))?.slice(13) ?? "",
+    qualityGroup: filters.videoQualityGroup ?? "",
     minConfidence: saved?.minAnalyzerConfidence ?? "",
     minWidth: saved?.minWidth ?? "",
     maxWidth: saved?.maxWidth ?? "",
@@ -256,12 +302,18 @@ function curationFromSaved(saved) {
   };
 }
 
-function CatalogCuration({ catalogId, token }) {
+function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
   useMediaTicket();
+  const local = isLocalSource(sourceKind);
+  const localVideo = sourceKind === LOCAL_VIDEO_SOURCE_KIND;
+  const initialQuery = local ? LOCAL_CURATION : PRIMARY_CURATION;
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(PRIMARY_CURATION);
+  const [query, setQuery] = useState(initialQuery);
   const [items, setItems] = useState([]);
   const [reviews, setReviews] = useState({});
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [undoReviewToken, setUndoReviewToken] = useState(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [facets, setFacets] = useState([]);
   const [savedViews, setSavedViews] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -269,6 +321,7 @@ function CatalogCuration({ catalogId, token }) {
   const [cursor, setCursor] = useState(null);
   const [total, setTotal] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [qualitySeek, setQualitySeek] = useState(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [materializing, setMaterializing] = useState(false);
@@ -289,6 +342,9 @@ function CatalogCuration({ catalogId, token }) {
   const mutationAbortRef = useRef(null);
   const materializeAbortRef = useRef(null);
   const materializeGenerationRef = useRef(0);
+  const refreshedInventory = useRef(inventoryVersion);
+  const runRef = useRef(null);
+  const submittedQueryRef = useRef(initialQuery);
 
   useEffect(() => {
     const mutationController = new AbortController();
@@ -302,6 +358,11 @@ function CatalogCuration({ catalogId, token }) {
     };
   }, []);
   const selectedRecordId = selectedRecord?.id;
+  const selectedRecordHash = selectedRecord?.metadata?.acquisition?.contentHash;
+  useEffect(() => {
+    setQualitySeek((request) => (request && request.recordId === selectedRecordId
+      && request.contentHash === selectedRecordHash ? request : null));
+  }, [selectedRecordId, selectedRecordHash]);
   useEffect(() => {
     const review = selectedRecordId ? reviews[selectedRecordId] : null;
     setRejectionReason(
@@ -316,6 +377,7 @@ function CatalogCuration({ catalogId, token }) {
     setOpen(false);
     setItems([]);
     setSelectedRecord(null);
+    setQualitySeek(null);
     setMaterialization(null);
     setMaterializing(false);
     setMaterializeDraft((current) => ({
@@ -324,13 +386,17 @@ function CatalogCuration({ catalogId, token }) {
     }));
   }, [catalogId]);
 
-  async function run(nextQuery = query, nextCursor = null, append = false) {
+  async function run(nextQuery = query, nextCursor = null, append = false, preserveReview = false) {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
     setError("");
-    if (!append) setSelectedRecord(null);
+    if (!append) submittedQueryRef.current = nextQuery;
+    if (!append && !preserveReview) {
+      setSelectedRecord(null);
+      setSelectedIds(new Set());
+    }
     const body = curationBody(nextQuery, nextCursor);
     try {
       const [page, facetPage] = await Promise.all([
@@ -343,7 +409,7 @@ function CatalogCuration({ catalogId, token }) {
             method: "POST",
             body: JSON.stringify({
               query: { ...body, includeTotal: false },
-              fields: [
+              fields: local ? ["availability", "reviewDecision"] : [
                 "medium",
                 "personCount",
                 "faceCount",
@@ -363,6 +429,10 @@ function CatalogCuration({ catalogId, token }) {
         ...(append ? current : {}),
         ...Object.fromEntries((page.reviews ?? []).map((review) => [review.recordId, review])),
       }));
+      setUndoReviewToken(page.undoReviewToken ?? null);
+      if (preserveReview) {
+        setSelectedRecord((record) => page.items?.find((item) => item.id === record?.id) ?? null);
+      }
       setCursor(page.nextCursor ?? null);
       if (!append) setTotal(page.totalCount ?? null);
       if (facetPage) setFacets(facetPage.facets ?? []);
@@ -372,6 +442,18 @@ function CatalogCuration({ catalogId, token }) {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+
+  useEffect(() => {
+    runRef.current = () => run(submittedQueryRef.current, null, false, true);
+  });
+  useEffect(() => {
+    if (!inventoryVersion || inventoryVersion === refreshedInventory.current) return;
+    refreshedInventory.current = inventoryVersion;
+    if (open) {
+      setSelectedIds(new Set());
+      runRef.current?.();
+    }
+  }, [inventoryVersion, open]);
 
   async function openCuration() {
     setOpen(true);
@@ -395,7 +477,7 @@ function CatalogCuration({ catalogId, token }) {
       setSavedViews([]);
       setProjects([]);
     }
-    if (!controller.signal.aborted) await run(PRIMARY_CURATION);
+    if (!controller.signal.aborted) await run(local ? query : PRIMARY_CURATION);
   }
 
   async function saveView(event) {
@@ -417,18 +499,24 @@ function CatalogCuration({ catalogId, token }) {
     }
   }
 
-  async function setReview(recordId, decision) {
+  const reviewable = (record) => record?.metadata?.acquisition?.availability === "available"
+    && Boolean(record.metadata.acquisition.contentHash);
+
+  async function setReview(record, decision) {
+    if (reviewBusy || (local && !reviewable(record))) return;
+    const recordId = record.id;
     const signal = mutationAbortRef.current.signal;
+    setReviewBusy(true);
     try {
       const review = await catalogsApi.catalogsItemRecordsItemReview(catalogId, recordId, token, {
-          method: "PUT",
-          body: JSON.stringify({
-            decision,
-            rejectionReason: decision === "exclude" ? rejectionReason.trim() : null,
-          }),
-          signal,
-        },
-      );
+        method: "PUT",
+        body: JSON.stringify({
+          decision,
+          rejectionReason: decision === "exclude" ? rejectionReason.trim() : null,
+          expectedContentHash: local ? record.metadata.acquisition.contentHash : undefined,
+        }),
+        signal,
+      });
       if (signal.aborted) return;
       setReviews((current) => {
         const next = { ...current };
@@ -437,9 +525,93 @@ function CatalogCuration({ catalogId, token }) {
         return next;
       });
       setRejectionReason("");
+      if (local && (submittedQueryRef.current.reviewDecision || undoReviewToken)) {
+        setSelectedIds(new Set());
+        await runRef.current?.();
+      }
     } catch (err) {
       if (!signal.aborted) setError(safeCatalogError(err, "save the record review"));
+    } finally {
+      if (!signal.aborted) setReviewBusy(false);
     }
+  }
+
+  async function editVideoShot(record, operation) {
+    const signal = mutationAbortRef.current.signal;
+    if (reviewBusy || !reviewable(record)) return;
+    setReviewBusy(true);
+    setError("");
+    try {
+      const result = await catalogsApi.catalogsItemVideoShots(catalogId, token, {
+        method: "POST",
+        body: JSON.stringify({
+          recordId: record.id,
+          expectedContentHash: record.metadata.acquisition.contentHash,
+          ...operation,
+        }),
+        signal,
+      });
+      if (signal.aborted) return;
+      setSelectedIds(new Set());
+      await runRef.current?.();
+      if (!signal.aborted) setSelectedRecord(result.item);
+    } catch (err) {
+      if (!signal.aborted) setError(safeCatalogError(err, "edit the video shot"));
+    } finally {
+      if (!signal.aborted) setReviewBusy(false);
+    }
+  }
+
+  async function submitBulkReview(decision) {
+    const signal = mutationAbortRef.current.signal;
+    const records = items.filter((record) => selectedIds.has(record.id) && reviewable(record))
+      .map((record) => ({ recordId: record.id, expectedContentHash: record.metadata.acquisition.contentHash }));
+    if (reviewBusy || (decision === null ? !undoReviewToken : !records.length)) return;
+    setReviewBusy(true);
+    try {
+      const result = decision === null
+        ? await catalogsApi.catalogsItemUndoReview(catalogId, token, {
+          method: "POST",
+          body: JSON.stringify({ expectedToken: undoReviewToken }),
+          signal,
+        })
+        : await catalogsApi.catalogsItemBulkReview(catalogId, token, {
+          method: "POST",
+          body: JSON.stringify({ decision, records }),
+          signal,
+        });
+      if (signal.aborted) return;
+      setUndoReviewToken(result.undoToken ?? null);
+      setSelectedIds(new Set());
+      setReviews((current) => {
+        const next = { ...current };
+        for (const recordId of result.recordIds) delete next[recordId];
+        for (const review of result.reviews) next[review.recordId] = review;
+        return next;
+      });
+      if (submittedQueryRef.current.reviewDecision) await runRef.current?.();
+    } catch (err) {
+      if (!signal.aborted) setError(safeCatalogError(err, "update the selected reviews"));
+    } finally {
+      if (!signal.aborted) setReviewBusy(false);
+    }
+  }
+
+  function toggleReviewSelection(recordId, checked) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (checked && next.size < 100) next.add(recordId);
+      else if (!checked) next.delete(recordId);
+      return next;
+    });
+  }
+
+  function handleReviewKey(event, record) {
+    if (!local || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+    const action = REVIEW_KEYS[event.key.toLowerCase()];
+    if (!action) return;
+    event.preventDefault();
+    void setReview(record, action);
   }
 
   async function materializeResults(event) {
@@ -495,7 +667,9 @@ function CatalogCuration({ catalogId, token }) {
       <section className="catalog-detail-section catalog-curation-intro">
         <div>
           <h3>Curate records</h3>
-          <p className="muted">Search analyzed records, review thumbnails, and reproduce seeded samples without loading the catalog into the browser.</p>
+          <p className="muted">{local
+            ? (localVideo ? "Review and edit shots without changing the source videos." : "Review images in place. Keep or reject them without changing the source files.")
+            : "Search analyzed records, review thumbnails, and reproduce seeded samples without loading the catalog into the browser."}</p>
         </div>
         <button className="primary-action" onClick={openCuration} type="button">Browse catalog</button>
       </section>
@@ -518,6 +692,44 @@ function CatalogCuration({ catalogId, token }) {
           run(query);
         }}
       >
+        {local ? <>
+          <label className="settings-field">
+            <span>Review decision</span>
+            <select value={query.reviewDecision} onChange={(event) => {
+              const next = { ...query, reviewDecision: event.target.value };
+              setQuery(next);
+              run(next);
+            }}>
+              <option value="">All decisions</option><option value="include">Kept</option>
+              <option value="exclude">Rejected</option><option value="default">Undecided</option>
+            </select>
+          </label>
+          <label className="settings-field">
+            <span>Availability</span>
+            <select value={query.availability} onChange={(event) => {
+              const next = { ...query, availability: event.target.value };
+              setQuery(next);
+              run(next);
+            }}>
+              <option value="">All files</option><option value="available">Available</option>
+              <option value="missing">Missing</option><option value="unreadable">Unreadable</option>
+            </select>
+          </label>
+          {localVideo ? (
+            <CatalogVideoQualityFilter value={query.qualityFinding} onChange={(qualityFinding) => {
+              const next = { ...query, qualityFinding };
+              setQuery(next);
+              run(next);
+            }} />
+          ) : null}
+          {localVideo && query.qualityGroup ? (
+            <button className="secondary-action" onClick={() => {
+              const next = { ...query, qualityGroup: "" };
+              setQuery(next);
+              run(next);
+            }} type="button">Clear similar takes filter</button>
+          ) : null}
+        </> : <>
         <label className="settings-field catalog-curation-search">
           <span>Caption or generated tag</span>
           <input
@@ -574,8 +786,13 @@ function CatalogCuration({ catalogId, token }) {
           <button className="primary-action" disabled={busy} type="submit">Apply filters</button>
           <button className="secondary-action" onClick={() => { setQuery(PRIMARY_CURATION); run(PRIMARY_CURATION); }} type="button">Photo + one qualified full body</button>
         </div>
+        </>}
       </form>
       {error ? <p className="notice error" role="alert">{error}</p> : null}
+      {localVideo ? (
+        <CatalogVideoQualityControls key={`shot-quality:${catalogId}`} catalogId={catalogId} token={token}
+          onComplete={() => runRef.current?.()} />
+      ) : null}
       <div className="catalog-facets" aria-label="Faceted counts">
         {facets.map((facet) => (
           <span key={facet.field}><strong>{facet.field}</strong>{facet.values?.map((value) => `${value.value} (${count(value.count)})`).join(" · ")}</span>
@@ -600,7 +817,11 @@ function CatalogCuration({ catalogId, token }) {
           {savedViews.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}
         </select>
       </form>
-      <form className="catalog-materialize-form" noValidate onSubmit={materializeResults}>
+      {sourceKind === LOCAL_IMAGE_SOURCE_KIND ? (
+        <CatalogImageShortlist key={catalogId} catalogId={catalogId} token={token} projects={projects} />
+      ) : null}
+      {localVideo ? <CatalogVideoDataset key={`video-dataset:${catalogId}`} catalogId={catalogId} token={token} projects={projects} /> : null}
+      {!local ? <form className="catalog-materialize-form" noValidate onSubmit={materializeResults}>
         <div className="catalog-section-heading">
           <div>
             <h4>Create training dataset from results</h4>
@@ -695,20 +916,51 @@ function CatalogCuration({ catalogId, token }) {
             {materialization.skipped?.length ? ` ${count(materialization.skipped.length)} unavailable or duplicate candidates were replaced.` : ""}
           </p>
         ) : null}
-      </form>
+      </form> : null}
+      {local ? (
+        <div className="catalog-record-review-actions">
+          <span>{count(selectedIds.size)} selected</span>
+          {REVIEW_DECISIONS.map(([decision, label]) => (
+            <button className="secondary-action" disabled={!selectedIds.size || reviewBusy} key={decision}
+              onClick={() => submitBulkReview(decision)} type="button">{label} selected</button>
+          ))}
+          <button className="secondary-action" disabled={!undoReviewToken || reviewBusy}
+            onClick={() => submitBulkReview(null)} type="button">Undo last bulk decision</button>
+          <span className="field-hint">With a thumbnail focused, K keeps, R rejects, and U clears the decision.</span>
+        </div>
+      ) : null}
       <div className="catalog-thumbnail-grid" aria-label="Catalog thumbnails">
         {items.map((record) => {
           const review = reviews[record.id];
-          return (
-            <button className={`catalog-thumbnail-card catalog-thumbnail-card--${review?.decision ?? "default"}`} key={record.id} onClick={() => setSelectedRecord(record)} type="button">
-              <img
-                alt={record.metadata?.caption ?? record.id}
-                loading="lazy"
-                src={catalogThumbnailUrl(catalogId, record.id)}
-              />
-              <span>{record.metadata?.caption ?? record.id}</span>
-              <small>{record.metadata?.analysis?.medium ?? record.metadata?.medium ?? "Unclassified"}{review ? ` · ${review.decision}` : ""}</small>
+          const label = record.metadata?.localSource?.relativePath ?? record.metadata?.caption ?? record.id;
+          const availability = record.metadata?.acquisition?.availability;
+          const shot = localVideo ? record.metadata?.videoShot : null;
+          const decisionLabel = review?.decision === "include" ? "Kept" : review?.decision === "exclude" ? "Rejected" : "Undecided";
+          const tile = (
+            <button className={`catalog-thumbnail-card catalog-thumbnail-card--${review?.decision ?? "default"}`}
+              key={record.id} onClick={() => { setSelectedRecord(record); setQualitySeek(null); }}
+              onKeyDown={(event) => handleReviewKey(event, record)} type="button">
+              {(!local || record.thumbnailPath) && (
+                <img alt={label} key={local ? record.metadata?.acquisition?.contentHash : record.id}
+                  loading="lazy" src={catalogThumbnailUrl(catalogId, record.id)} />
+              )}
+              <span title={label}>{label}</span>
+              {shot ? <small>{formatCatalogVideoTime(shot.startUs)}–{formatCatalogVideoTime(shot.endUs)}</small> : null}
+              <small>{local ? `${decisionLabel}${availability === "available" ? "" : ` · ${availability}`}`
+                : `${record.metadata?.analysis?.medium ?? record.metadata?.medium ?? "Unclassified"}${review ? ` · ${review.decision}` : ""}`}</small>
             </button>
+          );
+          if (!local) return tile;
+          return (
+            <div className="catalog-review-tile" key={record.id}>
+              {tile}
+              <label>
+                <input aria-label={`Select ${label}`} checked={selectedIds.has(record.id)}
+                  disabled={!reviewable(record) || reviewBusy || (selectedIds.size >= 100 && !selectedIds.has(record.id))}
+                  onChange={(event) => toggleReviewSelection(record.id, event.target.checked)} type="checkbox" />
+                Select
+              </label>
+            </div>
           );
         })}
       </div>
@@ -717,14 +969,50 @@ function CatalogCuration({ catalogId, token }) {
       {selectedRecord ? (
         <aside className="catalog-record-inspector">
           <div className="catalog-section-heading"><h4>Inspect record</h4><button onClick={() => setSelectedRecord(null)} type="button">Close</button></div>
-          <strong>{selectedRecord.id}</strong>
-          <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p>
-          <code>{JSON.stringify(selectedRecord.metadata?.analysis ?? {}, null, 2)}</code>
+          <strong>{selectedRecord.metadata?.localSource?.relativePath ?? selectedRecord.id}</strong>
+          {localVideo && selectedRecord.metadata?.acquisition?.message ? (
+            <p className="muted">{selectedRecord.metadata.acquisition.message}</p>
+          ) : null}
+          {localVideo && reviewable(selectedRecord) && selectedRecord.metadata?.videoShot ? (
+            <CatalogVideoShotEditor
+              catalogId={catalogId}
+              disabled={reviewBusy}
+              key={`${selectedRecord.id}:${selectedRecord.metadata.acquisition.contentHash}`}
+              onEdit={(operation) => editVideoShot(selectedRecord, operation)}
+              record={selectedRecord}
+              seekRequest={qualitySeek?.recordId === selectedRecordId
+                && qualitySeek.contentHash === selectedRecordHash ? qualitySeek : null}
+              onSeekHandled={(handled) => setQualitySeek((request) => request === handled ? null : request)}
+            />
+          ) : null}
+          {localVideo ? (
+            <CatalogVideoQualityDetails record={selectedRecord}
+              onGroup={(qualityGroup) => {
+                const next = { ...query, qualityFinding: "", qualityGroup };
+                setQuery(next);
+                run(next);
+              }}
+              onPreview={(microseconds) => setQualitySeek({
+                recordId: selectedRecordId, contentHash: selectedRecordHash, microseconds,
+              })}
+            />
+          ) : null}
+          {localVideo && reviewable(selectedRecord) && selectedRecord.metadata?.videoShot ? (
+            <CatalogVideoCaption catalogId={catalogId} record={selectedRecord} token={token}
+              key={`caption:${selectedRecord.id}:${selectedRecord.metadata.acquisition.contentHash}`} />
+          ) : null}
+          {(!local || selectedRecord.metadata?.caption) ? <p>{selectedRecord.metadata?.caption ?? "No original caption"}</p> : null}
+          {!local ? <code>{JSON.stringify(selectedRecord.metadata?.analysis ?? {}, null, 2)}</code> : null}
           <div className="catalog-record-review-actions">
-            <button className="secondary-action" onClick={() => setReview(selectedRecord.id, "include")} type="button">Include</button>
-            <input aria-label="Rejection reason" onChange={(event) => setRejectionReason(event.target.value)} placeholder="Rejection reason" value={rejectionReason} />
-            <button className="danger-action" disabled={!rejectionReason.trim()} onClick={() => setReview(selectedRecord.id, "exclude")} type="button">Exclude</button>
-            <button className="secondary-action" onClick={() => setReview(selectedRecord.id, "default")} type="button">Clear override</button>
+            {local ? REVIEW_DECISIONS.map(([decision, label]) => (
+              <button className="secondary-action" disabled={!reviewable(selectedRecord) || reviewBusy}
+                key={decision} onClick={() => setReview(selectedRecord, decision)} type="button">{label}</button>
+            )) : <>
+              <button className="secondary-action" disabled={reviewBusy} onClick={() => setReview(selectedRecord, "include")} type="button">Include</button>
+              <input aria-label="Rejection reason" onChange={(event) => setRejectionReason(event.target.value)} placeholder="Rejection reason" value={rejectionReason} />
+              <button className="danger-action" disabled={!rejectionReason.trim() || reviewBusy} onClick={() => setReview(selectedRecord, "exclude")} type="button">Exclude</button>
+              <button className="secondary-action" disabled={reviewBusy} onClick={() => setReview(selectedRecord, "default")} type="button">Clear override</button>
+            </>}
           </div>
         </aside>
       ) : null}
@@ -1036,7 +1324,8 @@ export function DatasetCatalogsScreen() {
   }
 
   const analyzerEntries = useMemo(() => Object.entries(selected?.analyzerVersions ?? {}), [selected]);
-  const selectedSourceIsSchedulable = selected?.sourceConfig?.kind === "parquet"
+  const selectedIsLocal = isLocalSource(selected?.sourceConfig?.kind);
+  const selectedSourceIsSchedulable = (selected?.sourceConfig?.kind === "parquet" || selectedIsLocal)
     && selected.sourceConfig.paths?.length === 1;
 
   return (
@@ -1090,14 +1379,17 @@ export function DatasetCatalogsScreen() {
                 value={createDraft.sourceKind}
               >
                 <option value="parquet">Parquet dataset folder</option>
+                <option value={LOCAL_IMAGE_SOURCE_KIND}>Local images (read-only)</option>
+                <option value={LOCAL_VIDEO_SOURCE_KIND}>Local videos (read-only)</option>
               </select>
-              <small className="muted" id="catalog-source-support">Automatic catalog processing currently supports Parquet sources.</small>
+              <small className="muted" id="catalog-source-support">Local folders include subfolders. Images support JPEG, PNG, and WebP. Videos support MP4, MOV, and WebM.</small>
             </label>
             <label className="settings-field">
-              <span>Source folder <small>(optional)</small></span>
+              <span>Source folder {!isLocalSource(createDraft.sourceKind) ? <small>(optional)</small> : null}</span>
               <span className="catalog-path-input">
                 <input
                   aria-label="Source folder"
+                  required={isLocalSource(createDraft.sourceKind)}
                   onChange={(event) => setCreateDraft((draft) => ({ ...draft, sourcePath: event.target.value }))}
                   placeholder="Absolute source path"
                   value={createDraft.sourcePath}
@@ -1208,6 +1500,9 @@ export function DatasetCatalogsScreen() {
                     >
                       <Icon.Play /> Restart
                     </button>
+                  ) : selectedIsLocal && selected.processing?.state === "completed" ? (
+                    <button className="secondary-action" disabled={Boolean(busy)}
+                      onClick={() => changeProcessing("resume")} type="button">Rescan source folder</button>
                   ) : null}
                 </div>
               </header>
@@ -1218,7 +1513,11 @@ export function DatasetCatalogsScreen() {
 
               <Progress catalog={selected} />
 
-              <CatalogCuration key={selected.id} catalogId={selected.id} token={token} />
+              <CatalogCuration key={selected.id} catalogId={selected.id} token={token}
+                sourceKind={selected.sourceConfig?.kind}
+                inventoryVersion={selectedIsLocal && selected.processing?.state === "completed"
+                  ? `${selected.processingControl?.revision}:${selected.processing.updatedAt}`
+                  : null} />
 
               <section className="catalog-detail-section" aria-labelledby="catalog-source-title">
                 <h3 id="catalog-source-title">Source configuration</h3>
@@ -1231,7 +1530,7 @@ export function DatasetCatalogsScreen() {
                 ) : <p className="muted">No source has been configured yet.</p>}
               </section>
 
-              <section className="catalog-detail-section" aria-labelledby="catalog-analyzers-title">
+              {!selectedIsLocal ? <section className="catalog-detail-section" aria-labelledby="catalog-analyzers-title">
                 <h3 id="catalog-analyzers-title">Analyzer configuration</h3>
                 <form className="catalog-analyzer-form" onSubmit={saveAnalyzerConfig}>
                   <div className="catalog-analyzer-toggles">
@@ -1345,7 +1644,7 @@ export function DatasetCatalogsScreen() {
                     {analyzerEntries.map(([name, version]) => <div key={name}><dt>{name}</dt><dd><code>{version}</code></dd></div>)}
                   </dl>
                 ) : <p className="muted">No analyzers have recorded a version yet.</p>}
-              </section>
+              </section> : null}
 
               <section className="catalog-detail-section">
                 <h3>Storage</h3>

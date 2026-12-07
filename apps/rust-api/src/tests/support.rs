@@ -42,6 +42,127 @@ pub(crate) use tower::ServiceExt;
 
 pub(crate) const PNG_32X32: &[u8] = include_bytes!("../../../desktop/icons/32x32.png");
 
+/// Author the same tiny, moving source for the normal catalog CPU test and the dedicated caption proof.
+pub(crate) async fn encode_motion_catalog_fixture(clip: &std::path::Path) -> Result<(), String> {
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let encoded = tokio::process::Command::new(&ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-filter_complex_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x181b23:s=320x192:r=12:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xf22331:s=64x64:r=12:d=2",
+            "-filter_complex",
+            "[0:v][1:v]overlay=x='24+96*t':y=64:eval=frame:shortest=1[out]",
+            "-map",
+            "[out]",
+            "-an",
+            "-c:v",
+            "mpeg4",
+            "-g",
+            "1",
+            "-threads",
+            "1",
+            "-q:v",
+            "2",
+        ])
+        .arg(clip)
+        .output()
+        .await
+        .map_err(|error| format!("Could not start fixture FFmpeg {ffmpeg}: {error}"))?;
+    if !encoded.status.success() {
+        return Err(format!(
+            "Fixture FFmpeg {ffmpeg} could not encode the clip: {}",
+            String::from_utf8_lossy(&encoded.stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// Scanner idleness ends the supervisor task even when indexing failed. Check the durable result.
+pub(crate) fn require_local_scan_success(
+    status: &Value,
+    expected_files: u64,
+) -> Result<(), String> {
+    let progress = &status["processing"];
+    if progress["state"] != "completed"
+        || progress["candidateCount"] != expected_files
+        || progress["acceptedCount"] != expected_files
+        || progress["errorCount"] != 0
+    {
+        return Err(format!(
+            "Expected {expected_files} indexed source files. Catalog scan reported {progress}."
+        ));
+    }
+    Ok(())
+}
+
+/// Match production startup in the owned temporary config before building the API.
+pub(crate) fn seed_acceptance_manifests(settings: &Settings) -> Result<(), String> {
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// The run-owned empty hub the install writes into. Hold the guard for the whole run.
+pub(crate) fn fresh_qwen4_hub(
+    settings: &Settings,
+) -> (
+    sceneworks_core::hf_home::test_support::CacheRootGuard,
+    std::path::PathBuf,
+) {
+    let hub = settings.data_dir.join("qwen4-fresh-hub");
+    assert!(!hub.exists(), "fresh hub required");
+    std::fs::create_dir_all(&hub).expect("owned hub");
+    let guard = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        settings.data_dir.clone(),
+        hub.clone(),
+    );
+    (guard, hub)
+}
+
+pub(crate) fn seed_q4_describer_without_weights(settings: &Settings, hub: &std::path::Path) {
+    // Stage q4 exactly where its download leaves it: one file per selector.
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    use sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os;
+    let spec =
+        sceneworks_core::registry::builtin_model_spec(QWEN4_35B_A3B_DESCRIBER.model_id).unwrap();
+    let entry = json!({ "downloads":spec.product.fields["downloads"] });
+    let row = tier_download_for_os(&entry, "q4", std::env::consts::OS).unwrap();
+    let cache =
+        huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
+    assert!(cache.starts_with(hub));
+    let revision = row["revision"].as_str().unwrap();
+    std::fs::create_dir_all(cache.join("refs")).unwrap();
+    std::fs::write(cache.join("refs/main"), revision).unwrap();
+    for selector in row["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+    {
+        let file = selector.replace('*', "fixture");
+        let path = cache.join("snapshots").join(revision).join(&file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = if file.ends_with(".safetensors.index.json") {
+            json!({ "weight_map": { "w": "model-fixture.safetensors" } }).to_string()
+        } else {
+            "fixture".to_owned()
+        };
+        std::fs::write(path, body).unwrap();
+    }
+}
+
 /// Persist the same immutable plan/inventory pair admission resolves in production.
 pub(crate) fn persist_checkpoint_plan_fixture(
     settings: &Settings,
@@ -202,15 +323,15 @@ pub(crate) fn registered_entry_for_api_host(model_id: &str) -> Value {
     entry
 }
 
+#[cfg(feature = "worker")]
+pub(crate) type TestWorkerSettings = sceneworks_worker::Settings;
+
 /// Settings for a real worker embedded in a test against the API built from `api_settings`.
 /// Built without reading the environment, so the worker never falls back to the developer's OS
 /// app-config directory: it shares the API's data dir, config dir and credential store, and the
 /// worker-proof key it presents is derived from the master that API created.
 #[cfg(feature = "worker")]
-pub(crate) fn test_worker_settings(
-    api_url: String,
-    api_settings: &Settings,
-) -> sceneworks_worker::Settings {
+pub(crate) fn test_worker_settings(api_url: String, api_settings: &Settings) -> TestWorkerSettings {
     sceneworks_worker::Settings::hermetic_for_test(
         api_url,
         api_settings.data_dir.clone(),

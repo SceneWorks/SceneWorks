@@ -21,9 +21,12 @@ test("inventory changes cannot silently omit external-source tests or shell comm
   assert.throws(() => scaffoldTestFiles(command, "unknown"));
 });
 
-test("the existing serial matrix-source mutation barrier survives selection", () => {
-  const groups = scaffoldTestGroups(command, "portable");
-  assert.equal(groups.length, 2);
-  assert.deepEqual(groups[1], ["scripts/matrix-removed-sources.test.mjs"]);
+test("deleted matrix-source mutation suite stays absent from root and scaffold selection", () => {
+  const portableGroups = scaffoldTestGroups(command, "portable");
+  assert.equal(portableGroups.length, 1);
+  assert.equal(
+    rootTestGroups().flat().includes("scripts/matrix-removed-sources.test.mjs"),
+    false,
+  );
   assert.equal(scaffoldTestGroups(command, "history").length, 1);
 });

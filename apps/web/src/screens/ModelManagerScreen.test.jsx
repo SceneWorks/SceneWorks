@@ -851,6 +851,27 @@ describe("ModelManagerScreen gated-model notice", () => {
     );
   });
 
+  it("updates the installed tier that is missing an optional component", async () => {
+    await render([{
+      ...TORN_TIER_MODEL,
+      installState: "installed",
+      cacheState: "complete",
+      updateAvailable: true,
+      variants: TORN_TIER_MODEL.variants.map((tier) => ({
+        ...tier, installed: true, installState: "installed", cacheState: "complete",
+        updateAvailable: tier.variant === "q4",
+      })),
+    }]);
+    const update = [...container.querySelectorAll(".model-card-footer button")]
+      .find((button) => button.textContent === "Update");
+    expect(update?.disabled).toBe(false);
+    await click(update);
+    expect(createModelDownloadJob).toHaveBeenCalledWith(
+      expect.objectContaining({ id: TORN_TIER_MODEL.id }),
+      { variant: "q4" },
+    );
+  });
+
   it("repairs MiniMax-H3 bf16's missing encoder while q4 remains installed", async () => {
     const model = {
       ...TORN_TIER_MODEL,

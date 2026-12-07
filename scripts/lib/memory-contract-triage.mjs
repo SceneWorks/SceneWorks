@@ -20,9 +20,8 @@
 //
 // Still not a gate. This classifies a report; nothing fails on it (Michael, 2026-08-17).
 //
-// The `cause` half comes from `collectMemoryContractMismatches`, recorded at each emit site. The
-// engine_manifest leg needs a second input: WHY the manifest carries no declaration is a property of
-// the projection, so `planProjection` from `manifest-memory-declarations.mjs` is joined on here.
+// The `cause` half comes from `collectMemoryContractMismatches` / `reconcileSgaCapabilityContracts`,
+// recorded at each emit site.
 
 /** @typedef {"by-construction" | "drift"} Disposition */
 
@@ -159,6 +158,11 @@ const PROJECTION_REASONS = new Map([
 ]);
 
 const CAUSE_CLASSES = new Map([
+  ["engine_provider_unhosted", "engine_provider_unhosted"],
+  ["tier_not_in_catalog", "tier_not_in_catalog"],
+  ["no_route_witness", "no_route_witness"],
+  ["mlx_request_context_lane", "mlx_request_context_lane"],
+  ["manifest_declaration_withheld", "manifest_declaration_withheld"],
   ["survey_wildcard_axis", "survey_wildcard_axis"],
   ["survey_records_none", "survey_records_none"],
   ["survey_scope_underclaims", "survey_scope_underclaims"],
@@ -173,22 +177,25 @@ const CAUSE_CLASSES = new Map([
 /**
  * Which triage class does one finding belong to?
  *
- * `projection` is a `planProjection` result. The engine_manifest leg is the only one that needs it:
- * that leg says "the manifest has no declaration", and the projector is what knows why it could not
- * write one.
+ * When a typed SGA reconciliation finding already carries an explicit `cause` in `CAUSE_CLASSES`,
+ * that cause classifies it directly without needing a legacy declaration projection. Otherwise, an
+ * optional `projection` object may still supply `unhosted` / `skipped` metadata.
  */
-export function classifyMemoryContractMismatch(finding, projection) {
+export function classifyMemoryContractMismatch(finding, projection = {}) {
   if (finding.leg !== "engine_manifest") {
     return CAUSE_CLASSES.get(finding.cause) ?? "unclassified";
   }
+  if (finding.cause && CAUSE_CLASSES.has(finding.cause)) {
+    return CAUSE_CLASSES.get(finding.cause);
+  }
   const lane = `${finding.backend}:${finding.provider}`;
-  if ((projection.unhosted ?? []).some((row) => `${row.backend}:${row.provider}` === lane)) {
+  if ((projection?.unhosted ?? []).some((row) => `${row.backend}:${row.provider}` === lane)) {
     return "engine_provider_unhosted";
   }
   // `already-declared` is deliberately absent from PROJECTION_REASONS: it means the manifest DOES
   // carry the declaration, which contradicts the finding's own premise. Falling through to
   // `unclassified` surfaces that contradiction instead of laundering it into a benign class.
-  const skipped = (projection.skipped ?? []).find(
+  const skipped = (projection?.skipped ?? []).find(
     (row) =>
       row.backend === finding.backend &&
       row.provider === finding.provider &&
@@ -204,7 +211,7 @@ export function classifyMemoryContractMismatch(finding, projection) {
  * Returns `{ total, byDisposition, classes }`, where `classes` is ordered largest first and every
  * entry carries its findings so a caller can print or filter them.
  */
-export function triageMemoryContractMismatches(findings, projection) {
+export function triageMemoryContractMismatches(findings, projection = {}) {
   const classes = new Map();
   for (const finding of findings) {
     const name = classifyMemoryContractMismatch(finding, projection);

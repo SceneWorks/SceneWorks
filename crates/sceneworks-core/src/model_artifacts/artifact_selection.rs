@@ -763,7 +763,7 @@ pub fn selected_model_artifact_closure(
     platform: &str,
     requested_variant: Option<&str>,
 ) -> Value {
-    select_model_artifact_closure(model, platform, requested_variant, None)
+    select_model_artifact_closure(model, platform, requested_variant, None, false)
 }
 
 /// [`selected_model_artifact_closure`] with each co-requisite choice group narrowed to the
@@ -775,7 +775,7 @@ pub fn selected_model_artifact_closure_with_choices(
     requested_variant: Option<&str>,
     choices: &BTreeMap<String, String>,
 ) -> Value {
-    select_model_artifact_closure(model, platform, requested_variant, Some(choices))
+    select_model_artifact_closure(model, platform, requested_variant, Some(choices), false)
 }
 
 /// Select the exact sources a queued job will open, including request-selected companion sources.
@@ -814,6 +814,7 @@ pub fn selected_portable_model_artifact_closure(
             None
         },
         component: None,
+        training: false,
     };
     selected_portable_model_artifact_closure_resolved(
         model,
@@ -834,13 +835,16 @@ pub struct PortableArtifactOptions {
     /// The one catalog component (`componentId`) the job opens from this carrier, set by
     /// [`Self::for_job`]. `None` selects the carrier's runtime tier closure.
     pub component: Option<String>,
+    /// Whether this job selects a training base, set by [`Self::for_job`].
+    pub training: bool,
 }
 
 impl PortableArtifactOptions {
-    /// Narrow the selection to the component `job_type` opens from catalog model `model_id`
-    /// ([`job_component_scope`]). The API's admission and the worker's guard both apply it, so
-    /// they freeze and verify the same closure.
+    /// Apply the job's model source policy. Admission and the worker both call this before
+    /// selecting a closure, so they freeze and verify the same files.
     pub fn for_job(mut self, job_type: &crate::contracts::JobType, model_id: Option<&str>) -> Self {
+        use crate::contracts::JobType;
+        self.training = matches!(job_type, JobType::LoraTrain | JobType::ControlTraining);
         self.component = model_id
             .and_then(|model_id| job_component_scope(job_type, model_id))
             .map(str::to_owned);
@@ -995,11 +999,24 @@ pub fn selected_portable_model_artifact_closure_resolved(
             "Krea W4A8",
         );
     }
-    if model.get("id").and_then(Value::as_str) != Some("yue2") {
-        return Ok(selected_model_artifact_closure(
+    if model_id != Some("yue2") {
+        // Native LTX training opens the selected base tier. Generation companions belong to
+        // the generation closure. Catalog clip preparation binds its own encoder separately.
+        let primary_only = options.training
+            && model_id.is_some_and(|id| {
+                id.starts_with("ltx")
+                    && payload
+                        .get("plan")
+                        .and_then(|plan| plan.pointer("/target/baseModel"))
+                        .and_then(Value::as_str)
+                        == Some(id)
+            });
+        return Ok(select_model_artifact_closure(
             model,
             platform,
             requested_variant,
+            None,
+            primary_only,
         ));
     }
     let mut requested = BTreeMap::new();
@@ -1196,6 +1213,7 @@ fn select_model_artifact_closure(
     platform: &str,
     requested_variant: Option<&str>,
     choices: Option<&BTreeMap<String, String>>,
+    primary_only: bool,
 ) -> Value {
     let mut selected = model.clone();
     retain_downloads_for_os(&mut selected, platform);
@@ -1207,20 +1225,24 @@ fn select_model_artifact_closure(
         .and_then(|download| download.get("variant"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let co_requisites = match choices {
-        None => model_co_requisite_downloads_for_variant(&selected, selected_variant.as_deref()),
-        Some(choices) => model_co_requisite_downloads_for_selection(
-            &selected,
-            selected_variant.as_deref(),
-            choices,
-        ),
-    };
     let mut downloads = primary.into_iter().collect::<Vec<_>>();
-    downloads.extend(
-        co_requisites
-            .into_iter()
-            .filter(|download| download.get("required").and_then(Value::as_str) != Some("soft")),
-    );
+    if !primary_only {
+        let co_requisites = match choices {
+            None => {
+                model_co_requisite_downloads_for_variant(&selected, selected_variant.as_deref())
+            }
+            Some(choices) => model_co_requisite_downloads_for_selection(
+                &selected,
+                selected_variant.as_deref(),
+                choices,
+            ),
+        };
+        downloads.extend(
+            co_requisites.into_iter().filter(|download| {
+                download.get("required").and_then(Value::as_str) != Some("soft")
+            }),
+        );
+    }
     if let Some(object) = selected.as_object_mut() {
         object.insert("downloads".to_owned(), Value::Array(downloads));
     }
@@ -2809,6 +2831,55 @@ mod tests {
         assert_eq!(
             job_component_scope(&JobType::RefModCreate, "krea_2_turbo"),
             None
+        );
+    }
+
+    #[test]
+    fn ltx25_training_selects_the_packed_base_without_generation_companions() {
+        use crate::contracts::JobType;
+        let model_id = "ltx_2_5";
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let model = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == model_id)
+            .unwrap();
+        let select = |job_type: &JobType, base_model: &str, backend: &str, platform: &str| {
+            let payload =
+                json!({"plan":{"target":{"baseModel":base_model,"kernel":"ltx_mlx_lora"}}});
+            let options = PortableArtifactOptions::default().for_job(job_type, Some(model_id));
+            selected_portable_model_artifact_closure_resolved(
+                model,
+                backend,
+                platform,
+                Some("q4"),
+                payload.as_object().unwrap(),
+                &options,
+            )
+            .unwrap()["downloads"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        for (backend, platform, repo) in [
+            ("mlx", "macos", "SceneWorks/ltx-2.5-mlx"),
+            ("candle", "windows", "SceneWorks/ltx-2.5-candle"),
+            ("candle", "linux", "SceneWorks/ltx-2.5-candle"),
+        ] {
+            let rows = select(&JobType::LoraTrain, model_id, backend, platform);
+            assert_eq!(rows.len(), 1, "{platform}: {rows:?}");
+            assert_eq!(rows[0]["repo"], repo);
+            assert_eq!(rows[0]["files"], json!(["distilled/q4/*", "dev/q4/*"]));
+            assert!(!is_co_requisite_download(&rows[0]));
+        }
+        let generation = select(&JobType::VideoGenerate, model_id, "mlx", "macos");
+        assert!(generation
+            .iter()
+            .any(|row| row["files"] == json!(["enhancer/*"])));
+        assert_eq!(
+            select(&JobType::LoraTrain, "other_base", "mlx", "macos"),
+            generation,
         );
     }
 

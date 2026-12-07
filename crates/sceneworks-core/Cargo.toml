@@ -17,14 +17,14 @@ sceneworks-options = { path = "../sceneworks-options" }
 parquet = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-tls", "json", "stream"] }
 tokio = { workspace = true, features = ["fs", "net", "rt", "sync", "time", "process", "io-util", "macros"] }
-sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
-sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
+sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
+sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
+sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
+sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
+sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
+sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
 # The H3 finetune-import codec (minimax_h3_codec) reads the pruned-AdaLN table contract.
-sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "75ce30821c59685ca4901c48089422cdd2788380" }
+sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "13cc15e3ccd4122bb336950158db085380ee3c55" }
 directories = "5"
 fs2 = { workspace = true }
 # sc-19708: exact-file requirement selection matches receipt files against the manifest's
@@ -80,10 +80,8 @@ remove_dir_all = "=0.8.4"
 # Safe wrapper around GetFileInformationByHandle. The recent-project registry
 # cache uses volume + file index to distinguish atomic replacement.
 winapi-util = "0.1"
-# One Windows-only call reads a file's NTFS change time for source stamps
-# (`checkpoint_plan_store::windows_change_time`, this crate's only allowed unsafe), through
-# the workspace windows-sys (already locked), so no new package enters the lock.
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# Windows source identity stamps and handle-relative atomic replacement.
+windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [target.'cfg(all(target_arch = "aarch64", target_vendor = "apple"))'.dependencies]
 # ARMv8 SHA-2 instructions for the resolved-cache closure verify (sc-21534's load boundary).
@@ -109,7 +107,7 @@ nix = { workspace = true }
 libc = "0.2"
 # Descriptor-relative filesystem operations keep resolved-cache staging publication and cleanup
 # confined even when a managed path is concurrently replaced.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [build-dependencies]
 sceneworks-options = { path = "../sceneworks-options" }

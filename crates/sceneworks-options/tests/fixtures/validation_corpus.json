@@ -5421,6 +5421,26 @@
       "downloads": [
         {
           "coRequisite": true,
+          "componentId": "ltx25_clip_audio_encoder",
+          "estimatedSizeBytes": 364866540,
+          "expectedSha256": "c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5",
+          "expectedSizeBytes": 364866540,
+          "files": [
+            "bundles/dev/int8-convrot/vae/ltx-2.5-audio-vae-bf16.safetensors"
+          ],
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.5-mlx",
+          "required": "soft",
+          "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
+          "variant": "q4"
+        },
+        {
+          "coRequisite": true,
           "estimatedSizeBytes": 23951748129,
           "files": [
             "enhancer/*"
