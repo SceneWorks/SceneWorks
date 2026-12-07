@@ -46,6 +46,7 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
   const [acknowledgeOmissions, setAcknowledgeOmissions] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [copyNotFound, setCopyNotFound] = useState(false);
   const [created, setCreated] = useState(null);
   const activeRequest = useRef(null);
 
@@ -101,6 +102,7 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
   }
 
   function copyDataset(body) {
+    setCopyNotFound(false);
     run("copy", (signal) => catalogsApi.catalogsItemImageShortlistMaterialize(catalogId, token, {
       method: "POST",
       signal,
@@ -110,12 +112,23 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
       setCreated(result.dataset);
       setPreview(null);
     }, (err) => {
-      if (err?.code === "catalog_image_shortlist_changed" || err?.status === 400) {
+      if (err?.status === 404) {
+        setCopyNotFound(true);
+      } else if (err?.code === "catalog_image_shortlist_changed" || err?.status === 400) {
         // The server definitively declined the copy before publishing it.
         finalizePending(body);
         setPreview(null);
       }
     });
+  }
+
+  function chooseAnotherWorkspace() {
+    if (!pending || activeRequest.current) return;
+    finalizePending(pending);
+    setPreview(null);
+    setDestination({ projectId: "", name: pending.name });
+    setCopyNotFound(false);
+    setError("");
   }
 
   function createDataset(event) {
@@ -161,6 +174,12 @@ export function CatalogImageShortlist({ catalogId, token, projects }) {
       {created ? <p role="status">Created {created.name} in Training Studio.</p> : null}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
       {pending && !busy ? <p role="status">SceneWorks has not confirmed the copy for {pending.name}. Retry to recover its result.</p> : null}
+      {pending && !busy && copyNotFound ? (
+        <>
+          <p className="muted">A previous attempt may have created a dataset. Choosing another workspace clears this retry so you can start a new copy.</p>
+          <button className="secondary-action" type="button" onClick={chooseAnotherWorkspace}>Choose another workspace</button>
+        </>
+      ) : null}
       {!pending && preview && !rows.length ? <p role="status">Keep some images to build a dataset.</p> : null}
       {!pending && preview && rows.length ? (
         <form noValidate onSubmit={createDataset}>

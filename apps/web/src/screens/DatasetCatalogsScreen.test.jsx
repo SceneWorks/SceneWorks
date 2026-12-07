@@ -682,6 +682,7 @@ describe("DatasetCatalogsScreen", () => {
         if (copy.mock.calls.length === 1) {
           return Promise.reject(new TypeError("The connection closed after the server copied the dataset."));
         }
+        if (copy.mock.calls.length === 2) return response({ detail: "Project not found" }, 404);
         return response({ dataset: { id: "dataset-local", name: "Kept images" } }, 201);
       }
       return original(url, options);
@@ -738,8 +739,91 @@ describe("DatasetCatalogsScreen", () => {
     await act(async () => button("Retry dataset copy").click());
     expect(copy).toHaveBeenCalledTimes(2);
     expect(copy.mock.calls[1][0]).toEqual(copy.mock.calls[0][0]);
+    expect(JSON.parse(window.localStorage.getItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1")))
+      .toEqual(copy.mock.calls[0][0]);
+    await act(async () => button("Close").click());
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    expect(button("Preview kept images")).toBeUndefined();
+    await act(async () => button("Retry dataset copy").click());
+    expect(copy).toHaveBeenCalledTimes(3);
+    expect(copy.mock.calls[2][0]).toEqual(copy.mock.calls[0][0]);
     expect(window.localStorage.getItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1")).toBeNull();
     expect(container.textContent).toContain("Created Kept images in Training Studio.");
+  });
+
+  it("recovers a kept-image copy when its saved workspace was deleted", async () => {
+    catalogs = [catalog({
+      sourceConfig: { kind: "local_images", paths: ["/images"] },
+      processing: { state: "completed" },
+    })];
+    const pendingKey = "sceneworks.catalog-image-shortlist.pending.v1.cat-1";
+    window.localStorage.removeItem(pendingKey);
+    const original = fetch.getMockImplementation();
+    const copies = [];
+    let deleted = false;
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/v1/projects") {
+        const remaining = { id: "remaining", name: "Remaining workspace" };
+        return response(deleted ? [remaining] : [{ id: "gone", name: "Removed workspace" }, remaining]);
+      }
+      if (path.endsWith("/image-shortlist/preview")) {
+        return response({
+          fingerprint: "checked-images",
+          rows: [{ recordId: "kept", relativePath: "portrait.png", hasCaption: true,
+            namedCaptionCount: 0, invalidSidecars: [], omission: null }],
+        });
+      }
+      if (path.endsWith("/image-shortlist/materialize")) {
+        const body = JSON.parse(options.body);
+        copies.push(body);
+        if (copies.length === 1) return Promise.reject(new TypeError("Connection closed"));
+        if (body.projectId === "gone") return response({ detail: "Project not found" }, 404);
+        return response({ dataset: { id: "replacement", name: body.name } }, 201);
+      }
+      return original(url, options);
+    });
+
+    const section = () => container.querySelector('[aria-label="Build a dataset from kept images"]');
+    const button = (label, scope = container) => [...scope.querySelectorAll("button")]
+      .find((item) => item.textContent.trim() === label);
+    const click = (label, scope) => act(async () => button(label, scope).click());
+    const choose = (projectId) => act(async () => {
+      const select = section().querySelector('[aria-label="Shortlist workspace"]');
+      select.value = projectId;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const input = section().querySelector('[aria-label="Shortlist dataset name"]');
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, "Kept portraits");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await click("Refresh");
+    await click("Browse catalog");
+    await click("Preview kept images", section());
+    await choose("gone");
+    deleted = true;
+    await click("Create training dataset", section());
+    expect(JSON.parse(window.localStorage.getItem(pendingKey))).toEqual(copies[0]);
+    await click("Retry dataset copy", section());
+    expect(copies[1]).toEqual(copies[0]);
+    expect(section().querySelector('[role="alert"]').textContent).toBe("Project not found");
+    expect(JSON.parse(window.localStorage.getItem(pendingKey))).toEqual(copies[0]);
+    expect(button("Retry dataset copy", section())).toBeTruthy();
+    expect(section().textContent).toContain("A previous attempt may have created a dataset");
+    await click("Choose another workspace", section());
+    expect(window.localStorage.getItem(pendingKey)).toBeNull();
+    expect(button("Retry dataset copy", section())).toBeUndefined();
+    expect(button("Preview kept images", section())).toBeTruthy();
+
+    await click("Close");
+    await click("Browse catalog");
+    await click("Preview kept images", section());
+    await choose("remaining");
+    await click("Create training dataset", section());
+    expect(copies[2]).toMatchObject({ projectId: "remaining", name: "Kept portraits", fingerprint: "checked-images" });
+    expect(copies[2].idempotencyKey).not.toBe(copies[0].idempotencyKey);
+    expect(section().textContent).toContain("Created Kept portraits in Training Studio.");
   });
 
   it("aborts and ignores stale materialization completion after switching catalogs", async () => {
