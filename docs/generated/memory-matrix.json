@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8ab73f4c1df82f43fedc458ea17234d3eaccf00fffc904d057f06f87281c6683",
+    "sceneWorksRevision": "source-tree:b360da555214a99df20dd4304790edc0f4f638c974d1e0fcdce45d4ef9806cc0",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "2a36c6006c6e3d409015c375e8c7e9670204cba5a6a5af49ce8dff6fb5e5bf34"
+        "sha256": "404bcb4d5fd1c8384b8df3212ca0f4bd603c8b78e2ccaf0f580c96a7c4200bdc"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "7e91b32f33e32d5395105a464412028aa468aa8033c90c7f36d18a968ab7658a"
+        "sha256": "1d3eecc9f50bb0ca6175029f317adaf6aea3af0ab75a8b58a9e08f7214aa1851"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 224,
     "analyticOnlyCells": 107,
     "anchoredCells": 3917,
-    "staleAnchors": 190,
+    "staleAnchors": 189,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6052,7 +6052,7 @@
       "cells": 3
     },
     {
-      "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+      "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
       "modelId": "krea_2_raw",
       "backend": "mlx",
       "tier": "bf16",
@@ -6064,8 +6064,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/krea-2-raw-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/krea-2-raw-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -103093,10 +103093,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103113,7 +103113,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -103164,10 +103164,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103184,7 +103184,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -103247,10 +103247,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103267,7 +103267,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -103305,10 +103305,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103325,7 +103325,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -103369,10 +103369,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -103389,7 +103389,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104491,10 +104491,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104511,7 +104511,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104549,10 +104549,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104569,7 +104569,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104613,10 +104613,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104633,7 +104633,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104688,10 +104688,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104708,7 +104708,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104759,10 +104759,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104779,7 +104779,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104842,10 +104842,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104862,7 +104862,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104900,10 +104900,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104920,7 +104920,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -104964,10 +104964,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -104984,7 +104984,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -105039,10 +105039,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105059,7 +105059,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -105110,10 +105110,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105130,7 +105130,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -105193,10 +105193,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105213,7 +105213,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -105251,10 +105251,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105271,7 +105271,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -105315,10 +105315,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+        "id": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -105335,7 +105335,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7"
+            "source": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f"
           }
         ]
       }
@@ -248143,13 +248143,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
-      "residentPeakBytes": 39273229248,
+      "residentAnchorId": "krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
+      "residentPeakBytes": 39482005740,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 7845917348,
+      "minimumBytes": 35053176004,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-9511a33e5d5748de9ae7",
+      "minimumSource": "config/memory-anchors.json#krea_2_raw:mlx:bf16:base:base:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-d27c535d7afc0d4d598f",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
