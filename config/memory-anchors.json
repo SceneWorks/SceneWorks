@@ -18534,6 +18534,78 @@
       }
     },
     {
+      "id": "regime:minimax_h3_image:candle:bf16:base:base:resident:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-59f6ad4debb27ee75485",
+      "modelQuantId": "minimax_h3_image:candle:bf16",
+      "modelId": "minimax_h3_image",
+      "modelFamily": "minimax-h3-image",
+      "route": "minimax_h3_image",
+      "provider": "minimax_h3_image",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-resident-evidence.json",
+        "sha256": "73fbf34ddafea428914307cf3dfd5199abeef3c42cb26db276a8b0bbcb0617e7",
+        "recordId": "imc-59f6ad4debb27ee75485",
+        "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 67063775232,
+        "denoise": 43745542144,
+        "decode": 2607808512
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 67063775232,
+        "denoise": 43745542144,
+        "decode": 2607808512
+      },
+      "overallAllocatorEnvelopeBytes": 67063775232,
+      "componentBytes": {
+        "conditioning": 66726510529,
+        "transformer": 66301884924,
+        "decoder": 2336975375
+      },
+      "modeComponentBytes": {
+        "edit_image": 1168487688
+      },
+      "architectureFacts": {
+        "attentionHeads": 56,
+        "headDim": 128,
+        "transformerBlocks": 50,
+        "patchSize": 2,
+        "latentChannels": 24,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 1,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:minimax_h3_image:candle:q4:base:base:lora:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-f01770f2b7b1a5015c5d",
       "modelQuantId": "minimax_h3_image:candle:q4",
       "modelId": "minimax_h3_image",
