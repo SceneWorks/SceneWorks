@@ -4680,7 +4680,7 @@
       }
     },
     {
-      "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-8a22fa05fc612e4ab577",
+      "id": "iris_3b:candle:bf16:base:base:iris-3b-candle-derived-2026-10-12-v1:imc-e2216427d9fb892374c8",
       "modelQuantId": "iris_3b:candle:bf16",
       "modelId": "iris_3b",
       "modelFamily": "iris",
@@ -4708,11 +4708,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-25690/iris-3b-bf16-candle-evidence.json",
-        "sha256": "9d7fe5acff9a375df4ea1fa42df99e6f965aae0642bacc4c597cf715f8c5c72d",
-        "recordId": "imc-8a22fa05fc612e4ab577",
+        "path": "docs/calibration/sw-f398/iris-3b-bf16-candle-evidence.json",
+        "sha256": "25dd157bff973be25d18360a53f866ab4f870b1e25cb80a8b1632d98e75241a4",
+        "recordId": "imc-e2216427d9fb892374c8",
         "calibrationFingerprint": "iris-3b-candle-derived-2026-10-12-v1",
-        "loaderClosureDigest": "7d053cb4b3967609c5aae6af8b3335467047dc7109b78899417ac67ff3be47a3"
+        "loaderClosureDigest": "f66668c05091b9357e1da444b13ee15b279b93382def45768bf855d0587a0d93"
       },
       "geometry": {
         "width": 1024,
@@ -4721,16 +4721,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 8837398528,
-        "denoise": 12360613888,
-        "decode": 12360613888
+        "conditioning": 8821669888,
+        "denoise": 9226420224,
+        "decode": 2851078144
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 8837398528,
-        "denoise": 12360613888,
-        "decode": 12360613888
+        "conditioning": 8821669888,
+        "denoise": 9226420224,
+        "decode": 2851078144
       },
-      "overallAllocatorEnvelopeBytes": 12360613888,
+      "overallAllocatorEnvelopeBytes": 9226420224,
       "componentBytes": {
         "conditioning": 8882829131,
         "transformer": 11950114087,
