@@ -4944,7 +4944,6 @@ fn tool_strip_script_comments(source: &str, ext: &str) -> String {
                         | b'%'
                         | b'^'
                         | b'~'
-                        | b'<'
                         | b'>'
                 )
             )
@@ -5198,13 +5197,22 @@ fn tool2_expr_targets_provider_dispatch(expr: &Expr) -> bool {
         Expr::Reference(reference) => tool2_expr_targets_provider_dispatch(&reference.expr),
         Expr::Paren(paren) => tool2_expr_targets_provider_dispatch(&paren.expr),
         Expr::Group(group) => tool2_expr_targets_provider_dispatch(&group.expr),
-        Expr::MethodCall(call)
+        Expr::Tuple(tuple) => tuple.elems.iter().any(tool2_expr_targets_provider_dispatch),
+        Expr::MethodCall(call) => {
+            let method = call.method.to_string();
             if matches!(
-                call.method.to_string().as_str(),
-                "as_str" | "as_ref" | "to_string" | "trim"
-            ) =>
-        {
-            tool2_expr_targets_provider_dispatch(&call.receiver)
+                method.as_str(),
+                "provider" | "provider_id" | "model_id" | "family"
+            ) {
+                true
+            } else if matches!(
+                method.as_str(),
+                "as_str" | "as_ref" | "as_deref" | "to_string" | "trim"
+            ) {
+                tool2_expr_targets_provider_dispatch(&call.receiver)
+            } else {
+                false
+            }
         }
         Expr::Path(path) => path
             .path
@@ -5289,6 +5297,14 @@ fn tool2_memory_adapter_has_zero_per_family_modules_or_dispatch_arms() {
             "target_provider_match",
             r#"fn run(target: Target) { match target.provider.as_str() { "flux_dev" => (), _ => () } }"#,
         ),
+        (
+            "method_family_match",
+            r#"fn run(dispatch: Dispatch) { match dispatch.family() { Some("flux") => (), _ => () } }"#,
+        ),
+        (
+            "tuple_provider_match",
+            r#"fn run(target: Target, modality: Modality) { match (target.provider.as_str(), modality) { ("flux_dev", _) => (), _ => () } }"#,
+        ),
     ] {
         let hits = tool2_provider_dispatch_violations(fixture_name, violating_source);
         assert!(
@@ -5370,6 +5386,12 @@ fn tool3_web_mirror_import_violations(rel_path: &str, source: &str) -> Vec<Strin
         "modelCatalog.js",
         "tierSuggestion.js",
         "registryTierEvidence.js",
+        "/modelCatalog\"",
+        "/modelCatalog'",
+        "/tierSuggestion\"",
+        "/tierSuggestion'",
+        "/registryTierEvidence\"",
+        "/registryTierEvidence'",
         "docs/generated/memory-matrix.json",
     ] {
         if stripped.contains(forbidden) {
@@ -5435,17 +5457,37 @@ fn tool3_zero_web_catalog_or_tier_suggestion_hand_mirrors() {
             .any(|hit| hit.contains("tierSuggestion.js")),
         "TOOL-3 negative import fixture must reject tierSuggestion.js import, got {bad_import:?}"
     );
+    let bad_extensionless_import = tool3_web_mirror_import_violations(
+        "apps/web/src/BadExtensionlessCaller.jsx",
+        r#"import { suggestTier } from "./tierSuggestion";"#,
+    );
+    assert!(
+        bad_extensionless_import
+            .iter()
+            .any(|hit| hit.contains("/tierSuggestion\"")),
+        "TOOL-3 negative extensionless import fixture must reject ./tierSuggestion import, got {bad_extensionless_import:?}"
+    );
     let good_import = tool3_web_mirror_import_violations(
         "apps/web/src/GoodCaller.jsx",
         r#"
             // Replaced legacy tierSuggestion.js with served model.memoryGuidance.
             import { suggestTier, memoryLane } from "./quantTier.js";
-            export { suggestTier, memoryLane };
+            import { getStatus } from "./modelCatalogStatus";
+            export { suggestTier, memoryLane, getStatus };
         "#,
     );
     assert!(
         good_import.is_empty(),
         "TOOL-3 positive import fixture must be accepted, got {good_import:?}"
+    );
+    let good_jsx_comment = tool3_web_mirror_import_violations(
+        "apps/web/src/GoodJsxCaller.jsx",
+        r#"export function Card() { return <div>ok</div> // replaced tierSuggestion.js
+        }"#,
+    );
+    assert!(
+        good_jsx_comment.is_empty(),
+        "TOOL-3 positive JSX fixture with trailing comment after closing tag must be accepted, got {good_jsx_comment:?}"
     );
 
     // 2. Live repository assertions.
