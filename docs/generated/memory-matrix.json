@@ -1,11 +1,11 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:7595f8f1178323312114e5a00c79d50058902ac2d0c2db694ae65ba39a255fad",
+    "sceneWorksRevision": "source-tree:0cc0b464b8b64cb7e1c1db7c3db609ada40225c9c150d0ce5bf4897f190726bf",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
-        "sha256": "45aaa293f055354e6d191fa562eb9ef2cd823e03aaa77f3560748e6ef834604a"
+        "sha256": "091c9cba607e86f3d68f11e61bbc6e7294d7dd4b5131ee95a8ee8501a2a465ba"
       },
       "memoryEvidence": {
         "path": "config/manifests/registry/evidence.json",
@@ -17,7 +17,7 @@
       },
       "registrySpecs": {
         "path": "config/manifests/registry/specs.json",
-        "sha256": "f8c105165931fe0bd48ec67276015478ce763fa917a73c35279f11dd37b54042"
+        "sha256": "fe05b20e3a7bd77862735b69aaf222e3db48c15467abca1c39cf32efee005d59"
       },
       "routingCatalog": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
@@ -33,7 +33,7 @@
       },
       "engines": {
         "path": "crates/sceneworks-worker/src/engines.rs",
-        "sha256": "8154ba6523653e88d743c049d7d02ca3448aaa7ca5a52b815a60392f80f14c40"
+        "sha256": "1c56544905eb3b419d698b17fb2d1acdac419d05229781852d7a3d18d2320819"
       },
       "strictControl": {
         "path": "crates/sceneworks-worker/src/image_jobs/strict_control.rs",
@@ -41,11 +41,11 @@
       },
       "videoRouteWan": {
         "path": "crates/sceneworks-worker/src/video_jobs/wan.rs",
-        "sha256": "fb7b79e6fdd13aa5375303ed9d3deb64a153eeb6972bad77e824d1f424b60892"
+        "sha256": "92e58f855f1279ce7c044096a7749dcb04facddd0646cf96218bef4385abd5a0"
       },
       "videoRouteLtx": {
         "path": "crates/sceneworks-worker/src/video_jobs/ltx.rs",
-        "sha256": "eeeacfaebc1bf9a35e318f4025a988f5967d8aad8aae16d3f72d0266a13668cf"
+        "sha256": "1865e0c845f621a1825889dc2f3d2f180d9544ec17364fd66fc7f6afc79ae3aa"
       },
       "videoRouteSvd": {
         "path": "crates/sceneworks-worker/src/video_jobs/svd.rs",
@@ -65,11 +65,11 @@
       },
       "videoRouteCandle": {
         "path": "crates/sceneworks-worker/src/video_jobs/candle.rs",
-        "sha256": "3906601bf011305e36f5fdba58d028c471638cc12a72ed77741e8d2b2c522d97"
+        "sha256": "9a4bcca7628e89630dab66d05f1040ec32f2fc3eb6fc8c36f7d07cbb10006388"
       },
       "mlxFitGate": {
         "path": "crates/sceneworks-worker/src/mlx_fit_gate.rs",
-        "sha256": "a5dd9ef66e5b9e3fe07856a31df5925214acb2d05aa302a9bc6da90827e4f89a"
+        "sha256": "70e16d577c077d9e781fdcde3be57c91f20e26ecc38bf358aa5c4f5cd7b6b1d3"
       },
       "memoryRouteRegistry": {
         "path": "crates/sceneworks-worker/src/memory_route_registry.rs",
@@ -85,27 +85,27 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1d6181f25560f6ecd7650da4b188679563ad9640029d1f089c4a64cfa4d01e82"
+        "sha256": "891fd3d93726d00b354ac9cb994ef5c8382fc8105bd446fddee5c6a90b4cb313"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "2b2d87997e690cdfd2f83b05f448cb619895bf43e1f8b058ee1e56f2f78d29b7"
+        "sha256": "a0c23de43f54910294241c4917f6c79432ae8d1bb4dcf65f604f68ad9156ff59"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "95ffed81195ce708d5f6f456b76519cdeb2d44bdcae8a0f77411f1f6f0d5a946"
+        "sha256": "315e37b764cbf04ef593ab13cf82e90c2d38c4f5347ba3c8ce733002cb1eb033"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
-        "sha256": "1f54d90bec60e886b2034ef313e60153493760c9b2f3c00a0c60723f55ccf639"
+        "sha256": "5c39dd4e684266619af0f9e81f6f80fc3935e9a18407119f5de3803c9009e936"
       },
       "anchorAdmissionImageVram": {
         "path": "crates/sceneworks-worker/src/vram_gate.rs",
-        "sha256": "694cc9222724f920bc694df4054d943a2859159c970d7112a58b1f59b82941b8"
+        "sha256": "905de229d429188fca02ab9cf4e3d9181d2ec618b71e0c9491db0e27818af8bf"
       },
       "anchorAdmissionImageCandle": {
         "path": "crates/sceneworks-worker/src/candle_memory_strategy.rs",
-        "sha256": "1a2ff2f3638cb1c10cc89bc7e3974bebca6da549331a7a30c439f591c343c18f"
+        "sha256": "c8fb6fad8f073e0627ffd82f262881fd8f5a99ca805c0fbbebefc851ece56cab"
       },
       "anchorExtractor": {
         "path": "scripts/extract-memory-anchors.mjs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 218,
+    "staleAnchors": 217,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -4684,7 +4684,7 @@
       "cells": 4
     },
     {
-      "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+      "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
       "modelId": "chroma1_base",
       "backend": "mlx",
       "tier": "bf16",
@@ -4696,8 +4696,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-base-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-base-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 5
     },
@@ -18390,10 +18390,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -18411,7 +18411,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254"
           }
         ]
       }
@@ -18444,10 +18444,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -18465,7 +18465,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254"
           }
         ]
       }
@@ -18508,10 +18508,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -18529,7 +18529,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254"
           }
         ]
       }
@@ -18556,10 +18556,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -18577,7 +18577,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254"
           }
         ]
       }
@@ -18610,10 +18610,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+        "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -18631,7 +18631,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9"
+            "source": "config/memory-anchors.json#chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254"
           }
         ]
       }
@@ -236119,8 +236119,8 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
-      "residentPeakBytes": 42789020980,
+      "residentAnchorId": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
+      "residentPeakBytes": 42857959470,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,

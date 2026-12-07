@@ -135,6 +135,7 @@ COPY docs/calibration/sw-f363-candle/ ./docs/calibration/sw-f363-candle/
 COPY docs/calibration/sw-f363-q8/ ./docs/calibration/sw-f363-q8/
 COPY docs/calibration/sw-f363/ ./docs/calibration/sw-f363/
 COPY docs/calibration/sw-f287/ ./docs/calibration/sw-f287/
+COPY docs/calibration/sw-f398/ ./docs/calibration/sw-f398/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
@@ -303,6 +304,7 @@ COPY docs/calibration/sw-f363-candle/ ./docs/calibration/sw-f363-candle/
 COPY docs/calibration/sw-f363-q8/ ./docs/calibration/sw-f363-q8/
 COPY docs/calibration/sw-f363/ ./docs/calibration/sw-f363/
 COPY docs/calibration/sw-f287/ ./docs/calibration/sw-f287/
+COPY docs/calibration/sw-f398/ ./docs/calibration/sw-f398/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 

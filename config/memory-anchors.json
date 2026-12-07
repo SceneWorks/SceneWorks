@@ -347,7 +347,7 @@
       }
     },
     {
-      "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-443609035e88f1ee5bf9",
+      "id": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
       "modelQuantId": "chroma1_base:mlx:bf16",
       "modelId": "chroma1_base",
       "modelFamily": "chroma",
@@ -375,11 +375,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-base-bf16-mlx-evidence.json",
-        "sha256": "daec960050ae78d0d3a0c56eb2ac95fcd410033e8208bdd109ee04fbd87636c5",
-        "recordId": "imc-443609035e88f1ee5bf9",
+        "path": "docs/calibration/sw-f398/chroma1-base-bf16-mlx-evidence.json",
+        "sha256": "bceab4ab7b4c541ba1bd2811102b68af74d473c571ac4cbdf16f5eb7e773f416",
+        "recordId": "imc-fda1a957e5a49d563254",
         "calibrationFingerprint": "chroma1-base-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "2796e69f30b4583553488e8a674b3c393b0d6668bceac5efefa43cae73aec131"
+        "loaderClosureDigest": "c365380af6f4f436c4b145956fe9f82d7cf51499561b56903d44428b668b9605"
       },
       "geometry": {
         "width": 1024,
@@ -388,16 +388,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2174124,
-        "denoise": 35756184660,
-        "decode": 42789020980
+        "conditioning": 27495030386,
+        "denoise": 35670848942,
+        "decode": 42857959470
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2174124,
-        "denoise": 52482762588,
-        "decode": 96484550388
+        "conditioning": 27495030386,
+        "denoise": 52407456470,
+        "decode": 96958386518
       },
-      "overallAllocatorEnvelopeBytes": 96484550388,
+      "overallAllocatorEnvelopeBytes": 96958386518,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 12296516041,
