@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:43da01d606fd3ffb079147439c9fd1c706341692ffdcf8142645151b1c9a0846",
+    "sceneWorksRevision": "source-tree:27fda7023eda798e0fba43d3289f2627f933f0f1dd813ec928665c72d030c040",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "3bfbe988fb6f1be7aba3582dacbd51c7f7b4e31a28b7230edc67ff3db6311385"
+        "sha256": "241f2042a38c89e19f4856e6538b8555bca8968c666c3317eb7ac74b30f4cfcd"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "2677df937d9eb1d6fe878b1ab16a6d84b47d8ec9642a971641801883685763bb"
+        "sha256": "215a5da2a50ce5d79fe45f59c043625a1ac057d7ab081f5062f7f86e601fa793"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 213,
+    "staleAnchors": 212,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5890,7 +5890,7 @@
       "cells": 33
     },
     {
-      "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
+      "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
       "modelId": "krea_2_raw",
       "backend": "candle",
       "tier": "bf16",
@@ -5902,8 +5902,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/krea-2-raw-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/krea-2-raw-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 3
     },
@@ -92964,10 +92964,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
+        "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -92984,7 +92984,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff"
+            "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac"
           }
         ]
       }
@@ -94197,10 +94197,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
+        "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -94217,7 +94217,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff"
+            "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac"
           }
         ]
       }
@@ -94257,10 +94257,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
+        "id": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -94277,7 +94277,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff"
+            "source": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac"
           }
         ]
       }
@@ -237975,11 +237975,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
-      "optimizedPeakBytes": 34633416704,
-      "minimumBytes": 34633416704,
+      "optimizedAnchorId": "krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
+      "optimizedPeakBytes": 33779875840,
+      "minimumBytes": 33779875840,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-53a4bb4226f6d5cf35ff",
+      "minimumSource": "config/memory-anchors.json#krea_2_raw:candle:bf16:base:base:krea-2-raw-bf16-cuda-staged-residency-v1:imc-7c0998f90220cce660ac",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
