@@ -1361,7 +1361,7 @@ async fn the_q4_install_keeps_each_attempt_through_worker_completion() {
             let bytes = if path.ends_with(".safetensors.index.json") {
                 br#"{"weight_map":{"w":"model-fixture.safetensors"}}"#.to_vec()
             } else if path.ends_with(".safetensors") {
-                test_safetensors_bytes_with_keys(&[path.clone()])
+                test_safetensors_bytes_with_keys(std::slice::from_ref(&path))
             } else {
                 serde_json::to_vec(&json!({"fixture": path})).unwrap()
             };

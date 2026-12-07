@@ -4,7 +4,7 @@ use sceneworks_core::model_artifacts::{
     portable_binding::{resolve_pinned_hf_files, PortableRouteBinding, PortableSourceIdentity},
     ArtifactMemberRole,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 
 pub(super) const CASE: &str = "ltx25_catalog_training";
@@ -15,9 +15,9 @@ const AUDIO_COMPONENT: &str = "ltx25_clip_audio_encoder";
 const AUDIO_SHA: &str = "c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5";
 const STEPS: u64 = 200;
 const RANK: u64 = 4;
-const PREPARED_FIRST: &str = "Prepared clip 1 of 2.";
-const REUSED_FIRST: &str = "Reused prepared clip 1 of 2.";
-const FIXTURES: [(&str, &str, &str, &str, &str); 2] = [
+const PREPARED_FIRST: &str = "Prepared clip 1 of 3.";
+const REUSED_FIRST: &str = "Reused prepared clip 1 of 3.";
+const FIXTURES: [(&str, &str, &str, &str, &str); 3] = [
     (
         "one.mp4",
         "red",
@@ -31,6 +31,13 @@ const FIXTURES: [(&str, &str, &str, &str, &str); 2] = [
         "180-180*t",
         "525",
         "A blue square moves left across a dark field.",
+    ),
+    (
+        "three.mp4",
+        "green",
+        "45+110*t",
+        "600",
+        "A green square moves right across a dark field.",
     ),
 ];
 
@@ -105,7 +112,8 @@ async fn require_saved_stereo(path: &Path) -> Result<()> {
             .map_err(|error| error.to_string())?;
     let mut peak = [0.0_f32; 2];
     let mut channels_differ = false;
-    for pair in audio.stdout.chunks_exact(8) {
+    let (pairs, remainder) = audio.stdout.as_chunks::<8>();
+    for pair in pairs {
         let left = f32::from_le_bytes(pair[..4].try_into().expect("four bytes"));
         let right = f32::from_le_bytes(pair[4..].try_into().expect("four bytes"));
         peak[0] = peak[0].max(left.abs());
@@ -114,6 +122,7 @@ async fn require_saved_stereo(path: &Path) -> Result<()> {
     }
     require(
         audio.status.success()
+            && remainder.is_empty()
             && audio.stdout.len() >= 16_000 * 8
             && peak.into_iter().all(|value| value > 0.1)
             && channels_differ,
@@ -153,7 +162,7 @@ async fn catalog_dataset(
     let records = page["items"].as_array().ok_or("missing catalog shots")?;
     require(
         records.len() == FIXTURES.len(),
-        format!("expected two shots: {page}"),
+        format!("expected one shot from each training fixture: {page}"),
     )?;
     for (name, _, _, _, caption) in FIXTURES {
         let record = records
@@ -191,7 +200,7 @@ async fn catalog_dataset(
         .as_array()
         .ok_or("missing dataset preview rows")?;
     require(
-        rows.len() == 2
+        rows.len() == FIXTURES.len()
             && rows.iter().all(|row| {
                 row["omission"].is_null()
                     && row["hasAudio"] == true
@@ -204,7 +213,7 @@ async fn catalog_dataset(
         "acknowledgeOmissions":false, "acknowledgeUncaptioned":false, "idempotencyKey":"ltx25-catalog-training-proof",
     })).await?;
     require(
-        built["materializedCount"] == 2 && built["dataset"]["modality"] == "video",
+        built["materializedCount"] == FIXTURES.len() && built["dataset"]["modality"] == "video",
         format!("wrong dataset: {built}"),
     )?;
     let dataset = built["dataset"].clone();
@@ -522,7 +531,13 @@ pub(super) async fn exercise(
         .as_array()
         .ok_or("dataset lost its clips")?;
     require(
-        items.len() == 2 && items[0]["contentHash"] != items[1]["contentHash"],
+        items.len() == FIXTURES.len()
+            && items
+                .iter()
+                .filter_map(|item| item["contentHash"].as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+                == FIXTURES.len(),
         "produced clips must have distinct content",
     )?;
     let request = training_request(api, &dataset).await?;
@@ -588,7 +603,7 @@ pub(super) async fn exercise(
             && first_messages.iter().any(|msg| msg == PREPARED_FIRST)
             && !first_messages
                 .iter()
-                .any(|msg| msg == "Prepared clip 2 of 2." || msg.starts_with("Training step "))
+                .any(|msg| msg == "Prepared clip 2 of 3." || msg.starts_with("Training step "))
             && canceled["result"]["loraId"].is_null(),
         "cancel did not stop after the first durable preparation and before optimization",
     )?;
@@ -630,9 +645,41 @@ pub(super) async fn exercise(
         .as_array()
         .ok_or("clip provenance missing")?;
     require(
-        clips.len() == items.len() && clips[0]["reused"] == true && clips[1]["reused"] == false,
+        clips.len() == items.len()
+            && clips[0]["reused"] == true
+            && clips[1..].iter().all(|clip| clip["reused"] == false),
         "retry did not reuse exactly the prepared first clip",
     )?;
+    require(
+        clips[0]["memoryAdmission"].is_null()
+            && clips[1]["memoryAdmission"]["residentCreditBytes"] == 0
+            && clips[2]["memoryAdmission"]["residentCreditBytes"].as_u64().is_some_and(|bytes| bytes > 0),
+        "memory admission must skip the cache hit and credit only weights held from the preceding encode",
+    )?;
+    let encoder_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    for clip in &clips[1..] {
+        let admission = &clip["memoryAdmission"];
+        let estimate = &admission["estimate"];
+        require(
+            admission["backend"] == encoder_backend
+                && admission["requiredBytes"]
+                    .as_u64()
+                    .zip(admission["availableBytes"].as_u64())
+                    .is_some_and(|(required, available)| required > 0 && required <= available)
+                && estimate["estimatedBytes"]
+                    .as_u64()
+                    .zip(estimate["observedAnchorBytes"].as_u64())
+                    .is_some_and(|(estimate, observed)| estimate >= observed && observed > 0)
+                && estimate["evidenceUrl"].as_str().is_some_and(|url| {
+                    url.starts_with("https://github.com/SceneWorks/inference/actions/runs/")
+                }),
+            "real encodes must cite their measured anchor and live device budget",
+        )?;
+    }
     for (clip, item) in clips.iter().zip(items) {
         let digest = |key| {
             clip[key].as_str().is_some_and(|value| {
@@ -647,8 +694,14 @@ pub(super) async fn exercise(
             format!("clip receipt is not bound to the saved MP4, caption, encoders and workflow: {clip}"))?;
     }
     require(
-        clips[0]["fingerprint"] != clips[1]["fingerprint"]
-            && clips[0]["bundleSha256"] != clips[1]["bundleSha256"],
+        ["fingerprint", "bundleSha256"].into_iter().all(|field| {
+            clips
+                .iter()
+                .filter_map(|clip| clip[field].as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+                == FIXTURES.len()
+        }),
         "distinct saved clips must have distinct prepared bundles",
     )?;
 

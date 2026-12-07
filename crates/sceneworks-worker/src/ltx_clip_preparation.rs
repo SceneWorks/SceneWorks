@@ -8,8 +8,9 @@ use std::{
 use sceneworks_core::{
     contracts::{JobSnapshot, JobStatus, ProgressStage},
     hashing::sha256_digest_from_hex,
+    memory_anchor::{estimate_ltx25_clip_encoding, AnchorBackend},
     training::{
-        ltx_clip::{ClipPreparation, AUDIO_ENCODER_COMPONENT, AUDIO_ENCODER_SHA256},
+        ltx_clip::{ClipGeometry, ClipPreparation, AUDIO_ENCODER_COMPONENT, AUDIO_ENCODER_SHA256},
         TrainingPlan,
     },
     training_store::NativeLtxPreparedCache,
@@ -65,6 +66,7 @@ pub(crate) async fn prepare(
         let api = task_api;
         let settings = task_settings;
         let mut encoder = None;
+        let mut initial_encoder_residency = None;
         let mut receipts = Vec::new();
         let total = preparation.items.len();
         let backend = backend_label(&settings.gpu_id);
@@ -153,10 +155,24 @@ pub(crate) async fn prepare(
                 NativeLtxPreparedCache::open(&dataset_root, &clip.item_id, &expected.fingerprint)?;
             let cached = cache.lookup()?;
             let reused = cached.is_some();
-            let bundle = if let Some(cached) = cached {
-                cached
+            let (bundle, memory_admission) = if let Some(cached) = cached {
+                (cached, None)
             } else {
-                runtime.block_on(admit_encoder(&settings, geometry))?;
+                // The prior clip's retained weights already consume free memory and also
+                // appear in the full measured peak. Credit only this encoder's own growth.
+                let residency = encoder_residency_bytes();
+                let retained_bytes = residency
+                    .zip(initial_encoder_residency)
+                    .map_or(0, |(resident, initial)| resident.saturating_sub(initial));
+                if initial_encoder_residency.is_none() {
+                    initial_encoder_residency = residency;
+                }
+                let admission = runtime.block_on(admit_encoder(
+                    &settings,
+                    clip.geometry,
+                    &expected,
+                    retained_bytes,
+                ))?;
                 check_canceled()?;
                 let staged = scratch.path().join("bundle.safetensors");
                 let actual = encoder
@@ -168,7 +184,7 @@ pub(crate) async fn prepare(
                     ));
                 }
                 check_canceled()?;
-                cache.install(&staged)?
+                (cache.install(&staged)?, Some(admission))
             };
             item.extra.insert(
                 "ltxPreparedBundlePath".to_owned(),
@@ -183,7 +199,7 @@ pub(crate) async fn prepare(
                 "fingerprint": expected.fingerprint, "bundleSha256": bundle.sha256, "reused": reused,
                 "geometry": expected.geometry, "videoEncoderSha256": expected.video_encoder_sha256,
                 "audioEncoderSha256": expected.audio_encoder_sha256, "videoConfigSha256": expected.video_config_sha256,
-                "workflow": workflow.trainer_id(),
+                "workflow": workflow.trainer_id(), "memoryAdmission": memory_admission,
             }));
             let label = if reused {
                 "Reused prepared clip"
@@ -219,26 +235,48 @@ pub(crate) async fn prepare(
     .await
 }
 
-/// Conservative admission estimate for a full F32 encode, before allocating a tensor. The
-/// normalization can overlap packed U8 and two RGB F32 buffers. The encoder patches by 4 in
-/// each spatial axis and its highest resolution 128-channel residual blocks keep several
-/// activations live. The fixed allowance covers model weights, codec scratch and runtime caches.
-fn encoder_working_bytes(geometry: native::Ltx25ClipGeometry) -> WorkerResult<u64> {
-    let rgb = geometry.raw_video_bytes().map_err(invalid)? as u64;
-    let first_layer = (rgb / 3 / (4 * 4)) * 128 * 4;
-    Ok(rgb
-        .saturating_mul(1 + 2 * 4)
-        .saturating_add(first_layer.saturating_mul(10))
-        .saturating_add(4 * 1024 * 1024 * 1024))
+#[cfg(target_os = "macos")]
+fn encoder_residency_bytes() -> Option<u64> {
+    crate::inference_runtime::mlx::clear_cache();
+    Some(crate::inference_runtime::mlx::active_memory_bytes())
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn encoder_residency_bytes() -> Option<u64> {
+    crate::inference_runtime::cuda::release_cuda_backend_cache_after_evict();
+    crate::inference_runtime::cuda::current_pool_reserved_bytes()
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+fn candle_encoder_budget_bytes(vram: crate::fit_gate::VramBudget, retained_bytes: u64) -> u64 {
+    let bytes = |gib: f64| (gib.max(0.0) * 1024f64.powi(3)) as u64;
+    crate::fit_gate::with_reclaimable_bytes(
+        bytes(vram.free_gb),
+        bytes(vram.total_gb),
+        retained_bytes,
+    )
+    .saturating_sub(bytes(crate::fit_gate::dedicated_vram_reserve().gb))
 }
 
 async fn admit_encoder(
     settings: &Settings,
-    geometry: native::Ltx25ClipGeometry,
-) -> WorkerResult<()> {
+    geometry: ClipGeometry,
+    receipt: &native::Ltx25PreparedReceipt,
+    retained_bytes: u64,
+) -> WorkerResult<Value> {
     use crate::admission::budget;
     #[cfg(target_os = "macos")]
-    let available = budget::probe_mlx_working_set_components(0)
+    let backend = AnchorBackend::Mlx;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let backend = AnchorBackend::Candle;
+    let estimate = estimate_ltx25_clip_encoding(
+        backend, geometry, &receipt.video_encoder_sha256, &receipt.video_config_sha256,
+        &receipt.audio_encoder_sha256,
+    ).ok_or_else(|| invalid(
+        "This LTX-2.5 clip encoder has no matching memory measurements. Update LTX-2.5 Q4 in Models or attach prepared bundles.",
+    ))?;
+    #[cfg(target_os = "macos")]
+    let available = budget::probe_mlx_working_set_components(retained_bytes)
         .map_err(invalid)?
         .effective_bytes()
         .min(
@@ -246,39 +284,51 @@ async fn admit_encoder(
                 .await
                 .ok_or_else(|| {
                     invalid("Could not measure available memory for LTX-2.5 clip preparation.")
-                })?,
+                })?
+                .saturating_add(retained_bytes),
         );
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let available = {
         let vram = budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
             .await
             .map_err(invalid)?;
-        let free = vram.free_gb - crate::fit_gate::dedicated_vram_reserve().gb;
-        (free.max(0.0) * 1024f64.powi(3)) as u64
+        candle_encoder_budget_bytes(vram, retained_bytes)
     };
     let effective = if settings.gpu_memory_limit_bytes == 0 {
         available
     } else {
         available.min(settings.gpu_memory_limit_bytes)
     };
-    let estimated = encoder_working_bytes(geometry)?;
+    // The materialized F32 RGB input is also a direct lower bound, independent of the estimate.
+    let minimum_rgb = (receipt.geometry.raw_video_bytes().map_err(invalid)? as u64)
+        .checked_mul(std::mem::size_of::<f32>() as u64)
+        .ok_or_else(|| invalid("Saved LTX-2.5 clip RGB allocation is too large."))?;
+    let required_bytes = estimate.estimated_bytes.max(minimum_rgb);
     tracing::info!(
         gpu = %settings.gpu_id,
         width = geometry.width,
         height = geometry.height,
         frames = geometry.frames,
-        estimated_bytes = estimated,
+        required_bytes,
         available_bytes = effective,
+        anchor_bytes = estimate.observed_anchor_bytes,
+        memory_evidence = estimate.evidence_url,
         "LTX-2.5 clip encoder memory admission"
     );
-    if estimated > effective {
+    if required_bytes > effective {
         use sceneworks_core::display_util::format_bytes;
         return Err(invalid(format!(
             "LTX-2.5 clip preparation estimates {} device memory for {}×{}×{} and has {} available. Build a smaller clip or use a worker with more available memory.",
-            format_bytes(estimated), geometry.width, geometry.height, geometry.frames, format_bytes(effective)
+            format_bytes(required_bytes), geometry.width, geometry.height, geometry.frames, format_bytes(effective)
         )));
     }
-    Ok(())
+    Ok(json!({
+        "backend": backend.as_key(),
+        "estimate": estimate,
+        "requiredBytes": required_bytes,
+        "availableBytes": effective,
+        "residentCreditBytes": retained_bytes,
+    }))
 }
 
 fn native_error(context: &str, error: gen_core::Error) -> WorkerError {
@@ -379,23 +429,24 @@ async fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fit_gate::VramBudget;
 
     #[test]
-    fn encoder_admission_accounts_for_the_full_frame_window() {
-        let small = native::Ltx25ClipGeometry {
-            width: 512,
-            height: 512,
-            frames: 9,
-            fps_numerator: 24,
-            fps_denominator: 1,
+    fn warm_clip_budget_does_not_charge_the_same_owned_cuda_bytes_twice() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let cold = VramBudget {
+            total_gb: 8.0,
+            free_gb: 7.0,
         };
-        let large = native::Ltx25ClipGeometry {
-            width: 2048,
-            height: 2048,
-            frames: 513,
-            ..small
+        let warm = VramBudget {
+            total_gb: 8.0,
+            free_gb: 5.0,
         };
-        assert!(encoder_working_bytes(small).unwrap() < 8 * 1024 * 1024 * 1024);
-        assert!(encoder_working_bytes(large).unwrap() > 24 * 1024 * 1024 * 1024);
+        let retained = 2 * GIB;
+        let required = candle_encoder_budget_bytes(cold, 0);
+
+        assert!(candle_encoder_budget_bytes(warm, 0) < required);
+        assert_eq!(candle_encoder_budget_bytes(warm, retained), required);
+        assert!(candle_encoder_budget_bytes(warm, 8 * GIB) < 8 * GIB);
     }
 }

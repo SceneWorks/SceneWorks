@@ -4625,18 +4625,18 @@ mod tests {
     #[test]
     fn native_ltx_cache_reuses_committed_bytes_and_preserves_manual_slot() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        let root = directory.path().canonicalize().unwrap();
         let staged = root.join("staged.safetensors");
         let fingerprint = "a".repeat(64);
         write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&fingerprint));
-        let current = NativeLtxPreparedCache::open(root, "clip", &fingerprint).unwrap();
+        let current = NativeLtxPreparedCache::open(&root, "clip", &fingerprint).unwrap();
         let manual = root.join("prepared/clip.safetensors");
         fs::write(&manual, b"manual bundle").unwrap();
         assert!(current.lookup().unwrap().is_none());
         let receipt = current.install(&staged).unwrap();
         assert_eq!(current.lookup().unwrap(), Some(receipt.clone()));
 
-        let changed = NativeLtxPreparedCache::open(root, "clip", &"b".repeat(64)).unwrap();
+        let changed = NativeLtxPreparedCache::open(&root, "clip", &"b".repeat(64)).unwrap();
         assert!(changed.lookup().unwrap().is_none());
         let mut tampered = fs::read(root.join(current.relative_path())).unwrap();
         *tampered.last_mut().unwrap() ^= 1;
@@ -4649,14 +4649,14 @@ mod tests {
     #[test]
     fn native_ltx_cache_refuses_valid_bundle_and_receipt_copied_under_another_key() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        let root = directory.path().canonicalize().unwrap();
         let old_key = "a".repeat(64);
         let new_key = "b".repeat(64);
         let staged = root.join("staged.safetensors");
         write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&old_key));
-        let old = NativeLtxPreparedCache::open(root, "clip", &old_key).unwrap();
+        let old = NativeLtxPreparedCache::open(&root, "clip", &old_key).unwrap();
         let old_receipt = old.install(&staged).unwrap();
-        let new = NativeLtxPreparedCache::open(root, "clip", &new_key).unwrap();
+        let new = NativeLtxPreparedCache::open(&root, "clip", &new_key).unwrap();
         let old_bundle = root.join(old.relative_path());
         let new_bundle = root.join(new.relative_path());
         fs::copy(&old_bundle, &new_bundle).unwrap();

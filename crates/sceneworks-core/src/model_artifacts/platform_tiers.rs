@@ -301,6 +301,7 @@ pub(crate) fn ltx25_q4_clip_audio_download() -> Value {
 /// * per OS, exactly one such row per tier/component pattern;
 /// * each MLX row has a Candle twin (and vice versa) sharing `variant`, `subdir`, `componentId`,
 ///   `coRequisite`, `default` and the pattern — and the exact `files` list when the tree is mirrored.
+///
 /// The exact LTX-2.5 clip audio encoder download is a shared file outside the packed tiers.
 pub fn candle_twin_violations(entry: &Value) -> Vec<String> {
     let id = entry.get("id").and_then(Value::as_str).unwrap_or("<entry>");

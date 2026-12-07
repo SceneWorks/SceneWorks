@@ -67,6 +67,9 @@ use crate::memory_calibration::{AnchorRegime, Ltx25Decoder, Ltx25TransformerVari
 #[path = "sdxl_cuda_memory_endpoints.rs"]
 pub mod sdxl_cuda_memory_endpoints;
 
+mod clip_encoding;
+pub use clip_encoding::{estimate_ltx25_clip_encoding, ClipEncodingMemoryEstimate};
+
 pub const MEMORY_ANCHOR_SCHEMA_VERSION: u32 = 1;
 
 /// The checked-in anchor store.
