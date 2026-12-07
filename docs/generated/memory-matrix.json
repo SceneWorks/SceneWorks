@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:accd5950ec713972230ec00c516510f72b3a2f03e047f55e6ba8cedbfdef3c58",
+    "sceneWorksRevision": "source-tree:4c0d5321cbceef0c032a65770b3b00ae20c17f40de4bf0ad9fd13787c36b36f8",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "6b5e803bd1b0ced35106022539f8e52c83b7fcb38ac2df69f574f9d40830880f"
+        "sha256": "ff98fc8cde7adb23eb8cf41fbb4279c7c0b53bda8d02bc7a1ed93b9d9260b798"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "f88259da040e51fa8dea30180f67de94df8b09281853e2970a6c67586a62f676"
+        "sha256": "bd4e56cba36210bf58a937c9b3356b990cdd972334771f7128a2afadba1c399d"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 204,
+    "staleAnchors": 203,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6844,7 +6844,7 @@
       "cells": 8
     },
     {
-      "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+      "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
       "modelId": "realvisxl",
       "backend": "candle",
       "tier": "bf16",
@@ -6856,8 +6856,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/realvisxl-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 55
     },
@@ -150498,10 +150498,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150518,7 +150518,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150560,10 +150560,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150580,7 +150580,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150612,10 +150612,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150632,7 +150632,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150679,10 +150679,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150699,7 +150699,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150741,10 +150741,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150761,7 +150761,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150793,10 +150793,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150813,7 +150813,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150849,10 +150849,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150869,7 +150869,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150916,10 +150916,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150936,7 +150936,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -150978,10 +150978,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -150998,7 +150998,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151030,10 +151030,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151050,7 +151050,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151086,10 +151086,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151106,7 +151106,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151153,10 +151153,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151173,7 +151173,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151215,10 +151215,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151235,7 +151235,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151267,10 +151267,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151287,7 +151287,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151334,10 +151334,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151354,7 +151354,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151396,10 +151396,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151416,7 +151416,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151448,10 +151448,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151468,7 +151468,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151504,10 +151504,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151524,7 +151524,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151571,10 +151571,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151591,7 +151591,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151633,10 +151633,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151653,7 +151653,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151685,10 +151685,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151705,7 +151705,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151741,10 +151741,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151761,7 +151761,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151808,10 +151808,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151828,7 +151828,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151870,10 +151870,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151890,7 +151890,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151922,10 +151922,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -151942,7 +151942,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -151989,10 +151989,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152009,7 +152009,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152051,10 +152051,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152071,7 +152071,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152103,10 +152103,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152123,7 +152123,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152159,10 +152159,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152179,7 +152179,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152226,10 +152226,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152246,7 +152246,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152288,10 +152288,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152308,7 +152308,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152340,10 +152340,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152360,7 +152360,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152396,10 +152396,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152416,7 +152416,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152463,10 +152463,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152483,7 +152483,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152525,10 +152525,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152545,7 +152545,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152577,10 +152577,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152597,7 +152597,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152644,10 +152644,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152664,7 +152664,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152706,10 +152706,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152726,7 +152726,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152758,10 +152758,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152778,7 +152778,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152814,10 +152814,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152834,7 +152834,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152881,10 +152881,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152901,7 +152901,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152943,10 +152943,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -152963,7 +152963,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -152995,10 +152995,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153015,7 +153015,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153051,10 +153051,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153071,7 +153071,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153118,10 +153118,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153138,7 +153138,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153180,10 +153180,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153200,7 +153200,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153232,10 +153232,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153252,7 +153252,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153299,10 +153299,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153319,7 +153319,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153361,10 +153361,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153381,7 +153381,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153413,10 +153413,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153433,7 +153433,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153465,10 +153465,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153485,7 +153485,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153532,10 +153532,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153552,7 +153552,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153594,10 +153594,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153614,7 +153614,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153646,10 +153646,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153666,7 +153666,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -153698,10 +153698,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+        "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
-        "current": false,
+        "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -153718,7 +153718,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4"
+            "source": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559"
           }
         ]
       }
@@ -239419,9 +239419,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 13192134656,
+      "minimumBytes": 6869221376,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+      "minimumSource": "config/memory-anchors.json#realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

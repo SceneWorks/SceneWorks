@@ -8940,7 +8940,7 @@
       }
     },
     {
-      "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d9140dd24bd6d78372b4",
+      "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
       "modelQuantId": "realvisxl:candle:bf16",
       "modelId": "realvisxl",
       "modelFamily": "sdxl",
@@ -8968,11 +8968,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/realvisxl-bf16-candle-evidence.json",
-        "sha256": "bfd22dff9fc9b695105f0186e9ac653cfcd233f2b2bf87945e1771df5f4e8b5f",
-        "recordId": "imc-d9140dd24bd6d78372b4",
-        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "2bb264f768f90b84fac735df6954ae879016c11f76cc152f6f26da856ad071d0"
+        "path": "docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json",
+        "sha256": "243341780edab9c8aee48611b0475e0f691e9c9e57760cdf08b78be399fa66e2",
+        "recordId": "imc-f4f88ba5ab85ab59e559",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "3aa885166588d93cab1535f200ed0b380acd95a5c679684fc7cab9190946b2c5"
       },
       "geometry": {
         "width": 1024,
@@ -8981,16 +8981,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8010072064
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
+        "conditioning": 6162481152,
+        "denoise": 6869221376,
+        "decode": 8010072064
       },
-      "overallAllocatorEnvelopeBytes": 17923309568,
+      "overallAllocatorEnvelopeBytes": 8010072064,
       "componentBytes": {
         "conditioning": 1596411748,
         "transformer": 5344508896,
