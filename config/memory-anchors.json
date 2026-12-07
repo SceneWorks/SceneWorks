@@ -6292,6 +6292,79 @@
       }
     },
     {
+      "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+      "modelQuantId": "krea_realtime_14b:mlx:q8",
+      "modelId": "krea_realtime_14b",
+      "modelFamily": "krea-realtime",
+      "route": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json",
+        "sha256": "fe7ad17247353553282d6bd6c156238635fa941d7b680621bbc659469106b5ee",
+        "recordId": "imc-46d3879bfdd37f57d010",
+        "calibrationFingerprint": "krea-realtime-14b-q8-mlx-resident-ladder-v1",
+        "loaderClosureDigest": "6860689c4fce5b9d74959b88a1015249b41cd8d08dc68c7a3430e1eaf31be315"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 45,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 7200518236,
+        "denoise": 22292827572,
+        "decode": 83346898604
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 7200518236,
+        "denoise": 30864844836,
+        "decode": 99805794956
+      },
+      "overallAllocatorEnvelopeBytes": 99805794956,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8034815836,
+        "transformer": 18747903616,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "image_to_video": 254000000,
+        "video_to_video": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
       "modelQuantId": "ltx_2_3:candle:q4",
       "modelId": "ltx_2_3",
@@ -16546,17 +16619,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:krea_realtime_14b:mlx:q8",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:ltx_2_3:candle:bf16",
       "modelId": "ltx_2_3",
       "modelFamily": "ltx-video",
@@ -17678,38 +17740,6 @@
         "sha256": "e9fb4e293e05f19212b25977a305bd1e004499cc5f1a609b40bf1bd37cf313c0",
         "recordId": "exc-c8c7f41ad2c9c1f42023",
         "calibrationFingerprint": "krea-realtime-14b-q4-mlx-resident-ladder-v1",
-        "loaderClosureDigest": "af81efd3813101f61f90861c065d7749235b5874fcfac975aff2b3ee3578d088"
-      }
-    },
-    {
-      "id": "exceeded:krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:exc-e3635aa610448bc8d98a",
-      "modelId": "krea_realtime_14b",
-      "modelFamily": "krea-realtime",
-      "route": "krea_realtime_14b",
-      "provider": "krea_realtime_14b",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 45,
-        "fps": null
-      },
-      "observedFootprintBytes": 110094811152,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_110094811152",
-      "source": {
-        "path": "docs/calibration/sc-22738/krea-realtime-14b-q8-mlx-exceeded-evidence.json",
-        "sha256": "74e42d7f05136bf05767fab2d1ed45477d18c5cc66d4ecb375577506cdf47fe8",
-        "recordId": "exc-e3635aa610448bc8d98a",
-        "calibrationFingerprint": "krea-realtime-14b-q8-mlx-resident-ladder-v1",
         "loaderClosureDigest": "af81efd3813101f61f90861c065d7749235b5874fcfac975aff2b3ee3578d088"
       }
     },

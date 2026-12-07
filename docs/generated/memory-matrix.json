@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:e2a62acece592ea517d72d5bacfd64b5aee72f1d16705d3e5c1ac081ec3940c5",
+    "sceneWorksRevision": "source-tree:75bccf51daf54e855fa47227760be85973d83a9fc110adcfa2f993b3d25a6e23",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1e849b3b203e174a3fe1bd0d6bfb890f78997de2495708cbf12b2c62f5883ce6"
+        "sha256": "b56bebc41d07f673566386a693731815ade8bc4eb3b6aaa32652536734a4a08a"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "f6082d4b41bbbd97bbfdf6d19ed13d2a8cc785bfa16c06444bf994beb1f984d2"
+        "sha256": "91e9dea4c8e63d24dadfbdf8a0f7a99099952df1b60929094bc1f039fa70b091"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 3917,
-    "elidedCells": 6743,
+    "publishedCells": 3929,
+    "elidedCells": 6731,
     "elidedByState": {
-      "Implemented": 1394,
+      "Implemented": 1382,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,9 +190,9 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 224,
-    "analyticOnlyCells": 107,
-    "anchoredCells": 3917,
+    "anchors": 225,
+    "analyticOnlyCells": 106,
+    "anchoredCells": 3929,
     "staleAnchors": 184,
     "attestedAnchors": 0,
     "fullModels": 0
@@ -6220,6 +6220,24 @@
       "current": true,
       "currencyAttestation": null,
       "cells": 22
+    },
+    {
+      "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+      "modelId": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "provider": "krea_realtime_14b",
+      "mode": "text_to_video",
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 45,
+        "fps": 24
+      },
+      "source": "docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 12
     },
     {
       "id": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
@@ -13068,11 +13086,12 @@
       "backend": "mlx",
       "rung": "resident",
       "coordinates": 18,
-      "published": 0,
-      "elided": 18,
+      "published": 6,
+      "elided": 12,
       "implemented": 18,
       "states": {
-        "Implemented": 18
+        "Anchored/underived": 6,
+        "Implemented": 12
       }
     },
     {
@@ -13080,11 +13099,12 @@
       "backend": "mlx",
       "rung": "staged_residency",
       "coordinates": 18,
-      "published": 0,
-      "elided": 18,
+      "published": 6,
+      "elided": 12,
       "implemented": 18,
       "states": {
-        "Implemented": 18
+        "Anchored/underived": 6,
+        "Implemented": 12
       }
     },
     {
@@ -113815,6 +113835,762 @@
         "anchor": [
           {
             "source": "config/memory-anchors.json#krea_2_turbo:mlx:q8:base:base:krea-2-turbo-q8-mlx-shared-ladder-v1:imc-a4ebeb0899a53f32d478"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:lora:resident",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_to_video",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:lora:staged_residency",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_to_video",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:none:resident",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_to_video",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:none:staged_residency",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_to_video",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:lora:resident",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_video",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:lora:staged_residency",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_video",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:none:resident",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:none:staged_residency",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:lora:resident",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "video_to_video",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:lora:staged_residency",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "video_to_video",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:none:resident",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "video_to_video",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
+          }
+        ]
+      }
+    },
+    {
+      "id": "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:none:staged_residency",
+      "modelId": "krea_realtime_14b",
+      "resolvedRoute": "krea_realtime_14b",
+      "provider": "krea_realtime_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "video_to_video",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 4,
+        "durations": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 24,
+        "fps": [
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18828,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010"
           }
         ]
       }
@@ -243473,7 +244249,20 @@
       "krea_2_turbo:krea_2_turbo:mlx:q8:text_to_image:none:resident",
       "krea_2_turbo:krea_2_turbo:mlx:q8:text_to_image:none:staged_residency"
     ],
-    "krea_realtime_14b": [],
+    "krea_realtime_14b": [
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:lora:resident",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:lora:staged_residency",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:none:resident",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:image_to_video:none:staged_residency",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:lora:resident",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:lora:staged_residency",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:none:resident",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:text_to_video:none:staged_residency",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:lora:resident",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:lora:staged_residency",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:none:resident",
+      "krea_realtime_14b:krea_realtime_14b:mlx:q8:video_to_video:none:staged_residency"
+    ],
     "ltx_2_3": [
       "ltx_2_3:ltx_2_3:mlx:bf16:extend_clip:lora:resident",
       "ltx_2_3:ltx_2_3:mlx:bf16:extend_clip:lora:staged_residency",
@@ -248341,8 +249130,8 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "krea_realtime_14b:mlx:q8:base:base:krea-realtime-14b-q8-mlx-resident-ladder-v1:imc-46d3879bfdd37f57d010",
+      "residentPeakBytes": 83346898604,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,

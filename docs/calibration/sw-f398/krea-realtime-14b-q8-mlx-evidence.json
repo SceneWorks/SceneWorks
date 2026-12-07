@@ -1,0 +1,291 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/krea-realtime-14b-mlx",
+        "resolvedRevision": "e68e9a3d98187fdf6936838ffcf6df5aa48d6626",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "krea-realtime-14b-q8-mlx-resident-ladder-v1",
+      "capturedAt": "2026-12-07T20:50:22Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:krea-realtime-q8",
+        "blockers": [
+          "this arm executes ONE measured render on the loaded provider and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it opens no memory-strategy request scope and injects no calibration fault, so the scoped cancellation and authorized-error scenarios and their recovery renders are unexecuted. This record claims nothing about them. Additionally: reference-free Krea Realtime has NO admission surface in production: `mlx-gen-krea-realtime`'s registered safety_check admits only the image_to_video and video_to_video routes carrying exactly one reference under a sealed provider-resident-video-request-v3 receipt, and refuses every other request mode by name; the worker's admission gate asks the provider's own safety check before attaching a run context and drops the one it would refuse (sc-22738), and the context video_admission.rs would build carries text_to_video, reference_count 0 and a curve/anchor evidence id rather than that receipt. This arm therefore asks the admission gate nothing, exactly as the worker asks it nothing: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of the plain reference-free t2v ladder and claims nothing about any optimized rung or admission decision"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preGenerateActivePeak",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 7200518236
+          },
+          {
+            "name": "conditioningCloseActive",
+            "unit": "bytes",
+            "value": 344064
+          },
+          {
+            "name": "conditioningCloseCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 22292827572
+          },
+          {
+            "name": "denoiseCloseActive",
+            "unit": "bytes",
+            "value": 15922101868
+          },
+          {
+            "name": "denoiseCloseCache",
+            "unit": "bytes",
+            "value": 8572017264
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 83346898604
+          },
+          {
+            "name": "decodeCloseActive",
+            "unit": "bytes",
+            "value": 28
+          },
+          {
+            "name": "decodeCloseCache",
+            "unit": "bytes",
+            "value": 16458896352
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 99805794956
+          },
+          {
+            "name": "predictedOverallCeiling",
+            "unit": "bytes",
+            "value": 87577067520
+          },
+          {
+            "name": "warmPasses",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 69
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 74
+          },
+          {
+            "name": "latentFrames",
+            "unit": "count",
+            "value": 12
+          },
+          {
+            "name": "autoregressiveBlocks",
+            "unit": "count",
+            "value": 4
+          },
+          {
+            "name": "renderedFrames",
+            "unit": "count",
+            "value": 45
+          },
+          {
+            "name": "outputFps",
+            "unit": "count",
+            "value": 24
+          },
+          {
+            "name": "audioTrackDecoded",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "loadSpecCarriesQuant",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "stagedTierBytes",
+            "unit": "bytes",
+            "value": 27273880478
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "krea-realtime-14b-mlx-q8-832x480-f45-fps24-seed22735",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-46d3879bfdd37f57d010",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/krea-realtime-14b-mlx@e68e9a3d98187fdf6936838ffcf6df5aa48d6626:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-e98a99fda42b32a7c81e",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 7200518236,
+          "allocatorBytes": 7200518236,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 83346898604,
+          "allocatorBytes": 99805794956,
+          "reclaimableBytes": 16458896352
+        },
+        "denoise": {
+          "activeBytes": 22292827572,
+          "allocatorBytes": 30864844836,
+          "reclaimableBytes": 8572017264
+        },
+        "overall": {
+          "activeBytes": 83346898604,
+          "allocatorBytes": 99805794956,
+          "reclaimableBytes": 16458896352
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 7583301632,
+        "decode": 87577067520,
+        "denoise": 23420993536,
+        "overall": 87577067520
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, seed, geometry, frames, fps, steps, tier and loaded provider contract; the cold measured clip versus a warm repeat, compared over every frame; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "197ca1e40d51ddabe9588f7c49735cf7584d952719d2554af4ec5d2acb041b22",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:e2a62acece592ea517d72d5bacfd64b5aee72f1d16705d3e5c1ac081ec3940c5",
+          "revision": "384c7190883b1434d8fcd80e8282227679d6a756"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "reference-free Krea Realtime has NO admission surface in production: `mlx-gen-krea-realtime`'s registered safety_check admits only the image_to_video and video_to_video routes carrying exactly one reference under a sealed provider-resident-video-request-v3 receipt, and refuses every other request mode by name; the worker's admission gate asks the provider's own safety check before attaching a run context and drops the one it would refuse (sc-22738), and the context video_admission.rs would build carries text_to_video, reference_count 0 and a curve/anchor evidence id rather than that receipt. This arm therefore asks the admission gate nothing, exactly as the worker asks it nothing: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of the plain reference-free t2v ladder and claims nothing about any optimized rung or admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "reference-free Krea Realtime has NO admission surface in production: `mlx-gen-krea-realtime`'s registered safety_check admits only the image_to_video and video_to_video routes carrying exactly one reference under a sealed provider-resident-video-request-v3 receipt, and refuses every other request mode by name; the worker's admission gate asks the provider's own safety check before attaching a run context and drops the one it would refuse (sc-22738), and the context video_admission.rs would build carries text_to_video, reference_count 0 and a curve/anchor evidence id rather than that receipt. This arm therefore asks the admission gate nothing, exactly as the worker asks it nothing: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of the plain reference-free t2v ladder and claims nothing about any optimized rung or admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "reference-free Krea Realtime has NO admission surface in production: `mlx-gen-krea-realtime`'s registered safety_check admits only the image_to_video and video_to_video routes carrying exactly one reference under a sealed provider-resident-video-request-v3 receipt, and refuses every other request mode by name; the worker's admission gate asks the provider's own safety check before attaching a run context and drops the one it would refuse (sc-22738), and the context video_admission.rs would build carries text_to_video, reference_count 0 and a curve/anchor evidence id rather than that receipt. This arm therefore asks the admission gate nothing, exactly as the worker asks it nothing: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of the plain reference-free t2v ladder and claims nothing about any optimized rung or admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "this arm executes ONE measured render on the loaded provider and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it opens no memory-strategy request scope and injects no calibration fault, so the scoped cancellation and authorized-error scenarios and their recovery renders are unexecuted. This record claims nothing about them. Additionally: reference-free Krea Realtime has NO admission surface in production: `mlx-gen-krea-realtime`'s registered safety_check admits only the image_to_video and video_to_video routes carrying exactly one reference under a sealed provider-resident-video-request-v3 receipt, and refuses every other request mode by name; the worker's admission gate asks the provider's own safety check before attaching a run context and drops the one it would refuse (sc-22738), and the context video_admission.rs would build carries text_to_video, reference_count 0 and a curve/anchor evidence id rather than that receipt. This arm therefore asks the admission gate nothing, exactly as the worker asks it nothing: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of the plain reference-free t2v ladder and claims nothing about any optimized rung or admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "this arm executes ONE measured render on the loaded provider and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it opens no memory-strategy request scope and injects no calibration fault, so the scoped cancellation and authorized-error scenarios and their recovery renders are unexecuted. This record claims nothing about them. Additionally: reference-free Krea Realtime has NO admission surface in production: `mlx-gen-krea-realtime`'s registered safety_check admits only the image_to_video and video_to_video routes carrying exactly one reference under a sealed provider-resident-video-request-v3 receipt, and refuses every other request mode by name; the worker's admission gate asks the provider's own safety check before attaching a run context and drops the one it would refuse (sc-22738), and the context video_admission.rs would build carries text_to_video, reference_count 0 and a curve/anchor evidence id rather than that receipt. This arm therefore asks the admission gate nothing, exactly as the worker asks it nothing: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of the plain reference-free t2v ladder and claims nothing about any optimized rung or admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX Krea Realtime 14B reference-free text-to-video path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 45,
+          "height": 480,
+          "width": 832
+        },
+        "mode": "text_to_video",
+        "modelId": "krea_realtime_14b",
+        "overlay": "none",
+        "provider": "krea_realtime_14b",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
