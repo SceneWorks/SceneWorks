@@ -5751,9 +5751,79 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
     let terminal_frames = sample_dir(&state, terminal_id);
     state.jobs_store.cancel_job(terminal_id).unwrap();
     assert!(terminal_frames.is_dir());
+    let displaced = temporary.path().join("temporarily-unavailable-frames");
+    std::fs::rename(&terminal_frames, &displaced).unwrap();
+    std::fs::write(&terminal_frames, b"replacement at cache path").unwrap();
+    let (status, ordinary) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompts/refine",
+        json!({
+            "task":"refine", "prompt":"An unrelated queue row."
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ordinary}");
+    let ordinary_id = ordinary["id"].as_str().unwrap();
+    state.jobs_store.cancel_job(ordinary_id).unwrap();
+
+    let (status, stranded) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{stranded}");
+    let stranded_id = stranded["id"].as_str().unwrap();
+    let stranded_frames = sample_dir(&state, stranded_id);
+    let stranded_worker = "motion-worker-stranded";
+    claim_job_as_worker_on_route(&app, stranded_id, stranded_worker, &capabilities, route).await;
+    let db = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE jobs SET completed_at = '2000-01-01T00:00:00Z' WHERE id IN (?1, ?2)",
+            rusqlite::params![terminal_id, ordinary_id],
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.execute(
+            "UPDATE workers SET status = 'offline', current_job_id = NULL WHERE id = ?1",
+            rusqlite::params![stranded_worker],
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
     let unknown_folder = cache.join("shot-X0Y1Z2");
     std::fs::create_dir(&unknown_folder).unwrap();
     std::fs::write(unknown_folder.join("00.jpg"), b"unknown owner").unwrap();
+    (app, state) = create_app_with_state(settings.clone()).unwrap();
+    assert!(matches!(
+        state.jobs_store.get_job(ordinary_id),
+        Err(sceneworks_core::jobs_store::JobsStoreError::NotFound(_))
+    ));
+    assert_eq!(
+        state
+            .jobs_store
+            .get_job(terminal_id)
+            .unwrap()
+            .status
+            .as_str(),
+        "canceled"
+    );
+    assert_eq!(
+        std::fs::read(&terminal_frames).unwrap(),
+        b"replacement at cache path"
+    );
+    assert_eq!(
+        state
+            .jobs_store
+            .get_job(stranded_id)
+            .unwrap()
+            .status
+            .as_str(),
+        "interrupted"
+    );
+    assert!(!stranded_frames.exists());
+    std::fs::remove_file(&terminal_frames).unwrap();
+    std::fs::rename(&displaced, &terminal_frames).unwrap();
 
     for (index, generated) in [
         "The subject moves right.",
@@ -5801,6 +5871,13 @@ async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_rang
             assert!(
                 !terminal_frames.exists(),
                 "Startup left known terminal samples"
+            );
+            assert!(
+                matches!(
+                    state.jobs_store.get_job(terminal_id),
+                    Err(sceneworks_core::jobs_store::JobsStoreError::NotFound(_))
+                ),
+                "Verified cleanup must release expired ownership"
             );
             assert_eq!(
                 std::fs::read(unknown_folder.join("00.jpg")).unwrap(),

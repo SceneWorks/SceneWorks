@@ -1414,25 +1414,37 @@ fn create_app_with_state_mode(
         jobs_store.initialize()?;
         // Authentication evidence belongs to this API process, not to a durable worker row.
         jobs_store.clear_worker_source_proof_authentication()?;
-        let interrupted_jobs_on_startup = jobs_store.mark_interrupted_on_startup()?.len();
-        warn_on_sweep_err(
-            "catalog motion captions",
-            catalogs::local_videos::reclaim_motion_frames_on_startup(
-                &settings.data_dir,
-                &settings.config_dir,
-                &jobs_store,
-            ),
+        let pending_motion_frames = catalogs::local_videos::reclaim_motion_frames_on_startup(
+            &settings.data_dir,
+            &settings.config_dir,
+            &jobs_store,
         );
-        let purged_terminal_jobs =
-            jobs_store.purge_terminal_jobs_older_than(settings.jobs_retention_days)?;
+        if let Err(error) = &pending_motion_frames {
+            tracing::warn!(%error, "could not verify motion-caption frame ownership before job retention");
+        }
+        let purged_terminal_jobs = jobs_store
+            .purge_terminal_jobs_older_than_retaining_motion_frames(
+                settings.jobs_retention_days,
+                pending_motion_frames.as_deref().ok(),
+            )?;
         tracing::info!(
             event = "terminal_job_retention",
             retention_days = settings.jobs_retention_days,
             purged_terminal_jobs,
             "applied terminal job retention"
         );
+        let recovered = jobs_store.mark_interrupted_on_startup()?;
+        warn_on_sweep_err(
+            "interrupted catalog motion captions",
+            catalogs::local_videos::reclaim_newly_interrupted_motion_frames(
+                &settings.data_dir,
+                &settings.config_dir,
+                &jobs_store,
+                &recovered,
+            ),
+        );
         compact_and_checkpoint_jobs_db(&jobs_store);
-        (jobs_store, interrupted_jobs_on_startup)
+        (jobs_store, recovered.len())
     };
     if !defer_upload_sweeps {
         warn_on_sweep_err(

@@ -17,8 +17,8 @@ pub(crate) use captions::{
 pub(crate) use curation::edit_shot;
 pub(crate) use curation::{catalog_record_video, edit_video_shot};
 pub(crate) use motion_frames::{
-    reclaim_motion_frames_on_startup, reclaim_terminal_motion_frames,
-    spawn_terminal_motion_frame_cleanup,
+    reclaim_motion_frames_on_startup, reclaim_newly_interrupted_motion_frames,
+    reclaim_terminal_motion_frames, spawn_terminal_motion_frame_cleanup,
 };
 #[cfg(test)]
 pub(crate) use quality::cancel_after_video_quality_decode;
