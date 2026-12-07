@@ -86,6 +86,7 @@ fn the_generate_closures_image_invariant_holds_for_every_task_and_image_combinat
         RefineTask::MagicPrompt,
         RefineTask::ImageCaption,
         RefineTask::ImageDescribe,
+        RefineTask::VideoMotionDescribe,
         RefineTask::FilmPlan,
         RefineTask::QwenImageRewrite,
         RefineTask::MiniMaxH3ImageExpand,
@@ -3167,6 +3168,105 @@ fn image_prompt_job(
         "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
         "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z"
     })
+}
+
+#[test]
+fn video_motion_description_asks_for_visible_subject_and_camera_motion() {
+    let (system, user) = build_video_motion_describe_messages();
+    assert_eq!(user, VIDEO_MOTION_DESCRIBE_PROMPT);
+    assert!(system.contains("chronological frames from one shot"));
+    assert!(system.contains("subject moves or changes"));
+    assert!(system.contains("camera movement"));
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn video_motion_description_loads_ordered_jpeg_samples_and_uses_the_temporal_prompt() {
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    use sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_FRAME_CACHE_DIR;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    let describer = &QWEN4_35B_A3B_DESCRIBER;
+    let tier = describer.default_tier;
+    let weights = stage_describer_tier(&data, describer, tier);
+    let samples = data
+        .join("cache")
+        .join(VIDEO_MOTION_FRAME_CACHE_DIR)
+        .join("job");
+    std::fs::create_dir_all(&samples).unwrap();
+    let first = samples.join("z.jpg");
+    let second = samples.join("a.jpg");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([240, 10, 10]))
+        .save(&first)
+        .unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([10, 10, 240]))
+        .save(&second)
+        .unwrap();
+
+    let mut value = image_prompt_job(&data, describer, tier, VIDEO_MOTION_DESCRIBE_TASK);
+    let payload = value["payload"].as_object_mut().unwrap();
+    payload.remove("imagePath");
+    payload.insert("prompt".into(), json!(VIDEO_MOTION_DESCRIBE_PROMPT));
+    payload.insert("imagePaths".into(), json!([first, second]));
+    let job: JobSnapshot = serde_json::from_value(value).unwrap();
+    let request = parse::parse_refine_request(&settings, &job).await.unwrap();
+    assert_eq!(request.task, RefineTask::VideoMotionDescribe);
+    assert!(!request.task.emits_json());
+    assert_eq!(
+        (request.system, request.user_message),
+        build_video_motion_describe_messages()
+    );
+    assert_eq!(
+        request.weights_dir.canonicalize().unwrap(),
+        weights.canonicalize().unwrap()
+    );
+    assert_eq!(
+        request.thinking_mode,
+        gen_core::core_llm::ThinkingMode::Disabled
+    );
+    assert_eq!(request.image_reference_count, 2);
+    let first_pixels = &request.image_refs[0].pixels;
+    let second_pixels = &request.image_refs[1].pixels;
+    assert!(first_pixels[0] > first_pixels[2]);
+    assert!(second_pixels[2] > second_pixels[0]);
+
+    let outside = data.join("outside.jpg");
+    std::fs::copy(first, &outside).unwrap();
+    let false_jpeg = samples.join("png.jpg");
+    std::fs::copy(data.join("image.png"), &false_jpeg).unwrap();
+    #[cfg(unix)]
+    {
+        let symlink = samples.join("alias.jpg");
+        std::os::unix::fs::symlink(&outside, &symlink).unwrap();
+        let mut invalid = job.clone();
+        invalid
+            .payload
+            .insert("imagePaths".into(), json!([second, symlink]));
+        let Err(error) = parse::parse_refine_request(&settings, &invalid).await else {
+            panic!("linked catalog video sample was accepted");
+        };
+        assert!(
+            error.to_string().contains("Catalog video frame 2"),
+            "{error}"
+        );
+    }
+    for (untrusted, expected) in [
+        (outside, "must be inside the catalog video frame cache"),
+        (false_jpeg, "expected a JPEG sample"),
+    ] {
+        let mut invalid = job.clone();
+        invalid
+            .payload
+            .insert("imagePaths".into(), json!([second, untrusted]));
+        let Err(error) = parse::parse_refine_request(&settings, &invalid).await else {
+            panic!("invalid catalog video sample was accepted");
+        };
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }
 
 /// "Prompt from image" and Ideogram's caption run the installed tier of every tiered describer: the

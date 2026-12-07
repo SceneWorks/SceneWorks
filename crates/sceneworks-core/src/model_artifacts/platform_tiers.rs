@@ -273,6 +273,24 @@ fn twin_shape(row: &Value) -> TwinShape {
     )
 }
 
+/// The official LTX-2.5 clip audio encoder is a single file shared by both backends.
+pub(crate) fn ltx25_q4_clip_audio_download() -> Value {
+    serde_json::json!({
+        "provider": "huggingface",
+        "repo": "SceneWorks/ltx-2.5-mlx",
+        "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
+        "componentId": crate::training::ltx_clip::AUDIO_ENCODER_COMPONENT,
+        "variant": "q4",
+        "coRequisite": true,
+        "required": "soft",
+        "files": ["bundles/dev/int8-convrot/vae/ltx-2.5-audio-vae-bf16.safetensors"],
+        "expectedSha256": crate::training::ltx_clip::AUDIO_ENCODER_SHA256,
+        "expectedSizeBytes": 364_866_540_u64,
+        "estimatedSizeBytes": 364_866_540_u64,
+        "platforms": ["macos", "windows", "linux"],
+    })
+}
+
 /// The SW-7285 platform-split contract for one catalog entry, as human-readable violations (empty =
 /// the entry is sound). For every [`candle_twin_repo_pairs`] pair and every packed tier:
 ///
@@ -283,16 +301,20 @@ fn twin_shape(row: &Value) -> TwinShape {
 /// * per OS, exactly one such row per tier/component pattern;
 /// * each MLX row has a Candle twin (and vice versa) sharing `variant`, `subdir`, `componentId`,
 ///   `coRequisite`, `default` and the pattern — and the exact `files` list when the tree is mirrored.
+///
+/// The exact LTX-2.5 clip audio encoder download is a shared file outside the packed tiers.
 pub fn candle_twin_violations(entry: &Value) -> Vec<String> {
     let id = entry.get("id").and_then(Value::as_str).unwrap_or("<entry>");
     let Some(downloads) = entry.get("downloads").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let shared_q4_audio = (id == "ltx_2_5").then(ltx25_q4_clip_audio_download);
     let mut violations = Vec::new();
     for (mlx, candle) in candle_twin_repo_pairs(entry) {
         for tier in PLATFORM_SPLIT_TIERS {
             let tier_rows: Vec<&Value> = downloads
                 .iter()
+                .filter(|row| Some(*row) != shared_q4_audio.as_ref())
                 .filter(|row| variant_matches(row, tier))
                 .filter(|row| {
                     row.get("repo")

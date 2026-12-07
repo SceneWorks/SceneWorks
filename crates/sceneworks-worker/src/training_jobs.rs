@@ -103,6 +103,19 @@ pub(crate) async fn run_lora_train_job(
     }
 }
 
+fn ltx_clip_preparation_for_job(
+    job: &JobSnapshot,
+) -> WorkerResult<Option<sceneworks_core::training::ltx_clip::ClipPreparation>> {
+    job.payload
+        .get(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| {
+            WorkerError::InvalidPayload(format!("Invalid LTX-2.5 clip preparation plan: {error}"))
+        })
+}
+
 /// Deserialize the Rust-resolved plan stamped into the job payload at submit time
 /// (apps/rust-api training.rs). The plan round-trips through `TrainingPlan`, so a
 /// payload missing/garbling it is a hard error (never a silent no-op).
@@ -1079,6 +1092,12 @@ fn validate_training_target_config_resolved(
     options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<&'static str> {
     let common = &options.common;
+    if plan.target.base_model == "ltx_2_5" && common.gradient_checkpointing {
+        return Err(WorkerError::InvalidPayload(
+            "LTX-2.5 audio/video training does not implement whole-block gradient checkpointing."
+                .to_owned(),
+        ));
+    }
     let ltx_workflow = options
         .ltx_workflow
         .as_ref()
@@ -2302,13 +2321,47 @@ async fn run_training_dry_run(
         ),
     )
     .await?;
-    #[cfg(native_lane)]
-    preflight_training_run_async(api, settings, &job.id, plan, masks_pending)
-        .await?
-        .close()?;
-    #[cfg(not(native_lane))]
-    preflight_training_run_async(api, settings, &job.id, plan, masks_pending).await?;
+    let preparation = ltx_clip_preparation_for_job(job)?;
+    let mut manual_plan = None;
+    if let Some(preparation) = &preparation {
+        preparation
+            .validate_for_plan(plan)
+            .map_err(WorkerError::InvalidPayload)?;
+        validate_training_plan(settings, plan)?;
+        let options = resolved_plan_options(plan)?;
+        validate_training_target_config_resolved(plan, &options)?;
+        let mut checked = plan.clone();
+        let auto_indices: std::collections::HashSet<_> = preparation
+            .items
+            .iter()
+            .map(|item| item.item_index)
+            .collect();
+        checked.dataset.items = checked
+            .dataset
+            .items
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, item)| (!auto_indices.contains(&index)).then_some(item))
+            .collect();
+        manual_plan = Some(checked);
+    }
+    let checked = manual_plan.as_ref().unwrap_or(plan);
+    if preparation.is_none() || !checked.dataset.items.is_empty() {
+        #[cfg(native_lane)]
+        preflight_training_run_async(api, settings, &job.id, checked, masks_pending)
+            .await?
+            .close()?;
+        #[cfg(not(native_lane))]
+        preflight_training_run_async(api, settings, &job.id, checked, masks_pending).await?;
+    }
     let item_count = plan.dataset.items.len();
+    let mut summary = dry_run_summary(settings, plan);
+    if let Some(preparation) = preparation {
+        summary.insert(
+            "ltxClipsToPrepare".to_owned(),
+            json!(preparation.items.len()),
+        );
+    }
     update_job(
         api,
         &job.id,
@@ -2330,7 +2383,7 @@ async fn run_training_dry_run(
             ProgressStage::Completed,
             1.0,
             &format!("Dry run validated {item_count} dataset item(s); training plan is ready."),
-            Some(dry_run_summary(settings, plan)),
+            Some(summary),
             backend,
         ),
     )
@@ -3021,6 +3074,29 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
 ) -> WorkerResult<()> {
     let backend = backend_label(&settings.gpu_id);
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
+    let ltx_prepared = if let Some(preparation) = ltx_clip_preparation_for_job(job)? {
+        preparation
+            .validate_for_plan(plan)
+            .map_err(WorkerError::InvalidPayload)?;
+        validate_training_plan(settings, plan)?;
+        let options = resolved_plan_options(plan)?;
+        let engine_id = validate_training_target_config_resolved(plan, &options)?;
+        evict_training_resident_engines(&job.id).await?;
+        Some(
+            crate::ltx_clip_preparation::prepare(
+                api,
+                settings,
+                job,
+                plan.clone(),
+                preparation,
+                engine_id,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let plan = ltx_prepared.as_ref().map(|(plan, _)| plan).unwrap_or(plan);
     let prepared_run = prepare_training_run(
         api,
         settings,
@@ -3033,17 +3109,20 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     // Iris-3B (sc-25685/sc-25686): the declared memory floor refuses an undersized host BEFORE the
     // model loads, and the trainer's unused-tail condition (it prints it on stderr only) is put in
     // the job — progress message, structured log event and the result.
-    let run_notes = if sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel)
-    {
-        match iris_training_preflight(api, settings, job, plan, &prepared_run.request, backend)
-            .await
-        {
-            Ok(notes) => notes,
-            Err(error) => return prepared_run.finish(Err(error)),
-        }
-    } else {
-        JsonObject::new()
-    };
+    let mut run_notes =
+        if sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel) {
+            match iris_training_preflight(api, settings, job, plan, &prepared_run.request, backend)
+                .await
+            {
+                Ok(notes) => notes,
+                Err(error) => return prepared_run.finish(Err(error)),
+            }
+        } else {
+            JsonObject::new()
+        };
+    if let Some((_, receipts)) = &ltx_prepared {
+        run_notes.insert("ltxPreparedClips".to_owned(), json!(receipts));
+    }
 
     let engine_id = prepared_run.engine_id;
     // The trainer's load inputs (the base weights, LTX-2.3's bundled TE, the caller-staged
@@ -3114,7 +3193,7 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     //
     // Apply backend-specific safety overrides before the config reaches the engine: candle can't run
     // a dense backward over the big-DiT families without a CUDA OOM, so `finalize_training_config`
-    // forces gradient checkpointing on for them (see `candle_requires_gradient_checkpointing`)
+    // forces gradient checkpointing on for them (see `training_engine::finalize_training_config_for_backend`)
     // regardless of the plan value.
     // On macOS this is the identity. See its doc comment for the why.
     let sample_config = prepared_run.request.config.clone();
@@ -8013,9 +8092,30 @@ mod tests {
             "LTX-2.3 22B forces gradient checkpointing on candle"
         );
         assert!(
-            finalized_checkpointing("ltx_mlx_lora", "ltx_2_5"),
-            "LTX-2.5 22B forces gradient checkpointing on candle"
+            !finalized_checkpointing("ltx_mlx_lora", "ltx_2_5"),
+            "LTX-2.5 audio/video QLoRA must keep whole-block checkpointing off"
         );
+        let mut ltx25_plan = parse(plan_json(
+            dir.path(),
+            "ltx_mlx_lora",
+            "ltx_2_5",
+            "lora",
+            &[&image],
+        ));
+        ltx25_plan.config = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.id == "ltx_2_5_video_lora")
+            .unwrap()
+            .defaults;
+        validate_training_target_config(&ltx25_plan).expect("LTX-2.5 defaults admit on Candle");
+        ltx25_plan
+            .config
+            .advanced
+            .insert("gradientCheckpointing".to_owned(), json!(true));
+        assert!(matches!(validate_training_target_config(&ltx25_plan),
+            Err(WorkerError::InvalidPayload(message)) if message.contains("gradient checkpointing")
+        ));
         let ltx_plan = parse(plan_json(
             dir.path(),
             "ltx_mlx_lora",

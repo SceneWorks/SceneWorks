@@ -44,9 +44,84 @@ pub(crate) async fn lock_job_replay(
         move |store, _| store.get_job(&job_id)
     })
     .await?;
+    let frozen_clips = job.job_type == JobType::LoraTrain
+        && job
+            .payload
+            .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY);
+    if frozen_clips {
+        // Replay may change the resume switch, but must keep the original media and workspace.
+        crate::jobs::validate_ltx_clip_replay(&job.payload, changes)?;
+    }
     let mut payload = job.payload;
     payload.extend(changes.clone());
-    lock_job_payload(state, &job.job_type, job.project_id.as_deref(), &payload).await
+    let guard = lock_job_payload(state, &job.job_type, job.project_id.as_deref(), &payload).await?;
+    if frozen_clips {
+        validate_frozen_catalog_clips(state, job.project_id.as_deref(), payload).await?;
+    }
+    Ok(guard)
+}
+
+/// Check the source job's frozen inputs under the same lock that protects removal and enqueue.
+/// A prepared bundle does not need its original clip and has no clip preparation entry.
+async fn validate_frozen_catalog_clips(
+    state: &AppState,
+    project_id: Option<&str>,
+    mut payload: JsonObject,
+) -> Result<(), ApiError> {
+    use sceneworks_core::catalog_local_sources::CatalogDirectory;
+    use sceneworks_core::training::{
+        ltx_clip::{ClipPreparation, PREPARATION_KEY},
+        TrainingPlan,
+    };
+    use sceneworks_core::training_store::is_catalog_video_dataset;
+
+    let invalid_plan = || {
+        ApiError::conflict("This saved LTX-2.5 job has invalid clip preparation. Start a new job in Training Studio.")
+    };
+    let project_id = project_id.ok_or_else(invalid_plan)?.to_owned();
+    let preparation: ClipPreparation =
+        serde_json::from_value(payload.remove(PREPARATION_KEY).ok_or_else(invalid_plan)?)
+            .map_err(|_| invalid_plan())?;
+    let plan: TrainingPlan =
+        serde_json::from_value(payload.remove("plan").ok_or_else(invalid_plan)?)
+            .map_err(|_| invalid_plan())?;
+    preparation
+        .validate_for_plan(&plan)
+        .map_err(|_| invalid_plan())?;
+
+    let dataset_id = plan.dataset.dataset_id.clone();
+    let missing = project_call(state.clone(), move |store| {
+        let (dataset, root, _) =
+            store.training_dataset_for_plan(&project_id, &plan.dataset.dataset_id)?;
+        let relative = FsPath::new("training/datasets")
+            .join(&dataset.id)
+            .join("videos");
+        let workspace = PathBuf::from(store.get_project(&project_id)?.path);
+        let clips = workspace
+            .canonicalize()
+            .and_then(|workspace| CatalogDirectory::open(&workspace))
+            .and_then(|workspace| workspace.directory(&relative, false));
+        let missing = preparation.items.into_iter().find(|clip| {
+            let file = format!("{}.mp4", clip.item_id);
+            !is_catalog_video_dataset(&dataset)
+                || FsPath::new(&plan.dataset.items[clip.item_index].image_path)
+                    != root.join("videos").join(&file)
+                || !clips
+                    .as_ref()
+                    .is_ok_and(|directory| directory.open_file(&file).is_ok())
+        });
+        Ok(missing.map(|clip| clip.item_id))
+    })
+    .await?;
+    if let Some(item_id) = missing {
+        return Err(ApiError::typed(
+            StatusCode::CONFLICT,
+            "A saved video clip for this job is unavailable. Restore that clip or start a new job in Training Studio using the current dataset.",
+            "catalog_video_clip_unavailable",
+            json!({"datasetId": dataset_id, "itemId": item_id}),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) async fn lock_job_payload(
@@ -209,6 +284,23 @@ fn dataset_ids(payload: &JsonObject) -> Vec<&str> {
     ids
 }
 
+/// Call with the workspace submission lock held so no new job can pin the dataset meanwhile.
+pub(crate) async fn dataset_has_unfinished_jobs(
+    state: &AppState,
+    project_id: &str,
+    dataset_id: &str,
+) -> Result<bool, ApiError> {
+    Ok(crate::refmods::unfinished_jobs(state)
+        .await?
+        .iter()
+        .any(|job| {
+            (job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload)
+                == Some(project_id)
+                || job.project_id.as_deref() == Some(project_id))
+                && dataset_ids(&job.payload).contains(&dataset_id)
+        }))
+}
+
 pub(crate) async fn move_dataset(
     State(state): State<AppState>,
     Path((project_id, dataset_id)): Path<(String, String)>,
@@ -224,13 +316,7 @@ pub(crate) async fn move_dataset(
     };
     let _first = lock_training_workspace(&state, first).await?;
     let _second = lock_training_workspace(&state, second).await?;
-    let jobs = crate::refmods::unfinished_jobs(&state).await?;
-    if jobs.iter().any(|job| {
-        (job_project_id(&job.job_type, job.project_id.as_deref(), &job.payload)
-            == Some(&project_id)
-            || job.project_id.as_deref() == Some(&project_id))
-            && dataset_ids(&job.payload).contains(&dataset_id.as_str())
-    }) {
+    if dataset_has_unfinished_jobs(&state, &project_id, &dataset_id).await? {
         return Err(conflict(
             "Wait for this dataset's queued or running jobs to finish before moving it",
         ));

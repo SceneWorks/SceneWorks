@@ -1,5 +1,6 @@
 //! Request preparation for prompt-refinement jobs.
 use super::*;
+use sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_FRAME_CACHE_DIR;
 
 pub(super) struct RefineRequest {
     pub(super) task: RefineTask,
@@ -71,6 +72,67 @@ pub(crate) struct H3ExpandReply {
     pub(crate) recovery: crate::minimax_h3_image_prompt_expand::Recovery,
 }
 
+type DecodedVisionReference = (gen_core::core_llm::ImageRef, (u32, u32));
+
+fn load_video_motion_frames(
+    data_dir: &Path,
+    paths: &[String],
+) -> WorkerResult<Vec<DecodedVisionReference>> {
+    use sceneworks_core::catalog_local_sources::CatalogDirectory;
+    use sceneworks_core::image_decode::{decode_image_bounded, ImageDecodeLimits};
+
+    const LIMITS: ImageDecodeLimits = ImageDecodeLimits {
+        max_bytes: 16 * 1024 * 1024,
+        max_width: 2048,
+        max_height: 2048,
+        max_pixels: 2048 * 2048,
+        max_alloc: 32 * 1024 * 1024,
+        catalog_formats_only: true,
+    };
+    let root_relative = Path::new("cache").join(VIDEO_MOTION_FRAME_CACHE_DIR);
+    let canonical_data_dir = data_dir
+        .canonicalize()
+        .map_err(|error| WorkerError::InvalidPayload(format!("Catalog video samples: {error}")))?;
+    let rooted = CatalogDirectory::open(&canonical_data_dir)
+        .and_then(|dir| dir.directory(&root_relative, false))
+        .map_err(|error| WorkerError::InvalidPayload(format!("Catalog video samples: {error}")))?;
+    let authored_root = data_dir.join(&root_relative);
+    let canonical_root = canonical_data_dir.join(&root_relative);
+    paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let invalid = |detail: &str| {
+                WorkerError::InvalidPayload(format!("Catalog video frame {}: {detail}", index + 1))
+            };
+            let path = Path::new(path);
+            let relative = path
+                .strip_prefix(&authored_root)
+                .or_else(|_| path.strip_prefix(&canonical_root))
+                .map_err(|_| invalid("must be inside the catalog video frame cache"))?;
+            let name = relative
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .ok_or_else(|| invalid("missing frame filename"))?;
+            let parent = relative
+                .parent()
+                .ok_or_else(|| invalid("missing frame directory"))?;
+            let bytes = rooted
+                .directory(parent, false)
+                .and_then(|dir| dir.read(name, LIMITS.max_bytes as u64))
+                .map_err(|error| invalid(&error.to_string()))?;
+            if image::guess_format(&bytes).ok() != Some(image::ImageFormat::Jpeg) {
+                return Err(invalid("expected a JPEG sample"));
+            }
+            let (decoded, _) = decode_image_bounded(&bytes, LIMITS)
+                .map_err(|error| invalid(&error.to_string()))?;
+            let size = (decoded.width(), decoded.height());
+            let image = vision_image_ref(decoded).map_err(|error| invalid(&error))?;
+            Ok((image, size))
+        })
+        .collect()
+}
+
 pub(super) async fn parse_refine_request(
     settings: &Settings,
     job: &JobSnapshot,
@@ -91,6 +153,23 @@ pub(super) async fn parse_refine_request(
     // per-task property (vision? caption? temperature, messages) is now a method on the enum or a single
     // `match` below, so no incoherent boolean combination is representable.
     let task = RefineTask::from_payload(payload.get("task").and_then(Value::as_str));
+    if task == RefineTask::VideoMotionDescribe {
+        let model = crate::payload::trimmed_string(payload.get("model"));
+        if sceneworks_core::dataset_batch_describe::tiered_describer(model).is_none()
+            && !matches!(
+                model,
+                Some(
+                    sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO
+                        | sceneworks_core::loop_utility::MODEL_REPO
+                )
+            )
+        {
+            return Err(WorkerError::InvalidPayload(
+                "Video motion description requires a registered native vision describer."
+                    .to_owned(),
+            ));
+        }
+    }
     let original_prompt = payload
         .get("prompt")
         .and_then(Value::as_str)
@@ -111,9 +190,7 @@ pub(super) async fn parse_refine_request(
     // BEFORE opening it — rejecting `..` traversal and any absolute path outside the app data dir / HF
     // hub cache. The order of `imagePaths` is preserved so the model reads the board in the order the
     // user assembled it. N is bounded API-side (`MAX_MOOD_BOARD_IMAGES`).
-    let image_refs: Vec<(gen_core::core_llm::ImageRef, (u32, u32))> = if task
-        .takes_reference_images()
-    {
+    let image_refs: Vec<DecodedVisionReference> = if task.takes_reference_images() {
         let paths: Vec<String> = match payload.get("imagePaths").and_then(Value::as_array) {
             Some(items) => items
                 .iter()
@@ -162,18 +239,28 @@ pub(super) async fn parse_refine_request(
                 paths.len()
             )));
         }
-        let safe_paths = paths
-            .iter()
-            .map(|path| normalize_app_managed_model_path(settings, path, "Vision reference image"))
-            .collect::<WorkerResult<Vec<_>>>()?;
-        crate::load_progress::spawn_blocking(move || {
-            safe_paths
+        let decoded = if task == RefineTask::VideoMotionDescribe {
+            let data_dir = settings.data_dir.clone();
+            crate::load_progress::spawn_blocking(move || {
+                load_video_motion_frames(&data_dir, &paths)
+            })
+            .await
+        } else {
+            let safe_paths = paths
                 .iter()
-                .map(|path| load_vision_reference(path))
-                .collect::<WorkerResult<Vec<_>>>()
-        })
-        .await
-        .map_err(|error| task_join_error("vision reference image decode", error))??
+                .map(|path| {
+                    normalize_app_managed_model_path(settings, path, "Vision reference image")
+                })
+                .collect::<WorkerResult<Vec<_>>>()?;
+            crate::load_progress::spawn_blocking(move || {
+                safe_paths
+                    .iter()
+                    .map(|path| load_vision_reference(path))
+                    .collect()
+            })
+            .await
+        };
+        decoded.map_err(|error| task_join_error("vision reference image decode", error))??
     } else {
         Vec::new()
     };
@@ -231,6 +318,7 @@ pub(super) async fn parse_refine_request(
         .and_then(Value::as_str)
         .map(str::to_owned);
     let mut thinking_mode = match (task, payload.get("thinkingMode").and_then(Value::as_str)) {
+        (RefineTask::VideoMotionDescribe, _) => gen_core::core_llm::ThinkingMode::Disabled,
         (RefineTask::FilmPlan, Some("enabled")) => gen_core::core_llm::ThinkingMode::Enabled,
         (RefineTask::FilmPlan, Some("auto")) => gen_core::core_llm::ThinkingMode::Auto,
         (RefineTask::FilmPlan, _) => gen_core::core_llm::ThinkingMode::Disabled,
@@ -295,11 +383,13 @@ pub(super) async fn parse_refine_request(
     let mut describer_block_draft = None;
     let mut floor_check = None;
     let mut describer_load = None;
-    // "Prompt from image" (a prose prompt, or Ideogram's caption) runs any tiered describer. The
-    // film planner and the refiner run only the Qwen3.8 27B checkpoint.
+    // Image and clip description can run any tiered describer. The film planner and the refiner
+    // use only the Qwen3.8 27B checkpoint among the tiered describers.
     let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model)).filter(
         |describer| match task {
-            RefineTask::ImageDescribe | RefineTask::ImageCaption => true,
+            RefineTask::ImageDescribe
+            | RefineTask::ImageCaption
+            | RefineTask::VideoMotionDescribe => true,
             RefineTask::FilmPlan | RefineTask::Rewrite => {
                 **describer == sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER
             }
@@ -364,6 +454,7 @@ pub(super) async fn parse_refine_request(
     // rewrite assembles its guide/workflow system prompt with the user's prompt as the turn.
     let (mut system, mut user_message) = match task {
         RefineTask::ImageCaption => build_image_caption_messages(multi_reference),
+        RefineTask::VideoMotionDescribe => build_video_motion_describe_messages(),
         RefineTask::ImageDescribe => {
             // sc-8205: the describe style (prose vs booru tags) is selected per-model by the
             // `captionStyle` payload field the web forwards from the catalog; absent/unknown → prose.

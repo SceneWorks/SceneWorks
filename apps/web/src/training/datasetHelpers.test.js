@@ -4,6 +4,7 @@ import { summarize } from "../validation/issues.js";
 import {
   appendReferences,
   captionDraftsFromDataset,
+  datasetOwnedAssets,
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
@@ -446,5 +447,37 @@ describe("edit-pair control conflict (sc-24161 review)", () => {
     );
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("control inputs");
+  });
+});
+
+it("saves video captions with the owned clip and provenance intact", () => {
+  const selection = "dataset-item:ds-video:shot-one";
+  const activeDataset = {
+    id: "ds-video",
+    modality: "video",
+    items: [{
+      id: "shot-one",
+      path: "videos/shot-one.mp4",
+      caption: { text: "First caption", source: "auto" },
+      videoSource: { recordId: "shot-one", selectedRange: { startFrame: 0, endFrame: 9 } },
+    }],
+  };
+  const asset = datasetOwnedAssets(activeDataset, "workspace")[0];
+  expect(asset.type).toBe("video");
+  expect(asset.file.mimeType).toBe("video/mp4");
+  const saved = datasetPayload({
+    activeDataset,
+    assetsById: new Map([[selection, asset]]),
+    captionDraftById: { [selection]: { text: "My motion caption", source: "manual" } },
+    name: "Shots",
+    selectedAssetIds: [selection],
+  });
+  expect(saved).toMatchObject({
+    modality: "video",
+    items: [{
+      id: "shot-one", path: "training/datasets/ds-video/videos/shot-one.mp4",
+      caption: { text: "My motion caption", source: "manual" },
+      videoSource: activeDataset.items[0].videoSource,
+    }],
   });
 });

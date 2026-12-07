@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -7,10 +8,16 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::catalog_local_sources::{
+    require_disjoint_catalog_paths, CatalogDirectory, CatalogEntryKind,
+};
 use crate::contracts::ExtraFields;
 use crate::dataset_quality::{
     caption_hash, CachedTier0Scalars, DatasetEmbeddings, DatasetFaceRecords, QualityAck,
     QualityCheck,
+};
+use crate::hashing::{
+    sha256_bytes, sha256_digest_from_hex, sha256_reader, sha256_reader_with, ReadEvent,
 };
 use crate::project_store::{connect_project_db_migrated, ProjectStoreError, ProjectStoreResult};
 use crate::store_util::{
@@ -19,9 +26,9 @@ use crate::store_util::{
 };
 use crate::time::utc_now;
 use crate::training::{
-    caption_with_trigger_words, max_training_reference_images, Caption, CaptionMode, CaptionSource,
-    TrainingDataset, TrainingDatasetItem, TrainingDatasetReference, TrainingDatasetStatus,
-    TrainingModality, TRAINING_CONTRACT_SCHEMA_VERSION,
+    max_training_reference_images, Caption, CaptionMode, CaptionSource, TrainingDataset,
+    TrainingDatasetItem, TrainingDatasetReference, TrainingDatasetStatus, TrainingModality,
+    TRAINING_CONTRACT_SCHEMA_VERSION,
 };
 
 /// Which Iris training sidecar of a dataset item ([`TrainingDatasetStore::set_iris_item_sidecar`]).
@@ -415,7 +422,11 @@ impl TrainingDatasetStore {
         external_items: Vec<ExternalTrainingDatasetItemInput>,
         extra: ExtraFields,
         idempotency_key: &str,
+        protected_source: Option<&Path>,
     ) -> ProjectStoreResult<(TrainingDataset, bool)> {
+        if let Some(source) = protected_source {
+            validate_protected_dataset_destination(&self.project_path, source)?;
+        }
         if let Some(existing) = self.get_catalog_materialization(project_id, idempotency_key)? {
             return Ok((existing, true));
         }
@@ -432,38 +443,44 @@ impl TrainingDatasetStore {
         }
         let name = validated_dataset_name(&input.name)?;
         let modality = input.modality.unwrap_or(TrainingModality::Image);
-        validate_supported_modality(&modality)?;
-        let dataset_id = format!("ds_{}", random_hex(16)?);
-        let dataset_root = dataset_root(&self.project_path, &dataset_id);
-        let media_dir = dataset_root.join("images");
-        fs::create_dir_all(&media_dir)?;
-        let now = utc_now();
-        let items = match materialize_external_items(&media_dir, &modality, external_items, &now) {
-            Ok(items) => items,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&dataset_root);
-                return Err(error);
+        let media_subdir = match modality {
+            TrainingModality::Video if protected_source.is_some() => "videos",
+            _ => {
+                validate_supported_modality(&modality)?;
+                "images"
             }
         };
-        let dataset = TrainingDataset {
-            schema_version: TRAINING_CONTRACT_SCHEMA_VERSION,
-            id: dataset_id,
-            version: 1,
-            project_id: Some(project_id.to_owned()),
-            character_id: input.character_id,
-            name,
-            modality,
-            status: input.status.unwrap_or(TrainingDatasetStatus::Draft),
-            created_at: now.clone(),
-            updated_at: now,
-            items,
-            extra,
-        };
-        if let Err(error) = self.save_dataset(&dataset) {
-            let _ = fs::remove_dir_all(&dataset_root);
-            return Err(error);
+        let dataset_id = format!("ds_{}", random_hex(16)?);
+        let output = ExternalDatasetOutput::create(
+            &self.project_path,
+            &dataset_id,
+            media_subdir,
+            protected_source,
+        )?;
+        let now = utc_now();
+        let result = (|| {
+            let items = materialize_external_items(&output.media, &modality, external_items, &now)?;
+            let dataset = TrainingDataset {
+                schema_version: TRAINING_CONTRACT_SCHEMA_VERSION,
+                id: dataset_id.clone(),
+                version: 1,
+                project_id: Some(project_id.to_owned()),
+                character_id: input.character_id,
+                name,
+                modality,
+                status: input.status.unwrap_or(TrainingDatasetStatus::Draft),
+                created_at: now.clone(),
+                updated_at: now,
+                items,
+                extra,
+            };
+            output.publish(&self.project_path, &dataset)?;
+            Ok((dataset, false))
+        })();
+        if result.is_err() {
+            output.cleanup(&dataset_id);
         }
-        Ok((dataset, false))
+        result
     }
 
     pub fn get_catalog_materialization(
@@ -505,6 +522,16 @@ impl TrainingDatasetStore {
         dataset_id: &str,
         input: TrainingDatasetUpdateInput,
     ) -> ProjectStoreResult<TrainingDataset> {
+        self.update_dataset_with_video_removal_check(project_id, dataset_id, input, |_| Ok(()))
+    }
+
+    pub(crate) fn update_dataset_with_video_removal_check(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetUpdateInput,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<TrainingDataset> {
         let mut dataset = self.read_dataset_by_id(dataset_id)?;
         ensure_dataset_project(project_id, &dataset)?;
         if let Some(name) = input.name {
@@ -517,6 +544,20 @@ impl TrainingDatasetStore {
         // applied before either save path below so both persist it.
         if let Some(character_id) = input.character_id {
             dataset.character_id = Some(character_id);
+        }
+        if dataset.modality == TrainingModality::Video {
+            let mut removed = Vec::new();
+            if let Some(items) = input.items {
+                removed = update_video_dataset_items(
+                    &mut dataset,
+                    items,
+                    &input.preserve_caption_item_ids,
+                )?;
+                dataset.version = dataset.version.saturating_add(1);
+            }
+            dataset.updated_at = utc_now();
+            self.save_video_dataset(&mut dataset, removed, check)?;
+            return Ok(dataset);
         }
         if let Some(mut items) = input.items {
             // Resolve preservation against the current manifest inside the store mutation,
@@ -649,9 +690,7 @@ impl TrainingDatasetStore {
         let destination = prepared_dir.join(format!("{item_id}.safetensors"));
         let staged = prepared_dir.join(format!(".{item_id}.{}.tmp", random_hex(8)?));
         fs::copy(source_path, &staged)?;
-        let receipt = match validate_ltx_prepared_bundle_header(&staged)
-            .and_then(|()| prepared_bundle_receipt(&staged))
-        {
+        let receipt = match inspect_ltx_prepared_bundle(&staged) {
             Ok(receipt) => receipt,
             Err(error) => {
                 let _ = fs::remove_file(&staged);
@@ -1309,6 +1348,83 @@ impl TrainingDatasetStore {
         write_json(&manifest_path, dataset)?;
         index_dataset(&self.project_path, dataset, &manifest_path)
     }
+
+    fn save_video_dataset(
+        &self,
+        dataset: &mut TrainingDataset,
+        removed: Vec<TrainingDatasetItem>,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<()> {
+        if !is_catalog_video_dataset(dataset) {
+            return self.save_dataset(dataset);
+        }
+        let mut pending = pending_video_removals(dataset, removed)?;
+        set_pending_video_removals(dataset, &pending);
+        if pending.is_empty() {
+            return self.save_dataset(dataset);
+        }
+        let workspace = self.project_path.canonicalize()?;
+        let workspace_root = CatalogDirectory::open(&workspace)?;
+        let dataset_relative = Path::new(TRAINING_DATASETS_DIRECTORY).join(&dataset.id);
+        let dataset_directory = workspace_root.directory(&dataset_relative, false)?;
+        check(&workspace)?;
+        let visible = workspace_root.directory(&dataset_relative, false)?;
+        if !dataset_directory.same_directory(&visible)? {
+            return Err(ProjectStoreError::Conflict("The training dataset folder changed while saving. Reopen the workspace and try again.".to_owned()));
+        }
+        let manifest = dataset_manifest_path(&workspace, &dataset.id);
+        // Commit the new references and the cleanup receipt before unlinking any bytes.
+        write_owned_video_manifest(&dataset_directory, dataset)?;
+        index_dataset(&workspace, dataset, &manifest)?;
+        let directory = dataset_directory.directory(Path::new("videos"), false);
+        let directory = match directory {
+            Ok(directory) => directory,
+            Err(error) => {
+                tracing::warn!(dataset_id = %dataset.id, %error, "could not open dataset video folder for cleanup");
+                return Ok(());
+            }
+        };
+        let previous_count = pending.len();
+        pending.retain(|id, removal| {
+            let name = format!("{id}.mp4");
+            let quarantine = format!(".pending-video-removal-{}", removal.quarantine);
+            let result = directory.remove_verified_file(&name, &quarantine, |file| {
+                let (hash, _) = sha256_reader(file)?;
+                Ok(sha256_digest_from_hex(&hash) == sha256_digest_from_hex(&removal.sha256))
+            });
+            match result {
+                Ok(()) => false,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    tracing::warn!(dataset_id = %dataset.id, item_id = %id, %quarantine, %error, "could not remove dataset video");
+                    true
+                }
+            }
+        });
+        if pending.len() != previous_count {
+            // The index already reflects this revision. Only the remaining cleanup receipt changes.
+            let mut saved = dataset.clone();
+            set_pending_video_removals(&mut saved, &pending);
+            match write_owned_video_manifest(&dataset_directory, &saved) {
+                Ok(()) => *dataset = saved,
+                Err(error) => {
+                    tracing::warn!(dataset_id = %dataset.id, %error, "could not clear dataset video cleanup receipt")
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_owned_video_manifest(
+    directory: &CatalogDirectory,
+    dataset: &TrainingDataset,
+) -> ProjectStoreResult<()> {
+    let temporary = format!(".dataset-manifest-{}", random_hex(16)?);
+    let mut payload = serde_json::to_vec_pretty(dataset)?;
+    payload.push(b'\n');
+    directory.replace_file(DATASET_MANIFEST_NAME, &temporary, &payload)?;
+    Ok(())
 }
 
 /// The sanity window a prepared bundle's declared `fps` must sit in.
@@ -1331,6 +1447,12 @@ fn validate_ltx_prepared_bundle_header(path: &Path) -> ProjectStoreResult<()> {
         crate::safetensors::HeaderJsonPolicy::Standard,
     )
     .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
+    validate_ltx_prepared_bundle_descriptor(&header)
+}
+
+fn validate_ltx_prepared_bundle_descriptor(
+    header: &crate::safetensors::Header,
+) -> ProjectStoreResult<()> {
     let object = header
         .value
         .as_object()
@@ -1565,14 +1687,135 @@ fn python_round(value: f64) -> u64 {
     }
 }
 
-struct PreparedBundleReceipt {
-    size: u64,
-    sha256: String,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparedBundleReceipt {
+    pub size: u64,
+    pub sha256: String,
 }
 
-fn prepared_bundle_receipt(path: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
+fn inspect_ltx_prepared_bundle(path: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
+    validate_ltx_prepared_bundle_header(path)?;
     let (sha256, size) = crate::hashing::sha256_reader(fs::File::open(path)?)?;
     Ok(PreparedBundleReceipt { size, sha256 })
+}
+
+/// Immutable native artifacts use their own namespace. Writes and cleanup stay under the opened
+/// cache directory even if a dataset path is redirected while a job is running.
+pub struct NativeLtxPreparedCache {
+    directory: CatalogDirectory,
+    relative_path: String,
+    fingerprint: String,
+}
+
+impl NativeLtxPreparedCache {
+    pub fn open(dataset_root: &Path, item_id: &str, fingerprint: &str) -> ProjectStoreResult<Self> {
+        if !is_safe_id(item_id) || crate::hashing::sha256_digest_from_hex(fingerprint).is_none() {
+            return Err(invalid_prepared_bundle("invalid native bundle identity"));
+        }
+        let relative_dir = format!("prepared/native/{item_id}/{fingerprint}");
+        let directory =
+            CatalogDirectory::open(dataset_root)?.directory(Path::new(&relative_dir), true)?;
+        Ok(Self {
+            directory,
+            relative_path: format!("{relative_dir}/bundle.safetensors"),
+            fingerprint: fingerprint.to_owned(),
+        })
+    }
+
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+
+    fn lock(&self) -> std::io::Result<crate::file_lock::FileLock> {
+        if let Err(error) = self.directory.write_new("lock", &[]) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+        }
+        crate::file_lock::FileLock::exclusive(self.directory.open_file("lock")?)
+    }
+
+    pub fn lookup(&self) -> ProjectStoreResult<Option<PreparedBundleReceipt>> {
+        let _lock = self.lock()?;
+        self.lookup_locked()
+    }
+
+    fn lookup_locked(&self) -> ProjectStoreResult<Option<PreparedBundleReceipt>> {
+        let recorded = match self.directory.read("receipt.json", 512) {
+            Ok(bytes) => serde_json::from_slice::<PreparedBundleReceipt>(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let Some(recorded) = recorded else {
+            return Ok(None);
+        };
+        let mut file = match self.directory.open_file("bundle.safetensors") {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if file.metadata()?.len() != recorded.size {
+            return Ok(None);
+        }
+        match self.inspect_open_bundle(&mut file) {
+            Ok(actual) => Ok((recorded == actual).then_some(recorded)),
+            Err(ProjectStoreError::BadRequest(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn install(&self, source: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
+        let _lock = self.lock()?;
+        if let Some(receipt) = self.lookup_locked()? {
+            return Ok(receipt);
+        }
+        let mut source = fs::File::open(source)?;
+        let receipt = self.inspect_open_bundle(&mut source)?;
+        source.rewind()?;
+        for name in ["receipt.json", "bundle.safetensors"] {
+            if let Err(error) = self.directory.remove_file(name) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error.into());
+                }
+            }
+        }
+        self.directory
+            .write_new_with("bundle.safetensors", |output| {
+                std::io::copy(&mut source, output).map(|_| ())
+            })?;
+        let bytes = serde_json::to_vec(&receipt)
+            .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
+        self.directory.write_new("receipt.json", &bytes)?;
+        Ok(receipt)
+    }
+
+    fn inspect_open_bundle(
+        &self,
+        file: &mut fs::File,
+    ) -> ProjectStoreResult<PreparedBundleReceipt> {
+        let length = file.metadata()?.len();
+        let header = crate::safetensors::read_header(
+            file,
+            length,
+            crate::safetensors::MAX_ADAPTER_HEADER_BYTES,
+            crate::safetensors::HeaderJsonPolicy::RejectDuplicateKeys,
+        )
+        .map_err(|error| invalid_prepared_bundle(&error.to_string()))?;
+        if header
+            .value
+            .pointer("/__metadata__/ltxClipFingerprint")
+            .and_then(Value::as_str)
+            != Some(self.fingerprint.as_str())
+        {
+            return Err(invalid_prepared_bundle(
+                "native clip fingerprint does not match the cache key",
+            ));
+        }
+        validate_ltx_prepared_bundle_descriptor(&header)?;
+        file.rewind()?;
+        let (sha256, size) = crate::hashing::sha256_reader(file)?;
+        Ok(PreparedBundleReceipt { size, sha256 })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1855,7 +2098,7 @@ fn write_dataset_caption_sidecars(
     for item in &dataset.items {
         let image_path = dataset_item_path(project_path, dataset, item)?;
         let caption_path = image_path.with_extension("txt");
-        let text = caption_with_trigger_words(&item.caption.text, &item.caption.trigger_words);
+        let text = item.caption.effective_text();
         if text.trim().is_empty() {
             // An uncaptioned image has no sidecar, including after an explicit caption clear.
             match fs::remove_file(&caption_path) {
@@ -1897,7 +2140,7 @@ fn materialize_items(
         )?;
         // Stage captions beside the images before the directory swap, so a save neither
         // loses generated sidecars nor creates files for uncaptioned images.
-        let text = caption_with_trigger_words(&item.caption.text, &item.caption.trigger_words);
+        let text = item.caption.effective_text();
         if !text.trim().is_empty() {
             write_text(
                 &media_dir.join(format!("{}.txt", item.id)),
@@ -1909,8 +2152,126 @@ fn materialize_items(
     Ok(items)
 }
 
+/// Holds the workspace-owned output directories open for the entire copy,
+/// manifest publication and failure cleanup. An alias swap cannot redirect
+/// any of those filesystem operations through the dataset path.
+pub(crate) struct ExternalDatasetOutput {
+    datasets: CatalogDirectory,
+    dataset: CatalogDirectory,
+    pub(crate) media: CatalogDirectory,
+    media_subdir: &'static str,
+    workspace: PathBuf,
+}
+
+const TRAINING_DATASETS_DIRECTORY: &str = "training/datasets";
+
+impl ExternalDatasetOutput {
+    pub(crate) fn create(
+        workspace: &Path,
+        dataset_id: &str,
+        media_subdir: &'static str,
+        protected_source: Option<&Path>,
+    ) -> ProjectStoreResult<Self> {
+        if let Some(source) = protected_source {
+            validate_protected_dataset_destination(workspace, source)?;
+        }
+        // Catalog output always uses the opened workspace to descend through
+        // training/datasets. The presence of a selected local source adds a
+        // disjointness check, but does not determine path confinement.
+        let workspace = fs::canonicalize(workspace)?;
+        let work_directory = CatalogDirectory::open(&workspace)?;
+        let datasets = work_directory.directory(Path::new(TRAINING_DATASETS_DIRECTORY), true)?;
+        let dataset = datasets.create_new_directory(dataset_id)?;
+        let media = dataset
+            .create_new_directory(media_subdir)
+            .inspect_err(|_| {
+                let _ = datasets.remove_empty_directory(dataset_id, &dataset);
+            })?;
+        Ok(Self {
+            datasets,
+            dataset,
+            media,
+            media_subdir,
+            workspace,
+        })
+    }
+
+    pub(crate) fn publish(
+        &self,
+        registered_workspace: &Path,
+        dataset: &TrainingDataset,
+    ) -> ProjectStoreResult<()> {
+        if fs::canonicalize(registered_workspace).ok().as_deref() != Some(&self.workspace) {
+            return Err(ProjectStoreError::Conflict(
+                "The workspace location changed while copying the dataset.".to_owned(),
+            ));
+        }
+        self.dataset
+            .write_new(DATASET_MANIFEST_NAME, &serde_json::to_vec_pretty(dataset)?)?;
+        let root = CatalogDirectory::open(&self.workspace)?;
+        let current = root.directory(Path::new(TRAINING_DATASETS_DIRECTORY), false)?;
+        let current_dataset = current.directory(Path::new(&dataset.id), false)?;
+        let current_media = current_dataset.directory(Path::new(self.media_subdir), false)?;
+        if !self.datasets.same_directory(&current)?
+            || !self.dataset.same_directory(&current_dataset)?
+            || !self.media.same_directory(&current_media)?
+        {
+            return Err(ProjectStoreError::Conflict(
+                "The workspace dataset directory changed while copying the shortlist.".to_owned(),
+            ));
+        }
+        index_dataset(
+            &self.workspace,
+            dataset,
+            &dataset_manifest_path(&self.workspace, &dataset.id),
+        )
+    }
+
+    pub(crate) fn cleanup(mut self, dataset_id: &str) {
+        if let Ok(entries) = self.media.entries() {
+            for (entry, kind) in entries {
+                if kind == CatalogEntryKind::File {
+                    if let Some(name) = entry.to_str() {
+                        let _ = self.media.remove_file(name);
+                    }
+                }
+            }
+        }
+        let _ = self.dataset.remove_file(DATASET_MANIFEST_NAME);
+        let _ = self
+            .dataset
+            .remove_empty_directory(self.media_subdir, &self.media);
+        drop(self.media);
+        let _ = self
+            .datasets
+            .remove_empty_directory(dataset_id, &self.dataset);
+    }
+}
+
+pub fn protected_dataset_write_paths(workspace: &Path) -> [PathBuf; 2] {
+    [
+        workspace.join("project.db"),
+        workspace.join(TRAINING_DATASETS_DIRECTORY),
+    ]
+}
+
+pub fn validate_protected_dataset_destination(
+    workspace: &Path,
+    source: &Path,
+) -> ProjectStoreResult<()> {
+    for path in protected_dataset_write_paths(workspace) {
+        require_disjoint_catalog_paths(&path, source).map_err(|_| {
+            ProjectStoreError::BadRequest(
+                "Choose a workspace whose training files and database are outside the read-only catalog source."
+                    .to_owned(),
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn materialize_external_items(
-    media_dir: &Path,
+    media_dir: &CatalogDirectory,
     modality: &TrainingModality,
     inputs: Vec<ExternalTrainingDatasetItemInput>,
     now: &str,
@@ -1926,13 +2287,12 @@ fn materialize_external_items(
 }
 
 fn materialize_external_item(
-    media_dir: &Path,
+    media_dir: &CatalogDirectory,
     modality: &TrainingModality,
     input: ExternalTrainingDatasetItemInput,
     item_id: String,
     now: &str,
 ) -> ProjectStoreResult<TrainingDatasetItem> {
-    validate_supported_modality(modality)?;
     crate::training::iris::validate_item_iris_extras(&input.extra)
         .map_err(ProjectStoreError::BadRequest)?;
     crate::training::iris::curricula::validate_item_split(&input.extra)
@@ -1950,43 +2310,35 @@ fn materialize_external_item(
             "Verified dataset source must be a regular file".to_owned(),
         ));
     }
-    ensure_supported_item_mime(&source_path, modality)?;
-    let item = input.item;
-    if !item.references.is_empty() {
+    if !input.item.references.is_empty()
+        || (*modality == TrainingModality::Video && input.item.control_image_path.is_some())
+    {
         return Err(ProjectStoreError::BadRequest(
             "Catalog-materialized dataset items cannot carry edit reference images".to_owned(),
         ));
     }
-    let source_kind = crate::media_convert::sniff_image_kind_at(&source_path).ok_or_else(|| {
-        ProjectStoreError::BadRequest("Verified dataset source was not an image".to_owned())
-    })?;
-    if !source_kind.is_natively_supported() {
-        return Err(ProjectStoreError::BadRequest(
-            "Verified dataset source must use PNG, JPEG, or WebP".to_owned(),
-        ));
-    }
-    let extension = format!(".{}", source_kind.canonical().0);
-    let relative_path = format!("images/{item_id}{extension}");
-    let target_path = media_dir.join(format!("{item_id}{extension}"));
-    fs::copy(&source_path, &target_path)?;
+    let (relative_path, content_hash) = if *modality == TrainingModality::Video {
+        let filename = format!("{item_id}.mp4");
+        let mut file = fs::File::open(&source_path)?;
+        let mut header = [0; 12];
+        file.read_exact(&mut header)?;
+        if &header[4..8] != b"ftyp" || input.expected_width == 0 || input.expected_height == 0 {
+            return Err(ProjectStoreError::BadRequest(
+                "Verified clip must be an MP4 with measured dimensions".to_owned(),
+            ));
+        }
+        file.rewind()?;
+        copy_verified_video(media_dir, &filename, file, &input.expected_content_hash)?;
+        (
+            format!("videos/{filename}"),
+            input.expected_content_hash.clone(),
+        )
+    } else {
+        copy_verified_image(media_dir, &source_path, &input, &item_id)?
+    };
+    let item = input.item;
     let control_image_path = validated_control_image_path(item.control_image_path)?;
     let caption = item.caption.unwrap_or_default();
-    let dimensions = crate::media_convert::image_dimensions(&target_path).ok_or_else(|| {
-        ProjectStoreError::BadRequest(
-            "Persisted dataset image dimensions could not be verified".to_owned(),
-        )
-    })?;
-    if dimensions != (input.expected_width, input.expected_height) {
-        return Err(ProjectStoreError::BadRequest(
-            "Persisted dataset image dimensions changed during materialization".to_owned(),
-        ));
-    }
-    let content_hash = crate::media_convert::file_content_hash(&target_path)?;
-    if content_hash != input.expected_content_hash {
-        return Err(ProjectStoreError::BadRequest(
-            "Persisted dataset image failed content verification".to_owned(),
-        ));
-    }
     Ok(TrainingDatasetItem {
         id: item_id,
         asset_id: None,
@@ -2004,14 +2356,267 @@ fn materialize_external_item(
             updated_at: Some(now.to_owned()),
             extra: Default::default(),
         },
-        width: Some(dimensions.0),
-        height: Some(dimensions.1),
+        width: Some(input.expected_width),
+        height: Some(input.expected_height),
         content_hash: Some(content_hash),
         tier0_scalars: None,
         quality_ack: None,
         added_at: now.to_owned(),
         extra: forward_compatible_item_extra(input.extra),
     })
+}
+
+fn copy_verified_image(
+    media_dir: &CatalogDirectory,
+    source_path: &Path,
+    input: &ExternalTrainingDatasetItemInput,
+    item_id: &str,
+) -> ProjectStoreResult<(String, String)> {
+    ensure_supported_item_mime(source_path, &TrainingModality::Image)?;
+    let bytes = fs::read(source_path)?;
+    let source_kind = crate::media_convert::sniff_image_kind(&bytes).ok_or_else(|| {
+        ProjectStoreError::BadRequest("Verified dataset source was not an image".to_owned())
+    })?;
+    if !source_kind.is_natively_supported() {
+        return Err(ProjectStoreError::BadRequest(
+            "Verified dataset source must use PNG, JPEG, or WebP".to_owned(),
+        ));
+    }
+    let extension = format!(".{}", source_kind.canonical().0);
+    let relative_path = format!("images/{item_id}{extension}");
+    let size = imagesize::blob_size(&bytes).map_err(|_| {
+        ProjectStoreError::BadRequest(
+            "Verified dataset image dimensions could not be read".to_owned(),
+        )
+    })?;
+    if size.width != input.expected_width as usize || size.height != input.expected_height as usize
+    {
+        return Err(ProjectStoreError::BadRequest(
+            "Persisted dataset image dimensions changed during materialization".to_owned(),
+        ));
+    }
+    let content_hash = sha256_bytes(&bytes);
+    if content_hash != input.expected_content_hash {
+        return Err(ProjectStoreError::BadRequest(
+            "Persisted dataset image failed content verification".to_owned(),
+        ));
+    }
+    media_dir.write_new(&format!("{item_id}{extension}"), &bytes)?;
+    Ok((relative_path, content_hash))
+}
+
+fn copy_verified_video(
+    directory: &CatalogDirectory,
+    filename: &str,
+    source: fs::File,
+    expected_hash: &str,
+) -> io::Result<()> {
+    directory.write_new_with(filename, |file| {
+        let (hash, _) = sha256_reader_with(source, |_, event| {
+            if let ReadEvent::After(bytes) = event {
+                file.write_all(bytes)?;
+            }
+            Ok(())
+        })?;
+        if hash != expected_hash {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Verified clip bytes changed",
+            ));
+        }
+        Ok(())
+    })
+}
+
+// A video item is already encoded, verified and owned by this dataset. Studio edits
+// may change its caption/order/display name, but cannot replace its media or provenance.
+fn update_video_dataset_items(
+    dataset: &mut TrainingDataset,
+    inputs: Vec<TrainingDatasetItemInput>,
+    preserve_caption_item_ids: &[String],
+) -> ProjectStoreResult<Vec<TrainingDatasetItem>> {
+    let ids = assign_item_ids(inputs.iter())?;
+    let mut saved: HashMap<_, _> = std::mem::take(&mut dataset.items)
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    let now = utc_now();
+    dataset.items = ids
+        .into_iter()
+        .zip(inputs)
+        .map(|(id, input)| {
+            let mut item = saved.remove(&id).ok_or_else(|| {
+                ProjectStoreError::BadRequest(
+                    "Add verified video clips from Dataset Catalogs.".to_owned(),
+                )
+            })?;
+            if input.id.as_deref() != Some(id.as_str())
+                || input.asset_id.is_some()
+                || !input.references.is_empty()
+                || input.control_image_path.is_some()
+                || input.path.as_ref().is_some_and(|path| {
+                    *path != item.path
+                        && *path != format!("training/datasets/{}/{}", dataset.id, item.path)
+                })
+            {
+                return Err(ProjectStoreError::BadRequest(
+                    "Video edits must refer to existing dataset clips.".to_owned(),
+                ));
+            }
+            if let Some(display_name) = input.display_name {
+                item.display_name = display_name;
+            }
+            if let Some(caption) = input
+                .caption
+                .filter(|_| !preserve_caption_item_ids.contains(&id))
+            {
+                validate_caption_input_mode(Some(&caption))?;
+                item.caption = Caption {
+                    text: caption.text,
+                    source: caption.source.unwrap_or(CaptionSource::Manual),
+                    trigger_words: caption.trigger_words,
+                    mode: caption.mode,
+                    updated_at: Some(now.clone()),
+                    extra: Default::default(),
+                };
+            }
+            Ok(item)
+        })
+        .collect::<ProjectStoreResult<_>>()?;
+    Ok(saved.into_values().collect())
+}
+
+const PENDING_VIDEO_REMOVALS: &str = "pendingVideoRemovals";
+
+#[derive(Deserialize, Serialize)]
+struct PendingVideoRemoval {
+    sha256: String,
+    quarantine: String,
+}
+
+/// Catalog promotion owns the normalized clips it writes into the video dataset.
+pub fn is_catalog_video_dataset(dataset: &TrainingDataset) -> bool {
+    dataset.modality == TrainingModality::Video
+        && dataset
+            .extra
+            .get("catalogMaterialization")
+            .and_then(|receipt| receipt.get("mode"))
+            .and_then(Value::as_str)
+            == Some("kept-local-videos")
+}
+
+/// A metadata-only save can still finish a previously committed clip removal.
+pub fn has_pending_catalog_video_removals(dataset: &TrainingDataset) -> bool {
+    is_catalog_video_dataset(dataset)
+        && dataset
+            .extra
+            .get(PENDING_VIDEO_REMOVALS)
+            .and_then(Value::as_object)
+            .is_some_and(|receipts| !receipts.is_empty())
+}
+
+fn pending_video_removals(
+    dataset: &TrainingDataset,
+    removed: Vec<TrainingDatasetItem>,
+) -> ProjectStoreResult<BTreeMap<String, PendingVideoRemoval>> {
+    let mut pending = BTreeMap::new();
+    if let Some(receipt) = dataset
+        .extra
+        .get(PENDING_VIDEO_REMOVALS)
+        .and_then(Value::as_object)
+    {
+        for (id, entry) in receipt {
+            let Ok(removal) = serde_json::from_value::<PendingVideoRemoval>(entry.clone()) else {
+                continue;
+            };
+            if is_safe_id(id)
+                && sha256_digest_from_hex(&removal.sha256).is_some()
+                && removal.quarantine.len() == 32
+                && removal
+                    .quarantine
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                pending.insert(id.clone(), removal);
+            }
+        }
+    }
+    let catalog = dataset
+        .extra
+        .get("catalogMaterialization")
+        .and_then(|receipt| receipt.pointer("/catalog/id"))
+        .and_then(Value::as_str);
+    for item in removed {
+        let Some(source) = item.extra.get("videoSource") else {
+            continue;
+        };
+        if catalog.is_none()
+            || catalog != source.get("catalogId").and_then(Value::as_str)
+            || item.asset_id.is_some()
+            || !is_safe_id(&item.id)
+            || source.get("recordId").and_then(Value::as_str) != Some(item.id.as_str())
+            || item.path != format!("videos/{}.mp4", item.id)
+        {
+            continue;
+        }
+        if let Some(hash) = item
+            .content_hash
+            .filter(|hash| sha256_digest_from_hex(hash).is_some())
+        {
+            pending.insert(
+                item.id,
+                PendingVideoRemoval {
+                    sha256: hash,
+                    quarantine: random_hex(16)?,
+                },
+            );
+        }
+    }
+    if pending.is_empty() {
+        return Ok(pending);
+    }
+    let dataset_prefix = format!("training/datasets/{}/", dataset.id.to_ascii_lowercase());
+    let referenced = dataset
+        .items
+        .iter()
+        .flat_map(|item| {
+            std::iter::once(item.path.as_str())
+                .chain(item.control_image_path.as_deref())
+                .chain(
+                    item.references
+                        .iter()
+                        .map(|reference| reference.path.as_str()),
+                )
+        })
+        .filter_map(|path| crate::safe_path::relative_normal_components(path).ok())
+        .map(|path| {
+            path.to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+        })
+        .map(|path| {
+            path.strip_prefix(&dataset_prefix)
+                .unwrap_or(&path)
+                .to_owned()
+        })
+        .collect::<HashSet<_>>();
+    pending
+        .retain(|id, _| !referenced.contains(&format!("videos/{}.mp4", id.to_ascii_lowercase())));
+    Ok(pending)
+}
+
+fn set_pending_video_removals(
+    dataset: &mut TrainingDataset,
+    pending: &BTreeMap<String, PendingVideoRemoval>,
+) {
+    if pending.is_empty() {
+        dataset.extra.remove(PENDING_VIDEO_REMOVALS);
+    } else {
+        dataset.extra.insert(
+            PENDING_VIDEO_REMOVALS.to_owned(),
+            serde_json::json!(pending),
+        );
+    }
 }
 
 /// Resolves every input's item ID up front. Explicit IDs are validated and must be unique; an
@@ -2895,6 +3500,138 @@ mod tests {
         store
     }
 
+    fn saved_catalog_video_dataset(project_path: &Path) -> (TrainingDatasetStore, PathBuf) {
+        let store = saved_dataset(project_path);
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        dataset.modality = TrainingModality::Video;
+        dataset.extra.insert(
+            "catalogMaterialization".to_owned(),
+            json!({"mode":"kept-local-videos", "catalog":{"id":"cat_test"}}),
+        );
+        let videos = dataset_root(project_path, &dataset.id).join("videos");
+        fs::create_dir(&videos).unwrap();
+        for item in &mut dataset.items {
+            item.path = format!("videos/{}.mp4", item.id);
+            item.content_hash = Some(sha256_bytes(item.id.as_bytes()));
+            item.extra.insert(
+                "videoSource".to_owned(),
+                json!({"catalogId":"cat_test", "recordId": item.id}),
+            );
+            fs::write(videos.join(format!("{}.mp4", item.id)), &item.id).unwrap();
+        }
+        store.save_dataset(&dataset).unwrap();
+        (store, videos)
+    }
+
+    #[test]
+    fn video_dataset_edit_removes_only_unreferenced_owned_clips() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, videos) = saved_catalog_video_dataset(temp.path());
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        let mut alias = dataset.items[0].clone();
+        alias.id = "alias".to_owned();
+        alias.path = "training/datasets/ds_test/videos//./ITEM_1.mp4".to_owned();
+        let mut legacy = item("legacy", &sha256_bytes(b"legacy bytes"));
+        legacy.path = "videos/legacy.mp4".to_owned();
+        fs::write(videos.join("legacy.mp4"), b"legacy bytes").unwrap();
+        dataset.items.extend([alias, legacy]);
+        store.save_dataset(&dataset).unwrap();
+
+        let invalid = serde_json::from_value(json!({"items":[{"id":"missing"}]})).unwrap();
+        assert!(store.update_dataset("proj", "ds_test", invalid).is_err());
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), dataset);
+        assert!(videos.join("item_2.mp4").is_file());
+
+        let edit = serde_json::from_value(json!({"name":"Changed", "characterId":"subject", "items":[{"id":"alias", "caption":{"text":"Visible movement"}}]})).unwrap();
+        let edited = store.update_dataset("proj", "ds_test", edit).unwrap();
+        assert_eq!(edited.name, "Changed");
+        assert_eq!(edited.version, dataset.version + 1);
+        assert_eq!(edited.character_id.as_deref(), Some("subject"));
+        assert_eq!(edited.items.len(), 1);
+        assert_eq!(edited.items[0].caption.text, "Visible movement");
+        assert_eq!(fs::read(videos.join("item_1.mp4")).unwrap(), b"item_1");
+        assert_eq!(
+            fs::read(videos.join("legacy.mp4")).unwrap(),
+            b"legacy bytes"
+        );
+        assert!(!videos.join("item_2.mp4").exists());
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), edited);
+        assert!(!edited.extra.contains_key(PENDING_VIDEO_REMOVALS));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn video_dataset_edit_retries_cleanup_without_unlinking_outside_media() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let (store, videos) = saved_catalog_video_dataset(temp.path());
+        let displaced = videos.with_file_name("saved-videos");
+        fs::rename(&videos, &displaced).unwrap();
+        let source = outside.path().join("item_2.mp4");
+        fs::write(&source, b"item_2").unwrap();
+        std::os::unix::fs::symlink(outside.path(), &videos).unwrap();
+
+        let edit = serde_json::from_value(json!({"items":[{"id":"item_1"}]})).unwrap();
+        let edited = store.update_dataset("proj", "ds_test", edit).unwrap();
+        assert_eq!(edited.items.len(), 1);
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap(), edited);
+        assert_eq!(
+            edited.extra[PENDING_VIDEO_REMOVALS]["item_2"]["sha256"],
+            sha256_bytes(b"item_2")
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"item_2");
+        assert!(displaced.join("item_2.mp4").is_file());
+
+        fs::remove_file(&videos).unwrap();
+        fs::rename(&displaced, &videos).unwrap();
+        // A later save retries the committed cleanup, without needing a stale copy of the edit.
+        let edit = serde_json::from_value(json!({"name":"Reopened"})).unwrap();
+        let reopened = store.update_dataset("proj", "ds_test", edit).unwrap();
+        assert_eq!(reopened.items, edited.items);
+        assert_eq!(reopened.version, edited.version);
+        assert_eq!(reopened.name, "Reopened");
+        assert_eq!(
+            reopened.extra["catalogMaterialization"],
+            edited.extra["catalogMaterialization"]
+        );
+        assert!(!reopened.extra.contains_key(PENDING_VIDEO_REMOVALS));
+        assert!(!videos.join("item_2.mp4").exists());
+        assert_eq!(fs::read(&source).unwrap(), b"item_2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_catalog_output_refuses_a_workspace_alias_changed_before_publication() {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("original");
+        let redirected = scratch.path().join("redirected");
+        let alias = scratch.path().join("workspace");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&redirected).unwrap();
+        std::os::unix::fs::symlink(&original, &alias).unwrap();
+        let output = ExternalDatasetOutput::create(&alias, "ds_test", "images", None).unwrap();
+        output
+            .media
+            .write_new("item_1.png", b"staged image")
+            .unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dataset = saved_dataset(fixture.path())
+            .get_dataset("proj", "ds_test")
+            .unwrap();
+        fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&redirected, &alias).unwrap();
+
+        assert!(matches!(
+            output.publish(&alias, &dataset),
+            Err(ProjectStoreError::Conflict(_))
+        ));
+        output.cleanup(&dataset.id);
+
+        assert!(!dataset_root(&original, &dataset.id).exists());
+        assert!(!original.join("project.db").exists());
+        assert!(fs::read_dir(&redirected).unwrap().next().is_none());
+    }
+
     #[test]
     fn dataset_move_carries_captions_references_and_sidecars_without_source_asset_links() {
         let source = tempfile::tempdir().unwrap();
@@ -3298,8 +4035,9 @@ mod tests {
             expected_height: 1,
             extra: Default::default(),
         };
+        let media = CatalogDirectory::open(&fs::canonicalize(temp.path()).unwrap()).unwrap();
         let error = materialize_external_item(
-            temp.path(),
+            &media,
             &TrainingModality::Image,
             input,
             "item_0001".to_owned(),
@@ -3844,7 +4582,15 @@ mod tests {
     }
 
     fn write_prepared_bundle(path: &Path, schema: &str) {
-        let mut header = serde_json::to_vec(&json!({
+        write_prepared_bundle_with_fingerprint(path, schema, None);
+    }
+
+    fn write_prepared_bundle_with_fingerprint(
+        path: &Path,
+        schema: &str,
+        fingerprint: Option<&str>,
+    ) {
+        let mut descriptor = json!({
             "__metadata__": {
                 "schemaVersion": schema,
                 "videoShape": "[1,128,1,1,1]",
@@ -3861,8 +4607,11 @@ mod tests {
                 "shape": [1,8,1,16],
                 "data_offsets": [512,1024]
             }
-        }))
-        .unwrap();
+        });
+        if let Some(fingerprint) = fingerprint {
+            descriptor["__metadata__"]["ltxClipFingerprint"] = json!(fingerprint);
+        }
+        let mut header = serde_json::to_vec(&descriptor).unwrap();
         while !header.len().is_multiple_of(8) {
             header.push(b' ');
         }
@@ -3871,6 +4620,74 @@ mod tests {
         bytes.extend_from_slice(&header);
         bytes.resize(bytes.len() + 1024, 0);
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn native_ltx_cache_reuses_committed_bytes_and_preserves_manual_slot() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let staged = root.join("staged.safetensors");
+        let fingerprint = "a".repeat(64);
+        write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&fingerprint));
+        let current = NativeLtxPreparedCache::open(&root, "clip", &fingerprint).unwrap();
+        let manual = root.join("prepared/clip.safetensors");
+        fs::write(&manual, b"manual bundle").unwrap();
+        assert!(current.lookup().unwrap().is_none());
+        let receipt = current.install(&staged).unwrap();
+        assert_eq!(current.lookup().unwrap(), Some(receipt.clone()));
+
+        let changed = NativeLtxPreparedCache::open(&root, "clip", &"b".repeat(64)).unwrap();
+        assert!(changed.lookup().unwrap().is_none());
+        let mut tampered = fs::read(root.join(current.relative_path())).unwrap();
+        *tampered.last_mut().unwrap() ^= 1;
+        fs::write(root.join(current.relative_path()), tampered).unwrap();
+        assert!(current.lookup().unwrap().is_none());
+        assert_eq!(current.install(&staged).unwrap(), receipt);
+        assert_eq!(fs::read(manual).unwrap(), b"manual bundle");
+    }
+
+    #[test]
+    fn native_ltx_cache_refuses_valid_bundle_and_receipt_copied_under_another_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let old_key = "a".repeat(64);
+        let new_key = "b".repeat(64);
+        let staged = root.join("staged.safetensors");
+        write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&old_key));
+        let old = NativeLtxPreparedCache::open(&root, "clip", &old_key).unwrap();
+        let old_receipt = old.install(&staged).unwrap();
+        let new = NativeLtxPreparedCache::open(&root, "clip", &new_key).unwrap();
+        let old_bundle = root.join(old.relative_path());
+        let new_bundle = root.join(new.relative_path());
+        fs::copy(&old_bundle, &new_bundle).unwrap();
+        fs::copy(
+            old_bundle.with_file_name("receipt.json"),
+            new_bundle.with_file_name("receipt.json"),
+        )
+        .unwrap();
+
+        assert!(new.lookup().unwrap().is_none());
+        assert!(new
+            .install(&staged)
+            .unwrap_err()
+            .to_string()
+            .contains("fingerprint"));
+        assert_eq!(old.lookup().unwrap(), Some(old_receipt.clone()));
+
+        write_prepared_bundle_with_fingerprint(&staged, "ltx-prepared-v1", Some(&new_key));
+        let new_receipt = new.install(&staged).unwrap();
+        assert_ne!(new_receipt, old_receipt);
+        assert_eq!(new.lookup().unwrap(), Some(new_receipt));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_ltx_cache_refuses_a_redirected_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), root.path().join("prepared")).unwrap();
+        assert!(NativeLtxPreparedCache::open(root.path(), "clip", &"a".repeat(64)).is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
     }
 
     #[test]

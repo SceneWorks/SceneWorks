@@ -152,6 +152,11 @@ pub const ACTIVE_STATUSES: &[&str] = &JobStatus::active_statuses();
 const PROGRESS_SIDE_EFFECT_RETRY_BASE_SECONDS: i64 = 5;
 const PROGRESS_SIDE_EFFECT_RETRY_MAX_SECONDS: i64 = 5 * 60;
 pub const TERMINAL_STATUSES: &[&str] = &JobStatus::terminal_statuses();
+
+const MOTION_FRAME_OWNER_SQL: &str = "case when type = 'prompt_refine' and json_valid(payload_json)
+    then json_extract(payload_json, '$.task') is :motion_frame_task
+    and json_type(payload_json, '$.catalogVideoCaption') is 'object'
+    and json_type(payload_json, '$.imagePaths') is 'array' else 0 end";
 /// Pending (accepted-but-not-yet-worker-owned) statuses: a job in one of these is
 /// waiting in the queue with no worker to acknowledge a cancel, so it can be
 /// terminated immediately. These are the statuses the `cancel_job` fast path — and
@@ -1398,11 +1403,24 @@ impl JobsStore {
     /// into the history table — a silent, permanent loss of the run from
     /// Generation Stats, re-rolled on every API start (sc-17597).
     pub fn purge_terminal_jobs_older_than(&self, retention_days: u32) -> JobsStoreResult<usize> {
+        self.purge_terminal_jobs_older_than_retaining_motion_frames(retention_days, Some(&[]))
+    }
+
+    /// Preserve only unresolved motion-caption frame owners. `None` indicates that startup could
+    /// not read the ownership state, so known motion-caption jobs retain their receipts.
+    pub fn purge_terminal_jobs_older_than_retaining_motion_frames(
+        &self,
+        retention_days: u32,
+        pending_motion_jobs: Option<&[String]>,
+    ) -> JobsStoreResult<usize> {
         if retention_days == 0 {
             return Ok(0);
         }
         let cutoff = format_unix_seconds(now_unix_seconds() - i64::from(retention_days) * 86_400);
-        self.purge_terminal_jobs_completed_before(&cutoff)
+        self.purge_terminal_jobs_completed_before_retaining_motion_frames(
+            &cutoff,
+            pending_motion_jobs,
+        )
     }
 
     /// Remove terminal queue history completed strictly before `cutoff` (a
@@ -1416,6 +1434,18 @@ impl JobsStore {
     /// Saved LoRA runs (completed, or recoverable stopped runs not yet retried) are cleared
     /// from the queue at the cutoff, but retained for training history, continuation and resume.
     pub fn purge_terminal_jobs_completed_before(&self, cutoff: &str) -> JobsStoreResult<usize> {
+        self.purge_terminal_jobs_completed_before_retaining_motion_frames(cutoff, Some(&[]))
+    }
+
+    fn purge_terminal_jobs_completed_before_retaining_motion_frames(
+        &self,
+        cutoff: &str,
+        pending_motion_jobs: Option<&[String]>,
+    ) -> JobsStoreResult<usize> {
+        use crate::request_validation::utility_validation::VIDEO_MOTION_DESCRIBE_TASK;
+
+        let pending = pending_motion_jobs.map(|job_ids| serde_json::json!(job_ids).to_string());
+        let purge_params = params![cutoff, pending, VIDEO_MOTION_DESCRIBE_TASK];
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1423,7 +1453,9 @@ impl JobsStore {
         let predicate = format!(
             "status in ({terminal}) and completed_at is not null \
              and datetime(completed_at) < datetime(?1) \
-             and coalesce(({SAVED_LORA_RUN_SQL}), 0) = 0"
+             and coalesce(({SAVED_LORA_RUN_SQL}), 0) = 0 \
+             and not (case when ?2 is null then {MOTION_FRAME_OWNER_SQL} \
+                 else id in (select value from json_each(?2)) end)"
         );
         transaction.execute(
             &format!(
@@ -1461,14 +1493,14 @@ impl JobsStore {
                    from generation_metrics m join jobs j on j.id = m.job_id
                   where m.job_id in (select id from jobs where {predicate})"
             ),
-            params![cutoff],
+            purge_params,
         )?;
         transaction.execute(
             &format!(
                 "delete from generation_metrics where job_id in \
                  (select id from jobs where {predicate})"
             ),
-            params![cutoff],
+            purge_params,
         )?;
         transaction.execute(
             "delete from generation_metrics
@@ -1481,12 +1513,10 @@ impl JobsStore {
                 "delete from job_result_items where job_id in \
                  (select id from jobs where {predicate})"
             ),
-            params![cutoff],
+            purge_params,
         )?;
-        let deleted = transaction.execute(
-            &format!("delete from jobs where {predicate}"),
-            params![cutoff],
-        )?;
+        let deleted =
+            transaction.execute(&format!("delete from jobs where {predicate}"), purge_params)?;
         transaction.commit()?;
         Ok(deleted)
     }
@@ -2316,6 +2346,27 @@ impl JobsStore {
         )?;
         let jobs = collect_jobs(statement.query_map([], row_to_job)?)?;
         Ok(jobs)
+    }
+
+    /// Durable frame references for server-owned motion-caption jobs, including active jobs
+    /// and cleared terminal history. Startup must not infer ownership from filenames alone.
+    pub fn motion_caption_frame_references(
+        &self,
+        include_terminal: bool,
+    ) -> JobsStoreResult<Vec<(String, bool, String)>> {
+        use crate::request_validation::utility_validation::VIDEO_MOTION_DESCRIBE_TASK;
+
+        let connection = self.open_connection()?;
+        let mut statement = connection.prepare(&format!(
+            "select id, status in ({terminal}), json_extract(payload_json, '$.imagePaths')
+               from jobs where (?1 or status not in ({terminal})) and ({MOTION_FRAME_OWNER_SQL})",
+            terminal = terminal_statuses_sql(),
+        ))?;
+        let rows = statement.query_map(
+            params![include_terminal, VIDEO_MOTION_DESCRIBE_TASK],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Retained model-import retry inputs, without the queue UI's 500-row cap. Cleared or

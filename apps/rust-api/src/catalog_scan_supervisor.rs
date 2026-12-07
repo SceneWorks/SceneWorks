@@ -142,6 +142,16 @@ impl CatalogScanSupervisor {
         );
     }
 
+    pub(crate) async fn cancel(&self, key: &str) -> bool {
+        let mut state = self.inner.state.lock().await;
+        let Some(task) = state.tasks.get_mut(key) else {
+            return false;
+        };
+        task.restart = None;
+        task.cancellation.cancel();
+        true
+    }
+
     /// Cancels every registered task and does not return until each async
     /// wrapper—and therefore every awaited `spawn_blocking` scan pass—has
     /// finished. Tokio cannot safely kill blocking work, so a timeout here would

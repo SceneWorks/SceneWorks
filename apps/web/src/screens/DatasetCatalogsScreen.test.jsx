@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../appConfirm.jsx";
+import { setMediaTicket } from "../api.js";
 import { AppContext } from "../context/AppContext.js";
 import { ScreenActiveContext } from "../context/ScreenActiveContext.js";
 import { resetNavigationPreferenceQueueForTests } from "../uiPreferences.js";
@@ -275,6 +276,7 @@ describe("DatasetCatalogsScreen", () => {
 
   afterEach(async () => {
     await act(async () => root?.unmount());
+    setMediaTicket("");
     await resetNavigationPreferenceQueueForTests();
     container.remove();
     vi.unstubAllGlobals();
@@ -650,6 +652,180 @@ describe("DatasetCatalogsScreen", () => {
     expect(container.textContent).not.toContain("Old view");
   });
 
+  it("previews the exact kept local images and requires acknowledgement of omissions", async () => {
+    catalogs = [catalog({
+      sourceConfig: { kind: "local_images", paths: ["C:\\data\\photos"] },
+      processing: { state: "completed" },
+    })];
+    window.localStorage.removeItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1");
+    const original = fetch.getMockImplementation();
+    const copy = vi.fn();
+    let offline = false;
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/image-shortlist/preview")) {
+        if (offline) return response({ detail: "Source is offline" }, 409);
+        return response({
+          fingerprint: "confirmed-preview",
+          rows: [
+            { recordId: "kept", relativePath: "a/portrait.png", hasCaption: true,
+              namedCaptionCount: 1, invalidSidecars: [], omission: null },
+            { recordId: "bad-caption", relativePath: "b/portrait.png", hasCaption: false,
+              namedCaptionCount: 0, invalidSidecars: ["json"], omission: null },
+            { recordId: "missing", relativePath: "missing.png", hasCaption: false,
+              namedCaptionCount: 0, invalidSidecars: [], omission: "missing" },
+          ],
+        });
+      }
+      if (path.endsWith("/image-shortlist/materialize")) {
+        copy(JSON.parse(options.body));
+        if (copy.mock.calls.length === 1) {
+          return Promise.reject(new TypeError("The connection closed after the server copied the dataset."));
+        }
+        if (copy.mock.calls.length === 2) return response({ detail: "Project not found" }, 404);
+        return response({ dataset: { id: "dataset-local", name: "Kept images" } }, 201);
+      }
+      return original(url, options);
+    });
+    const button = (label) => [...container.querySelectorAll("button")]
+      .find((candidate) => candidate.textContent.includes(label));
+    await act(async () => button("Refresh").click());
+    await flush();
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    await act(async () => button("Preview kept images").click());
+    const shortlist = container.querySelector('[aria-label="Kept image shortlist"]');
+    expect(shortlist.textContent).toContain("a/portrait.png · Caption present · 1 named");
+    expect(shortlist.textContent).toContain("b/portrait.png · Missing caption · Could not import .json");
+    expect(shortlist.textContent).toContain("missing.png · Source missing");
+
+    await act(async () => {
+      const project = container.querySelector('[aria-label="Shortlist workspace"]');
+      project.value = "project-1";
+      project.dispatchEvent(new Event("change", { bubbles: true }));
+      const name = container.querySelector('[aria-label="Shortlist dataset name"]');
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(name, "Kept images");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector('[aria-label="Shortlist workspace"]').value).toBe("project-1");
+    expect(container.querySelector('[aria-label="Shortlist dataset name"]').value).toBe("Kept images");
+    const submit = button("Create training dataset");
+    expect(submit.disabled).toBe(true);
+    expect(copy).not.toHaveBeenCalled();
+    await act(async () => container.querySelector('[aria-label="Build a dataset from kept images"] input[type="checkbox"]').click());
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    expect(copy).toHaveBeenCalledOnce();
+    expect(copy).toHaveBeenCalledWith({
+      projectId: "project-1", name: "Kept images", fingerprint: "confirmed-preview",
+      acknowledgeOmissions: true, idempotencyKey: expect.any(String),
+    });
+    offline = true;
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={{ token: "token" }}>
+          <DatasetCatalogsScreen />
+          <ConfirmHost />
+        </AppContext.Provider>,
+      );
+    });
+    await flush();
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    expect(button("Preview kept images")).toBeUndefined();
+    await act(async () => button("Retry dataset copy").click());
+    expect(copy).toHaveBeenCalledTimes(2);
+    expect(copy.mock.calls[1][0]).toEqual(copy.mock.calls[0][0]);
+    expect(JSON.parse(window.localStorage.getItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1")))
+      .toEqual(copy.mock.calls[0][0]);
+    await act(async () => button("Close").click());
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    expect(button("Preview kept images")).toBeUndefined();
+    await act(async () => button("Retry dataset copy").click());
+    expect(copy).toHaveBeenCalledTimes(3);
+    expect(copy.mock.calls[2][0]).toEqual(copy.mock.calls[0][0]);
+    expect(window.localStorage.getItem("sceneworks.catalog-image-shortlist.pending.v1.cat-1")).toBeNull();
+    expect(container.textContent).toContain("Created Kept images in Training Studio.");
+  });
+
+  it("recovers a kept-image copy when its saved workspace was deleted", async () => {
+    catalogs = [catalog({
+      sourceConfig: { kind: "local_images", paths: ["/images"] },
+      processing: { state: "completed" },
+    })];
+    const pendingKey = "sceneworks.catalog-image-shortlist.pending.v1.cat-1";
+    window.localStorage.removeItem(pendingKey);
+    const original = fetch.getMockImplementation();
+    const copies = [];
+    let deleted = false;
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/v1/projects") {
+        const remaining = { id: "remaining", name: "Remaining workspace" };
+        return response(deleted ? [remaining] : [{ id: "gone", name: "Removed workspace" }, remaining]);
+      }
+      if (path.endsWith("/image-shortlist/preview")) {
+        return response({
+          fingerprint: "checked-images",
+          rows: [{ recordId: "kept", relativePath: "portrait.png", hasCaption: true,
+            namedCaptionCount: 0, invalidSidecars: [], omission: null }],
+        });
+      }
+      if (path.endsWith("/image-shortlist/materialize")) {
+        const body = JSON.parse(options.body);
+        copies.push(body);
+        if (copies.length === 1) return Promise.reject(new TypeError("Connection closed"));
+        if (body.projectId === "gone") return response({ detail: "Project not found" }, 404);
+        return response({ dataset: { id: "replacement", name: body.name } }, 201);
+      }
+      return original(url, options);
+    });
+
+    const section = () => container.querySelector('[aria-label="Build a dataset from kept images"]');
+    const button = (label, scope = container) => [...scope.querySelectorAll("button")]
+      .find((item) => item.textContent.trim() === label);
+    const click = (label, scope) => act(async () => button(label, scope).click());
+    const choose = (projectId) => act(async () => {
+      const select = section().querySelector('[aria-label="Shortlist workspace"]');
+      select.value = projectId;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const input = section().querySelector('[aria-label="Shortlist dataset name"]');
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, "Kept portraits");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await click("Refresh");
+    await click("Browse catalog");
+    await click("Preview kept images", section());
+    await choose("gone");
+    deleted = true;
+    await click("Create training dataset", section());
+    expect(JSON.parse(window.localStorage.getItem(pendingKey))).toEqual(copies[0]);
+    await click("Retry dataset copy", section());
+    expect(copies[1]).toEqual(copies[0]);
+    expect(section().querySelector('[role="alert"]').textContent).toBe("Project not found");
+    expect(JSON.parse(window.localStorage.getItem(pendingKey))).toEqual(copies[0]);
+    expect(button("Retry dataset copy", section())).toBeTruthy();
+    expect(section().textContent).toContain("A previous attempt may have created a dataset");
+    await click("Choose another workspace", section());
+    expect(window.localStorage.getItem(pendingKey)).toBeNull();
+    expect(button("Retry dataset copy", section())).toBeUndefined();
+    expect(button("Preview kept images", section())).toBeTruthy();
+
+    await click("Close");
+    await click("Browse catalog");
+    await click("Preview kept images", section());
+    await choose("remaining");
+    await click("Create training dataset", section());
+    expect(copies[2]).toMatchObject({ projectId: "remaining", name: "Kept portraits", fingerprint: "checked-images" });
+    expect(copies[2].idempotencyKey).not.toBe(copies[0].idempotencyKey);
+    expect(section().textContent).toContain("Created Kept portraits in Training Studio.");
+  });
+
   it("aborts and ignores stale materialization completion after switching catalogs", async () => {
     catalogs = [
       catalog(),
@@ -801,6 +977,313 @@ describe("DatasetCatalogsScreen", () => {
     });
   });
 
+  it("reviews local thumbnails with the keyboard and filters the shared catalog by review decision", async () => {
+    catalogs = [catalog({
+      sourceConfig: { kind: "local_images", paths: ["/photos"], options: {} },
+      processing: { state: "completed", updatedAt: "2026-07-26T13:00:00Z" },
+    })];
+    const originalFetch = fetch.getMockImplementation();
+    const decisions = [];
+    let delayReview = false;
+    const lateReview = deferred();
+    const localRecord = {
+      id: "local-record",
+      thumbnailPath: "thumbnails/portrait.jpg",
+      metadata: {
+        localSource: { relativePath: "nested/portrait.png" },
+        acquisition: { availability: "available", contentHash: "verified-sha256" },
+      },
+    };
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/curation/query")) {
+        const query = JSON.parse(options.body);
+        decisions.push(query.filters.find((item) => item.field === "reviewDecision")?.values);
+        return response({ items: [localRecord], reviews: [], totalCount: 1 });
+      }
+      if (path.endsWith("/review") && delayReview) return lateReview.promise;
+      if (path.endsWith("/reviews/bulk")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        return response({ recordIds: ["local-record"], reviews: [{ recordId: "local-record", decision: "exclude" }], undoToken: "bulk-41" });
+      }
+      if (path.endsWith("/reviews/undo")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        return response({ recordIds: ["local-record"], reviews: [], undoToken: null });
+      }
+      return originalFetch(url, options);
+    });
+    await remountWithFakeTimers();
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    const tile = container.querySelector(".catalog-thumbnail-card");
+    expect(tile.querySelector("img").alt).toBe("nested/portrait.png");
+    await act(async () => tile.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
+    expect(requests.find((entry) => entry.path.endsWith("/local-record/review")).body)
+      .toMatchObject({ decision: "include", expectedContentHash: "verified-sha256" });
+    await act(async () => container.querySelector('input[aria-label="Select nested/portrait.png"]').click());
+    await act(async () => button("Reject selected").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/bulk")).body).toEqual({
+      decision: "exclude",
+      records: [{ recordId: "local-record", expectedContentHash: "verified-sha256" }],
+    });
+    expect(tile.className).toContain("--exclude");
+    await act(async () => button("Undo last bulk decision").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/undo")).body)
+      .toEqual({ expectedToken: "bulk-41" });
+    expect(tile.className).toContain("--default");
+    const reviewFilter = [...container.querySelectorAll("select")].find((item) => item.textContent.includes("All decisions"));
+    await act(async () => {
+      reviewFilter.value = "exclude";
+      reviewFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(decisions.at(-1)).toEqual(["exclude"]);
+    delayReview = true;
+    await act(async () => tile.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true })));
+    await act(async () => {
+      reviewFilter.value = "include";
+      reviewFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => lateReview.resolve(await response({ recordId: "local-record", decision: "exclude" })));
+    expect(decisions.at(-1)).toEqual(["include"]);
+    expect(button("Rescan source folder")).toBeTruthy();
+  });
+
+  it("builds a video dataset in an existing workspace from the kept clips preview", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    window.localStorage.removeItem("sceneworks.catalog-video-dataset.pending.v1.cat-1");
+    const original = fetch.getMockImplementation();
+    const previewPath = "/api/v1/catalogs/cat-1/video-dataset/preview";
+    const buildPath = "/api/v1/catalogs/cat-1/video-dataset/build";
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path === previewPath || path === buildPath) {
+        const body = JSON.parse(options.body);
+        requests.push({ path, options, body });
+        if (path === previewPath) {
+          return response({
+            fingerprint: "checked-kept-clips",
+            profile: body,
+            rows: [{ recordId: "kept", relativePath: "kept.mp4", omission: null,
+              caption: "A slow camera pan.", hasAudio: true }],
+          });
+        }
+        return response({ dataset: { id: "video-ds", name: "Kept scenes", projectId: "project-1" } }, 201);
+      }
+      return original(url, options);
+    });
+
+    const click = (label) => act(async () => [...container.querySelectorAll("button")]
+      .find((button) => button.textContent.trim() === label).click());
+    await click("Refresh");
+    await click("Browse catalog");
+    await click("Preview kept clips");
+
+    const section = container.querySelector('[aria-label="Build a video training dataset"]');
+    expect(section.querySelector('[aria-label="Kept video clips"]').textContent).toContain("kept.mp4");
+    const build = section.querySelector("form:has(select[name='project'])");
+    expect([...build.elements.project.options].map((option) => option.text)).toContain("Portrait project");
+    build.elements.project.value = "project-1";
+    build.elements.name.value = "Kept scenes";
+    await click("Create video training dataset");
+
+    const preview = requests.find((entry) => entry.path === previewPath);
+    expect(preview.options.method).toBe("POST");
+    const submitted = requests.find((entry) => entry.path === buildPath);
+    expect(submitted.options.method).toBe("POST");
+    expect(submitted.body).toEqual({
+      projectId: "project-1",
+      name: "Kept scenes",
+      fingerprint: "checked-kept-clips",
+      profile: preview.body,
+      acknowledgeOmissions: false,
+      acknowledgeUncaptioned: false,
+      idempotencyKey: expect.any(String),
+    });
+    expect(section.textContent).toContain("Created Kept scenes in Training Studio.");
+  });
+
+  it("shows source-bounded video previews, exact frame trims, splits, and shared keyboard review", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    let record = {
+      id: "shot-1",
+      thumbnailPath: "thumbnails/local-videos/preview.jpg",
+      metadata: {
+        localSource: { relativePath: "nested/source.mp4" },
+        acquisition: { availability: "available", contentHash: "shot-hash" },
+        videoShot: {
+          startFrame: 3, endFrame: 12, frameCount: 20, startUs: 375000,
+          endUs: 1500000, durationUs: 2500000,
+        },
+        videoQuality: { state: "measured", flags: { transition: true }, transitionAtUs: 875000 },
+      },
+    };
+    const originalFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/curation/query")) return response({ items: [record], reviews: [], totalCount: 1 });
+      if (path.endsWith("/video-shots")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        const revision = requests.filter((entry) => entry.path.endsWith("/video-shots")).length;
+        record = {
+          ...record,
+          metadata: {
+            ...record.metadata,
+            acquisition: {
+              availability: "available",
+              contentHash: revision === 1 ? "edited-shot-hash" : `edited-shot-hash-${revision}`,
+            },
+            videoShot: { ...record.metadata.videoShot, endFrame: 8, endUs: 1000000 },
+          },
+        };
+        return response({ item: record });
+      }
+      return originalFetch(url, options);
+    });
+    await remountWithFakeTimers();
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    const tile = container.querySelector(".catalog-thumbnail-card");
+    expect(tile.textContent).toContain("0:00.375–0:01.500");
+    await act(async () => tile.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
+    expect(requests.find((entry) => entry.path.endsWith("/shot-1/review")).body)
+      .toMatchObject({ decision: "include", expectedContentHash: "shot-hash" });
+    await act(async () => tile.click());
+    const video = container.querySelector("video");
+    expect(new URL(video.src).pathname).toBe("/api/v1/catalogs/cat-1/records/shot-1/video");
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
+    expect(video.currentTime).toBe(0.375);
+    expect(button("Split at playhead").disabled).toBe(false);
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
+    await act(async () => button("Preview transition at 0:00.875").click());
+    expect(video.currentTime).toBe(0.875);
+    await act(async () => {
+      video.currentTime = 0.5;
+      video.dispatchEvent(new Event("seeked"));
+      setMediaTicket("rotated-ticket");
+    });
+    expect(new URL(video.src).searchParams.get("ticket")).toBe("rotated-ticket");
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
+    expect(video.currentTime).toBe(0.5);
+    expect(pause).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      video.currentTime = 0.625;
+      button("Split at playhead").click();
+    });
+    expect(requests.find((entry) => entry.path.endsWith("/video-shots")).body).toEqual({
+      recordId: "shot-1", expectedContentHash: "shot-hash", operation: "split", atUs: 625000,
+    });
+    const editedVideo = container.querySelector("video");
+    await act(async () => editedVideo.dispatchEvent(new Event("loadedmetadata")));
+    await act(async () => {
+      editedVideo.currentTime = 0.75;
+      button("Use playhead for end").click();
+    });
+    await act(async () => button("Apply trim").click());
+    expect(requests.filter((entry) => entry.path.endsWith("/video-shots")).at(-1).body).toEqual({
+      recordId: "shot-1", expectedContentHash: "edited-shot-hash", operation: "trim",
+      start: { frame: 3 }, end: { atUs: 750000 },
+    });
+    await act(async () => setMediaTicket("pending-ticket"));
+    await act(async () => button("Preview transition at 0:00.875").click());
+    await act(async () => button("Apply trim").click());
+    expect(requests.filter((entry) => entry.path.endsWith("/video-shots"))).toHaveLength(3);
+    const newestVideo = container.querySelector("video");
+    await act(async () => newestVideo.dispatchEvent(new Event("loadedmetadata")));
+    expect(newestVideo.currentTime).toBe(0.375);
+    pause.mockRestore();
+  });
+
+  it("checks and filters shot findings without changing review decisions", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    const shot = (id, flagged) => ({
+      id,
+      metadata: {
+        localSource: { relativePath: `${id}.mp4` },
+        acquisition: { availability: "available", contentHash: id },
+        videoShot: { startFrame: 0, endFrame: 12, frameCount: 12, startUs: 0, endUs: 1000000 },
+        videoQuality: {
+          state: flagged ? "partial" : "measured",
+          flags: { blur: flagged, repeatedTake: flagged },
+          unavailable: flagged ? { overlay: "Too few samples." } : {},
+          audio: { state: flagged ? "noTrack" : "silent", silentFraction: flagged ? null : 1 },
+          retakeGroup: flagged ? "similar-group" : null,
+        },
+      },
+    });
+    let started = false;
+    let undoToken = null;
+    let decision = "include";
+    const first = shot("soft", true);
+    const second = shot("clear", false);
+    const originalFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/video-quality")) {
+        requests.push({ path, options });
+        if (options.method === "POST") {
+          started = true;
+          return response({ state: "running", processed: 0, total: 2 }, 202);
+        }
+        return response({ state: started ? "completed" : "idle", processed: started ? 2 : 0, total: 2 });
+      }
+      if (path.endsWith("/curation/query")) {
+        const body = JSON.parse(options.body);
+        requests.push({ path, body });
+        const narrowed = body.filters.some((filter) => ["videoQuality.blur", "videoQualityGroup"].includes(filter.field));
+        const items = narrowed ? [first] : [first, second];
+        return response({ items, reviews: [{ recordId: "soft", decision }], totalCount: items.length, undoReviewToken: undoToken });
+      }
+      if (path.endsWith("/reviews/bulk") || path.endsWith("/reviews/undo")) {
+        requests.push({ path, body: JSON.parse(options.body) });
+        const bulk = path.endsWith("/bulk");
+        decision = bulk ? "exclude" : "include";
+        undoToken = bulk ? "quality-undo" : null;
+        return response({ recordIds: ["soft"], reviews: [{ recordId: "soft", decision }], undoToken });
+      }
+      return originalFetch(url, options);
+    });
+    await remountWithFakeTimers();
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    await act(async () => button("Check shot quality").click());
+    expect(button("Cancel check")).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(750));
+    expect(container.textContent).toContain("2 shots checked");
+    expect(container.querySelectorAll(".catalog-thumbnail-card")).toHaveLength(2);
+    const filter = [...container.querySelectorAll("select")].find((control) => control.options[0]?.text === "All findings");
+    await act(async () => {
+      filter.value = "blur";
+      filter.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(requests.filter((entry) => entry.path.endsWith("/curation/query")).at(-1).body.filters)
+      .toContainEqual({ field: "videoQuality.blur", values: ["true"] });
+    expect(container.querySelectorAll(".catalog-thumbnail-card")).toHaveLength(1);
+    expect(container.querySelector(".catalog-thumbnail-card").textContent).toContain("Kept");
+    await act(async () => container.querySelector(".catalog-thumbnail-card").click());
+    expect(container.textContent).toContain("No audio track.");
+    expect(container.textContent).toContain("Unavailable measurements (1)");
+    await act(async () => button("Show similar takes").click());
+    expect(requests.filter((entry) => entry.path.endsWith("/curation/query")).at(-1).body.filters)
+      .toContainEqual({ field: "videoQualityGroup", values: ["similar-group"] });
+    await act(async () => container.querySelector("input[aria-label='Select soft.mp4']").click());
+    await act(async () => button("Reject selected").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/bulk")).body).toEqual({
+      decision: "exclude", records: [{ recordId: "soft", expectedContentHash: "soft" }],
+    });
+    await act(async () => button("Undo last bulk decision").click());
+    expect(requests.find((entry) => entry.path.endsWith("/reviews/undo")).body).toEqual({ expectedToken: "quality-undo" });
+    expect(container.querySelector(".catalog-thumbnail-card").textContent).toContain("Kept");
+  });
+
   it("creates and attaches catalogs from typed absolute browser-safe paths", async () => {
     const set = (input, value) => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, value);
@@ -819,8 +1302,8 @@ describe("DatasetCatalogsScreen", () => {
       path: "C:\\catalogs\\created",
       sourceConfig: { kind: "parquet", paths: ["C:\\sources\\photos"], options: {} },
     });
-    expect(createForm.textContent).toContain("currently supports Parquet sources");
-    expect(createForm.textContent).not.toContain("Image folder");
+    expect(createForm.textContent).toContain("Parquet dataset folder");
+    expect(createForm.textContent).toContain("Local images (read-only)");
 
     const attachForm = container.querySelector("form[aria-label='Attach catalog']");
     await act(async () => set(attachForm.querySelector("input"), "C:\\catalogs\\existing"));

@@ -11,10 +11,28 @@ export const catalogsApi = {
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/saved-views`, token, options),
   catalogsItemRecordsItemReview: (catalogId, recordId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/records/${encodeURIComponent(recordId)}/review`, token, options),
+  catalogsItemBulkReview: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/reviews/bulk`, token, options),
+  catalogsItemUndoReview: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/reviews/undo`, token, options),
+  catalogsItemImageShortlistPreview: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/image-shortlist/preview`, token, options),
+  catalogsItemImageShortlistMaterialize: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/image-shortlist/materialize`, token, options),
   catalogsItemMaterialize: (catalogId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/materialize`, token, options),
   catalogs: (token, options = {}) =>
     apiFetch(`/api/v1/catalogs`, token, options),
+  videoCaption: (catalogId, recordId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/records/${encodeURIComponent(recordId)}/video-caption`, token, options),
+  videoDatasetPreview: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-dataset/preview`, token, options),
+  videoDatasetBuild: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-dataset/build`, token, options),
+  catalogsItemVideoShots: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-shots`, token, options),
+  catalogsItemVideoQuality: (catalogId, token, options = {}) =>
+    apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/video-quality`, token, options),
   catalogsItemStatus: (catalogId, token, options = {}) =>
     apiFetch(`/api/v1/catalogs/${encodeURIComponent(catalogId)}/status`, token, options),
   catalogsAttach: (token, options = {}) =>

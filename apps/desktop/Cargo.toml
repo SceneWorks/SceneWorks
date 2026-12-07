@@ -47,7 +47,7 @@ tokio = { workspace = true, features = ["process", "time"] }
 # Shared provisioning tests use local HTTP and inert wheel fixtures on every host.
 # Shipping macOS keeps these downloader/archive dependencies platform-gated below.
 reqwest = { workspace = true, features = ["stream"] }
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }
 sha2 = { workspace = true }
 futures-util = { workspace = true, features = ["alloc"] }
 # Test fixtures that own their scratch directory and remove it on Drop (sc-17707).
@@ -74,7 +74,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 # from pinned PyPI wheels (zips), sha256-verified, and unzipped into %APPDATA%. Feature
 # sets preserve the existing downloader; zip 9 fixes unsafe archive extraction upstream.
 reqwest = { workspace = true, features = ["stream"] }
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }
 sha2 = { workspace = true }
 # Stream the wheel download chunk-by-chunk (StreamExt::next over reqwest's
 # bytes_stream) so a ~660 MB wheel is hashed + written to disk incrementally rather than

@@ -217,6 +217,19 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    if payload
+        .payload
+        .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+    {
+        return Err(ApiError::bad_request(
+            "Submit saved LTX-2.5 clips through Training Studio.",
+        ));
+    }
+    if payload.job_type == JobType::PromptRefine {
+        crate::catalogs::local_videos::require_shot_route(
+            payload.payload.get("task").and_then(Value::as_str),
+        )?;
+    }
     if payload.job_type == JobType::ImageAiAnalysis {
         return Err(ApiError::bad_request(
             "Submit an original through the project's image analysis route",
@@ -304,7 +317,7 @@ pub(crate) async fn create_job(
         )
         .await?;
     }
-    let _scope_guard = crate::scope_transfers::lock_job_payload(
+    let scope_guard = crate::scope_transfers::lock_job_payload(
         &state,
         &payload.job_type,
         payload.project_id.as_deref(),
@@ -341,6 +354,7 @@ pub(crate) async fn create_job(
     })
     .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type: payload.job_type,
@@ -1105,6 +1119,11 @@ pub(crate) async fn cancel_job(
         store.cancel_job(&job_id)
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(
+        &state,
+        std::slice::from_ref(&job),
+    )
+    .await;
     crate::generation::cascade_cancel_vector_prompt_workflow(&state, &job).await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(&state);
@@ -1117,7 +1136,7 @@ pub(crate) async fn retry_job(
     request: AxumRequest,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
-    let _scope_guard =
+    let scope_guard =
         crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
     // SW-6061, SW-6062: a replay that creates or renders RefMods checks them and enqueues under one
@@ -1155,6 +1174,7 @@ pub(crate) async fn retry_job(
     crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
         .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         store.retry_job_with_portable_binding(
             &job_id,
             RetryJob {
@@ -1411,7 +1431,7 @@ pub(crate) async fn duplicate_job(
     ApiJson(mut payload): ApiJson<DuplicateJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let fresh_output = guard_iris_training_rerun(&state, &job_id, true).await?;
-    let _scope_guard =
+    let scope_guard =
         crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     // SW-6062: as for a retry.
     let _refmod_lock =
@@ -1465,6 +1485,7 @@ pub(crate) async fn duplicate_job(
     crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
         .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         // Both halves: main's preallocated id for a freshened FLUX.3 training duplicate, and the
         // feature's canonical-admission source provenance (never read from payload metadata).
         store.duplicate_job_with_portable_binding(
@@ -1733,6 +1754,14 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
+    validate_ltx_clip_replay(&job.payload, payload_changes)?;
+    if job.job_type == JobType::PromptRefine {
+        // A catalog caption is associated with a single shot and job id. A
+        // generic replay cannot allocate the source frames or replace that link.
+        crate::catalogs::local_videos::require_shot_route(
+            job.payload.get("task").and_then(Value::as_str),
+        )?;
+    }
     if job.job_type == JobType::ImageAiAnalysis
         && !job
             .payload
@@ -1842,6 +1871,11 @@ async fn validate_and_canonicalize_merged_generation_payload(
         }
     }
     merged.extend(changes.clone());
+    if job_type == JobType::PromptRefine {
+        crate::catalogs::local_videos::require_shot_route(
+            merged.get("task").and_then(Value::as_str),
+        )?;
+    }
     // Match fresh generation: prompt content (including native-batch equality) is validated
     // after removing directives, while adapter admission stays at the normal LoRA gate.
     let mut prompt_loras = if matches!(
@@ -2483,6 +2517,80 @@ async fn validate_and_canonicalize_merged_generation_payload(
         portable_binding,
         fresh_portable_selection,
     ))
+}
+
+pub(crate) fn validate_ltx_clip_replay(
+    persisted: &JsonObject,
+    changes: &JsonObject,
+) -> Result<(), ApiError> {
+    let key = sceneworks_core::training::ltx_clip::PREPARATION_KEY;
+    if changes.contains_key(key) {
+        return Err(ApiError::bad_request(
+            "LTX-2.5 clip preparation is resolved from the saved dataset.",
+        ));
+    }
+    if persisted.contains_key(key) {
+        if changes.keys().any(|field| field != "plan") {
+            return Err(ApiError::bad_request(
+                "Start a new Training Studio job to change a saved clip run.",
+            ));
+        }
+        if let Some(plan) = changes.get("plan") {
+            // The normal retry route may change only the resume switch on the frozen plan.
+            if !persisted.get("plan").is_some_and(|saved| {
+                sceneworks_core::training::same_training_plan_except_resume(saved, plan)
+            }) {
+                return Err(ApiError::bad_request("Start a new Training Studio job to change the saved clips or training settings."));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod ltx_clip_replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_keeps_server_preparation_and_its_training_inputs_frozen() {
+        let persisted = json!({"ltxClipPreparation":{"workflow":"t2v_lora"}, "plan":{
+            "config":{"advanced":{"ltxWorkflow":"t2v_lora"}}, "dataset":{"items":[{"caption":"original"}]}
+        }}).as_object().unwrap().clone();
+        assert!(validate_ltx_clip_replay(&persisted, &JsonObject::new()).is_ok());
+        let mut plan = persisted["plan"].clone();
+        plan["config"]["advanced"]["resume"] = json!(false);
+        assert!(
+            validate_ltx_clip_replay(&persisted, json!({"plan":plan}).as_object().unwrap()).is_ok()
+        );
+        let mut other_controls = plan.clone();
+        other_controls["config"]["advanced"]["ltxVideo"] =
+            json!({"conditions":[{"type":"firstFrame"}]});
+        assert!(validate_ltx_clip_replay(
+            &persisted,
+            json!({"plan":other_controls}).as_object().unwrap()
+        )
+        .is_err());
+        let mut changed_shape = plan.clone();
+        changed_shape["config"]["advanced"] = Value::Null;
+        assert!(validate_ltx_clip_replay(
+            &persisted,
+            json!({"plan":changed_shape}).as_object().unwrap()
+        )
+        .is_err());
+        plan["dataset"]["items"][0]["caption"] = json!("changed");
+        for change in [
+            json!({"plan":plan}),
+            json!({"ltxClipPreparation":null}),
+            json!({"dryRun":true}),
+        ] {
+            assert!(validate_ltx_clip_replay(&persisted, change.as_object().unwrap()).is_err());
+        }
+        assert!(validate_ltx_clip_replay(
+            &JsonObject::new(),
+            json!({"ltxClipPreparation":{}}).as_object().unwrap()
+        )
+        .is_err());
+    }
 }
 
 /// New source facts can migrate a saved carrier only after verifying their frozen byte identity.
@@ -3385,6 +3493,7 @@ pub(crate) async fn cancel_pending_jobs(
         store.cancel_pending_jobs(payload.project_id.as_deref())
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(&state, &jobs).await;
     let mut cascade_error = None;
     // Per-job `job.updated` so every subscriber's card flips to Cancelled (the queue
     // summary alone only updates counts, not individual cards), then one queue refresh
@@ -3438,6 +3547,7 @@ pub(crate) async fn cancel_jobs(
         store.cancel_jobs(&job_ids)
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(&state, &jobs).await;
     let mut cascade_error = None;
     for job in &jobs {
         if let Err(error) =
@@ -3736,6 +3846,11 @@ async fn apply_progress_side_effects(
     job: JobSnapshot,
     clear_terminal_side_effects: bool,
 ) -> Result<JobSnapshot, ApiError> {
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(
+        state,
+        std::slice::from_ref(&job),
+    )
+    .await;
     let job_id = job.id.clone();
     // Start from the store's accepted result because it may have merged
     // accumulated training-sample history into the submitted object.
@@ -3768,6 +3883,7 @@ async fn apply_progress_side_effects(
             .and_then(Value::as_bool)
             == Some(true);
     if matches!(job.status, JobStatus::Completed) || canceled_with_export {
+        crate::catalogs::local_videos::persist_completed_motion_caption(state, &job).await?;
         if let Some(status) = register_completed_training_lora(state, &job_id).await {
             result.extend(status);
         }
@@ -4432,6 +4548,24 @@ pub(crate) async fn register_trained_lora(
     // provenance) the submit step captured. `source.path` stays relative so
     // `normalize_lora_entry` resolves it under the scope root.
     let mut entry = manifest_entry;
+    if job
+        .payload
+        .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+    {
+        let result = job
+            .result
+            .get("ltxPreparedClips")
+            .filter(|receipts| receipts.as_array().is_some_and(|items| !items.is_empty()))
+            .ok_or_else(|| {
+                ApiError::internal("Completed clip training has no preparation provenance")
+            })?;
+        let provenance = entry
+            .get_mut("provenance")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| ApiError::internal("Completed clip training has no run provenance"))?;
+        provenance.insert("trainingJobId".to_owned(), json!(job.id));
+        provenance.insert("ltxPreparedClips".to_owned(), result.clone());
+    }
     entry.insert("id".to_owned(), Value::String(lora_id.clone()));
     entry.insert("scope".to_owned(), Value::String(scope));
     entry.insert(
