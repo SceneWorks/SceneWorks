@@ -1541,6 +1541,15 @@ fn media_ticket_paths_cover_exactly_the_media_routes() {
     assert!(is_ticketed_media_path(
         "/api/v1/catalogs/catalog_1/records/record_1/thumbnail"
     ));
+    assert!(is_ticketed_media_path(
+        "/api/v1/catalogs/catalog_1/records/record_1/video"
+    ));
+    assert!(!is_ticketed_media_path(
+        "/api/v1/catalogs/catalog_1/video-shots"
+    ));
+    assert!(!is_ticketed_media_path(
+        "/api/v1/catalogs/catalog_1/records/record_1/video/raw"
+    ));
     // …nothing else is.
     assert!(!is_ticketed_media_path("/api/v1/projects"));
     assert!(!is_ticketed_media_path("/api/v1/projects/p1"));

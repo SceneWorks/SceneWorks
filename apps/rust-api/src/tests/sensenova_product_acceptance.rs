@@ -418,7 +418,7 @@ async fn verify_missing_tier(tier: &str, root: &Path) -> Result<()> {
         settings.data_dir.clone(),
         temp.path().join("empty-hub"),
     );
-    super::super::moss_training_acceptance::seed_acceptance_manifests(&settings)?;
+    seed_acceptance_manifests(&settings)?;
     let app = create_app(settings).map_err(|e| e.to_string())?;
     let (_, project) = request(
         app.clone(),

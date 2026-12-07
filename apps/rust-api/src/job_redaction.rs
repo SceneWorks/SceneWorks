@@ -14,6 +14,14 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
         job.payload
             .remove(sceneworks_core::image_ai_analysis::DIGEST_KEY);
     }
+    if job.job_type == JobType::PromptRefine
+        && job.payload.get("task").and_then(Value::as_str)
+            == Some(
+                sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_DESCRIBE_TASK,
+            )
+    {
+        job.payload.remove("imagePaths");
+    }
     let private_resolution = job
         .payload
         .get_mut("modelManifestEntry")

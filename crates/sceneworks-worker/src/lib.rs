@@ -430,6 +430,8 @@ pub mod voice_register;
 // so off macOS the items are otherwise unused (the parity tests still build + run).
 #[cfg(native_lane)]
 mod loop_utility;
+#[cfg(native_lane)]
+mod ltx_clip_preparation;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod person_replace;
 #[cfg(all(feature = "test-support", native_lane))]

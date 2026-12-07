@@ -48,17 +48,17 @@ on:
         required: true
         type: string
       case:
-        description: SenseNova q4/bf16_product exercises all tools, q8/bf16 runs the cold batch only; qwen4_* installs and runs one Qwen4 tier (SW-F394 AT5); cuda_all shares one build
+        description: Choose a bounded product case. LTX catalog training runs one native 200-step retry after canceling clip preparation.
         required: true
         type: choice
-        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, qwen4_q4, qwen4_q8, qwen4_bf16]
+        options: [image_mlx, image_cuda, audio, training, cuda_all, ort_cpu, sensenova_q4, sensenova_q8, sensenova_bf16, sensenova_bf16_product, ltx25_catalog_training, qwen4_video_motion, qwen4_q4, qwen4_q8, qwen4_bf16]
       backend:
         description: Legacy MLX requires dev Mac go; SenseNova defaults to secondary, mac_go selects primary; CUDA preserves GPU1; cpu accepts only ort_cpu
         required: true
         type: choice
         options: [cuda, mlx, cpu]
       hf_hub_cache:
-        description: Absolute HF hub for GPU cases; missing published SenseNova q4/q8 files are provisioned on execution
+        description: Absolute HF hub for GPU cases; execution provisions missing published SenseNova q4/q8 and LTX catalog training files
         required: false
         type: string
       build_only:
@@ -81,9 +81,9 @@ permissions:
   contents: read
 jobs:
   accept:
-    runs-on: ${{ inputs.backend == 'mlx' && startsWith(inputs.case, 'qwen4_') && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
+    runs-on: ${{ inputs.backend == 'mlx' && (startsWith(inputs.case, 'qwen4_') || inputs.case == 'ltx25_catalog_training') && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || inputs.backend == 'mlx' && startsWith(inputs.case, 'sensenova_') && !inputs.mac_go && fromJSON('["self-hosted","macOS","ARM64","rw-llm"]') || inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || inputs.backend == 'cpu' && fromJSON('["self-hosted","Windows","X64","cuda"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
     # qwen4 builds, then downloads its tier (up to ~114 GB for bf16), then runs.
-    timeout-minutes: ${{ startsWith(inputs.case, 'qwen4_') && 420 || 180 }}
+    timeout-minutes: ${{ (startsWith(inputs.case, 'qwen4_') || inputs.case == 'ltx25_catalog_training') && 420 || 180 }}
     concurrency:
       # Distinct pending requests must remain queued; preserve the existing physical GPU1 binding.
       group: ${{ format('load-progress-{0}-{1}-{2}', inputs.backend, github.run_id, github.run_attempt) }}
@@ -95,7 +95,7 @@ jobs:
       LOAD_PROGRESS_CASE: ${{ inputs.case }}
       LOAD_PROGRESS_MAC_GO: ${{ inputs.mac_go }}
       LOAD_PROGRESS_MAC_RUNNER: ${{ inputs.mac_runner || 'cv-validation' }}
-      LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ startsWith(inputs.case, 'qwen4_') && '400' || '170' }}
+      LOAD_PROGRESS_CUDA_BUDGET_MINUTES: ${{ (startsWith(inputs.case, 'qwen4_') || inputs.case == 'ltx25_catalog_training') && '400' || '170' }}
       LOAD_PROGRESS_OUTPUT: ${{ github.workspace }}/../load-progress-${{ github.run_id }}-${{ github.run_attempt }}
       LOAD_PROGRESS_TARGET_DIR: ${{ github.workspace }}/../load-progress-target-${{ inputs.source_sha }}-${{ inputs.backend }}
       HF_HUB_CACHE: ${{ inputs.hf_hub_cache }}
@@ -181,6 +181,16 @@ jobs:
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
+      - name: Check FFmpeg for the macOS catalog clip fixture
+        if: ${{ inputs.case == 'ltx25_catalog_training' && inputs.backend == 'mlx' && !inputs.build_only }}
+        shell: bash
+        run: |
+          ffmpeg=/Applications/SceneWorks.app/Contents/Resources/ffmpeg/ffmpeg
+          if [ ! -x "$ffmpeg" ]; then ffmpeg=$(command -v ffmpeg || true); fi
+          if [ ! -x "$ffmpeg" ]; then ffmpeg=/opt/homebrew/bin/ffmpeg; fi
+          test -x "$ffmpeg"
+          "$ffmpeg" -version
+          dirname "$ffmpeg" >> "$GITHUB_PATH"
       - name: Compile then execute the one selected MLX case
         if: ${{ inputs.backend == 'mlx' }}
         shell: bash
@@ -190,6 +200,13 @@ jobs:
           else
             node scripts/load-progress-acceptance.mjs
           fi
+      - name: Check FFmpeg for the catalog clip fixture
+        if: ${{ (inputs.case == 'qwen4_video_motion' || inputs.case == 'ltx25_catalog_training') && inputs.backend == 'cuda' && !inputs.build_only }}
+        shell: powershell
+        run: |
+          $ffmpeg = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction Stop).Source
+          & $ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw 'Clip fixture requires the runner FFmpeg' }
       - name: Compile then execute the selected bounded CUDA jobs
         if: ${{ inputs.backend == 'cuda' }}
         shell: cmd

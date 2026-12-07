@@ -3,6 +3,7 @@ import React from "react";
 import { itemSplit } from "../../training/irisCurricula.js";
 
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
+import { videoDatasetExportUrl } from "../../api/catalogsMedia.js";
 import { CompactSelector } from "../../components/CompactSelector.jsx";
 import { DatasetAddDialog } from "../../components/DatasetAddDialog.jsx";
 import { DatasetCaptionDialog } from "../../components/DatasetCaptionDialog.jsx";
@@ -44,7 +45,7 @@ function hasActiveFlags(entry) {
 
 // Health rail (sc-10481): the three counts the design calls out, plus a wide tile carrying
 // the readiness dot + sentence that used to live in a separate `.training-validity` row.
-function DatasetHealth({ health }) {
+function DatasetHealth({ health, video }) {
   return (
     <div className="training-health-grid" aria-label="Dataset health">
       <div>
@@ -62,7 +63,8 @@ function DatasetHealth({ health }) {
       <div className="training-health-status">
         <span className={health.valid ? "training-valid-dot valid" : "training-valid-dot"} />
         <span className="training-health-status-text">
-          {health.valid ? "Dataset is ready for downstream steps" : "Add image assets to build this dataset"}
+          {health.valid ? "Dataset is ready for downstream steps"
+            : video ? "Keep clips in Dataset Catalogs to build a video dataset" : "Add image assets to build this dataset"}
         </span>
       </div>
     </div>
@@ -149,6 +151,7 @@ export function DatasetEditorPanel({
   // Only trust a report for the dataset on screen — item ids repeat across datasets.
   const activeMaskReport = maskReport && maskReport.datasetId === activeDataset?.id ? maskReport : null;
   const maskStatusByItemId = React.useMemo(() => subjectMaskStatusByItemId(activeMaskReport), [activeMaskReport]);
+  const video = activeDataset?.modality === "video";
   const parquetImportDisabled = !draftName.trim() || memberAssets.length > 0 || parquetImporting;
 
   async function runParquetImport(settings) {
@@ -194,18 +197,19 @@ export function DatasetEditorPanel({
     : null;
 
   const captionedCount = Math.max(0, health.itemCount - health.missingCaptions);
-  const visibleAssets = React.useMemo(() => captionFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
+  const visibleFilter = video && captionFilter === "flagged" ? "all" : captionFilter;
+  const visibleAssets = React.useMemo(() => visibleFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
     // Keep the active editor mounted until focus leaves, even when its first
     // keystroke resolves the Missing filter. Draft state remains owner-scoped.
     if (asset.id === focusedCaptionId) return true;
-    if (captionFilter === "missing") {
+    if (visibleFilter === "missing") {
       return !String(captionDraftById[asset.id]?.text ?? "").trim();
     }
-    if (captionFilter === "flagged") {
+    if (visibleFilter === "flagged") {
       return hasActiveFlags(readinessByKey?.get(asset.id));
     }
     return true;
-  }), [memberAssets, focusedCaptionId, captionFilter, captionDraftById, readinessByKey]);
+  }), [memberAssets, focusedCaptionId, visibleFilter, captionDraftById, readinessByKey]);
   // Only derivable once the report exists — an item with no entry is "not assessed yet",
   // never silently ready (sc-6534).
   const readyCount = React.useMemo(
@@ -330,7 +334,7 @@ export function DatasetEditorPanel({
               ) : null}
             </div>
             <p className="dataset-identity-copy">
-              Curate the images and captions that teach this LoRA. Fix flags below, then train from the{" "}
+              {video ? "Review the clips and captions, then train from the" : "Curate the images and captions that teach this LoRA. Fix flags below, then train from the"}{" "}
               <button className="link-button" onClick={() => setActiveView?.("Train")} type="button">
                 Training Studio
               </button>
@@ -380,7 +384,7 @@ export function DatasetEditorPanel({
                   className="secondary-action danger"
                   disabled={deletingDataset || movingDataset}
                   onClick={onDeleteDataset}
-                  title="Permanently delete this dataset and all its images and captions"
+                  title={video ? "Permanently delete this dataset and all its clips and captions" : "Permanently delete this dataset and all its images and captions"}
                   type="button"
                 >
                   <Icon.Trash size={14} />
@@ -402,7 +406,11 @@ export function DatasetEditorPanel({
 
         <div className="work-panel-divider" />
 
-        <div className="dataset-tools-row">
+        {video ? (
+          <a className="secondary-action strong" href={videoDatasetExportUrl(activeDataset.projectId, activeDataset.id)} download>
+            Download MP4 and TXT
+          </a>
+        ) : <div className="dataset-tools-row">
           <label className="dataset-field dataset-prefix-field">
             <span>Name prefix</span>
             <input onChange={(event) => setRenamePrefix(event.target.value)} placeholder="item" value={renamePrefix} />
@@ -486,13 +494,13 @@ export function DatasetEditorPanel({
               </button>
             ) : null}
           </span>
-        </div>
+        </div>}
 
         <div className="work-panel-divider" />
 
-        <DatasetHealth health={health} />
+        <DatasetHealth health={health} video={video} />
 
-        {readiness || readinessLoading ? (
+        {!video && (readiness || readinessLoading) ? (
           <>
             <div className="work-panel-divider" />
             <div className="dataset-doctor-band">
@@ -554,7 +562,7 @@ export function DatasetEditorPanel({
         </div>
       ) : null}
 
-      {activeDataset?.items?.length ? (
+      {!video && activeDataset?.items?.length ? (
         <IrisSidecarPanel items={activeDataset.items} onSidecar={onIrisSidecar} />
       ) : null}
 
@@ -562,10 +570,10 @@ export function DatasetEditorPanel({
         <div className="dataset-results-head">
           <div className="section-heading">
             <p className="eyebrow">Results</p>
-            <h2>Images &amp; captions</h2>
+            <h2>{video ? "Clips & captions" : "Images & captions"}</h2>
           </div>
           <span className="dataset-count">
-            {health.itemCount} image{health.itemCount === 1 ? "" : "s"} · {captionedCount} captioned
+            {health.itemCount} {video ? "clip" : "image"}{health.itemCount === 1 ? "" : "s"} · {captionedCount} captioned
             {activeMaskReport ? (
               <>
                 {" · "}
@@ -588,9 +596,9 @@ export function DatasetEditorPanel({
               {showMaskOverlay ? "Hide masks" : "Show masks"}
             </button>
           ) : null}
-          <div className="segmented-control" role="group" aria-label="Filter images">
+          <div className="segmented-control" role="group" aria-label={video ? "Filter clips" : "Filter images"}>
             <button
-              className={captionFilter === "all" ? "active" : ""}
+              className={visibleFilter === "all" ? "active" : ""}
               onClick={() => setCaptionFilter("all")}
               type="button"
             >
@@ -603,19 +611,19 @@ export function DatasetEditorPanel({
             >
               Missing
             </button>
-            <button
+            {!video ? <button
               className={captionFilter === "flagged" ? "active" : ""}
               onClick={() => setCaptionFilter("flagged")}
               type="button"
             >
               Flagged
-            </button>
+            </button> : null}
           </div>
         </div>
 
         <div
           className="training-caption-results"
-          aria-label="Dataset images and captions"
+          aria-label={video ? "Dataset clips and captions" : "Dataset images and captions"}
           onFocusCapture={(event) => setCaptionFocus({ datasetId: activeDataset?.id, assetId: event.target.closest("[data-caption-id]")?.dataset.captionId })}
           onBlurCapture={(event) => {
             const nextId = event.relatedTarget?.closest?.("[data-caption-id]")?.dataset.captionId;
@@ -624,12 +632,12 @@ export function DatasetEditorPanel({
         >
           {!memberAssets.length ? (
             <div className="empty-panel compact-panel">
-              No images yet — use “Add images” or “Import Parquet” to build this dataset.
+              {video ? "No clips in this dataset." : "No images yet — use “Add images” or “Import Parquet” to build this dataset."}
             </div>
           ) : !visibleAssets.length ? (
             <div className="empty-panel compact-panel">
               {captionFilter === "missing"
-                ? "Every image has a caption."
+                ? video ? "Every clip has a caption." : "Every image has a caption."
                 : "No images carry an unresolved quality finding."}
             </div>
           ) : (
@@ -652,9 +660,9 @@ export function DatasetEditorPanel({
                 referenceCap={referenceCap}
                 referenceIds={referenceDraftById[asset.id]}
                 holdout={itemSplit(holdoutById, asset.id, savedItem) === "holdout"}
-                canToggleHoldout={typeof onToggleHoldout === "function"}
+                canToggleHoldout={!video && typeof onToggleHoldout === "function"}
                 canToggleItemAck={typeof onToggleItemAck === "function"}
-                canUploadMask={typeof onUploadMask === "function"}
+                canUploadMask={!video && typeof onUploadMask === "function"}
                 preparedUploading={preparedUploadingId === asset.id}
                 maskUploading={maskUploadingId === asset.id}
                 captioning={captioning}

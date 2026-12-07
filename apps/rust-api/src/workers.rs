@@ -329,6 +329,10 @@ pub(crate) async fn heartbeat_worker(
     // "generating" forever even though the job is already terminal in the database.
     if let Some(job) = &outcome.interrupted_job {
         invalidate_model_catalog_for_terminal_jobs(&state, std::slice::from_ref(job));
+        let _cleanup = crate::catalogs::local_videos::spawn_terminal_motion_frame_cleanup(
+            &state,
+            std::slice::from_ref(job),
+        );
         publish(&state, "job.updated", job);
         // The interrupt is already committed and `job.updated` already sent; the
         // coalesced queue refresh can never fail this heartbeat (a failed rebuild is

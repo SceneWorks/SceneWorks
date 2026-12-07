@@ -8,6 +8,11 @@ use serde_json::{json, Value};
 pub const MAX_MOOD_BOARD_IMAGES: usize = 6;
 pub const MAX_QWEN_REWRITE_IMAGES: usize = 10;
 pub const MAX_H3_IMAGE_EXPAND_IMAGES: usize = 16;
+pub const VIDEO_MOTION_DESCRIBE_TASK: &str = "video_motion_describe";
+pub const VIDEO_MOTION_DESCRIBE_PROMPT: &str =
+    "Describe the motion visible across these frames in chronological order.";
+pub const VIDEO_MOTION_FRAME_CACHE_DIR: &str = "catalog-video-captions";
+pub const MAX_VIDEO_MOTION_FRAMES: usize = 6;
 
 pub fn validate_character_test(request: &CharacterTestRequest) -> Result<(), ValidationRefusal> {
     if request.prompt.is_empty() || request.prompt.chars().count() > crate::MAX_PROMPT_CHARS {
@@ -117,6 +122,7 @@ pub fn prompt_refine_task(task: Option<&str>) -> &'static str {
         "magic_prompt" => "magic_prompt",
         "image_caption" => "image_caption",
         "image_describe" => "image_describe",
+        VIDEO_MOTION_DESCRIBE_TASK => VIDEO_MOTION_DESCRIBE_TASK,
         "film_plan" => "film_plan",
         "qwen_image_rewrite" => "qwen_image_rewrite",
         "minimax_h3_image_expand" => "minimax_h3_image_expand",
@@ -230,6 +236,26 @@ pub fn validate_prompt_refine(payload: &JsonObject) -> Result<(), ValidationRefu
     let task = prompt_refine_task(Some(text("task")));
     let vision = matches!(task, "image_caption" | "image_describe");
     let rewrite = matches!(task, "qwen_image_rewrite" | "minimax_h3_image_expand");
+    if task == VIDEO_MOTION_DESCRIBE_TASK {
+        if text("prompt") != VIDEO_MOTION_DESCRIBE_PROMPT {
+            return Err(ValidationRefusal::new(
+                "prompt",
+                "Video motion description requires the catalog's fixed instruction",
+            ));
+        }
+        if text("model").is_empty() {
+            return Err(ValidationRefusal::new(
+                "model",
+                "Video motion description requires a native vision describer",
+            ));
+        }
+        if !image_paths.is_some_and(|paths| (2..=MAX_VIDEO_MOTION_FRAMES).contains(&paths.len())) {
+            return Err(ValidationRefusal::new(
+                "imagePaths",
+                format!("Video motion description requires 2–{MAX_VIDEO_MOTION_FRAMES} ordered frame paths"),
+            ));
+        }
+    }
     if text("prompt").is_empty() && !vision {
         return Err(ValidationRefusal::new("prompt", "Prompt cannot be empty"));
     }
@@ -636,4 +662,53 @@ fn present_empty_prompt_paths_keep_worker_precedence_over_asset_ids() {
     // Qwen's text-only path is permitted; an empty authoritative list means no image references.
     crate::request_validation::validate_shape("promptRefine", rewrite.as_object().unwrap())
         .unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn video_motion_description_requires_resolved_ordered_frames_and_fixed_instruction() {
+    use crate::request_validation::resolve;
+
+    let valid = json!({
+        "task": VIDEO_MOTION_DESCRIBE_TASK,
+        "prompt": VIDEO_MOTION_DESCRIBE_PROMPT,
+        "model": "publisher/describer",
+        "imagePaths": ["frame-10.jpg", "frame-2.jpg"],
+    });
+    let resolve_job = |payload: &Value| {
+        resolve(
+            "promptRefine",
+            payload.as_object().unwrap(),
+            &JsonObject::new(),
+        )
+    };
+    let resolved = resolve_job(&valid).unwrap();
+    assert_eq!(resolved["task"], VIDEO_MOTION_DESCRIBE_TASK);
+    assert_eq!(resolved["imagePaths"], valid["imagePaths"]);
+    assert!(!resolved.contains_key("captionStyle"));
+
+    for (field, value) in [
+        ("prompt", json!("Invent a sound")),
+        ("model", json!("")),
+        ("imagePaths", json!([])),
+        ("imagePaths", json!(["only-frame.jpg"])),
+        (
+            "imagePaths",
+            json!(vec!["frame.jpg"; MAX_VIDEO_MOTION_FRAMES + 1]),
+        ),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        assert_eq!(resolve_job(&invalid).unwrap_err().field, field);
+    }
+    let mut authored_assets = valid;
+    authored_assets
+        .as_object_mut()
+        .unwrap()
+        .remove("imagePaths");
+    authored_assets["sourceAssetIds"] = json!(["a", "b"]);
+    assert_eq!(
+        resolve_job(&authored_assets).unwrap_err().field,
+        "imagePaths"
+    );
 }

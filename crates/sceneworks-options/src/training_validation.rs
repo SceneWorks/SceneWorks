@@ -778,6 +778,65 @@ pub struct TrainingConfig {
     pub extra: ExtraFields,
 }
 
+/// LTX controls that determine whether the saved clips can be prepared automatically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LtxClipOptions<'a> {
+    pub workflow: Option<&'a str>,
+    pub has_custom_conditioning_tensor: bool,
+}
+
+impl TrainingConfig {
+    pub fn ltx_clip_options(&self) -> LtxClipOptions<'_> {
+        let has_custom_conditioning_tensor =
+            [self.advanced.get("ltxVideo"), self.advanced.get("ltxAudio")]
+                .into_iter()
+                .flatten()
+                .filter_map(|modality| modality.get("conditions").and_then(Value::as_array))
+                .flatten()
+                .any(|condition| {
+                    condition
+                        .get("tensorKey")
+                        .and_then(Value::as_str)
+                        .is_some_and(|key| !key.trim().is_empty())
+                });
+        LtxClipOptions {
+            workflow: self.advanced.get("ltxWorkflow").and_then(Value::as_str),
+            has_custom_conditioning_tensor,
+        }
+    }
+}
+
+/// Compare frozen authored plans while allowing the retry route to change the resume switch.
+/// Preserve every other value, including unknown fields and missing versus explicit null.
+pub fn same_training_plan_except_resume(original: &Value, replay: &Value) -> bool {
+    fn same_except(left: &Value, right: &Value, path: &[&str]) -> bool {
+        let Some((field, rest)) = path.split_first() else {
+            return true;
+        };
+        let (Some(left), Some(right)) = (left.as_object(), right.as_object()) else {
+            return left == right;
+        };
+        let siblings =
+            |object: &JsonObject| object.len() - usize::from(object.contains_key(*field));
+        if siblings(left) != siblings(right)
+            || left
+                .iter()
+                .any(|(key, value)| key != *field && right.get(key) != Some(value))
+        {
+            return false;
+        }
+        if rest.is_empty() {
+            return true;
+        }
+        match (left.get(*field), right.get(*field)) {
+            (Some(left), Some(right)) => same_except(left, right, rest),
+            (left, right) => left == right,
+        }
+    }
+
+    same_except(original, replay, &["config", "advanced", "resume"])
+}
+
 /// Error produced when a `LoraTrainingRequest` cannot be resolved into a valid
 /// `TrainingPlan`. These map to client errors: the request is structurally
 /// fine but the dataset or config cannot produce a runnable plan.

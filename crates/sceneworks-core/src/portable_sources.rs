@@ -286,7 +286,8 @@ pub fn portable_aux_source_shape(source_id: &str, entry: &Value) -> Option<Porta
         | "veda_predictor"
         | "iris_restore_train_vgg16"
         | "iris_restore_train_lpips_lin"
-        | "iris_restore_train_critic_trunk" => Some(File),
+        | "iris_restore_train_critic_trunk"
+        | crate::training::ltx_clip::AUDIO_ENCODER_COMPONENT => Some(File),
         "depth_anything_v2_small"
         | "flux_ip_encoder"
         | "sdxl_ip_encoder"
@@ -594,6 +595,9 @@ pub fn required_portable_aux_source_ids_resolved(
             .as_ref()
             .ok_or("training job lacks resolved plan")?;
         if training.base_model == id {
+            if id == "ltx_2_5" && crate::training::ltx_clip::requests_audio_encoder(payload) {
+                ids.push(crate::training::ltx_clip::AUDIO_ENCODER_COMPONENT.to_owned());
+            }
             if training.moss_preview_dmd {
                 ids.extend(
                     ["moss-dmd-lora", "moss-dmd-time", "moss-dmd-dataspace"].map(str::to_owned),

@@ -2522,11 +2522,6 @@ async fn capture_model_slot(
         .into_iter()
         .flatten()
         .filter(|download| is_supported_model_download(download))
-        .filter(|download| {
-            training.is_none()
-                || !model_id.starts_with("ltx")
-                || !is_co_requisite_download(download)
-        })
         .collect::<Vec<_>>();
     let utility_local_selection = if matches!(
         job_type,

@@ -290,7 +290,7 @@ fn is_loopback_peer(peer: Option<SocketAddr>) -> bool {
 /// authenticated client mints a short-lived ticket (POST /api/v1/files/ticket) and
 /// appends it as a `?ticket=` query param. The bypass is scoped hard: GET/HEAD only, and
 /// only the read-only media routes (project files, pose previews, and confined
-/// catalog thumbnails); every other
+/// catalog thumbnails and source videos); every other
 /// route still requires the real token, and an SSE event ticket is never accepted
 /// here (separate store).
 fn media_ticket_authorized(state: &AppState, request: &Request<axum::body::Body>) -> bool {
@@ -309,8 +309,9 @@ fn media_ticket_authorized(state: &AppState, request: &Request<axum::body::Body>
 /// The exact route families a media ticket unlocks:
 /// HEAD supports the same read-only routes for media availability checks.
 ///   GET /api/v1/projects/:project_id/files/*relative_path
+///   GET /api/v1/projects/:project_id/training/datasets/:dataset_id/video-export
 ///   GET /api/v1/poses/preview/:job_id/:file_name
-///   GET /api/v1/catalogs/:catalog_id/records/:record_id/thumbnail
+///   GET /api/v1/catalogs/:catalog_id/records/:record_id/{thumbnail,video}
 /// Matched on the raw request path (same shape the router matches); the handlers
 /// keep their own traversal/validity checks, the ticket only answers "is this
 /// caller allowed", identically to a header-token caller on these routes.
@@ -318,9 +319,17 @@ pub(crate) fn is_ticketed_media_path(path: &str) -> bool {
     if let Some(rest) = path.strip_prefix("/api/v1/projects/") {
         let mut segments = rest.split('/');
         let has_project = segments.next().is_some_and(|s| !s.is_empty());
-        let files_literal = segments.next() == Some("files");
-        let has_file = segments.next().is_some_and(|s| !s.is_empty());
-        return has_project && files_literal && has_file;
+        return has_project
+            && match segments.next() {
+                Some("files") => segments.next().is_some_and(|s| !s.is_empty()),
+                Some("training") => {
+                    segments.next() == Some("datasets")
+                        && segments.next().is_some_and(|s| !s.is_empty())
+                        && segments.next() == Some("video-export")
+                        && segments.next().is_none()
+                }
+                _ => false,
+            };
     }
     if let Some(rest) = path.strip_prefix("/api/v1/poses/preview/") {
         return !rest.is_empty();
@@ -331,7 +340,7 @@ pub(crate) fn is_ticketed_media_path(path: &str) -> bool {
             && !segments[0].is_empty()
             && segments[1] == "records"
             && !segments[2].is_empty()
-            && segments[3] == "thumbnail";
+            && matches!(segments[3], "thumbnail" | "video");
     }
     false
 }

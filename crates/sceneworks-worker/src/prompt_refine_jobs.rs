@@ -34,6 +34,10 @@ pub(crate) use crate::text_clean::clean_json_output;
 use crate::text_clean::{first_ci, strip_reasoning_and_fence};
 #[cfg(native_lane)]
 use finalize::{finalize_refine_job, RefineCompletion};
+#[cfg(any(test, native_lane))]
+use sceneworks_core::request_validation::utility_validation::{
+    VIDEO_MOTION_DESCRIBE_PROMPT, VIDEO_MOTION_DESCRIBE_TASK,
+};
 
 // The prompt-refinement / magic-prompt checkpoint — the coherent Anubis-8B (sc-6550 bake-off). It
 // serves BOTH the free-text "Refine my prompt" rewrite AND the Ideogram magic-prompt JSON caption:
@@ -106,7 +110,9 @@ fn resolve_max_new_tokens(
             .unwrap_or(crate::qwen_prompt_rewrite::Rewriter::TextToImage)
             .max_new_tokens(),
         RefineTask::MiniMaxH3ImageExpand => DEFAULT_CAPTION_MAX_NEW_TOKENS,
-        RefineTask::ImageDescribe => DEFAULT_DESCRIBE_MAX_NEW_TOKENS,
+        RefineTask::ImageDescribe | RefineTask::VideoMotionDescribe => {
+            DEFAULT_DESCRIBE_MAX_NEW_TOKENS
+        }
         RefineTask::Rewrite => DEFAULT_REFINE_MAX_NEW_TOKENS,
     })
 }
@@ -206,7 +212,7 @@ pub(crate) fn reply_schema_constraint(schema: &Value) -> gen_core::core_llm::Con
 /// six ladders — a shape where incoherent combinations were representable and which hid the F-003
 /// cancel bug (sc-8921, F-119). This enum makes the task ONE value classified once from the payload's
 /// `task` discriminator; every per-task property below is a method on it, so the dispatch body reads a
-/// single `match` instead of re-testing booleans. The four variants are exactly the four real tasks:
+/// single `match` instead of re-testing booleans. The image and text tasks include:
 /// - [`Rewrite`](RefineTask::Rewrite): the default free-text "refine my prompt" rewrite (warmer sampling).
 /// - [`MagicPrompt`](RefineTask::MagicPrompt): a text idea → JSON Ideogram caption (sc-5997).
 /// - [`ImageCaption`](RefineTask::ImageCaption): a reference image → JSON Ideogram caption (sc-8105).
@@ -218,6 +224,8 @@ pub(crate) enum RefineTask {
     MagicPrompt,
     ImageCaption,
     ImageDescribe,
+    /// Ordered frames from one shot → a plain-text caption of the visible motion.
+    VideoMotionDescribe,
     /// A brief -> ONE strict JSON shot plan (sc-22713, epic 22708). Text in, JSON out, no image.
     /// Selected by the `task` discriminator like the caption tasks, because a plan is a different
     /// JOB from a prompt rewrite rather than a different target model.
@@ -248,6 +256,7 @@ impl RefineTask {
             "magic_prompt" => RefineTask::MagicPrompt,
             "image_caption" => RefineTask::ImageCaption,
             "image_describe" => RefineTask::ImageDescribe,
+            VIDEO_MOTION_DESCRIBE_TASK => RefineTask::VideoMotionDescribe,
             "film_plan" => RefineTask::FilmPlan,
             "qwen_image_rewrite" => RefineTask::QwenImageRewrite,
             "minimax_h3_image_expand" => RefineTask::MiniMaxH3ImageExpand,
@@ -255,10 +264,12 @@ impl RefineTask {
         }
     }
 
-    /// A vision task is driven by a reference image (`Content::Image` user block), not a text prompt —
-    /// so it requires an `imagePath`/`referencePath` and no `prompt`.
+    /// A vision task is driven by one or more `Content::Image` blocks.
     pub(crate) fn is_vision(self) -> bool {
-        matches!(self, RefineTask::ImageCaption | RefineTask::ImageDescribe)
+        matches!(
+            self,
+            RefineTask::ImageCaption | RefineTask::ImageDescribe | RefineTask::VideoMotionDescribe
+        )
     }
 
     /// Whether the task READS reference images when the payload carries them.
@@ -308,7 +319,9 @@ impl RefineTask {
             RefineTask::FilmPlan => film_planner::planner_reply_schema(),
             RefineTask::QwenImageRewrite => crate::qwen_prompt_rewrite::reply_schema(),
             RefineTask::MiniMaxH3ImageExpand => return Some(gen_core::core_llm::Constraint::Json),
-            RefineTask::Rewrite | RefineTask::ImageDescribe => return None,
+            RefineTask::Rewrite | RefineTask::ImageDescribe | RefineTask::VideoMotionDescribe => {
+                return None;
+            }
         };
         Some(reply_schema_constraint(&schema))
     }
@@ -318,7 +331,10 @@ impl RefineTask {
     pub(crate) fn temperature(self) -> f32 {
         match self {
             RefineTask::Rewrite => 0.7,
-            RefineTask::MagicPrompt | RefineTask::ImageCaption | RefineTask::ImageDescribe => 0.4,
+            RefineTask::MagicPrompt
+            | RefineTask::ImageCaption
+            | RefineTask::ImageDescribe
+            | RefineTask::VideoMotionDescribe => 0.4,
             // A plan is a structured document checked field by field, and a repair round costs a
             // whole decode: sample cooler still so field names and menu values come back exactly.
             RefineTask::FilmPlan => 0.3,
@@ -336,6 +352,7 @@ impl RefineTask {
         match self {
             RefineTask::ImageCaption => "Captioning image…",
             RefineTask::ImageDescribe => "Describing image…",
+            RefineTask::VideoMotionDescribe => "Describing clip motion…",
             RefineTask::MagicPrompt => "Expanding to a caption…",
             RefineTask::FilmPlan => "Planning shots…",
             RefineTask::QwenImageRewrite => "Rewriting prompt…",
@@ -349,6 +366,7 @@ impl RefineTask {
         match self {
             RefineTask::MagicPrompt | RefineTask::ImageCaption => "Caption ready.",
             RefineTask::ImageDescribe => "Description ready.",
+            RefineTask::VideoMotionDescribe => "Clip caption ready.",
             RefineTask::FilmPlan => "Shot plan ready.",
             // "Ready to review", not "applied": the rewrite is a suggestion the user edits and
             // accepts. The copy is part of the guarantee that nothing is replaced silently.
@@ -909,6 +927,16 @@ pub(crate) fn build_image_describe_messages(style: DescribeStyle, multi: bool) -
         .to_owned();
     }
     (system, user)
+}
+
+#[cfg(any(test, native_lane))]
+fn build_video_motion_describe_messages() -> (String, String) {
+    let system = "The images are chronological frames from one shot. Write a short caption of \
+                  the visible motion in order. Describe how the subject moves or changes and \
+                  any apparent camera movement. If the subject or camera stays still, say so \
+                  when the frames show it. Use only what is visible, without inferring audio, \
+                  intent, or precise timing. Return one plain-text caption without frame labels.";
+    (system.to_owned(), VIDEO_MOTION_DESCRIBE_PROMPT.to_owned())
 }
 
 /// Pixel-count ceiling for a vision reference image before it reaches the Qwen-VL tower. The ViT runs

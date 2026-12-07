@@ -2,7 +2,7 @@ import { editReferenceIds } from "./references.js";
 import { editOutputDims } from "./geometry.js";
 import { workingToPngFile, blobToEditorImage, resultAsTopLayer } from "./export.js";
 import { JOB_PATHS, submitImageEditorJob } from "../../api/jobs.js";
-import { mediaResponseWithTicketRetry } from "../../api/media.js";
+import { mediaResponseWithTicketRetry } from "../../api/mediaTicketRetry.js";
 import { useInsertionEffect, useCallback, useEffect } from "react";
 import { nonCanvasJobOutputs } from "../../editorScratch.js";
 import { terminalStatuses } from "../../jobTypes.js";

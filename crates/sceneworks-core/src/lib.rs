@@ -7,6 +7,7 @@ pub mod asset_index;
 pub mod attempt_staging;
 pub mod base_weights;
 pub mod builtin_manifests;
+pub mod catalog_local_sources;
 pub mod catalog_store;
 pub mod character_store;
 pub mod checkpoint_derivative;

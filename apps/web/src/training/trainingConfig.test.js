@@ -424,6 +424,24 @@ describe("LTX-2.5 advanced workflow contract", () => {
     expect(issues.some((entry) => entry.message.includes("prepared bundle"))).toBe(true);
   });
 
+  it("enables native preparation for verified Catalog clips and preserves the manual requirement for other workflows", () => {
+    const activeDataset = {
+      ...preparedDataset,
+      modality: "video",
+      catalogMaterialization: { mode: "kept-local-videos", videoProfile: { target: "ltx25" }, selectedRecordIds: ["clip"] },
+      items: [{ id: "clip", videoSource: { hasAudio: true }, contentHash: "a".repeat(64) }],
+    };
+    const draft = configDraftFromTarget(ltxTarget, activeDataset, ["auto"]);
+    const missing = (workflow) => configValidation(
+      { ...draft, ltxWorkflow: workflow }, { selectedTarget: ltxTarget, activeDataset },
+    ).some((entry) => entry.message.includes("prepared bundle"));
+    expect(missing("t2v_lora")).toBe(false);
+    expect(missing("i2v_lora")).toBe(false);
+    expect(missing("t2a_lora")).toBe(true);
+    activeDataset.items[0].videoSource.hasAudio = false;
+    expect(missing("t2v_lora")).toBe(true);
+  });
+
   it("round-trips and submits bounded non-default validation controls", () => {
     const overrides = {
       width: 1280,

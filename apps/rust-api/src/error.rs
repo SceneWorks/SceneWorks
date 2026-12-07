@@ -315,6 +315,18 @@ impl From<CatalogError> for ApiError {
                 context: None,
                 code: Some("catalog_processing_conflict"),
             },
+            CatalogError::SourceOverlap => Self {
+                status: StatusCode::BAD_REQUEST,
+                detail: "Catalog storage and read-only source folders must not overlap".to_owned(),
+                context: None,
+                code: Some("catalog_source_overlap"),
+            },
+            CatalogError::ReviewOutOfDate => Self {
+                status: StatusCode::CONFLICT,
+                detail: "The source or bulk review changed. Refresh before continuing.".to_owned(),
+                context: None,
+                code: Some("catalog_review_out_of_date"),
+            },
             CatalogError::Incompatible { .. } => Self {
                 status: StatusCode::CONFLICT,
                 detail: "Catalog format is newer than this SceneWorks version supports".to_owned(),

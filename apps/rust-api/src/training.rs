@@ -1,5 +1,5 @@
 use super::*;
-use sceneworks_core::training::CaptionMode;
+use sceneworks_core::training::{CaptionMode, TrainingModality};
 mod continuation;
 pub(crate) use continuation::{
     continue_training_job, list_saved_training_runs, remove_saved_training_run,
@@ -686,9 +686,65 @@ pub(crate) async fn update_training_dataset(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<TrainingDatasetUpdateInput>,
 ) -> Result<Json<TrainingDataset>, ApiError> {
+    use sceneworks_core::training_store::{
+        has_pending_catalog_video_removals, is_catalog_video_dataset,
+    };
+
+    let load_dataset = || {
+        let project_id = project_id.clone();
+        let dataset_id = dataset_id.clone();
+        project_call(state.clone(), move |store| {
+            store.get_training_dataset(&project_id, &dataset_id)
+        })
+    };
+    let catalog_video = is_catalog_video_dataset(&load_dataset().await?);
+    let submission_guard = if catalog_video {
+        let guard = crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
+        let current = load_dataset().await?;
+        let removes_clips = payload.items.as_ref().is_some_and(|items| {
+            let retained = items
+                .iter()
+                .filter_map(|item| item.id.as_deref())
+                .collect::<std::collections::HashSet<_>>();
+            current
+                .items
+                .iter()
+                .any(|item| !retained.contains(item.id.as_str()))
+        });
+        if (removes_clips || has_pending_catalog_video_removals(&current))
+            && crate::scope_transfers::dataset_has_unfinished_jobs(&state, &project_id, &dataset_id)
+                .await?
+        {
+            return Err(ApiError::conflict("Wait for this dataset's queued or running jobs to finish before removing video clips."));
+        }
+        Some(guard)
+    } else {
+        None
+    };
+    let config = state.settings.config_dir.clone();
+    #[cfg(test)]
+    let update_hook = state
+        .test_hooks
+        .catalog_video_before_dataset_update_once
+        .lock()
+        .take();
     Ok(Json(
         project_call(state, move |store| {
-            store.update_training_dataset(&project_id, &dataset_id, payload)
+            // The blocking mutation can outlive the request that started it.
+            let _submission_guard = submission_guard;
+            #[cfg(test)]
+            let _test_scope = update_hook.map(|hook| hook.pause());
+            if catalog_video {
+                crate::catalogs::update_catalog_video_dataset(
+                    &config,
+                    &store,
+                    &project_id,
+                    &dataset_id,
+                    payload,
+                )
+            } else {
+                store.update_training_dataset(&project_id, &dataset_id, payload)
+            }
         })
         .await?,
     ))
@@ -2632,12 +2688,12 @@ pub(crate) async fn create_training_job(
     Path(project_id): Path<String>,
     ApiJson(payload): ApiJson<LoraTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
-    let _dataset_guard =
+    let dataset_guard =
         crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let validated = validate_training_submission(&payload)?;
     let prepared =
         prepare_training_submission(state.clone(), project_id, payload, validated).await?;
-    enqueue_training_submission(state, prepared).await
+    enqueue_training_submission(state, prepared, Some(dataset_guard)).await
 }
 struct ValidatedTrainingSubmission {
     target: TrainingTarget,
@@ -2878,7 +2934,7 @@ async fn prepare_training_submission(
     // first (idempotent; only bumps the version if it actually rewrote a file), then build the plan
     // from the normalized dataset. A dry run only resolves/validates the plan (no decode), so it stays
     // side-effect-free and skips this.
-    if !payload.dry_run {
+    if !payload.dry_run && dataset.modality == TrainingModality::Image {
         let dataset_id = payload.dataset_id.clone();
         dataset = project_call(state.clone(), {
             let project_id = project_id.clone();
@@ -3159,6 +3215,9 @@ async fn prepare_training_submission(
         created_at: now_rfc3339(),
     })
     .map_err(training_plan_error_to_api_error)?;
+    let ltx_clip_preparation =
+        sceneworks_core::training::ltx_clip::for_saved_dataset(&dataset, &plan)
+            .map_err(ApiError::bad_request)?;
     // Iris resume / new phase / load-from: the client named a previous run; SceneWorks derives the
     // checkpoint/export path from that run's trusted ids and hands it to the trainer.
     crate::iris_training::resolve_iris_run_sources(&state, &project_id, &mut plan).await?;
@@ -3320,6 +3379,13 @@ async fn prepare_training_submission(
     job_payload.insert("outputName".to_owned(), Value::String(output_name));
     job_payload.insert("plan".to_owned(), plan_value);
     job_payload.insert("manifestEntry".to_owned(), manifest_entry);
+    if let Some(preparation) = ltx_clip_preparation {
+        job_payload.insert(
+            sceneworks_core::training::ltx_clip::PREPARATION_KEY.to_owned(),
+            serde_json::to_value(preparation)
+                .map_err(|error| ApiError::internal(error.to_string()))?,
+        );
+    }
     if let Some(receipts) = iris_receipts {
         job_payload.insert(
             crate::iris_curricula::IRIS_RECEIPTS_KEY.to_owned(),
@@ -3374,6 +3440,7 @@ async fn prepare_training_submission(
 async fn enqueue_training_submission(
     state: AppState,
     prepared: PreparedTrainingSubmission,
+    dataset_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let PreparedTrainingSubmission {
         job_id,
@@ -3390,6 +3457,7 @@ async fn enqueue_training_submission(
     let portable_binding =
         portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _dataset_guard = dataset_guard;
         store.create_job_with_id_and_portable_binding(
             job_id,
             CreateJob {
@@ -3817,7 +3885,10 @@ pub(crate) fn platform_ltx_training_tier(
         } else {
             TrainingBaseStatus::TrainingTierMissing
         };
-        (snapshot.join("dev").join("q4"), status)
+        (
+            snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory()),
+            status,
+        )
     } else {
         let status = if !ltx_q4_tier_files_present(&snapshot) {
             TrainingBaseStatus::TrainingTierMissing
@@ -3926,9 +3997,7 @@ fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
 /// The tier subdirectory training reads, as path segments so the caller joins them with the
 /// platform separator (a `"dev/q4"` literal would embed a forward slash on Windows).
 fn training_tier_segments(target: &TrainingTarget) -> &'static [&'static str] {
-    if target.base_model == "ltx_2_5" {
-        &["dev", "q4"]
-    } else if target.kernel == "ltx_mlx_lora" {
+    if target.kernel == "ltx_mlx_lora" {
         &["q4"]
     } else {
         &["bf16"]
@@ -3960,9 +4029,10 @@ fn tiered_turnkey_train_dir(
     snapshot: std::path::PathBuf,
     target: &TrainingTarget,
 ) -> std::path::PathBuf {
-    // LTX-2.5 nests two transformer identities before the quant tier, so it does not match the
-    // root-level `bf16/q8/q4` turnkey shape tested below.
-    if target.base_model == "ltx_2_5" || snapshot_is_tiered_turnkey(&snapshot) {
+    if target.base_model == "ltx_2_5" {
+        return snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory());
+    }
+    if snapshot_is_tiered_turnkey(&snapshot) {
         return training_tier_segments(target)
             .iter()
             .fold(snapshot, |dir, segment| dir.join(segment));

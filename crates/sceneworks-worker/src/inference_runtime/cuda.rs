@@ -64,6 +64,10 @@ pub(crate) fn device_0_name_and_uuid() -> Option<(String, [u8; 16])> {
     Some((native, uuid))
 }
 
+pub(crate) fn current_pool_reserved_bytes() -> Option<u64> {
+    runtime_cuda::media::cuda_mempool::MemPool::device_current(0)?.reserved()
+}
+
 pub(crate) fn run_cuda_preflight_probe() -> Result<(), String> {
     use runtime_cuda::media::candle_core::{DType, Tensor};
     let device = runtime_cuda::media::default_device().map_err(|error| error.to_string())?;

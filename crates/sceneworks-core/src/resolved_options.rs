@@ -594,6 +594,7 @@ impl RouteOptionFacts {
                 conv_rot: self.conv_rot_selected(),
                 yue2_decoder,
                 component: None,
+                training: false,
             },
         )
     }

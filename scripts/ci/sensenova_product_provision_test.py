@@ -44,6 +44,17 @@ class ProvisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "publisher hash mismatch"):
             provision(self.plan, self.cache, self.api, self.fail)
 
+    def test_refuses_a_redirected_snapshot_destination(self):
+        with TemporaryDirectory() as elsewhere:
+            destination = self.snapshot / "q4"
+            try:
+                destination.symlink_to(elsewhere, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"symlinks not available: {error}")
+            with self.assertRaisesRegex(ValueError, "outside its repository"):
+                provision(self.plan, self.cache, self.api, self.fail)
+            self.api.model_info.assert_not_called()
+
     def test_refuses_unpinned_or_changed_revision_and_unsafe_paths(self):
         for patch in [{"revision":"main"}, {"files":["../secret"]}, {"files":["*"]}]:
             with self.assertRaises(ValueError):
