@@ -198,6 +198,12 @@ fn resolve_svd_conditioning(
         asset_id,
         project_path,
     )?;
+    let image = crate::image_jobs::fit_engine_image(
+        image,
+        request.width,
+        request.height,
+        &request.fit_mode,
+    )?;
     Ok(vec![Conditioning::Reference {
         image,
         strength: None,

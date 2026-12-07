@@ -8,7 +8,7 @@ use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::FLUX_IP_SCALE;
 #[cfg(target_os = "macos")]
 use super::artifact_resolution::FLUX_IP_TRUE_CFG;
-use super::geometry::fit_engine_image;
+use super::geometry::{fit_engine_image, fit_reference_image, fit_rgba_reference};
 use super::instantid::ensure_face_stack_dir;
 #[cfg(target_os = "macos")]
 use super::kolors::resolve_kolors_edit_init;
@@ -504,6 +504,11 @@ pub(super) fn resolve_identity_init(
         asset_id,
         project_path,
     )?;
+    let image = if request.fit_mode == "stretch" {
+        image
+    } else {
+        fit_engine_image(image, request.width, request.height, &request.fit_mode)?
+    };
     Ok(Some((image, strength)))
 }
 
@@ -512,11 +517,7 @@ pub(super) fn resolve_identity_init(
 /// lane then falls back to plain txt2img). `strength` is the full-range 0.0–1.0 reference-fidelity
 /// slider (default 0.5); the worker does NOT clamp beyond `[0, 1]` — the usable band is model-specific
 /// (A0/sc-8589 mapped Krea Turbo's sweet spot at ~0.35–0.65, but that is guidance, not a hard clamp).
-/// The single `Conditioning::Reference` this produces is routed by the engine to
-/// `generate_turbo_img2img` (sc-10135), whose `preprocess_init_image` LANCZOS-resizes the reference to
-/// the output W×H — so, like Z-Image's [`resolve_identity_init`], the reference is fed raw (the
-/// `edit_image`-only [`should_fit_edit_source`] crop/pad-fit never applies to Krea Turbo's
-/// reference-guided img2img surface).
+/// Caller framing is applied before the engine's model-specific img2img resize.
 ///
 /// Available to the candle lane too (sc-10134): the candle `generate_candle_stream` calls this to
 /// resolve the img2img init off-Mac for every model the candle router admits on a generic img2img
@@ -550,6 +551,11 @@ pub(super) fn resolve_img2img_init_generic(
         asset_id,
         project_path,
     )?;
+    let image = if request.fit_mode == "stretch" {
+        image
+    } else {
+        fit_engine_image(image, request.width, request.height, &request.fit_mode)?
+    };
     let strength = super::sampling::resolved_f32_clamped(request, "strength", 0.5, 0.0..=1.0);
     Ok(Some((image, strength)))
 }
@@ -950,15 +956,8 @@ pub(super) fn is_minimax_h3_image_edit(request: &ImageRequest) -> bool {
     super::minimax_h3_image::is_model(&request.model) && !ordered_reference_ids(request).is_empty()
 }
 
-/// The MiniMax-H3-Image edit's references (SW-7101), resolved in request order at their NATIVE
-/// geometry: the engine resizes each one itself for its vision tower and its VAE
-/// (`reference_vision_size` / `reference_vae_size`), and `<Picture N>` in the prompt names the
-/// N-th. Nothing is fitted to the output size, and an alpha channel is dropped (`Truncate`, the
-/// upstream `convert("RGB")`): the engine declares only `Reference` / `MultiReference`.
-///
-/// The ceiling is the job's own `limits.maxReferenceAssets` — the SAME key the enqueue gate read —
-/// and an over-long list is refused, never truncated (truncating renumbers nothing here, but it
-/// renders a different request than the one asked for).
+/// Ordered H3 references use caller framing before the engine sizes its vision/VAE inputs.
+/// The manifest's reference ceiling is enforced without silently truncating attachments.
 #[cfg(native_lane)]
 pub(super) fn resolve_minimax_h3_image_edit(
     request: &ImageRequest,
@@ -978,19 +977,15 @@ pub(super) fn resolve_minimax_h3_image_edit(
         }
     }
     ids.iter()
-        .map(|id| load_reference_image(&settings.data_dir, &request.project_id, id, project_path))
+        .map(|id| {
+            let image =
+                load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
+            fit_reference_image(image, request.width, request.height, &request.fit_mode)
+        })
         .collect()
 }
 
-/// Resolve those ids into engine images at their NATIVE geometry, each with the alpha plane its
-/// asset carried (same geometry as the RGB it belongs to).
-///
-/// Unlike the other registry editors, NOTHING here fits a reference to the output W×H (sc-24114).
-/// Upstream never crops or letterboxes a condition image: the engine fits each reference itself,
-/// aspect-preserved, onto its ~1024²-area 32-px grid (S3 contract), and that one resize feeds both
-/// the vision tower and the VAE. A worker-side `fit_engine_image` to the OUTPUT aspect ran first
-/// and so centre-cropped (default `fitMode: "crop"`) or black-letterboxed every portrait reference
-/// in a landscape request before the engine ever saw it — a different request from upstream's.
+/// Fit Qwen 2.1 RGB and alpha together before its shared vision/VAE resize.
 #[cfg(native_lane)]
 pub(super) fn resolve_qwen_image_2_1_edit(
     request: &ImageRequest,
@@ -1033,10 +1028,27 @@ pub(super) fn resolve_qwen_image_2_1_edit(
             FlattenPolicy::Truncate,
         )?;
         // sc-24111's lane, reused verbatim: the same asset, read through the same
-        // `safe_project_path` confinement, for its alpha plane alone. Neither half is resampled,
-        // so the plane is aligned with the RGB by construction (both are the decoded asset).
+        // `safe_project_path` confinement, for its alpha plane. Fit the interleaved RGBA carrier
+        // below so resampling and crop/pad placement cannot separate the colour and matte.
         let alpha =
             load_reference_alpha(&settings.data_dir, &request.project_id, id, project_path)?;
+        let (source, alpha) = if let Some(plane) = alpha {
+            let fitted = fit_rgba_reference(
+                rgba_reference(&source, &plane),
+                request.width,
+                request.height,
+                &request.fit_mode,
+            )?;
+            let (image, plane) = split_rgba_reference(&fitted)?;
+            (image, Some(plane))
+        } else if request.fit_mode == "stretch" {
+            (source, None)
+        } else {
+            (
+                fit_engine_image(source, request.width, request.height, &request.fit_mode)?,
+                None,
+            )
+        };
         references.push(QwenImage21Reference {
             image: source,
             alpha,
@@ -1708,6 +1720,11 @@ pub(super) fn resolve_ordinary_img2img_source(
         source_id,
         project_path,
     )?;
+    let image = if request.fit_mode == "stretch" {
+        image
+    } else {
+        fit_engine_image(image, request.width, request.height, &request.fit_mode)?
+    };
     let strength = request
         .resolved_authored_img2img_strength()
         .map_err(WorkerError::InvalidPayload)?

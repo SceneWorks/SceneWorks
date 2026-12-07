@@ -285,9 +285,9 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   const restoredPhases = deserializePhases(rawSettings.phases ?? [], loraIds);
   values.multiPhasePhases = restoredPhases;
   values.multiPhaseEnabled = restoredPhases.length > 0;
+  values.fitMode = rawSettings.fitMode ?? settings.fitMode ?? "crop";
   if (nextMode === "edit_image") {
     values.sourceAssetId = restoredReferenceAssets[0] ?? launchRequest.sourceAssetId ?? launchRequest.assetId ?? settings.sourceAssetId ?? "";
-    values.fitMode = rawSettings.fitMode ?? settings.fitMode ?? "crop";
   }
   const upscale = rawSettings.upscale ?? settings.upscale;
   values.upscaleEnabled = Boolean(upscale?.enabled);

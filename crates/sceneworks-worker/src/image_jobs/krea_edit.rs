@@ -7,7 +7,7 @@ use super::conditioning::load_reference_image;
 use super::conditioning::resolve_text_style_gain;
 use super::events::consume_gen_events;
 use super::flux2::build_edit_conditioning;
-use super::flux2::fit_edit_references;
+use super::geometry::fit_edit_references;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::attach_selected_decoder;
 use super::load_spec::load_spec;

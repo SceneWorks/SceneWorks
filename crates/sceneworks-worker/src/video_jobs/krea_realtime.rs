@@ -704,6 +704,12 @@ pub(super) async fn resolve_krea_realtime_conditioning(
             ref_id,
             project_path,
         )?;
+        let still = crate::image_jobs::fit_engine_image(
+            still,
+            request.width,
+            request.height,
+            &request.fit_mode,
+        )?;
         // i2v strength is a NO-OP (the pure helper drops it); the `1.0` here is never read.
         return Ok(krea_realtime_conditioning(Some(still), None, 1.0));
     }
