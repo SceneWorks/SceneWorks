@@ -19,7 +19,7 @@ use mlx_rs::memory::{
     clear_cache, get_active_memory, get_cache_memory, get_memory_limit, get_peak_memory,
     reset_peak_memory,
 };
-use runtime_macos::gen_core::{MemoryPhase, Progress};
+use runtime_macos::gen_core::{AudioTrack, Image, MemoryPhase, Progress};
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
@@ -29,9 +29,10 @@ use sceneworks_memory_adapter::generic_runner::{
 use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
 use serde_json::{json, Value};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
+use std::time::Duration;
 
 #[derive(Debug, PartialEq, Eq)]
 struct WiredLimit {
@@ -192,6 +193,19 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
         _request: &Value,
     ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
         Ok(Box::new(MlxTelemetrySession::new()))
+    }
+
+    fn on_measured_video(
+        &self,
+        request: &Value,
+        frames: &[Image],
+        fps: u32,
+        audio: Option<&AudioTrack>,
+    ) -> Result<Option<Value>, String> {
+        if request.pointer("/planned/_watchdog").is_none() {
+            return Ok(None);
+        }
+        Ok(Some(summarize_watched_video_output(frames, fps, audio)))
     }
 }
 

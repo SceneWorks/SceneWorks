@@ -160,6 +160,150 @@ pub trait BackendAdapterHooks {
     fn on_measured_image(&self, _request: &Value, _image: &Image) -> Result<Option<Value>, String> {
         Ok(None)
     }
+    /// Optional hook to capture a generic summary receipt for a measured video output (e.g.
+    /// watched canary/campaign actions without family-specific runner branches).
+    fn on_measured_video(
+        &self,
+        _request: &Value,
+        _frames: &[Image],
+        _fps: u32,
+        _audio: Option<&AudioTrack>,
+    ) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+}
+
+/// Inputs for assembling a generic endpoint capture receipt (`endpointMeasurement`) after a
+/// registered-route capture finishes.
+pub struct EndpointMeasurementContext<'a> {
+    pub endpoint: &'a str,
+    pub device_uuid: &'a str,
+    pub cuda_context_uuid: &'a str,
+    pub baseline_bytes: u64,
+    pub after_bytes: u64,
+    pub adapter_candle_feature: bool,
+    pub inventory_sha256: Option<&'a str>,
+}
+
+/// Assemble and attach `fragment["endpointMeasurement"]` generically from a completed capture
+/// fragment and request defaults. Fails closed when `fragment["status"] != "runtime_complete"`,
+/// when peak memory is missing/zero, or when `outputPath` was requested without a retained output.
+pub fn assemble_endpoint_measurement(
+    request: &Value,
+    mut fragment: Value,
+    ctx: &EndpointMeasurementContext<'_>,
+) -> Result<Value, String> {
+    if fragment.get("status").and_then(Value::as_str) != Some("runtime_complete") {
+        let status = fragment
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("<missing>");
+        let detail = fragment
+            .pointer("/diagnostics/execution")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                fragment
+                    .pointer("/loadability/reason")
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("capture did not complete");
+        return Err(format!(
+            "endpoint capture did not reach runtime_complete (status={status:?}, detail={detail})"
+        ));
+    }
+
+    if let Some(sha) = ctx.inventory_sha256 {
+        if sha.len() == 64
+            && sha
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            if let Some(artifact) = fragment.get_mut("artifact").and_then(Value::as_object_mut) {
+                artifact
+                    .entry("inventorySha256".to_owned())
+                    .or_insert_with(|| json!(sha));
+            }
+        }
+    }
+
+    let whole_run_peak = fragment
+        .pointer("/observedMemory/overall/activeBytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if whole_run_peak == 0 {
+        return Err("endpoint capture observed zero observedMemory.overall.activeBytes".to_owned());
+    }
+    let load_peak = fragment
+        .pointer("/observedMemory/conditioning/activeBytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(whole_run_peak)
+        .min(whole_run_peak);
+
+    let retained_output = fragment
+        .as_object_mut()
+        .and_then(|obj| obj.remove("retainedOutput"));
+    if request.get("outputPath").and_then(Value::as_str).is_some() && retained_output.is_none() {
+        return Err(
+            "endpoint capture requested outputPath but did not retain an output receipt".to_owned(),
+        );
+    }
+
+    let count = request
+        .pointer("/planned/target/geometry/batch")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
+    let flash_attn = request
+        .pointer("/planned/strategy/parameters/flashAttn")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let cfg_interval = request
+        .pointer("/planned/strategy/parameters/cfgInterval")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let guidance_method = request
+        .pointer("/planned/strategy/parameters/guidanceMethod")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let scheduler_shift = request
+        .pointer("/planned/strategy/parameters/schedulerShift")
+        .cloned()
+        .unwrap_or(Value::Null);
+
+    let mut measurement = json!({
+        "endpoint": ctx.endpoint,
+        "inferencePin": crate::INFERENCE_PIN,
+        "deviceUuid": ctx.device_uuid,
+        "cudaContextUuid": ctx.cuda_context_uuid,
+        "logicalCudaDevice": 0,
+        "baselineBytes": ctx.baseline_bytes,
+        "loadPeakBytes": load_peak,
+        "wholeRunPeakBytes": whole_run_peak,
+        "wholeDevicePeakBytes": ctx.baseline_bytes.saturating_add(whole_run_peak),
+        "providerDrop": {
+            "beforeBytes": ctx.baseline_bytes,
+            "afterBytes": ctx.after_bytes,
+            "generatorDropped": true,
+        },
+        "settings": {
+            "flashAttn": flash_attn,
+            "count": count,
+            "cfgInterval": cfg_interval,
+            "guidanceMethod": guidance_method,
+            "schedulerShift": scheduler_shift,
+        },
+        "engineBuild": {
+            "adapterCandleFeature": ctx.adapter_candle_feature,
+            "cudaComputeCapabilityCompileTarget": option_env!("CUDA_COMPUTE_CAP"),
+            "flashAttentionKernelCompiled": false,
+            "sdxlFlashAttentionKernelCompiled": false,
+        },
+    });
+    if let Some(output) = retained_output {
+        measurement["output"] = output;
+    }
+    fragment["endpointMeasurement"] = measurement;
+    Ok(fragment)
 }
 
 /// Execute `"probe"`: preserve the exact backend `hardware` payload and attach typed
@@ -786,6 +930,9 @@ fn execute_loaded_generator(
             Some(first) => hooks.on_measured_image(request, first)?,
             None => None,
         },
+        Some(GenerationOutput::Video { frames, fps, audio }) => {
+            hooks.on_measured_video(request, frames, *fps, audio.as_ref())?
+        }
         _ => None,
     };
 
@@ -2826,5 +2973,122 @@ mod tests {
         });
         let err = attested_strategy(&mismatched_req, &selection, Some(&contract)).unwrap_err();
         assert!(err.contains("plan/provider strategy mismatch"), "{err}");
+    }
+
+    #[test]
+    fn assemble_endpoint_measurement_emits_consumer_contract_and_fails_closed_on_gated() {
+        let uuid = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
+        let inv_sha = "a".repeat(64);
+        let request = json!({
+            "action": "sdxl_endpoint",
+            "sdxlEndpoint": "resident",
+            "outputPath": "/tmp/resident.png",
+            "planned": {
+                "target": {
+                    "provider": "sdxl",
+                    "modelId": "sdxl",
+                    "tier": "q4",
+                    "geometry": { "width": 1024, "height": 1024, "batch": 1, "frames": 1 },
+                },
+                "strategy": {
+                    "rung": "resident",
+                    "engagedRungs": ["resident"],
+                    "parameters": {},
+                },
+            },
+        });
+        let ctx = EndpointMeasurementContext {
+            endpoint: "resident",
+            device_uuid: uuid,
+            cuda_context_uuid: uuid,
+            baseline_bytes: 512 * MIB,
+            after_bytes: 512 * MIB,
+            adapter_candle_feature: true,
+            inventory_sha256: Some(&inv_sha),
+        };
+
+        // Gated fragment must fail closed.
+        let gated = json!({
+            "status": "gated",
+            "diagnostics": { "execution": "gated_before_execution" },
+        });
+        let err = assemble_endpoint_measurement(&request, gated, &ctx).unwrap_err();
+        assert!(
+            err.contains("runtime_complete") && err.contains("gated"),
+            "{err}"
+        );
+
+        // Zero whole-run peak must fail closed.
+        let zero_peak = json!({
+            "status": "runtime_complete",
+            "observedMemory": { "overall": { "activeBytes": 0 } },
+            "retainedOutput": { "width": 1024 },
+        });
+        let err = assemble_endpoint_measurement(&request, zero_peak, &ctx).unwrap_err();
+        assert!(err.contains("zero"), "{err}");
+
+        // Missing retained output when outputPath was requested must fail closed.
+        let missing_output = json!({
+            "status": "runtime_complete",
+            "observedMemory": {
+                "conditioning": { "activeBytes": 1024 },
+                "overall": { "activeBytes": 2048 },
+            },
+        });
+        let err = assemble_endpoint_measurement(&request, missing_output, &ctx).unwrap_err();
+        assert!(err.contains("output receipt"), "{err}");
+
+        // Valid runtime_complete fragment produces every field validated by validateEndpoint.
+        let runtime_complete = json!({
+            "status": "runtime_complete",
+            "artifact": { "repository": "SceneWorks/sdxl" },
+            "observedMemory": {
+                "conditioning": { "activeBytes": 1024 * MIB },
+                "overall": { "activeBytes": 2048 * MIB },
+            },
+            "retainedOutput": {
+                "path": "/tmp/resident.png",
+                "rgbPath": "/tmp/resident.rgb",
+                "width": 1024,
+                "height": 1024,
+                "channels": 3,
+                "rgbBytes": 1024 * 1024 * 3,
+                "spatiallyNonFlat": true,
+                "minimumChannel": 1,
+                "maximumChannel": 254,
+                "rgbSha256": "b".repeat(64),
+            },
+        });
+        let out = assemble_endpoint_measurement(&request, runtime_complete, &ctx)
+            .expect("valid runtime_complete endpoint measurement");
+        assert!(out.get("retainedOutput").is_none());
+        assert_eq!(out["artifact"]["inventorySha256"], json!(inv_sha));
+        let m = &out["endpointMeasurement"];
+        assert_eq!(m["endpoint"], "resident");
+        assert_eq!(m["inferencePin"], crate::INFERENCE_PIN);
+        assert_eq!(m["deviceUuid"], uuid);
+        assert_eq!(m["cudaContextUuid"], uuid);
+        assert_eq!(m["logicalCudaDevice"], 0);
+        assert_eq!(m["baselineBytes"], 512 * MIB);
+        assert_eq!(m["loadPeakBytes"], 1024 * MIB);
+        assert_eq!(m["wholeRunPeakBytes"], 2048 * MIB);
+        assert_eq!(m["wholeDevicePeakBytes"], (512 + 2048) * MIB);
+        assert_eq!(m["output"]["width"], 1024);
+        assert_eq!(m["output"]["height"], 1024);
+        assert_eq!(m["output"]["channels"], 3);
+        assert_eq!(m["output"]["spatiallyNonFlat"], true);
+        assert_eq!(
+            m["settings"],
+            json!({
+                "flashAttn": true,
+                "count": 1,
+                "cfgInterval": null,
+                "guidanceMethod": null,
+                "schedulerShift": null,
+            })
+        );
+        assert_eq!(m["engineBuild"]["adapterCandleFeature"], true);
+        assert_eq!(m["engineBuild"]["flashAttentionKernelCompiled"], false);
+        assert_eq!(m["engineBuild"]["sdxlFlashAttentionKernelCompiled"], false);
     }
 }

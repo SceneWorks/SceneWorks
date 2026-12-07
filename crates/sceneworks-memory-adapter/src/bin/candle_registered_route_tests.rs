@@ -535,3 +535,60 @@ fn endpoint_idle_wait_rejects_invalid_telemetry_and_times_out_with_samples() {
     );
     assert!(late.unwrap_err().contains("within 600s"));
 }
+
+#[test]
+fn endpoint_measurement_assembly_enforces_runtime_complete_and_emits_settings_and_engine_build() {
+    use sceneworks_memory_adapter::generic_runner::{
+        assemble_endpoint_measurement, EndpointMeasurementContext,
+    };
+    let uuid = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
+    let request = json!({
+        "action": "sdxl_endpoint",
+        "sdxlEndpoint": "resident",
+        "outputPath": "/tmp/resident.png",
+        "planned": {
+            "target": { "geometry": { "width": 1024, "height": 1024, "batch": 1, "frames": 1 } },
+            "strategy": { "rung": "resident", "engagedRungs": ["resident"], "parameters": {} },
+        },
+    });
+    let ctx = EndpointMeasurementContext {
+        endpoint: "resident",
+        device_uuid: uuid,
+        cuda_context_uuid: uuid,
+        baseline_bytes: 512 * MIB,
+        after_bytes: 512 * MIB,
+        adapter_candle_feature: cfg!(feature = "candle"),
+        inventory_sha256: None,
+    };
+    let gated =
+        json!({ "status": "gated", "diagnostics": { "execution": "gated_before_execution" } });
+    assert!(assemble_endpoint_measurement(&request, gated, &ctx).is_err());
+
+    let completed = json!({
+        "status": "runtime_complete",
+        "observedMemory": {
+            "conditioning": { "activeBytes": 1024 * MIB },
+            "overall": { "activeBytes": 2048 * MIB },
+        },
+        "retainedOutput": {
+            "width": 1024,
+            "height": 1024,
+            "channels": 3,
+            "rgbBytes": 1024 * 1024 * 3,
+            "spatiallyNonFlat": true,
+            "rgbSha256": "a".repeat(64),
+        },
+    });
+    let assembled = assemble_endpoint_measurement(&request, completed, &ctx).unwrap();
+    let m = &assembled["endpointMeasurement"];
+    assert_eq!(m["settings"]["flashAttn"], true);
+    assert_eq!(m["settings"]["count"], 1);
+    assert_eq!(m["settings"]["cfgInterval"], Value::Null);
+    assert_eq!(m["settings"]["guidanceMethod"], Value::Null);
+    assert_eq!(m["settings"]["schedulerShift"], Value::Null);
+    assert_eq!(
+        m["engineBuild"]["adapterCandleFeature"],
+        cfg!(feature = "candle")
+    );
+    assert_eq!(m["engineBuild"]["sdxlFlashAttentionKernelCompiled"], false);
+}

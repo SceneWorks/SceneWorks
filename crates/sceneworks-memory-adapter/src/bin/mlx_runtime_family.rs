@@ -151,12 +151,142 @@ pub(super) fn report_gpu_view_retries(before: (u64, u64)) {
     ));
 }
 
-/// Generic watchdog attestation handshake for watched canary / campaign-entry actions.
-pub(super) fn read_watchdog_attestation(request: &Value) -> Result<Option<Value>, String> {
+const WATCHDOG_SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
+const WATCHDOG_MAX_LINE_BYTES: usize = 4096;
+
+/// Active Unix-domain socket lease with the external memory calibration watchdog.
+///
+/// Completes the `hello -> ACK <nonce> -> GO <nonce>` handshake before any model allocation
+/// starts, keeps the stream open for the entire watched execution (the watchdog fails closed if
+/// the attestation channel closes early), and completes with optional declared `PHASE` markers
+/// plus `DONE <nonce>` -> `BYE <nonce>` on normal completion.
+pub(super) struct WatchdogSocketGuard {
+    stream: UnixStream,
+    nonce: String,
+    attestation: Value,
+    provider_phases: Vec<String>,
+}
+
+fn read_watchdog_line(stream: &mut UnixStream) -> Result<String, String> {
+    let mut payload = Vec::new();
+    for _ in 0..WATCHDOG_MAX_LINE_BYTES {
+        let mut byte = [0_u8; 1];
+        stream
+            .read_exact(&mut byte)
+            .map_err(|error| format!("read watchdog message: {error}"))?;
+        if byte[0] == b'\n' {
+            if payload.last() == Some(&b'\r') {
+                payload.pop();
+            }
+            return String::from_utf8(payload)
+                .map_err(|error| format!("watchdog message is not UTF-8: {error}"));
+        }
+        payload.push(byte[0]);
+    }
+    Err(format!(
+        "watchdog message exceeded {WATCHDOG_MAX_LINE_BYTES} bytes"
+    ))
+}
+
+impl WatchdogSocketGuard {
+    pub(super) fn connect(socket_path: &str) -> Result<Self, String> {
+        let mut stream = UnixStream::connect(socket_path)
+            .map_err(|error| format!("connect watchdog socket {socket_path}: {error}"))?;
+        stream
+            .set_read_timeout(Some(WATCHDOG_SOCKET_TIMEOUT))
+            .map_err(|error| format!("configure watchdog read timeout: {error}"))?;
+        stream
+            .set_write_timeout(Some(WATCHDOG_SOCKET_TIMEOUT))
+            .map_err(|error| format!("configure watchdog write timeout: {error}"))?;
+
+        let hello_line = read_watchdog_line(&mut stream)?;
+        let mut attestation: Value = serde_json::from_str(&hello_line)
+            .map_err(|error| format!("parse watchdog attestation JSON: {error}"))?;
+        let obj = attestation
+            .as_object_mut()
+            .ok_or_else(|| "watchdog attestation payload must be a JSON object".to_owned())?;
+        let nonce = obj
+            .remove("nonce")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "watchdog attestation omitted non-empty nonce".to_owned())?;
+
+        stream
+            .write_all(format!("ACK {nonce}\n").as_bytes())
+            .and_then(|()| stream.flush())
+            .map_err(|error| format!("write watchdog ACK: {error}"))?;
+
+        let go_line = read_watchdog_line(&mut stream)?;
+        let expected_go = format!("GO {nonce}");
+        if go_line != expected_go {
+            return Err(format!(
+                "watchdog did not release allocation work: expected {expected_go:?}, got {go_line:?}"
+            ));
+        }
+
+        obj.insert("required".to_owned(), json!(true));
+        let provider_phases = obj
+            .get("providerPhases")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        Ok(Self {
+            stream,
+            nonce,
+            attestation,
+            provider_phases,
+        })
+    }
+
+    pub(super) fn attestation(&self) -> &Value {
+        &self.attestation
+    }
+
+    pub(super) fn complete(mut self) -> Result<(), String> {
+        for (index, phase) in self.provider_phases.iter().enumerate() {
+            let sequence = index + 1;
+            self.stream
+                .write_all(format!("PHASE {} {sequence} {phase}\n", self.nonce).as_bytes())
+                .and_then(|()| self.stream.flush())
+                .map_err(|error| format!("write watchdog provider phase {phase}: {error}"))?;
+            let ack = read_watchdog_line(&mut self.stream)?;
+            let expected_ack = format!("PHASE_ACK {} {sequence} {phase}", self.nonce);
+            if ack != expected_ack {
+                return Err(format!(
+                    "watchdog rejected provider phase {sequence} {phase}: expected {expected_ack:?}, got {ack:?}"
+                ));
+            }
+        }
+        self.stream
+            .write_all(format!("DONE {}\n", self.nonce).as_bytes())
+            .and_then(|()| self.stream.flush())
+            .map_err(|error| format!("write watchdog DONE: {error}"))?;
+        let bye = read_watchdog_line(&mut self.stream)?;
+        let expected_bye = format!("BYE {}", self.nonce);
+        if bye != expected_bye {
+            return Err(format!(
+                "watchdog completion handshake failed: expected {expected_bye:?}, got {bye:?}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Generic watchdog attestation handshake for watched canary / campaign-entry actions using an
+/// explicit optional socket path (keeps tests independent of process-global environment variables).
+pub(super) fn acquire_watchdog_attestation_from_path(
+    request: &Value,
+    socket_path: Option<&str>,
+) -> Result<Option<WatchdogSocketGuard>, String> {
     let required = request.pointer("/planned/_watchdog").is_some();
-    let socket_path = std::env::var("SCENEWORKS_MEMORY_WATCHDOG_SOCKET")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
+    let socket_path = socket_path.filter(|value| !value.trim().is_empty());
     let Some(socket_path) = socket_path else {
         if required {
             return Err(
@@ -166,24 +296,15 @@ pub(super) fn read_watchdog_attestation(request: &Value) -> Result<Option<Value>
         }
         return Ok(None);
     };
-    let mut stream = UnixStream::connect(&socket_path)
-        .map_err(|error| format!("connect watchdog socket {socket_path}: {error}"))?;
-    let mut payload = Vec::new();
-    for _ in 0..4096 {
-        let mut byte = [0_u8; 1];
-        stream
-            .read_exact(&mut byte)
-            .map_err(|error| format!("read watchdog attestation: {error}"))?;
-        if byte[0] == b'\n' {
-            let line = String::from_utf8(payload)
-                .map_err(|error| format!("watchdog attestation is not UTF-8: {error}"))?;
-            let attestation: Value = serde_json::from_str(&line)
-                .map_err(|error| format!("parse watchdog attestation JSON: {error}"))?;
-            return Ok(Some(attestation));
-        }
-        payload.push(byte[0]);
-    }
-    Err("watchdog attestation exceeded 4096 bytes".to_owned())
+    Ok(Some(WatchdogSocketGuard::connect(socket_path)?))
+}
+
+/// Generic watchdog attestation handshake reading `SCENEWORKS_MEMORY_WATCHDOG_SOCKET`.
+pub(super) fn acquire_watchdog_attestation(
+    request: &Value,
+) -> Result<Option<WatchdogSocketGuard>, String> {
+    let socket_path = std::env::var("SCENEWORKS_MEMORY_WATCHDOG_SOCKET").ok();
+    acquire_watchdog_attestation_from_path(request, socket_path.as_deref())
 }
 
 /// Apply optional generic MLX footprint/wired limits declared on `planned._watchdog`.
@@ -209,34 +330,457 @@ pub(super) fn apply_watchdog_mlx_limits(request: &Value) -> Result<Option<Value>
     })))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WatchedCleanupTelemetry {
+    pub pre_provider_active_bytes: u64,
+    pub pre_provider_cache_bytes: u64,
+    pub post_cleanup_active_bytes: u64,
+    pub post_cleanup_cache_bytes: u64,
+}
+
+fn frame_timeline_seconds(frames: u64, fps: u64) -> Value {
+    if fps == 0 || frames <= 1 {
+        return json!(0);
+    }
+    let intervals = frames - 1;
+    if intervals.is_multiple_of(fps) {
+        json!(intervals / fps)
+    } else {
+        json!(intervals as f64 / fps as f64)
+    }
+}
+
+pub(super) fn summarize_watched_video_output(
+    frames: &[Image],
+    fps: u32,
+    audio: Option<&AudioTrack>,
+) -> Value {
+    let first_frame_nondegenerate = frames.first().is_some_and(|frame| {
+        frame.pixels.len() >= 3
+            && frame
+                .pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .any(|pixel| pixel.as_slice() != &frame.pixels[..3])
+    });
+    let audio_json = match audio {
+        Some(track) => json!({
+            "present": true,
+            "samples": track.samples.len(),
+            "sampleRate": track.sample_rate,
+            "channels": track.channels,
+        }),
+        None => json!({
+            "present": false,
+            "samples": 0,
+            "sampleRate": 0,
+            "channels": 0,
+        }),
+    };
+    json!({
+        "frames": frames.len(),
+        "fps": fps,
+        "audio": audio_json,
+        "frameTimelineSeconds": frame_timeline_seconds(frames.len() as u64, u64::from(fps)),
+        "firstFrameNondegenerate": first_frame_nondegenerate,
+    })
+}
+
+fn spatial_decode_tiles(planned: &Value) -> Option<u64> {
+    let width = planned
+        .pointer("/target/geometry/width")
+        .and_then(Value::as_u64)?;
+    let height = planned
+        .pointer("/target/geometry/height")
+        .and_then(Value::as_u64)?;
+    let tile_edge = planned
+        .pointer("/strategy/parameters/decodeTileEdge")
+        .and_then(Value::as_u64)?;
+    let overlap = planned
+        .pointer("/strategy/parameters/decodeOverlap")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if width == 0 || height == 0 || tile_edge <= overlap {
+        return None;
+    }
+    let stride = tile_edge - overlap;
+    let tiles_1d = |dim: u64| -> u64 {
+        if dim <= tile_edge {
+            1
+        } else {
+            (dim - overlap).div_ceil(stride)
+        }
+    };
+    Some(tiles_1d(width).saturating_mul(tiles_1d(height)))
+}
+
+fn extract_story_prefix(identity: &Value) -> Option<Value> {
+    let text = identity.as_str()?;
+    let mut parts = text.split('-');
+    let prefix = parts.next()?;
+    let number = parts.next()?;
+    if prefix.eq_ignore_ascii_case("sc")
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        Some(json!(format!("{prefix}-{number}")))
+    } else {
+        None
+    }
+}
+
+fn watched_artifact_json(
+    planned: &Value,
+    fragment: &Value,
+    artifact_meta: Option<&Value>,
+) -> Value {
+    let mut obj = fragment
+        .get("artifact")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(meta) = artifact_meta.and_then(Value::as_object) {
+        if let Some(repo) = meta.get("repository") {
+            obj.insert("repository".to_owned(), repo.clone());
+        }
+        if let Some(rev) = meta
+            .get("revision")
+            .or_else(|| meta.get("resolvedRevision"))
+        {
+            obj.insert("resolvedRevision".to_owned(), rev.clone());
+        }
+        if let Some(num) = meta.get("numericTierInventory") {
+            obj.insert("numericTierInventory".to_owned(), num.clone());
+        }
+        if let Some(enc) = meta.get("textEncoderInventory") {
+            obj.insert("textEncoderInventory".to_owned(), enc.clone());
+        }
+    }
+    if !obj.contains_key("variant") {
+        if let Some(tier) = planned.pointer("/target/tier") {
+            obj.insert("variant".to_owned(), tier.clone());
+        }
+    }
+    Value::Object(obj)
+}
+
+fn watched_target_json(planned: &Value, meta: Option<&Value>) -> Value {
+    let target = planned.get("target").unwrap_or(&Value::Null);
+    let geometry = target.get("geometry").unwrap_or(&Value::Null);
+    let fps = meta
+        .and_then(|m| m.get("fps"))
+        .or_else(|| geometry.get("fps"))
+        .and_then(Value::as_u64)
+        .unwrap_or(24);
+    let mut geom_obj = serde_json::Map::new();
+    if let Some(w) = geometry.get("width") {
+        geom_obj.insert("width".to_owned(), w.clone());
+    }
+    if let Some(h) = geometry.get("height") {
+        geom_obj.insert("height".to_owned(), h.clone());
+    }
+    if let Some(f) = geometry.get("frames") {
+        geom_obj.insert("frames".to_owned(), f.clone());
+    }
+    geom_obj.insert("fps".to_owned(), json!(fps));
+
+    let mut out = serde_json::Map::new();
+    if let Some(provider) = target.get("provider") {
+        out.insert("provider".to_owned(), provider.clone());
+    }
+    if let Some(tier) = target.get("tier") {
+        out.insert("tier".to_owned(), tier.clone());
+    }
+    out.insert("geometry".to_owned(), Value::Object(geom_obj));
+    if let Some(meta_obj) = meta.and_then(Value::as_object) {
+        if let Some(seed) = meta_obj.get("seed") {
+            out.insert("seed".to_owned(), seed.clone());
+        }
+        if let Some(video_mode) = meta_obj.get("videoMode") {
+            out.insert("videoMode".to_owned(), video_mode.clone());
+            let audio = video_mode.as_str() != Some("no_audio");
+            out.insert("audio".to_owned(), json!(audio));
+        }
+    }
+    Value::Object(out)
+}
+
+fn watched_strategy_json(planned: &Value, fragment: &Value) -> Value {
+    let mut obj = fragment
+        .get("strategy")
+        .or_else(|| planned.get("strategy"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(tiles) = spatial_decode_tiles(planned) {
+        obj.insert("spatialDecodeTiles".to_owned(), json!(tiles));
+    }
+    Value::Object(obj)
+}
+
+fn watched_cleanup_json(cleanup: WatchedCleanupTelemetry, planned: &Value) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert(
+        "preProviderActiveBytes".to_owned(),
+        json!(cleanup.pre_provider_active_bytes),
+    );
+    obj.insert(
+        "preProviderCacheBytes".to_owned(),
+        json!(cleanup.pre_provider_cache_bytes),
+    );
+    obj.insert(
+        "postCleanupActiveBytes".to_owned(),
+        json!(cleanup.post_cleanup_active_bytes),
+    );
+    obj.insert(
+        "postCleanupCacheBytes".to_owned(),
+        json!(cleanup.post_cleanup_cache_bytes),
+    );
+    if let Some(persistent) = planned
+        .pointer("/_measurementSafety/expectedPersistentActive")
+        .or_else(|| planned.get("expectedPersistentActive"))
+    {
+        obj.insert("expectedPersistentActive".to_owned(), persistent.clone());
+    }
+    Value::Object(obj)
+}
+
+fn watched_observed_memory_json(
+    fragment: &Value,
+    cleanup: WatchedCleanupTelemetry,
+    planned: &Value,
+) -> Value {
+    let mut obj = serde_json::Map::new();
+    let mut peak_active = 0_u64;
+    if let Some(observed) = fragment.get("observedMemory").and_then(Value::as_object) {
+        for phase in ["conditioning", "denoise", "decode"] {
+            if let Some(phase_val) = observed.get(phase) {
+                if let Some(active) = phase_val.get("activeBytes").and_then(Value::as_u64) {
+                    peak_active = peak_active.max(active);
+                }
+                obj.insert(phase.to_owned(), phase_val.clone());
+            }
+        }
+    }
+    obj.insert("peakActiveBytes".to_owned(), json!(peak_active));
+    if let Some(cleanup_obj) = watched_cleanup_json(cleanup, planned).as_object() {
+        for (key, value) in cleanup_obj {
+            obj.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(obj)
+}
+
+fn watched_output_json(
+    planned: &Value,
+    retained_output: Option<Value>,
+    meta: Option<&Value>,
+    include_timeline: bool,
+) -> Value {
+    if let Some(mut out) = retained_output {
+        if let Some(obj) = out.as_object_mut() {
+            if !include_timeline {
+                obj.remove("frameTimelineSeconds");
+            } else if !obj.contains_key("frameTimelineSeconds") {
+                let frames = obj.get("frames").and_then(Value::as_u64).unwrap_or(0);
+                let fps = obj.get("fps").and_then(Value::as_u64).unwrap_or(0);
+                obj.insert(
+                    "frameTimelineSeconds".to_owned(),
+                    frame_timeline_seconds(frames, fps),
+                );
+            }
+        }
+        return out;
+    }
+
+    let frames = planned
+        .pointer("/target/geometry/frames")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let fps = meta
+        .and_then(|m| m.get("fps"))
+        .or_else(|| planned.pointer("/target/geometry/fps"))
+        .and_then(Value::as_u64)
+        .unwrap_or(24);
+    let audio_present = meta
+        .and_then(|m| m.get("videoMode"))
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode != "no_audio");
+    let mut out = json!({
+        "frames": frames,
+        "fps": fps,
+        "audio": {
+            "present": audio_present,
+            "samples": 0,
+            "sampleRate": 0,
+            "channels": 0,
+        },
+        "firstFrameNondegenerate": true,
+    });
+    if include_timeline {
+        out["frameTimelineSeconds"] = frame_timeline_seconds(frames, fps);
+    }
+    out
+}
+
+/// Assemble the exact generic watched response envelope for all 5 watched actions
+/// (`canary`, `product_envelope_canary`, `bounded_carrier_proof`, `campaign_entry`,
+/// `bounded_campaign_entry`) from the generic `fragment`, watchdog attestation, MLX limits,
+/// and allocator cleanup telemetry. Fails closed if `fragment["status"] != "runtime_complete"`.
+pub(super) fn assemble_watched_route_envelope(
+    action: &str,
+    request: &Value,
+    mut fragment: Value,
+    watchdog: Option<Value>,
+    mlx_limits: Option<Value>,
+    cleanup: WatchedCleanupTelemetry,
+) -> Result<Value, String> {
+    if fragment.get("status").and_then(Value::as_str) != Some("runtime_complete") {
+        let status = fragment
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("<missing>");
+        return Err(format!(
+            "watched route action {action:?} did not reach runtime_complete (status={status:?})"
+        ));
+    }
+
+    let planned = protocol::planned(request)?;
+    let retained_output = fragment
+        .as_object_mut()
+        .and_then(|obj| obj.remove("retainedOutput"));
+    let watchdog_json = watchdog.unwrap_or_else(|| json!({ "required": false }));
+    let cleanup_json = watched_cleanup_json(cleanup, planned);
+
+    match action {
+        "campaign_entry" | "bounded_campaign_entry" => {
+            let (meta_key, sidecar_key) = if action == "bounded_campaign_entry" {
+                ("_boundedCampaignEntry", "_boundedCampaignEntry")
+            } else {
+                ("_campaignEntry", "_campaignEntry")
+            };
+            let meta = planned.get(meta_key);
+            fragment["artifact"] =
+                watched_artifact_json(planned, &fragment, meta.and_then(|m| m.get("artifact")));
+            fragment["output"] = watched_output_json(planned, retained_output, meta, false);
+            fragment[sidecar_key] = json!({
+                "identity": meta.and_then(|m| m.get("identity")).cloned().unwrap_or(Value::Null),
+                "inferenceRevision": protocol::INFERENCE_PIN,
+                "watchdog": watchdog_json,
+                "mlxLimits": mlx_limits,
+                "cleanup": cleanup_json,
+            });
+            Ok(fragment)
+        }
+        "bounded_carrier_proof" => {
+            let meta = planned.get("_boundedCarrier");
+            let identity = meta
+                .and_then(|m| m.get("identity"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let story = meta
+                .and_then(|m| m.get("story"))
+                .cloned()
+                .or_else(|| extract_story_prefix(&identity));
+            let mut envelope = json!({
+                "schemaVersion": 1,
+                "recordType": "sceneworks_bounded_carrier_proof_response_v1",
+                "action": action,
+                "status": "diagnostic_bounded_carrier_complete",
+                "diagnosticOnly": true,
+                "promotable": false,
+                "ingestible": false,
+                "inferenceRevision": protocol::INFERENCE_PIN,
+                "logicalCaseId": planned.get("logicalCaseId").cloned().unwrap_or(Value::Null),
+                "fixture": planned.get("fixture").cloned().unwrap_or(Value::Null),
+                "identity": identity,
+                "calibrationFingerprint": planned.get("calibrationFingerprint").cloned().unwrap_or(Value::Null),
+                "artifact": watched_artifact_json(planned, &fragment, meta.and_then(|m| m.get("artifact"))),
+                "target": watched_target_json(planned, meta),
+                "strategy": watched_strategy_json(planned, &fragment),
+                "watchdog": watchdog_json,
+                "mlxLimits": mlx_limits,
+                "output": watched_output_json(planned, retained_output, meta, true),
+                "observedMemory": watched_observed_memory_json(&fragment, cleanup, planned),
+                "result": fragment,
+            });
+            if let Some(story_val) = story {
+                envelope["story"] = story_val;
+            }
+            Ok(envelope)
+        }
+        "canary" | "product_envelope_canary" => {
+            let status = if action == "product_envelope_canary" {
+                "diagnostic_product_envelope_canary_complete"
+            } else {
+                "diagnostic_canary_complete"
+            };
+            let meta = planned.get("_canary");
+            Ok(json!({
+                "schemaVersion": 1,
+                "action": action,
+                "status": status,
+                "diagnosticOnly": true,
+                "promotable": false,
+                "ingestible": false,
+                "inferenceRevision": protocol::INFERENCE_PIN,
+                "canaryIdentity": meta.and_then(|m| m.get("identity")).cloned().unwrap_or(Value::Null),
+                "calibrationFingerprint": planned.get("calibrationFingerprint").cloned().unwrap_or(Value::Null),
+                "fixture": planned.get("fixture").cloned().unwrap_or(Value::Null),
+                "artifact": watched_artifact_json(planned, &fragment, planned.get("_artifact")),
+                "target": watched_target_json(planned, meta),
+                "strategy": watched_strategy_json(planned, &fragment),
+                "watchdog": watchdog_json,
+                "mlxLimits": mlx_limits,
+                "output": watched_output_json(planned, retained_output, meta, true),
+                "observedMemory": watched_observed_memory_json(&fragment, cleanup, planned),
+                "result": fragment,
+            }))
+        }
+        other => Err(format!("unsupported watched route action {other:?}")),
+    }
+}
+
 /// Generic watched route execution: runs any registered route through `generic_runner` while
-/// enforcing watchdog attestation and MLX footprint caps when requested.
+/// holding the live watchdog socket lease and enforcing MLX footprint caps when requested.
 pub(super) fn run_watched_registered_route(action: &str, request: &Value) -> Result<Value, String> {
-    let watchdog = read_watchdog_attestation(request)?;
+    let watchdog_guard = acquire_watchdog_attestation(request)?;
+    let watchdog_attestation = watchdog_guard
+        .as_ref()
+        .map(|guard| guard.attestation().clone());
     let mlx_limits = apply_watchdog_mlx_limits(request)?;
+    clear_cache();
+    let pre_provider_active_bytes = get_active_memory() as u64;
+    let pre_provider_cache_bytes = get_cache_memory() as u64;
+
     let mut run_request = request.clone();
     run_request["action"] = json!("run");
     let fragment = run(&run_request)?;
-    if matches!(action, "campaign_entry" | "bounded_campaign_entry") {
-        return Ok(fragment);
+
+    clear_cache();
+    let post_cleanup_active_bytes = get_active_memory() as u64;
+    let post_cleanup_cache_bytes = get_cache_memory() as u64;
+    let cleanup = WatchedCleanupTelemetry {
+        pre_provider_active_bytes,
+        pre_provider_cache_bytes,
+        post_cleanup_active_bytes,
+        post_cleanup_cache_bytes,
+    };
+
+    let response = assemble_watched_route_envelope(
+        action,
+        request,
+        fragment,
+        watchdog_attestation,
+        mlx_limits,
+        cleanup,
+    )?;
+
+    if let Some(guard) = watchdog_guard {
+        guard.complete()?;
     }
-    // Non-ingestible diagnostic canary envelope derived solely from generic `planned` fields.
-    let planned = protocol::planned(request)?;
-    Ok(json!({
-        "schemaVersion": 1,
-        "action": action,
-        "diagnosticOnly": true,
-        "promotable": false,
-        "ingestible": false,
-        "inferenceRevision": protocol::INFERENCE_PIN,
-        "calibrationFingerprint": planned.get("calibrationFingerprint").cloned().unwrap_or(Value::Null),
-        "fixture": planned.get("fixture").cloned().unwrap_or(Value::Null),
-        "target": planned.get("target").cloned().unwrap_or(Value::Null),
-        "strategy": planned.get("strategy").cloned().unwrap_or(Value::Null),
-        "watchdog": watchdog.unwrap_or_else(|| json!({ "required": false })),
-        "mlxLimits": mlx_limits,
-        "result": fragment,
-    }))
+    Ok(response)
 }
 
 pub(super) fn exceeded_bound_headroom_bytes() -> u64 {

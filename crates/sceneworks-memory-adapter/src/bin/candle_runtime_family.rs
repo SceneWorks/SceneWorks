@@ -228,8 +228,10 @@ pub(super) fn retain_endpoint_output(request: &Value, output: &Image) -> Result<
     }
     if !output
         .pixels
-        .chunks_exact(3)
-        .any(|pixel| pixel != &output.pixels[..3])
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|pixel| pixel.as_slice() != &output.pixels[..3])
     {
         return Err("endpoint output is spatially flat".into());
     }
@@ -316,7 +318,7 @@ pub(super) fn run_endpoint_capture(request: &Value) -> Result<Value, String> {
     let before = used_bytes()?;
     let mut run_request = request.clone();
     run_request["action"] = json!("run");
-    let mut fragment = run(&run_request)?;
+    let fragment = run(&run_request)?;
     let after = used_bytes()?;
     let context_uuid = endpoint_context_uuid()?;
     if context_uuid != expected {
@@ -324,41 +326,20 @@ pub(super) fn run_endpoint_capture(request: &Value) -> Result<Value, String> {
             "endpoint logical CUDA0 context UUID mismatch: expected {expected}, observed {context_uuid}"
         ));
     }
-    let whole_run_peak = fragment
-        .pointer("/observedMemory/overall/activeBytes")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let load_peak = fragment
-        .pointer("/observedMemory/conditioning/activeBytes")
-        .and_then(Value::as_u64)
-        .unwrap_or(whole_run_peak);
-    let retained_output = fragment
-        .as_object_mut()
-        .and_then(|obj| obj.remove("retainedOutput"));
-    let mut measurement = json!({
-        "endpoint": endpoint,
-        "inferencePin": protocol::INFERENCE_PIN,
-        "deviceUuid": uuid,
-        "cudaContextUuid": context_uuid,
-        "logicalCudaDevice": 0,
-        "baselineBytes": before,
-        "loadPeakBytes": load_peak,
-        "wholeRunPeakBytes": whole_run_peak,
-        "wholeDevicePeakBytes": before.saturating_add(whole_run_peak),
-        "providerDrop": {
-            "beforeBytes": before,
-            "afterBytes": after,
-            "generatorDropped": true,
+    let inventory_sha256 = std::env::var("SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256").ok();
+    sceneworks_memory_adapter::generic_runner::assemble_endpoint_measurement(
+        request,
+        fragment,
+        &sceneworks_memory_adapter::generic_runner::EndpointMeasurementContext {
+            endpoint,
+            device_uuid: &uuid,
+            cuda_context_uuid: &context_uuid,
+            baseline_bytes: before,
+            after_bytes: after,
+            adapter_candle_feature: cfg!(feature = "candle"),
+            inventory_sha256: inventory_sha256.as_deref(),
         },
-        "engineBuild": {
-            "adapterCandleFeature": cfg!(feature = "candle"),
-        },
-    });
-    if let Some(output) = retained_output {
-        measurement["output"] = output;
-    }
-    fragment["endpointMeasurement"] = measurement;
-    Ok(fragment)
+    )
 }
 
 pub(super) fn packaged_anchor_loader_closures(

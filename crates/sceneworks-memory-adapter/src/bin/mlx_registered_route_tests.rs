@@ -503,11 +503,429 @@ fn mlx_runtime_helpers_preserve_wired_limit_and_watchdog_semantics() {
             "_watchdog": { "maxFootprintBytes": 1024 }
         }
     });
-    let err = read_watchdog_attestation(&watched_request).unwrap_err();
+    let err = acquire_watchdog_attestation_from_path(&watched_request, None)
+        .err()
+        .expect("missing socket must fail closed");
     assert!(err.contains("SCENEWORKS_MEMORY_WATCHDOG_SOCKET"), "{err}");
+    assert!(acquire_watchdog_attestation_from_path(
+        &json!({ "action": "run", "planned": {} }),
+        None
+    )
+    .unwrap()
+    .is_none());
+}
+
+#[test]
+fn watchdog_socket_guard_completes_hello_ack_go_and_holds_lease_open_during_execution() {
+    use std::io::{BufRead, BufReader, ErrorKind, Write};
+    use std::os::unix::net::UnixListener;
+    use std::sync::mpsc;
+
+    let temp_dir = tempfile::Builder::new()
+        .prefix("sw-wd-")
+        .tempdir_in("/tmp")
+        .expect("create short /tmp dir for Unix socket");
+    let sock_path = temp_dir.path().join("watchdog.sock");
+    let listener = UnixListener::bind(&sock_path).expect("bind watchdog UnixListener");
+    let nonce = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    let (mid_exec_tx, mid_exec_rx) = mpsc::channel::<()>();
+    let (still_open_tx, still_open_rx) = mpsc::channel::<bool>();
+
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept client");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set read timeout");
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .expect("set write timeout");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+        let mut writer = stream;
+
+        let hello = json!({
+            "protocol": "sceneworks-memory-watchdog-v1",
+            "nonce": nonce,
+            "maxFootprintBytes": 64_u64 * 1024 * 1024 * 1024,
+            "maxRuntimeSeconds": 1800,
+            "hostMemoryBytes": 128_u64 * 1024 * 1024 * 1024,
+            "minInitialMemoryFreeBytes": 130_u64 * 1024 * 1024 * 1024,
+            "minMemoryFreeBytes": 66_u64 * 1024 * 1024 * 1024,
+            "providerPhaseProtocol": "sceneworks-provider-phase-v1",
+            "providerPhaseProfile": "bounded-carrier",
+            "providerPhases": ["conditioning", "denoise", "decode"],
+        });
+        writeln!(writer, "{hello}").expect("send hello");
+        writer.flush().expect("flush hello");
+
+        let mut ack = String::new();
+        reader.read_line(&mut ack).expect("read ACK");
+        assert_eq!(ack, format!("ACK {nonce}\n"));
+
+        writeln!(writer, "GO {nonce}").expect("send GO");
+        writer.flush().expect("flush GO");
+
+        // Wait until the client signals it is mid-execution, then probe the socket to prove it
+        // has NOT been closed or dropped while work is running.
+        mid_exec_rx.recv().expect("receive mid-exec signal");
+        writer
+            .set_read_timeout(Some(Duration::from_millis(80)))
+            .expect("short read timeout");
+        let mut probe = [0_u8; 1];
+        let still_open = matches!(
+            writer.read(&mut probe),
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+        );
+        still_open_tx.send(still_open).expect("send still_open");
+        writer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("restore read timeout");
+
+        for (seq, phase) in [(1, "conditioning"), (2, "denoise"), (3, "decode")] {
+            let mut phase_line = String::new();
+            reader.read_line(&mut phase_line).expect("read PHASE");
+            assert_eq!(phase_line, format!("PHASE {nonce} {seq} {phase}\n"));
+            writeln!(writer, "PHASE_ACK {nonce} {seq} {phase}").expect("send PHASE_ACK");
+            writer.flush().expect("flush PHASE_ACK");
+        }
+
+        let mut done = String::new();
+        reader.read_line(&mut done).expect("read DONE");
+        assert_eq!(done, format!("DONE {nonce}\n"));
+        writeln!(writer, "BYE {nonce}").expect("send BYE");
+        writer.flush().expect("flush BYE");
+    });
+
+    let request = json!({
+        "action": "bounded_carrier_proof",
+        "planned": { "_watchdog": { "maxFootprintBytes": 64_u64 * 1024 * 1024 * 1024 } },
+    });
+    let guard = acquire_watchdog_attestation_from_path(&request, sock_path.to_str())
+        .expect("handshake succeeds")
+        .expect("guard returned");
+
+    // Nonce must never leak into serialized attestation metadata; required must be attested.
+    assert_eq!(guard.attestation()["required"], true);
+    assert_eq!(
+        guard.attestation()["protocol"],
+        "sceneworks-memory-watchdog-v1"
+    );
+    assert!(guard.attestation().get("nonce").is_none());
+
+    // Simulate execution while guard is held alive.
+    mid_exec_tx.send(()).expect("signal mid-exec");
     assert!(
-        read_watchdog_attestation(&json!({ "action": "run", "planned": {} }))
-            .unwrap()
-            .is_none()
+        still_open_rx.recv().expect("receive still_open"),
+        "watchdog socket must stay open throughout execution"
+    );
+
+    guard.complete().expect("complete handshake cleanly");
+    server.join().expect("server thread completes cleanly");
+
+    // Verify malformed GO line fails closed.
+    let bad_sock_path = temp_dir.path().join("bad-go.sock");
+    let bad_listener = UnixListener::bind(&bad_sock_path).expect("bind bad listener");
+    let bad_server = std::thread::spawn(move || {
+        let (mut stream, _) = bad_listener.accept().expect("accept");
+        writeln!(
+            stream,
+            "{}",
+            json!({ "protocol": "sceneworks-memory-watchdog-v1", "nonce": nonce })
+        )
+        .expect("send hello");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut ack = String::new();
+        reader.read_line(&mut ack).expect("read ACK");
+        writeln!(stream, "GO wrong-nonce").expect("send bad GO");
+    });
+    let err = acquire_watchdog_attestation_from_path(&request, bad_sock_path.to_str())
+        .err()
+        .expect("wrong GO nonce must fail closed");
+    assert!(err.contains("did not release allocation work"), "{err}");
+    bad_server.join().expect("bad server joins");
+}
+
+#[test]
+fn watched_route_envelopes_satisfy_all_five_canary_and_campaign_contracts() {
+    let watchdog = Some(json!({
+        "required": true,
+        "protocol": "sceneworks-memory-watchdog-v1",
+        "maxFootprintBytes": 64_u64 * 1024 * 1024 * 1024,
+        "maxRuntimeSeconds": 1800,
+        "hostMemoryBytes": 128_u64 * 1024 * 1024 * 1024,
+        "minInitialMemoryFreeBytes": 130_u64 * 1024 * 1024 * 1024,
+        "minMemoryFreeBytes": 66_u64 * 1024 * 1024 * 1024,
+        "providerPhaseProtocol": "sceneworks-provider-phase-v1",
+        "providerPhaseProfile": "bounded-carrier",
+        "providerPhases": ["conditioning", "denoise", "decode"],
+    }));
+    let mlx_limits = Some(json!({
+        "memoryLimitBytes": 64_u64 * 1024 * 1024 * 1024,
+        "wiredLimitBytes": 42_u64 * 1024 * 1024 * 1024,
+    }));
+    let cleanup = WatchedCleanupTelemetry {
+        pre_provider_active_bytes: 1024,
+        pre_provider_cache_bytes: 0,
+        post_cleanup_active_bytes: 13_312,
+        post_cleanup_cache_bytes: 0,
+    };
+
+    let base_fragment = |frames: u64, fps: u64, audio_present: bool| -> Value {
+        json!({
+            "status": "runtime_complete",
+            "loadShape": "eager_materialization",
+            "artifact": {
+                "repository": "SceneWorks/ltx-2.3-mlx",
+                "resolvedRevision": "01df27d308466533aa09d251e3aebdcc627d07eb",
+                "variant": "q4",
+            },
+            "strategy": {
+                "rung": "bounded_decode",
+                "engagedRungs": ["resident", "staged_residency", "bounded_decode"],
+                "parameters": { "decodeTileEdge": 192, "decodeOverlap": 64 },
+            },
+            "observedMemory": {
+                "conditioning": { "activeBytes": 10_000, "allocatorBytes": 12_000, "reclaimableBytes": 2_000 },
+                "denoise": { "activeBytes": 25_000, "allocatorBytes": 28_000, "reclaimableBytes": 3_000 },
+                "decode": { "activeBytes": 18_000, "allocatorBytes": 20_000, "reclaimableBytes": 2_000 },
+                "overall": { "activeBytes": 25_000, "allocatorBytes": 28_000, "reclaimableBytes": 3_000 },
+            },
+            "retainedOutput": {
+                "frames": frames,
+                "fps": fps,
+                "audio": if audio_present {
+                    json!({ "present": true, "samples": 96_000, "sampleRate": 24_000, "channels": 2 })
+                } else {
+                    json!({ "present": false, "samples": 0, "sampleRate": 0, "channels": 0 })
+                },
+                "frameTimelineSeconds": if (frames - 1).is_multiple_of(fps) { json!((frames - 1) / fps) } else { json!((frames - 1) as f64 / fps as f64) },
+                "firstFrameNondegenerate": true,
+            },
+        })
+    };
+
+    // 1. canary
+    let canary_req = json!({
+        "action": "canary",
+        "planned": {
+            "calibrationFingerprint": "fp-ltx-v1",
+            "fixture": "ltx-2-3-mlx-q4-256x256-f9-fps24-seed1234-safety-canary",
+            "target": { "provider": "ltx_2_3", "tier": "q4", "geometry": { "width": 256, "height": 256, "batch": 1, "frames": 9 } },
+            "strategy": { "rung": "bounded_decode", "engagedRungs": ["resident", "staged_residency", "bounded_decode"], "parameters": { "decodeTileEdge": 192, "decodeOverlap": 64 } },
+            "_canary": { "identity": "sc-19741-safety", "videoMode": "no_audio", "fps": 24, "seed": 1234 },
+            "_artifact": {
+                "repository": "SceneWorks/ltx-2.3-mlx",
+                "revision": "01df27d308466533aa09d251e3aebdcc627d07eb",
+                "numericTierInventory": { "files": 11, "bytes": 20_467_690_460_u64, "sha256": "4e811932e87bb258f642ada790525e36ef2a55959c520e755f1807caf6fa225a" },
+                "textEncoderInventory": { "files": 17, "bytes": 26_427_894_918_u64, "sha256": "abde2d155aa8991747cc2999d40688d29a50261c080c0d51fac20357653928d7" },
+            },
+        },
+    });
+    let canary = assemble_watched_route_envelope(
+        "canary",
+        &canary_req,
+        base_fragment(9, 24, false),
+        watchdog.clone(),
+        mlx_limits.clone(),
+        cleanup,
+    )
+    .expect("canary envelope");
+    assert_eq!(canary["status"], "diagnostic_canary_complete");
+    assert_eq!(canary["diagnosticOnly"], true);
+    assert_eq!(canary["promotable"], false);
+    assert_eq!(canary["ingestible"], false);
+    assert_eq!(canary["canaryIdentity"], "sc-19741-safety");
+    assert_eq!(canary["strategy"]["spatialDecodeTiles"], 4);
+    assert_eq!(canary["target"]["videoMode"], "no_audio");
+    assert_eq!(canary["target"]["audio"], false);
+    assert_eq!(canary["output"]["frames"], 9);
+    assert_eq!(canary["output"]["fps"], 24);
+    assert_eq!(canary["output"]["audio"]["present"], false);
+    assert_eq!(canary["observedMemory"]["peakActiveBytes"], 25_000);
+    assert_eq!(canary["observedMemory"]["preProviderActiveBytes"], 1024);
+    assert_eq!(canary["observedMemory"]["postCleanupActiveBytes"], 13_312);
+
+    // 2. product_envelope_canary
+    let mut prod_req = canary_req.clone();
+    prod_req["action"] = json!("product_envelope_canary");
+    prod_req["planned"]["target"]["geometry"] =
+        json!({ "width": 768, "height": 512, "batch": 1, "frames": 97 });
+    prod_req["planned"]["_canary"] = json!({
+        "identity": "sc-20169-product-envelope",
+        "videoMode": "default_av",
+        "fps": 24,
+        "seed": 1234,
+    });
+    let prod = assemble_watched_route_envelope(
+        "product_envelope_canary",
+        &prod_req,
+        base_fragment(97, 24, true),
+        watchdog.clone(),
+        mlx_limits.clone(),
+        cleanup,
+    )
+    .expect("product_envelope_canary envelope");
+    assert_eq!(
+        prod["status"],
+        "diagnostic_product_envelope_canary_complete"
+    );
+    assert_eq!(prod["canaryIdentity"], "sc-20169-product-envelope");
+    assert_eq!(prod["strategy"]["spatialDecodeTiles"], 24);
+    assert_eq!(prod["output"]["frameTimelineSeconds"], 4);
+    assert_eq!(prod["output"]["audio"]["present"], true);
+
+    // 3. bounded_carrier_proof
+    let carrier_req = json!({
+        "action": "bounded_carrier_proof",
+        "planned": {
+            "logicalCaseId": "implan-carrier-1",
+            "calibrationFingerprint": "fp-ltx-v1",
+            "fixture": "ltx-2-3-mlx-q4-768x512-f121-fps30-bounded-decode-192-64-seed18946",
+            "target": { "provider": "ltx_2_3", "tier": "q4", "geometry": { "width": 768, "height": 512, "batch": 1, "frames": 121 } },
+            "strategy": { "rung": "bounded_decode", "engagedRungs": ["resident", "staged_residency", "bounded_decode"], "parameters": { "decodeTileEdge": 192, "decodeOverlap": 64 } },
+            "_boundedCarrier": {
+                "identity": "sc-20254-q4-768x512-f121-fps30-bounded-192-64-non-ingestible-v1",
+                "fps": 30,
+                "seed": 18_946,
+                "videoMode": "default_av",
+                "artifact": {
+                    "repository": "SceneWorks/ltx-2.3-mlx",
+                    "revision": "01df27d308466533aa09d251e3aebdcc627d07eb",
+                    "numericTierInventory": { "files": 11, "bytes": 20_467_690_460_u64, "sha256": "4e811932e87bb258f642ada790525e36ef2a55959c520e755f1807caf6fa225a" },
+                    "textEncoderInventory": { "files": 17, "bytes": 26_427_894_918_u64, "sha256": "abde2d155aa8991747cc2999d40688d29a50261c080c0d51fac20357653928d7" },
+                },
+            },
+        },
+    });
+    let carrier = assemble_watched_route_envelope(
+        "bounded_carrier_proof",
+        &carrier_req,
+        base_fragment(121, 30, true),
+        watchdog.clone(),
+        mlx_limits.clone(),
+        cleanup,
+    )
+    .expect("bounded_carrier_proof envelope");
+    assert_eq!(
+        carrier["recordType"],
+        "sceneworks_bounded_carrier_proof_response_v1"
+    );
+    assert_eq!(carrier["status"], "diagnostic_bounded_carrier_complete");
+    assert_eq!(carrier["story"], "sc-20254");
+    assert_eq!(carrier["logicalCaseId"], "implan-carrier-1");
+    assert_eq!(carrier["strategy"]["spatialDecodeTiles"], 24);
+    assert_eq!(carrier["target"]["geometry"]["fps"], 30);
+    assert_eq!(carrier["output"]["frames"], 121);
+    assert_eq!(carrier["output"]["fps"], 30);
+    assert_eq!(carrier["output"]["frameTimelineSeconds"], 4);
+    assert_eq!(carrier["output"]["firstFrameNondegenerate"], true);
+    assert_eq!(carrier["observedMemory"]["peakActiveBytes"], 25_000);
+    assert_eq!(carrier["observedMemory"]["preProviderCacheBytes"], 0);
+    assert_eq!(carrier["observedMemory"]["postCleanupCacheBytes"], 0);
+
+    // 4. campaign_entry
+    let campaign_req = json!({
+        "action": "campaign_entry",
+        "planned": {
+            "target": { "provider": "ltx_2_3", "tier": "q4", "geometry": { "width": 768, "height": 512, "batch": 1, "frames": 121 } },
+            "_campaignEntry": {
+                "identity": "sc-20191-campaign-entry-v1",
+                "artifact": {
+                    "repository": "SceneWorks/ltx-2.3-mlx",
+                    "revision": "01df27d308466533aa09d251e3aebdcc627d07eb",
+                },
+            },
+        },
+    });
+    let campaign = assemble_watched_route_envelope(
+        "campaign_entry",
+        &campaign_req,
+        base_fragment(121, 30, true),
+        watchdog.clone(),
+        mlx_limits.clone(),
+        cleanup,
+    )
+    .expect("campaign_entry envelope");
+    assert_eq!(campaign["status"], "runtime_complete");
+    assert!(campaign.get("retainedOutput").is_none());
+    assert_eq!(campaign["output"]["frames"], 121);
+    assert_eq!(campaign["output"]["fps"], 30);
+    assert_eq!(campaign["output"]["audio"]["present"], true);
+    assert_eq!(campaign["output"]["firstFrameNondegenerate"], true);
+    assert_eq!(
+        campaign["_campaignEntry"]["identity"],
+        "sc-20191-campaign-entry-v1"
+    );
+    assert_eq!(
+        campaign["_campaignEntry"]["inferenceRevision"],
+        protocol::INFERENCE_PIN
+    );
+    assert_eq!(campaign["_campaignEntry"]["watchdog"]["required"], true);
+    assert_eq!(
+        campaign["_campaignEntry"]["mlxLimits"]["memoryLimitBytes"],
+        64_u64 * 1024 * 1024 * 1024
+    );
+    assert_eq!(
+        campaign["_campaignEntry"]["cleanup"]["preProviderActiveBytes"],
+        1024
+    );
+    assert_eq!(
+        campaign["_campaignEntry"]["cleanup"]["postCleanupActiveBytes"],
+        13_312
+    );
+
+    // 5. bounded_campaign_entry
+    let bounded_campaign_req = json!({
+        "action": "bounded_campaign_entry",
+        "planned": {
+            "target": { "provider": "ltx_2_3", "tier": "q4", "geometry": { "width": 768, "height": 512, "batch": 1, "frames": 121 } },
+            "_boundedCampaignEntry": {
+                "identity": "sc-20318-q4-768x512-f121-fps30-bounded-192-64-authoritative-v1",
+                "fps": 30,
+                "seed": 18_946,
+                "videoMode": "default_av",
+                "spatialDecodeTiles": 24,
+                "artifact": {
+                    "repository": "SceneWorks/ltx-2.3-mlx",
+                    "revision": "01df27d308466533aa09d251e3aebdcc627d07eb",
+                },
+            },
+        },
+    });
+    let bounded_campaign = assemble_watched_route_envelope(
+        "bounded_campaign_entry",
+        &bounded_campaign_req,
+        base_fragment(121, 30, true),
+        watchdog,
+        mlx_limits,
+        cleanup,
+    )
+    .expect("bounded_campaign_entry envelope");
+    assert_eq!(bounded_campaign["status"], "runtime_complete");
+    assert_eq!(bounded_campaign["output"]["frames"], 121);
+    assert_eq!(bounded_campaign["output"]["audio"]["channels"], 2);
+    assert_eq!(
+        bounded_campaign["_boundedCampaignEntry"]["identity"],
+        "sc-20318-q4-768x512-f121-fps30-bounded-192-64-authoritative-v1"
+    );
+    assert_eq!(
+        bounded_campaign["_boundedCampaignEntry"]["watchdog"]["providerPhaseProfile"],
+        "bounded-carrier"
+    );
+    assert_eq!(
+        bounded_campaign["_boundedCampaignEntry"]["mlxLimits"]["wiredLimitBytes"],
+        42_u64 * 1024 * 1024 * 1024
+    );
+    assert_eq!(
+        bounded_campaign["_boundedCampaignEntry"]["cleanup"]["postCleanupCacheBytes"],
+        0
+    );
+
+    // Non-runtime_complete fragment fails closed across watched actions.
+    let gated = json!({ "status": "gated" });
+    let err = assemble_watched_route_envelope("canary", &canary_req, gated, None, None, cleanup)
+        .unwrap_err();
+    assert!(
+        err.contains("runtime_complete") && err.contains("gated"),
+        "{err}"
     );
 }

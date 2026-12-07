@@ -23651,12 +23651,12 @@ fn sc_8253_8278_identity_angle_ab() {
 /// The second assertion closes the one-level-up blind spot from sc-16095: declaration alone is not
 /// enough if the generated model omits the Candle backend entirely, because then the per-backend loop
 /// still emits no Candle control cells.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() {
-    // SW-7069: verify every wired Candle pose/control family is backed by typed SGA engine
-    // capabilities (`config/engine-capabilities/sga/candle-cuda.json`) and measured registry
-    // evidence (`config/manifests/registry/evidence.json`) rather than the retired matrix file.
+#[cfg(native_lane)]
+fn assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence() {
+    // SW-7069: verify every wired Candle pose/control family resolves through its typed builtin
+    // `ModelSpec` Candle route into `config/engine-capabilities/sga/candle-cuda.json` and has
+    // measured registry evidence (`config/manifests/registry/evidence.json`) rather than relying
+    // on heuristic string prefix matching or the retired matrix file.
     let candle_caps: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../config/engine-capabilities/sga/candle-cuda.json"
     ))
@@ -23682,6 +23682,7 @@ fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() 
         .as_object()
         .expect("evidence.json root must be an object");
 
+    let mut missing_specs = Vec::new();
     let mut missing_evidence = Vec::new();
     let mut missing_caps = Vec::new();
     for model_id in &wired {
@@ -23692,24 +23693,67 @@ fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() 
         if !has_candle_evidence {
             missing_evidence.push(model_id.clone());
         }
-        let has_route = routes.contains_key(model_id)
-            || feature_routes.contains_key(model_id)
-            || routes
-                .keys()
-                .chain(feature_routes.keys())
-                .any(|key| key.starts_with(model_id) || model_id.starts_with(key));
-        if !has_route {
-            missing_caps.push(model_id.clone());
+
+        let Some(spec) = sceneworks_core::registry::builtin_model_spec(model_id) else {
+            missing_specs.push(model_id.clone());
+            continue;
+        };
+        let Some(candle_route) = spec.routes.get("candle") else {
+            missing_caps.push(format!("{model_id} (no candle route in builtin ModelSpec)"));
+            continue;
+        };
+
+        let base_route_id = candle_route.id.as_str();
+        if !routes.contains_key(base_route_id) {
+            missing_caps.push(format!("{model_id} -> {base_route_id}"));
+        }
+
+        let control_route_id = format!("{base_route_id}_control");
+        if !routes.contains_key(&control_route_id)
+            && !feature_routes.contains_key(&control_route_id)
+        {
+            missing_caps.push(format!("{model_id} -> {control_route_id}"));
+        }
+
+        for feature in candle_route.features.values() {
+            if let Some(conditioned) = feature
+                .get("conditioned_routes")
+                .and_then(serde_json::Value::as_object)
+            {
+                for conditioned_route_id in conditioned.keys() {
+                    if !routes.contains_key(conditioned_route_id)
+                        && !feature_routes.contains_key(conditioned_route_id)
+                    {
+                        missing_caps.push(format!("{model_id} -> {conditioned_route_id}"));
+                    }
+                }
+            }
         }
     }
+    assert!(
+        missing_specs.is_empty(),
+        "wired Candle pose families missing builtin ModelSpec: {missing_specs:?}"
+    );
     assert!(
         missing_evidence.is_empty(),
         "wired Candle pose families missing a `candle` block in config/manifests/registry/evidence.json: {missing_evidence:?}"
     );
     assert!(
         missing_caps.is_empty(),
-        "wired Candle pose families missing from config/engine-capabilities/sga/candle-cuda.json: {missing_caps:?}"
+        "wired Candle pose families missing typed routes in config/engine-capabilities/sga/candle-cuda.json: {missing_caps:?}"
     );
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() {
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
+}
+
+#[cfg(native_lane)]
+#[test]
+fn wired_candle_control_lanes_resolve_typed_routes_in_candle_capabilities() {
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
 }
 
 /// Every `CandleImageRoute` arm of `resolve_candle_image_route` that overlays a SECOND network on the
