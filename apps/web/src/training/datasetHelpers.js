@@ -14,6 +14,12 @@ export function imageAssetName(asset) {
   return String(path).replaceAll("\\", "/").split("/").pop() || "asset";
 }
 
+// The name a dataset card shows: the item's display name, else its file name (SW-7471). A
+// dataset-owned item's stored path is a generated `images/item_0010.png`, never the visible name.
+export function assetDisplayName(asset) {
+  return asset?.displayName ?? imageAssetName(asset);
+}
+
 export function datasetItemCount(dataset) {
   const value = Number(dataset.itemCount ?? dataset.items?.length ?? 0);
   return Number.isFinite(value) ? value : 0;
@@ -69,7 +75,7 @@ function datasetOwnedAsset(dataset, projectId, catalogIds, source, id) {
     datasetOwned: true,
     projectId,
     type: dataset.modality === "video" ? "video" : "image",
-    displayName: source.displayName ?? imageAssetName(source),
+    displayName: assetDisplayName(source),
     file: {
       path,
       mimeType: dataset.modality === "video" ? "video/mp4" : `image/${String(path).split(".").pop() || "png"}`,
@@ -133,9 +139,14 @@ export function selectionAfterDuplicateRemoval({ dataset, currentSelection = [],
 }
 
 // Filenames collide case-insensitively: the duplicate-filename count and the Duplicate names filter
-// share this key so they agree on what a collision is.
+// share this key so they agree on what a collision is. The key is a file name (SW-7471): for a
+// dataset's own items and fresh uploads that is the display name (the original file name; their
+// stored paths are generated, e.g. `images/item_0010.png`), so two cards that both read
+// `teahouse.png` collide. A Library asset keeps its file's base name: its display name is a prompt
+// excerpt, which repeated generations share without being duplicate files.
 function filenameKey(asset) {
-  return imageAssetName(asset).toLowerCase();
+  const name = asset?.datasetOwned || asset?.datasetOnly ? assetDisplayName(asset) : imageAssetName(asset);
+  return name.toLowerCase();
 }
 
 // Ids of every member whose filename collides with another member's — all the copies, where
@@ -273,7 +284,7 @@ export function datasetPayload({
             ...(reference.datasetOwned || reference.datasetOnly
               ? { path: reference.file?.path }
               : { assetId: reference.id }),
-            displayName: reference.displayName ?? imageAssetName(reference),
+            displayName: assetDisplayName(reference),
           };
         });
         return {
@@ -281,7 +292,7 @@ export function datasetPayload({
           ...(previous?.id ? { id: previous.id } : {}),
           ...(previous?.controlImagePath ? { controlImagePath: previous.controlImagePath } : {}),
           ...source,
-          displayName: asset.displayName ?? imageAssetName(asset),
+          displayName: assetDisplayName(asset),
           caption,
           ...(namedCaptionsById[selectionId] && Object.keys(namedCaptionsById[selectionId]).length
             ? { captions: namedCaptionsById[selectionId] }

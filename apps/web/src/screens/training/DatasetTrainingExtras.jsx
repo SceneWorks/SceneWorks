@@ -5,7 +5,7 @@ import { Icon } from "../../components/Icons.jsx";
 import { Modal } from "../../components/Modal.jsx";
 import { errorMessage } from "../../errorMessage.js";
 import { itemSplit } from "../../training/irisCurricula.js";
-import { imageAssetName } from "../../training/datasetHelpers.js";
+import { assetDisplayName } from "../../training/datasetHelpers.js";
 import { itemSidecarState, matchSidecarFiles } from "../../training/irisTaskOptions.js";
 import { SUBJECT_MASK_ACCEPT } from "../../training/subjectMasks.js";
 import { useLatestHandlers } from "../../training/useLatestHandlers.js";
@@ -138,7 +138,7 @@ const ExtrasRow = React.memo(function ExtrasRow({
   const ref = useRef(null);
   useMeasuredElement(ref, asset.id, onMeasure);
   const { id } = asset;
-  const name = asset.displayName ?? imageAssetName(asset);
+  const name = assetDisplayName(asset);
   const unsaved = !item?.id;
 
   function renderCell(columnId) {

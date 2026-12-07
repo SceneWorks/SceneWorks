@@ -1,8 +1,7 @@
 import React from "react";
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
-import { projectFileUrl } from "../../api/media.js";
-import { captionSourceLabel, imageAssetName } from "../../training/datasetHelpers.js";
+import { assetDisplayName, captionSourceLabel } from "../../training/datasetHelpers.js";
 import { EditReferenceRail } from "./EditReferenceRail.jsx";
 import { ReadinessBadge } from "./DatasetDoctor.jsx";
 
@@ -23,7 +22,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
   const disabled = asset.status?.rejected || asset.status?.trashed;
   const draft = captionDraft ?? EMPTY_OBJECT;
   const source = draft.source ?? "manual";
-  const name = asset.displayName ?? imageAssetName(asset);
+  const name = assetDisplayName(asset);
   const video = asset.type === "video";
 
   // Named caption fields (sc-25685): a fresh `.json` import's, else the saved item's.
@@ -45,9 +44,7 @@ export const DatasetCaptionCard = React.memo(function DatasetCaptionCard({
         type="button"
       >
         {/* A clip shows its own first frame: dataset clips carry no generated poster image. */}
-        {video ? (
-          <video aria-hidden="true" muted playsInline preload="metadata" src={projectFileUrl(asset.projectId, asset.file?.path)} />
-        ) : <AssetThumbnail asset={asset} />}
+        <AssetThumbnail asset={asset} firstFrame={video} />
         {maskSrc ? (
           <img
             alt={`Subject mask for ${name}`}

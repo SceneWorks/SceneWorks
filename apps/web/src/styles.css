@@ -5733,16 +5733,21 @@ input.dataset-name-input.boxed:focus {
   font-size: 11.5px;
 }
 
+/* Needs-attention wears the warn amber, never the accent: only `.active` is teal. The mixes are in
+   oklab: an oklch mix of the amber (hue 70-80) with the cool grey border (hue 240) interpolates
+   the hue to ~175, which rendered this edge teal like the selected tile (SW-7471). */
 .dataset-health-tile.needs-attention {
-  border-color: color-mix(in oklch, var(--warn) 40%, var(--border));
+  border-color: var(--warn);
+  background: color-mix(in oklab, var(--warn-soft) 45%, var(--surface-2));
 }
 
 .dataset-health-tile.needs-attention .dataset-health-tile-count {
-  color: color-mix(in oklch, var(--warn) 80%, var(--text));
+  color: color-mix(in oklab, var(--warn) 80%, var(--text));
 }
 
 .dataset-health-tile.active.needs-attention {
   border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .dataset-health-status {
@@ -12815,6 +12820,8 @@ input.dataset-name-input.boxed:focus {
   gap: 6px;
 }
 
+/* Sized by `.secondary-action` like Remove beside it (SW-7471); this rule, later in the file,
+   only swaps in the filled AI violet. */
 .preview-dataset-recaption {
   border: 1px solid var(--ai);
   background: var(--ai);
@@ -16663,8 +16670,11 @@ input.dataset-name-input.boxed:focus {
 /* Deleted-asset placeholder (AssetThumbnail.MissingMedia). Shown in place of a
    thumbnail whose file is gone — e.g. a purged generation output. Fills its
    cell so the slot is preserved rather than collapsing or showing a broken
-   image. */
-.asset-thumb-missing {
+   image. The unavailable marker (AssetThumbnail.UnavailableMedia) shares the
+   geometry in a neutral tone: media the browser could not play is not known
+   to be deleted. */
+.asset-thumb-missing,
+.asset-thumb-unavailable {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -16675,7 +16685,12 @@ input.dataset-name-input.boxed:focus {
   color: var(--danger);
 }
 
-.asset-thumb-missing svg {
+.asset-thumb-unavailable {
+  color: var(--text-faint);
+}
+
+.asset-thumb-missing svg,
+.asset-thumb-unavailable svg {
   width: 38%;
   min-width: 14px;
   max-width: 28px;

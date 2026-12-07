@@ -1605,6 +1605,42 @@ describe("SceneWorks app shell", () => {
     );
   });
 
+  // SW-7471: the caption-mismatch re-caption names its set "mismatched", including when a stale
+  // Doctor report names only items the saved dataset no longer has.
+  it("refuses a mismatched re-caption whose items left the dataset", async () => {
+    const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 4, items: singleItemDataset().items }));
+    const createCaptionJob = vi.fn(async () => ({ id: "job-caption-3", type: "training_caption" }));
+    const loadReadiness = vi.fn(async () => ({
+      gate: "needs_attention", counts: { info: 0, warn: 1, fatal: 0 }, itemCount: 1,
+      items: [{ itemId: "item_gone", flags: [{ check: "caption_alignment", severity: "warn", value: 0.1, threshold: 0.2 }] }],
+    }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [{ id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } }],
+          createCaptionJob,
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => singleItemDataset()),
+          loadReadiness,
+          updateDataset,
+        }),
+      );
+    });
+    await openPortraitSet();
+    await settle();
+
+    await chooseMenuItem(document.body, "Caption", "Re-caption mismatched images…");
+    await act(async () => {
+      [...document.body.querySelectorAll(".dataset-caption-footer button")].find((button) => button.textContent === "Re-caption mismatched").click();
+    });
+    await settle();
+
+    expect(createCaptionJob).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("No mismatched images to re-caption.");
+  });
+
   it("applies ordered names to the dataset from Tools → Rename files in order (sc-2025)", async () => {
     const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 4, items: singleItemDataset().items }));
     const batchRenameDataset = vi.fn(async (datasetId) => ({ ...singleItemDataset(), id: datasetId, version: 5 }));

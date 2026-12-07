@@ -115,6 +115,40 @@ describe("FullscreenPreview — dataset mode", () => {
     expect(handlers.removeAsset).toHaveBeenCalledWith("item-1");
   });
 
+  // SW-7471: Re-caption had only its own class, so it rendered unpadded at 16px beside Remove.
+  it("sizes Re-caption as a secondary action like Remove beside it", async () => {
+    const items = [item(1), item(2)];
+    const { controller, handlers } = makeController(items);
+    await render({ asset: items[0], dataset: controller });
+    const recaption = document.body.querySelector("button.preview-dataset-recaption");
+    expect(recaption.classList.contains("secondary-action")).toBe(true);
+    await act(async () => recaption.click());
+    expect(handlers.recaption).toHaveBeenCalledWith(items[0]);
+  });
+
+  // SW-7471: a dataset's own clips have no poster. The strip showed the deleted-asset marker and the
+  // stage player, given a 404 poster, stayed 150px tall and black.
+  it("shows a dataset clip's own frame in the strip and plays it on the stage without a poster", async () => {
+    const owned = (index) => ({
+      ...item(index, "video"), datasetOwned: true, recipe: undefined,
+      file: { path: `training/datasets/ds-1/videos/clip-${index}.mp4`, mimeType: "video/mp4" },
+    });
+    const items = [owned(1), owned(2)];
+    const { controller } = makeController(items, { video: true });
+    await render({ asset: items[0], dataset: controller });
+    await vi.waitFor(() => expect(document.body.querySelector('nav[aria-label="Dataset items"]')).toBeTruthy());
+    const strip = document.body.querySelector('nav[aria-label="Dataset items"]');
+    expect(strip.querySelector(".asset-thumb-missing")).toBeNull();
+    // The strip thumbnails seek to their first frame (WebKit paints nothing otherwise); the stage
+    // player keeps the plain URL.
+    expect([...strip.querySelectorAll("video")].map((node) => node.getAttribute("src")))
+      .toEqual([expect.stringMatching(/videos\/clip-1\.mp4#t=0\.001$/), expect.stringMatching(/videos\/clip-2\.mp4#t=0\.001$/)]);
+    const stage = document.body.querySelector(".preview-modal-stage video");
+    expect(stage.getAttribute("src")).toContain("videos/clip-1.mp4");
+    expect(stage.getAttribute("src")).not.toContain("#");
+    expect(stage.getAttribute("poster") ?? "").toBe("");
+  });
+
   it("bounds the strip to a window around the current item of a large dataset", async () => {
     const items = Array.from({ length: 2000 }, (_, index) => item(index));
     const onPreviewAsset = vi.fn();
